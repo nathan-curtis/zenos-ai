@@ -941,6 +941,18 @@ Use Firefly III as the reference when one-file packaging would make the componen
 - A sibling branch or a fallback step that runs after the answer was set.
 - Copying or composing data without carrying its access rules.
 - Long waits inside a queued automation that other work goes through.
+- A state-dependent template in an action's `enabled:`. Home Assistant 2026.10.4 renders it as a limited template, which can't call `states()`, and `continue_on_error` can't catch the error. Guard an optional dependency with a runtime condition:
+
+  ```yaml
+  - if:
+      - condition: template
+        value_template: "{{ states('script.X') in ['on', 'off'] }}"
+    then:
+      - action: script.X
+        continue_on_error: true
+  ```
+
+  A skipped call leaves its `response_variable` undefined, so read it defensively.
 
 ## 13. Review Checklist
 

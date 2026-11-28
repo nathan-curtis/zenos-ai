@@ -219,6 +219,8 @@ It's a preview you try by hand; nothing in the background calls it yet. Where it
 - **A product with a 0-day best-before default isn't booked as expiring the day it was bought.** `stock_bbd_audit` finds the entries that were.
 - **A product can't be saved without a real unit.** A unit that didn't resolve was saved as empty, and once the product had stock no tool could fix it. Now it's refused, and `product_unit_repair` fixes the ones that were saved.
 - **Spa Master's consumables answer.** Every action answered "Unknown action".
+- **ZenOS loads and runs on Home Assistant 2026.10.4 again.** Optional-plugin calls stopped Flynn onboarding, ToolScan and `cert_audit` on older Home Assistant.
+- **A room no longer goes dark when you close the door right after walking in.**
 - **Editing a stock entry's best-before date saves.** Inventory's `stock_entry_update` addressed the entry in a way Grocy refused, then reported the values you asked for as saved. It now writes to the right entry and reads it back from Grocy before reporting success.
 
 ---
