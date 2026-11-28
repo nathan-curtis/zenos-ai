@@ -1,5 +1,11 @@
 ###############################################################################
-# ZenOS Room Manager v3 -- Consolidated Dispatcher (2026-08-07, rev 14)
+# ZenOS Room Manager v3 -- Consolidated Dispatcher (2026-08-07, rev 15)
+#
+# REV 15 (#10785): closing the last tracked door no longer cancels the room
+#   timer on a prediction. The timer is cancelled only once the room sensor
+#   reports wasp_flag_active; inside the blind period the dispatcher waits it
+#   out and refreshes the room once, so a person inside stays Occupied and
+#   then Hold instead of dropping to Vacant.
 #
 # REV 14: self_label_resync finds each room's state sensor by what it is, not
 #   what it is named: the live sensor whose room_state_room attribute is the
@@ -540,9 +546,44 @@ script:
                                   path: "room_timer_class/{{ _room }}"
                                   title: "{{ _room }}"
                                   value: "{{ ('') | tojson }}"
-                          - if: "{{ _wasp_would_latch }}"
+                          # #10785: the prediction above only says the doors
+                          # are closed. The room sensor owns the latch, and it
+                          # needs this timer as evidence to latch, so the timer
+                          # is cancelled only after the sensor confirms
+                          # wasp_flag_active. Inside the blind period, wait it
+                          # out, then refresh the room once so it re-evaluates
+                          # with the timer still holding. No latch means the
+                          # timer keeps decaying normally. A door that is not
+                          # reading closed (unknown, unavailable) never counts
+                          # as closed here.
+                          - if: "{{ _wasp_would_latch and _room_state_ent != '' }}"
                             then:
-                              - if: "{{ _room_timer != '' and states(_room_timer) in ['active', 'paused'] }}"
+                              - variables:
+                                  _wl_room: "{{ state_attr(_room_state_ent, 'room_state_room') | default(_room, true) }}"
+                                  _wl_released: "{{ state_attr(_room_state_ent, 'wasp_released_at') | default('', true) }}"
+                                  _wl_blind_ent: "{{ (label_entities('wasp_blind_seconds') | intersect(_room_ents) | list | first) | default('', true) }}"
+                                  _wl_blind_s: "{{ (states(_wl_blind_ent) | float(5)) if (_wl_blind_ent != '' and states(_wl_blind_ent) not in ['unknown','unavailable']) else 5 }}"
+                                  _wl_blind_left: >-
+                                    {%- set _r = as_datetime(_wl_released) if (_wl_released is string and _wl_released != '') else none -%}
+                                    {{ ([_wl_blind_s - (now() - _r).total_seconds(), 0] | max) if _r is not none else 0 }}
+                              - if: "{{ _wl_blind_left | float(0) > 0 }}"
+                                then:
+                                  - delay:
+                                      milliseconds: "{{ ((_wl_blind_left | float(0)) * 1000 + 500) | int }}"
+                                  - if: "{{ (_wasp_door_ents | map('states') | select('in', ['off','closed']) | list | count) == (_wasp_door_ents | count) }}"
+                                    then:
+                                      - event: zen_room_refresh
+                                        event_data:
+                                          room: "{{ _wl_room }}"
+                              - wait_template: >-
+                                  {{ state_attr(_room_state_ent, 'wasp_flag_active') == true
+                                     or (_wasp_door_ents | map('states') | select('in', ['off','closed']) | list | count) != (_wasp_door_ents | count) }}
+                                timeout: "00:00:03"
+                                continue_on_timeout: true
+                              - if: >-
+                                  {{ state_attr(_room_state_ent, 'wasp_flag_active') == true
+                                     and (_wasp_door_ents | map('states') | select('in', ['off','closed']) | list | count) == (_wasp_door_ents | count)
+                                     and _room_timer != '' and states(_room_timer) in ['active', 'paused'] }}
                                 then:
                                   - action: timer.cancel
                                     target:
