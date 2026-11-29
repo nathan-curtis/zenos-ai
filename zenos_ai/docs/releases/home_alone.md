@@ -100,6 +100,8 @@ Each one is off until you turn it on, unless it says otherwise.
 - **Labels 5.11.0, 5.11.1:** tagging or untagging through the tool re-arms the watchers that read that label. Labeling in the Home Assistant UI still needs the watcher turned off and on.
 - **Plant 5.14.0 to 5.16.0:** water and electrical summaries, the `water` and `electrical` components, behind `zenos.water.read` and `zenos.electrical.read`, from two new Plant codexes. Both are Oracle hosts; a decision never touches a valve or a breaker. See [The Plant codexes](../components/plant_manager.md#the-plant-codexes).
 - **Inventory 5.10.0 to 5.13.5 (Grocy plugin):** `receipt_intake`; `bulk_stock_add` checks every line before it writes; `stock_bbd_audit` and `stock_waste_expired`; `product_unit_audit` and `product_unit_repair`. See [Inventory](../plugins/grocy.md).
+- **Labels 5.12.0:** `area_assign` places devices, including vacuums, and reports where each one landed. See [Labels](../scripts/zen_dojotools_labels_readme.md#area_assign).
+- **Spa Master 5.10.4:** your open hot tub notes show in the summary, and readings you've flagged aren't treated as confirmed.
 - **FileCabinet 6.41.0:** `list` and `fleet` report drawer sizes, so you can see what fills a cabinet. See [FileCabinet](../scripts/zen_dojotools_filecabinet_readme.md#list).
 - **Oracle 0.4.0 (new, preview, off by default):** typed judgments through Home Assistant's `ai_task.evaluate`. 21 templates across seven components (Room Manager, Weather, Spa Master, Service Desk, Taskmaster, and Plant's water and electrical), each naming its own outcomes, and `ask` for an agent's own questions as advice. It never acts. Behind the operator's decision switch, `zenos.decision.use` and each component's decision cert (`zenos.decision.component.<component>`). See [Oracle](../scripts/zen_dojotools_oracle_readme.md#the-hosts) and [the story](#an-oracle-in-a-pear-tree).
 
@@ -130,8 +132,6 @@ It's a preview you try by hand; nothing in the background calls it yet. Where it
 ## Read this before upgrading
 
 - **On Home Assistant 2026.11, use Spook 5.12.0** (see the [Spook advisory](../../../README.md)). Spook 5.6 to 5.10 can't load on 2026.11, and 5.11.0 and 5.11.1 freeze a ZenOS install.
-  - Without a working Spook, the Zen Security Sentry can't run. Temporary overrides answer `spook_required`, and vacuum sync can't be turned on. Autovac's schedule editing needs Spook 5.11.0 or later.
-  - Everything else in this release runs without it. The Sentry is its own automation, so a Spook problem never stops the Auto-Arm Watcher.
 - **Climate has its own file,** `dojotools_climate.yaml`, out of the Utilities bundle.
 - **The weather source is the entity labeled `main_weather`.** `zen_weather` is still read.
 - **Grant `zenos_agent_parity` again (one phone approval).**
@@ -153,6 +153,7 @@ It's a preview you try by hand; nothing in the background calls it yet. Where it
 - **With the Grocy plugin, run `zen_dojotools_inventory mode=userfields_deploy`** to move to schema 1.4.0 (the receipt entities). Then `mode=product_unit_audit` lists any product saved without a real unit; fix each with `product_unit_repair`.
 - **`bulk_stock_add` refuses a line it can't resolve, and one bad line stops the whole call.** Pass `hold_invalid: true` to book the clean lines and hold the rest. A product whose default best-before is 0 days needs a date on the line.
 - **Autovac's `clean` answers `dispatched`, not `ok`.** Anything that reads `ok` from it needs updating.
+- **Ordinary tasks go to your To Do list, not the service desk.** Anything of yours that expects a Radar ticket from `task_create` has to pass `backend: radar` (and `backend: inventory` for a plain Grocy task).
 - **Includes 2026.11.1,** with its security fixes.
 
 ---
@@ -182,6 +183,8 @@ It's a preview you try by hand; nothing in the background calls it yet. Where it
 - **Room Manager labels its room sensors by what they are, not what they're named.** A live sensor carrying `room_state_room` gets `zen_room_state` and its room label at the next resync, and a dead leftover gives `zen_room_state` back.
 - **The summarizer kill switches can't be exposed to an agent.** They carry `zen_never_expose`, so Ectoplasm refuses them and Flynn keeps them unexposed.
 - **`sensor.zen_scheduler_queue_depth` measures pressure: Scheduler runs plus Ninja runs.** A dashboard card on it shows different numbers. See [the sensor reference](../sensors/readme.md#sensorzen_scheduler_queue_depth).
+- **Everyday tasks go to To Do.** A battery to replace or an errand lands on your list; only problems with the house become service-desk tickets. The Rolodex checkout nudge is a To Do item too.
+- **Autovac tells you once when it starts and once when it finishes,** however the run was started.
 - **Autovac:**
   - Exactly one vacuum may carry the `autovac` label. With two, Autovac uses neither.
   - A bare call answers help (it answered `status`).
@@ -221,6 +224,10 @@ It's a preview you try by hand; nothing in the background calls it yet. Where it
 - **Spa Master's consumables answer.** Every action answered "Unknown action".
 - **ZenOS loads and runs on Home Assistant 2026.10.4 again.** Optional-plugin calls stopped Flynn onboarding, ToolScan and `cert_audit` on older Home Assistant.
 - **A room no longer goes dark when you close the door right after walking in.**
+- **Autovac keeps tracking rooms after a robot swap or a renamed sensor.** Label the sensor `autovac_current_room`.
+- **A mop wash in the middle of a run no longer ends it,** so rooms are tracked to the end and no false manual-clean alert is sent. Label the robot's status sensor `autovac_status`.
+- **An everyday component update, such as the dishwasher being ready to unload, no longer opens a service-desk ticket.**
+- **Finding storage spots by parent location, name or room works on large inventories.** It stopped at 500 locations.
 - **Editing a stock entry's best-before date saves.** Inventory's `stock_entry_update` addressed the entry in a way Grocy refused, then reported the values you asked for as saved. It now writes to the right entry and reads it back from Grocy before reporting success.
 
 ---

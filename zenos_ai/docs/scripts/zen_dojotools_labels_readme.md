@@ -1,4 +1,4 @@
-# Zen DojoTools Labels — v5.11.1
+# Zen DojoTools Labels — v5.12.0
 
 *Create, read, update, delete, and assign labels in the Home Assistant label index*
 
@@ -200,7 +200,9 @@ confirm: true
 
 ### `area_assign`
 
-Assigns an entity's **entity-registry area override** (Spook's `homeassistant.add_entity_to_area`) — distinct from labels entirely. Requires `confirm: true`, at least one `target_entities` entry, and exactly one `target_areas` entry (an entity can only belong to one area). Rejects more than one area or zero entities.
+Assigns an entity's **entity-registry area override** (Spook's `homeassistant.add_entity_to_area`) — distinct from labels entirely. Requires `confirm: true`, at least one `target_entities` or `target_devices` entry, and exactly one `target_areas` entry (an entity can only belong to one area).
+
+**Devices (5.12.0):** `target_devices` places devices. An entity Home Assistant won't place because it has no name of its own (a vacuum, for one) is moved through its device. Entities are placed one at a time, so one refusal doesn't stop the rest. The answer is the area each entity and device actually reads back, and an unknown device or entity is an error.
 
 ```yaml
 action_type: area_assign

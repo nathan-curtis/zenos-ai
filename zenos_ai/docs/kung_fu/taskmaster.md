@@ -1,6 +1,6 @@
 # Taskmaster — KFC Guide
 
-> **dojotools 0.11.0** | ZenOS-AI 2026.12.0. 0.11.0: an Oracle decision host; see [Decisions (KF6.5)](#decisions-kf65).
+> **dojotools 0.12.0** | ZenOS-AI 2026.12.0. 0.12.0: a service-desk ticket or a Grocy task only when asked; ordinary tasks go to To Do. 0.11.0: an Oracle decision host; see [Decisions (KF6.5)](#decisions-kf65).
 
 > **Meds have their own summary (0.9.0).** `briefing` takes `case`: `household` (everything but medications), `medications` (only medications), or none (everything, as before). The `taskmaster` summary seeds `household`, and the new `taskmaster_meds` summary seeds `medications`, which carries the read cert `zenos.health.read`. Bare `briefing` is no longer a seed mode; a summary that still seeds it keeps working, mapped to `briefing:household` through Taskmaster's `seed_aliases` (0.9.1), with a one-time notice saying so. Under `seed_cert_mode` enforce, meds reach a background summary only while that cert is granted with stage `s`.
 
@@ -17,11 +17,11 @@ Taskmaster does **not** merge Radar, Inventory, CRM, and To Do into one data mod
 | Tier | Backend | When it's used |
 |------|---------|-----------------|
 | Base | O365 To Do (`zen_dojotools_todo`) | Always available — every household gets this with zero config. The list is the one you name with `list_name`, else the To Do list labeled `taskmaster_default`, else the first list labeled `taskmaster` (sorted). |
-| + Radar | Zammad service desk (`zen_dojotools_servicedesk`) | When configured, task creation upgrades to a real tracked ticket with lifecycle/triage. |
+| + Radar | Zammad service desk (`zen_dojotools_servicedesk`) | Only when the caller passes `backend: radar`: problems with the house, system work and exceptions, tracked with lifecycle and triage. |
 | + Inventory | Grocy (`zen_dojotools_inventory`) | When configured, chore-shaped recurring tasks upgrade to Grocy chores/tasks tied to product/location/stock. A chore is a persistent recurring *definition*, not a fresh record per occurrence — Taskmaster looks the chore up by name first: if it already exists, it executes it (logs the occurrence, advances `next_due`); it only creates a new chore when genuinely new. |
 | + CRM | Rolodex/Twenty (`zen_dojotools_rolodex`) | Explicit contact/company context always wins the routing decision, regardless of shape. |
 
-Routing priority at creation time: explicit contact/company → chore-shaped → Radar-shaped → Grocy task → base O365 To Do.
+Routing at creation time: explicit contact or company → chore-shaped → `backend: radar` (a Radar ticket) → `backend: inventory` (a plain Grocy task) → the To Do list found by label. Configuring Radar or Grocy no longer turns ordinary tasks into tickets or Grocy tasks (0.12.0). The urgency handler and the Rolodex service requests ask for Radar explicitly.
 
 Taskmaster self-registers with the Lens Bus (same pattern as `zen_dojotools_inventory`), so `task_evidence` surfaces anywhere Lens Bus queries already run.
 

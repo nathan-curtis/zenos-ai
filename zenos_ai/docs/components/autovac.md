@@ -1,6 +1,6 @@
 # ZenOS-AI AutoVac
 
-**Version:** 5.14.2
+**Version:** 5.14.7
 **Script:** `zen_dojotools_autovac`
 
 > **2026.12.0 (5.8.0 to 5.12.0):** a bare call answers help (it answered `status`). `mode=summary` is a scored read for the `autovac` component, behind the new read cert `zenos.autovac.status`. Schedules can be added, edited and removed from the tool. The pre-run briefing push and the run confirmations are settings, off on a fresh setup and kept on for an upgraded one. A run can be stopped (`mode=stop`) and read (`mode=run_state`), the new option `run_on_away` (off by default) runs what's due once the house goes Away, and the vacuum's two security settings show and edit here. See [The autovac component](#the-autovac-component), [Editing schedules](#editing-schedules), [Notices](#notices), [Run on Away](#run-on-away) and [Security options](#security-options).
@@ -41,7 +41,8 @@ Apply these labels in HA to wire up the integration:
 | `autovac_schedule` | Yes | Schedule entities | One per run slot (morning/evening, weekday/weekend) |
 | `autovac_wear` | Optional | Roborock wear sensors | Wear % sensors — wired to consumables catalog at provision time |
 | `autovac_calendar` | Optional | `calendar.*` | Calendar entities — events with "AUTOVAC HOLD" in summary/description block runs; others surfaced as soft warnings in briefing |
-| `autovac_current_room` | Optional | `sensor.*` | Live current-room sensor |
+| `autovac_current_room` | Optional | `sensor.*` | Live current-room sensor. The controller tracks the rooms of a run from it, found by this label (5.14.5), so a robot swap or a renamed sensor keeps working |
+| `autovac_status` | Optional | `sensor.*` | The robot's status sensor. While it reads as servicing (a mop wash), a dock doesn't end the run (5.14.6) |
 | `autovac_room_schedule` | Optional | Schedule entities | Room-scoped schedule — mapped to a room via matching `area_id` |
 | `autovac_blackout` | Optional | Schedule entities | While `on`: blocks the room matching its `area_id`, or all rooms if the entity has no area |
 | `autovac_mon` … `autovac_sun` | Optional | Schedule entities | Day-specific override — highest priority in day resolution |
@@ -420,7 +421,7 @@ Two settings in the system config, set with `mode=configure config={"briefing_pu
 | Setting | Gates |
 |---|---|
 | `briefing_push` | The "Autovac Pre-Run Briefing" push |
-| `run_notices` | The confirmations Autovac Starting, Run Skipped, Paused and Dry Run |
+| `run_notices` | The confirmations Autovac Starting, Autovac Finished, Run Skipped, Paused and Dry Run |
 
 A fresh `setup` writes both as `false`. A drawer from before 5.9.0 (`briefing_push`) or 5.10.0 (`run_notices`) has no key, and a missing key reads as on, so an upgraded install keeps what it had. The alerts are always on: Autovac Unavailable, Can't Start, Calendar Hold, worn parts, the dock notice and the one-time provision notice.
 
@@ -430,9 +431,12 @@ A fresh `setup` writes both as `false`. A drawer from before 5.9.0 (`briefing_pu
 
 `zen_autovac_controller` is included in `dojotools_autovac.yaml`. It is a single automation that routes all generic triggers. No per-schedule automations to wire up.
 
+**One notice each way (5.14.7):** "Autovac Starting" is sent once per run, when the robot actually starts, whatever launched it. "Autovac Finished" is sent once, with the rooms. A resume after a mop wash stays quiet.
+
 | Trigger ID | Trigger | Action |
 |-----------|---------|--------|
-| `dock` | `vacuum.docked` on label `autovac` | analyze(docked) → check_wear → 1min delay → ninja_summarizer → `autovac_docked` event |
+| `dock` | `vacuum.docked` on label `autovac`, or the `autovac_status` sensor settling at charging or idle | analyze(docked) → check_wear → 1min delay → ninja_summarizer → `autovac_docked` event. A dock while the status reads as servicing leaves the run open; it finishes at the next real dock or when the status settles. With no `autovac_status` label, every dock finishes the run |
+| `room_changed` | Spook `state_changed` on label `autovac_current_room` | Adds the room to the current run. The cleaning-dispatch blueprint's event still works |
 | `schedule_on` | `schedule.turned_on` on label `autovac_schedule` | `mode=run`; + `mode=morning_reset` if `'morning' in trigger.entity_id` |
 | `briefing_timer` | Template: 30-min window before any `autovac_schedule` next_event | `mode=briefing` |
 | `briefing_manual` | `zen_event kind: autovac_prerun_briefing` | `mode=briefing` |
