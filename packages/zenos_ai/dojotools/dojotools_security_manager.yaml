@@ -1,6 +1,8 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Security Manager
-# Version: 5.29.1
+# Version: 5.29.2
+# v5.29.2 (#10791): a cover question closes only the covers it named that are still open, only while its watch
+#   is still on, and only within 15 minutes. A reply without that record closes nothing.
 # v5.29.1 (#10786): optional-plugin calls are guarded with if/then instead of enabled:, so the tool loads on HA 2026.10.4.
 # v5.29.0: the headwind math is not built in. cover_facing / cover_headwind_threshold are
 #   gone; a headwind-into-the-door template labeled cover_close_signal is the documented
@@ -603,7 +605,7 @@ script:
                     summary='Alarm panel, perimeter, and auto-arm',
                     display_name='Security Manager',
                     tier='dojotools',
-                    version='5.29.1',
+                    version='5.29.2',
                     health={'configured': true, 'status': 'ok', 'notes': []},
                     required_labels=['dojotools', 'zen_kfc_provider'],
                     optional_labels=['security_manager', 'alarm', 'secure_on_arm', 'exterior', 'cover_wind', 'appliance', 'appliance_sentry'],
@@ -2523,7 +2525,16 @@ script:
                               {%- set hm = label_entities('zen_home_mode') | select('match', 'input_select\\.') | list | first | default('none', true) -%}
                               {{ states(p).startswith('armed_') or states(hm) in ['Away', 'Night', 'Night-Late'] }}
                         - variables:
-                            _cv_open: "{{ expand(_cv_ids) | selectattr('state', 'in', ['open', 'opening']) | map(attribute='entity_id') | list }}"
+                            # #10791: an answer may only act on the covers the question
+                            # named (ack_context 'reason:policy|ids|asked_at'), and only
+                            # those still open. No ids, no action.
+                            _cv_open: >-
+                              {%- set o = expand(_cv_ids) | selectattr('state', 'in', ['open', 'opening']) | map(attribute='entity_id') | list -%}
+                              {%- if _aa_trigger == 'cover_ack' -%}
+                                {%- set seg = (_cv_ack.get('ack_context', '') | string).split('|') -%}
+                                {%- set asked = seg[1].split(',') if seg | count > 2 else [] -%}
+                                {{ o | select('in', asked) | list }}
+                              {%- else -%}{{ o }}{%- endif -%}
                             _cv_ctx: "{{ _cv_ack.get('ack_context', '') | string }}"
                             # The secure-stance handler has its own switch
                             # (cover_secure_close_enabled, default on) and only ever acts while
@@ -2558,7 +2569,12 @@ script:
                               {%- elif t == 'cover_night' -%}{{ 'close' if ((_cv_night_on or _cv_secure_closes) and (_cv_open | count) > 0) else 'none' }}
                               {%- elif t == 'cover_ack' and _cv_ctx.startswith('cover_') and (_cv_open | count) > 0 -%}
                                 {%- set a = _cv_ack.get('ack_action', '') | string | lower -%}
-                                {{ 'close' if (a == 'yes' or (a == '' and (_cv_ack.get('ack_timed_out', false) | bool(false)) and not (_cv_ack.get('no_channel', false) | bool(false)) and _cv_ctx.endswith(':ask_then_close'))) else 'none' }}
+                                {#- Recheck at actuation: the watch that asked must still be on,
+                                    and the question no older than 15 minutes. -#}
+                                {%- set asked_at = (_cv_ctx.split('|')[2] if _cv_ctx.split('|') | count > 2 else 0) | int(0) -%}
+                                {%- set fresh = asked_at > 0 and (as_timestamp(now()) - asked_at) <= 900 -%}
+                                {%- set enabled = _cv_wind_on if _cv_ctx.startswith('cover_wind') else _cv_watch -%}
+                                {{ 'close' if fresh and enabled and (a == 'yes' or (a == '' and (_cv_ack.get('ack_timed_out', false) | bool(false)) and not (_cv_ack.get('no_channel', false) | bool(false)) and _cv_ctx.split('|')[0].endswith(':ask_then_close') and (_cv_wind_pol if _cv_ctx.startswith('cover_wind') else _cv_left) == 'ask_then_close')) else 'none' }}
                               {%- else -%}none{%- endif -%}
                             _cv_why: >-
                               {{ 'wind' if (_aa_trigger == 'cover_wind' or _cv_ctx.startswith('cover_wind')) else ('night' if (_aa_trigger == 'cover_night' or _cv_sleep) else 'left_open') }}
@@ -2640,7 +2656,7 @@ script:
                                     response_timeout_s: 300
                                     tag: "pm_cover_{{ (now().timestamp() // 60) | int }}"
                                     ack_owner: security_manager
-                                    ack_context: "{{ 'cover_wind' if _cv_why == 'wind' else 'cover_left_open' }}:{{ _cv_policy }}"
+                                    ack_context: "{{ 'cover_wind' if _cv_why == 'wind' else 'cover_left_open' }}:{{ _cv_policy }}|{{ _cv_open | join(',') }}|{{ as_timestamp(now()) | int }}"
                                     caller_token: security_manager_cover
 
                         # Tell: say it and send a plain notice.
