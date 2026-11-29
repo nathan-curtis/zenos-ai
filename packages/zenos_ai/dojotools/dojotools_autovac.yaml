@@ -1,6 +1,9 @@
 ###############################################################################
 # DojoTools — Autovac
-# zen_dojotools_autovac (v5.14.4)
+# zen_dojotools_autovac (v5.14.7)
+# v5.14.7 (#10790): one start notice per run, sent by the controller when the robot starts; one completion notice from analyze; the pre-run briefing reports what Postman answered.
+# v5.14.6 (#10782): a servicing dock (mop wash) no longer ends the run. With the robot's status sensor labeled autovac_status, the run stays open and finishes at the real dock, or when the status settles at charging or idle.
+# v5.14.5 (#10782): the controller tracks rooms from the robot's labeled current-room sensor (Spook state_changed on autovac_current_room), so a robot swap no longer silently stops room tracking. The cleaning-dispatch blueprint event still works.
 # v5.14.4 (#10786): optional-plugin calls are guarded with if/then instead of enabled:, so the tool loads on HA 2026.10.4.
 # v5.14.3: the dock/error refresh sends summary_request, not summary_force. Docking is
 #   routine; force is for maintenance (Scheduler 5.6.4).
@@ -546,6 +549,7 @@ script:
                   'autovac_camera':       _cam_ent if _cam_ent != '' else 'NOT WIRED (optional)',
                   'autovac_schedule':     label_entities('autovac_schedule') | list,
                   'autovac_current_room': label_entities('autovac_current_room') | select('match', 'sensor\.') | list | first | default('NOT WIRED (optional)'),
+                  'autovac_status':       label_entities('autovac_status') | select('match', 'sensor\.') | list | first | default('NOT WIRED (optional)'),
                   'autovac_wear':         label_entities('autovac_wear') | list
                 } }}
               _help_schedules: >-
@@ -690,6 +694,7 @@ script:
                     'autovac_dnd': 'Optional. Binary sensor. Gates all runs while on.',
                     'autovac_water_low': 'Optional. Binary sensor. Triggers water_low_action behavior.',
                     'autovac_current_room': 'Optional. Current-room sensor. Enables per-room timing stats.',
+                    'autovac_status': 'Optional. The robot status sensor (e.g. core roborock sensor.<name>_status). Lets a mop-wash or other servicing dock keep the run open instead of ending it.',
                     'autovac_wear': 'Optional (auto-applied at provision). Roborock wear sensors for IoT→ERP wear loop.',
                     'Zen Household Cabinet': 'REQUIRED (system label). Cabinet sensor must exist.'
                   },
@@ -1145,7 +1150,7 @@ script:
               # every label object the tool can use (core, schedule layers, day scopes);
               # create_labels makes only the ones Home Assistant does not have yet
               _labels_to_create: >-
-                {%- set want = ['autovac', 'autovac_dnd', 'autovac_water_low', 'autovac_schedule', 'autovac_current_room',
+                {%- set want = ['autovac', 'autovac_dnd', 'autovac_water_low', 'autovac_schedule', 'autovac_current_room', 'autovac_status',
                                 'autovac_room_schedule', 'autovac_blackout', 'autovac_weekday', 'autovac_weekend',
                                 'autovac_mon', 'autovac_tue', 'autovac_wed', 'autovac_thu', 'autovac_fri', 'autovac_sat', 'autovac_sun'] -%}
                 {{ want | reject('in', labels() | list) | list }}
@@ -3984,17 +3989,6 @@ script:
                         'caller_token': _caller_token, 'rooms': _rq_rooms,
                         'vacuum_state': _vacuum_state,
                         'note': _rq_clean.get('note', '') if _rq_clean is mapping else ''} }}
-              - if: "{{ _rq_away and response.get('result') == 'ok' and (_av_system.get('run_notices', true) | bool(true)) }}"
-                then:
-                  - action: script.zen_dojotools_postman
-                    continue_on_error: true
-                    data:
-                      mode: resolve_and_dispatch
-                      title: "Autovac Starting"
-                      message: "Home switched to Away. Running: {{ _rq_rooms | join(', ') | replace('_', ' ') }}."
-                      urgency: 3
-                      channel_hint: push
-                      tag: autovac_away_run
 
       # ---- run_elected -------------------------------------------------------
       - if: "{{ response is not defined and _mode == 'run_elected' }}"
@@ -4503,6 +4497,23 @@ script:
                       channel_hint: push
                       title: "Autovac — Manual Clean, Room Tracking Empty"
                       tag: autovac_untracked_run
+          # #10790: one completion notice. A repeat dock finds current_run empty
+          # and nothing left to stamp, so it does not send again.
+          - if: >-
+              {{ _trigger_id != 'error' and (_run_rooms | length > 0)
+                 and ((_current_run is mapping and (_current_run | length > 0)) or (_stamp_last_cleaned | bool(false)))
+                 and (_av_system.get('run_notices', true) | bool(true)) }}
+            then:
+              - action: script.zen_dojotools_postman
+                continue_on_error: true
+                data:
+                  mode: resolve_and_dispatch
+                  title: "Autovac Finished"
+                  message: >-
+                    {{ 'Cleaned: ' if _stamp_last_cleaned | bool(false) else 'Run ended, rooms not marked cleaned (camera check failed): ' }}{{ _run_rooms | join(', ') | replace('_', ' ') }}.
+                  urgency: 3
+                  channel_hint: push
+                  tag: autovac_run_complete
           - alias: Broadcast run-complete event for downstream consumers
             event: zen_event
             event_data:
@@ -4785,6 +4796,8 @@ script:
                             then:
                               - alias: Dispatch via Postman
                                 action: script.zen_dojotools_postman
+                                continue_on_error: true
+                                response_variable: _brief_pm
                                 data:
                                   mode: resolve_and_dispatch
                                   message: "{{ _message }}"
@@ -4805,9 +4818,16 @@ script:
                                         title: "Skip this run"
                                       - action: pause_day
                                         title: "Pause all day"
+                          # #10790: report what Postman answered, not what was asked.
+                          - variables:
+                              _brief_result: >-
+                                {%- set p = _brief_pm if (_brief_pm is defined and _brief_pm is mapping) else {} -%}
+                                {%- set p = p.get('result') if p.get('result') is mapping else p -%}
+                                {%- set st = (p.get('status') or '') | string -%}
+                                {{- 'not_delivered' if st == '' else (st if (st.startswith('blocked') or 'blocked' in st or st in ['error','no_channel']) else 'dispatched') -}}
                           - variables:
                               response: >-
-                                {{ {'mode': 'briefing', 'result': ('dispatched' if _av_system.get('briefing_push', true) | bool(true) else 'briefing_push_off'), 'caller_token': _caller_token,
+                                {{ {'mode': 'briefing', 'result': ('briefing_push_off' if not (_av_system.get('briefing_push', true) | bool(true)) else _brief_result), 'caller_token': _caller_token,
                                     'message': _message} }}
 
       # ---- handle_ack --------------------------------------------------------
@@ -4902,16 +4922,6 @@ script:
                                   urgency: 5
                                   channel_hint: push
                                   title: "Autovac Unavailable"
-                      - if: "{{ _av_system.get('run_notices', true) | bool(true) }}"
-                        then:
-                          - action: script.zen_dojotools_postman
-                            data:
-                              mode: resolve_and_dispatch
-                              message: "Starting now — vacuum is on its way!"
-                              urgency: 5
-                              channel_hint: push
-                              title: "Autovac Starting"
-                              tag: autovac_prerun
 
               # cancel_run: mark this slot done only — other scheduled runs today unaffected
               - if: "{{ _ack_action == 'cancel_run' }}"
@@ -5435,10 +5445,10 @@ script:
                 summary='Robot vacuum control and status',
                 display_name='Autovac',
                 tier='dojotools',
-                version='5.14.4',
+                version='5.14.7',
                 health=_autovac_health,
                 required_labels=['autovac'],
-                optional_labels=['autovac_battery','autovac_dnd','autovac_water_low','autovac_schedule','autovac_current_room','autovac_wear','autovac_calendar','autovac_error_detail'],
+                optional_labels=['autovac_battery','autovac_dnd','autovac_water_low','autovac_schedule','autovac_current_room','autovac_status','autovac_wear','autovac_calendar','autovac_error_detail'],
                 consumes=['household_cabinet:autovac'],
                 returns='status|setup|configure|queue|clean|run|briefing|consumables|check_wear|cleaning_evidence|maintenance results',
                 failure_policy='return error shape',
@@ -5823,6 +5833,35 @@ automation:
             kind: autovac_room_changed
         id: room_changed
 
+      # #10782: the robot's own current-room sensor, found by its
+      # autovac_current_room label. Spook follows the label, so a robot swap
+      # or a renamed sensor keeps the tracker working with no literal
+      # entity_id anywhere. The blueprint event above still works; the append
+      # drops a room it already has.
+      - trigger: spook.state_changed
+        target:
+          label_id: autovac_current_room
+        options:
+          ignore_unavailable: true
+          not_to:
+            - unknown
+        id: room_changed
+
+      # #10782: the robot's labeled status sensor settling at charging or idle.
+      # It finishes a run whose dock was deferred because the robot was still
+      # servicing (mop wash) when it docked. The dock branch acts on it only
+      # when that deferral marker is set, so a run never finishes twice.
+      - trigger: spook.state_changed
+        target:
+          label_id: autovac_status
+        options:
+          ignore_unavailable: true
+          to:
+            - charging
+            - charging_complete
+            - idle
+        id: dock
+
       - trigger: template
         value_template: >-
           {{ expand(label_entities('autovac_schedule'))
@@ -5879,6 +5918,64 @@ automation:
               - condition: trigger
                 id: dock
             sequence:
+              # #10782 SERVICING GATE. A mop-wash pit-stop mid-run is a real
+              # dock to Home Assistant, but the job is not over. When the
+              # robot's labeled status sensor says it is servicing, the run is
+              # left open and a deferral marker (system.dock_deferred_at) is
+              # written. The run then finishes at the next real dock, or, if
+              # the robot washes and goes straight to charging, when its
+              # status settles (the status trigger above, which acts only
+              # while the marker is set). With no status sensor labeled, a
+              # dock finishes the run as before.
+              - variables:
+                  _dg_hh: "{{ label_entities('Zen Household Cabinet') | select('match', 'sensor\\.') | list | first | default('') }}"
+                  _dg_from_status: "{{ trigger.entity_id is string and trigger.entity_id.startswith('sensor.') }}"
+                  _dg_dev_ents: >-
+                    {%- set d = device_id(trigger.entity_id) if trigger.entity_id is string else none -%}
+                    {{ device_entities(d) | list if d else [] }}
+                  _dg_vac: >-
+                    {{ ((label_entities('autovac') | select('match', 'vacuum\\.') | select('in', _dg_dev_ents) | list | first) | default('', true))
+                       if _dg_from_status else trigger.entity_id }}
+                  _dg_status_ent: >-
+                    {{ trigger.entity_id if _dg_from_status
+                       else ((label_entities('autovac_status') | select('match', 'sensor\\.') | select('in', _dg_dev_ents) | list | first) | default('', true)) }}
+                  _dg_status: "{{ states(_dg_status_ent) if _dg_status_ent != '' else '' }}"
+                  _dg_servicing: "{{ _dg_status in ['going_to_wash_the_mop', 'attaching_the_mop', 'detaching_the_mop', 'washing_the_mop'] }}"
+              - variables:
+                  _dg_av: >-
+                    {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+                    {{- CABS.cabinet_drawer_value_mounted(_dg_hh, 'autovac') | from_json({}) -}}
+              - variables:
+                  _dg_deferred: "{{ (_dg_av.get('system', {}) if _dg_av is mapping else {}).get('dock_deferred_at', '') | default('', true) }}"
+                  _dg_drawer_ok: "{{ _dg_av is mapping and 'rooms' in _dg_av }}"
+              - if: "{{ _dg_from_status and (_dg_deferred == '' or _dg_vac == '' or states(_dg_vac) != 'docked') }}"
+                then:
+                  - stop: "Status settled with no deferred dock; nothing to finish"
+              - if: "{{ not _dg_from_status and _dg_servicing }}"
+                then:
+                  - if: "{{ _dg_drawer_ok }}"
+                    then:
+                      - action: script.zen_sutra_filecabinet
+                        continue_on_error: true
+                        data:
+                          mode: update
+                          write_mode: replace
+                          volume_entity_id: "{{ _dg_hh }}"
+                          key: autovac
+                          value: >-
+                            {{ {'rooms': _dg_av.get('rooms', {}), 'system': _dg_av.get('system', {}) | combine({'dock_deferred_at': now().isoformat(), 'dock_deferred_status': _dg_status})} | tojson }}
+                  - stop: "Servicing dock; the run stays open"
+              - if: "{{ _dg_deferred != '' and _dg_drawer_ok }}"
+                then:
+                  - action: script.zen_sutra_filecabinet
+                    continue_on_error: true
+                    data:
+                      mode: update
+                      write_mode: replace
+                      volume_entity_id: "{{ _dg_hh }}"
+                      key: autovac
+                      value: >-
+                        {{ {'rooms': _dg_av.get('rooms', {}), 'system': _dg_av.get('system', {}) | combine({'dock_deferred_at': '', 'dock_deferred_status': ''})} | tojson }}
               # A successful dock is a real recovery signal -- the vacuum
               # wouldn't get here while genuinely stuck/erroring. Clears any
               # standing autovac_error alert instead of leaving it to Alert
@@ -6034,6 +6131,44 @@ automation:
               - condition: trigger
                 id: cleaning_started
             sequence:
+              # #10790: one start notice per run, for every dispatch path, sent when
+              # the robot actually starts. The flag keeps a resume after a mop wash quiet.
+              - variables:
+                  _sn_hc: "{{ label_entities('Zen Household Cabinet') | select('match', 'sensor\\.') | list | first | default('') }}"
+              - variables:
+                  _sn_av: >-
+                    {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+                    {{- CABS.cabinet_drawer_value_mounted(_sn_hc, 'autovac') | from_json({}) -}}
+              - variables:
+                  _sn_sys: "{{ _sn_av.get('system', {}) if _sn_av is mapping else {} }}"
+              - variables:
+                  _sn_run: "{{ _sn_sys.get('current_run', {}) | default({}, true) if _sn_sys is mapping else {} }}"
+              - if: >-
+                  {{ _sn_av is mapping and 'rooms' in _sn_av and _sn_run is mapping and _sn_run.get('started_at', '') != ''
+                     and not (_sn_run.get('start_notified', false) | bool(false)) }}
+                then:
+                  - action: script.zen_sutra_filecabinet
+                    continue_on_error: true
+                    data:
+                      mode: update
+                      write_mode: replace
+                      volume_entity_id: "{{ _sn_hc }}"
+                      key: autovac
+                      value: >-
+                        {{ {'rooms': _sn_av.get('rooms', {}), 'system': _sn_sys | combine({'current_run': _sn_run | combine({'start_notified': true})})} | tojson }}
+                  - if: "{{ _sn_sys.get('run_notices', true) | bool(true) }}"
+                    then:
+                      - action: script.zen_dojotools_postman
+                        continue_on_error: true
+                        data:
+                          mode: resolve_and_dispatch
+                          title: "Autovac Starting"
+                          message: >-
+                            {%- set r = _sn_run.get('rooms', []) -%}
+                            Vacuum is cleaning{{ (': ' ~ (r | join(', ') | replace('_', ' '))) if r else '' }}.
+                          urgency: 5
+                          channel_hint: push
+                          tag: autovac_prerun
               # A mop-wash pit-stop mid-run also fires vacuum.returned_to_dock
               # (Roborock treats it as a real dock event) and then
               # vacuum.started_cleaning again on resume, so session_rooms
@@ -6097,7 +6232,7 @@ automation:
                 id: room_changed
               - condition: template
                 value_template: >-
-                  {%- set _room = trigger.event.data.event.get('room') if trigger.event is defined else none -%}
+                  {%- set _room = ((trigger.to_state.state if (trigger.to_state is defined and trigger.to_state is not none) else (trigger.event.data.event.get('room') if trigger.event is defined else none)) | default(none, true)) -%}
                   {{ _room not in [none, 'unknown', 'unavailable', '']
                      and (label_entities('autovac') | select('match', 'vacuum\\.') | list | map('states') | select('equalto', 'cleaning') | list | count > 0) }}
               # Fail closed: write only when the drawer reads back as a real drawer.
@@ -6119,7 +6254,7 @@ automation:
                     {%- set _hc = label_entities('Zen Household Cabinet') | select('match', 'sensor\\.') | list | first | default('') -%}
                     {%- set _av = CABS.cabinet_drawer_value_mounted(_hc, 'autovac') | from_json() -%}
                     {%- set _sys = _av.get('system', {}) -%}
-                    {%- set _room = trigger.event.data.event.get('room', '') -%}
+                    {%- set _room = ((trigger.to_state.state if (trigger.to_state is defined and trigger.to_state is not none) else (trigger.event.data.event.get('room', '') if trigger.event is defined else '')) | default('', true)) -%}
                     {%- set _slug = area_id(_room) | default('', true) -%}
                     {%- set _cur = _sys.get('session_rooms', []) -%}
                     {%- set _new = (_cur + [_slug]) | unique | list if (_slug != '' and _slug not in _cur) else _cur -%}
@@ -6143,12 +6278,12 @@ automation:
                 id: room_changed
               - condition: template
                 value_template: >-
-                  {%- set _room = trigger.event.data.event.get('room') if trigger.event is defined else none -%}
+                  {%- set _room = ((trigger.to_state.state if (trigger.to_state is defined and trigger.to_state is not none) else (trigger.event.data.event.get('room') if trigger.event is defined else none)) | default(none, true)) -%}
                   {{ _room not in [none, 'unknown', 'unavailable', ''] }}
             sequence:
               - variables:
                   _rc_hh: "{{ label_entities('Zen Household Cabinet') | select('match', 'sensor\\.') | list | first | default('') }}"
-                  _rc_slug: "{{ area_id(trigger.event.data.event.get('room', '')) | default('', true) }}"
+                  _rc_slug: "{{ area_id((trigger.to_state.state if (trigger.to_state is defined and trigger.to_state is not none) else (trigger.event.data.event.get('room', '') if trigger.event is defined else '')) | default('', true)) | default('', true) }}"
               - variables:
                   _rc_topo: >-
                     {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}

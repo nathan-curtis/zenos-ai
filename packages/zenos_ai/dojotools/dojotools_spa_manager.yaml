@@ -1,6 +1,7 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Zen Spa
-# Version: 5.10.3
+# Version: 5.10.4
+# v5.10.4 (#10726): summary carries the household's open hot tub notes (operator_notes, from the hot_tub To Do list; completed = resolved, past due = stale). A note that says the chemistry sensor is unreliable flags chemistry.trust and adds an attention line, so the Kata does not call the spa ready from those readings.
 # v5.10.3 (#10786): optional-plugin calls are guarded with if/then instead of enabled:, so the tool loads on HA 2026.10.4.
 # v5.10.2: consumables action=repoint config_json={"old_product_id": N, "new_product_id": M} moves
 #   catalog entries (parts, chem_supplies) from one Grocy product to another and changes nothing
@@ -672,7 +673,7 @@ script:
                 summary='Hot tub control and water chemistry',
                 display_name='Spa Master',
                 tier='dojotools',
-                version='5.10.3',
+                version='5.10.4',
                 health={'configured': true, 'status': 'ok', 'notes': []},
                 required_labels=['dojotools'],
                 optional_labels=['spa', 'hot_tub_manager'],
@@ -749,7 +750,7 @@ script:
           _result:
             status: ok
             tool: zen_dojotools_spamaster
-            version: "5.10.3"
+            version: "5.10.4"
             mode: kfc_manifest
             count: 1
             caller_token: "{{ caller_token | default('', true) }}"
@@ -1667,6 +1668,58 @@ script:
               {%- endif -%}
             {%- endif -%}
             {{ ns.rows }}
+      # #10726: the household's open hot tub notes (the hot_tub-labeled To Do
+      # list, the same source status reads). Only open items are active; a
+      # completed note is resolved and drops out, a note past its due date is
+      # marked stale. A note that says a sensor is unreliable flags the
+      # chemistry readings instead of letting them read as trustworthy.
+      - variables:
+          _su_todo: "{{ label_entities('hot_tub') | select('match', 'todo\\..*') | list | first | default('') }}"
+      - if: "{{ _su_todo != '' }}"
+        then:
+          - action: todo.get_items
+            continue_on_error: true
+            target:
+              entity_id: "{{ _su_todo }}"
+            data:
+              status: needs_action
+            response_variable: _su_todo_resp
+      - variables:
+          _su_notes: >-
+            {%- set items = (((_su_todo_resp | default({})).get(_su_todo, {}) or {}).get('items', [])) if _su_todo != '' else [] -%}
+            {%- set ns = namespace(r=[]) -%}
+            {%- for it in items -%}
+              {%- set s = ((it.summary | default('')) ~ ' ' ~ (it.description | default('') or '')) | lower -%}
+              {%- if 'hot tub' in s or 'spa' in s or 'ph ' in s or 'salt' in s or 'chlorine' in s or 'mps' in s
+                     or 'oxidizer' in s or 'alkalinity' in s or 'cartridge' in s or 'sensor' in s or ' iq' in s
+                     or 'reading' in s -%}
+                {%- set due = it.due | default(none) -%}
+                {%- set dd = as_datetime(due) if (due is string and due != '') else none -%}
+                {%- set stale = dd is not none and (dd | as_local) < now() -%}
+                {%- set ns.r = ns.r + [{'note': it.summary, 'detail': it.description | default(none), 'due': due, 'stale': stale, 'source': _su_todo}] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns.r }}
+          _su_sensor_flagged: >-
+            {%- set ns = namespace(f=false) -%}
+            {%- for n in _su_notes if not n.stale -%}
+              {%- set s = ((n.note | default('')) ~ ' ' ~ (n.detail | default('') or '')) | lower -%}
+              {%- if ('sensor' in s or ' iq' in s or 'reading' in s)
+                     and ('unreliable' in s or 'depleted' in s or 'dead' in s or 'replace' in s or 'not accurate' in s or 'inaccurate' in s or 'bad' in s) -%}
+                {%- set ns.f = true -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns.f }}
+      - variables:
+          _su_scored: >-
+            {%- set ns = namespace(rows=_su_scored) -%}
+            {%- for n in _su_notes -%}
+              {%- set ns.rows = ns.rows + [[1, 'operator_note', ('Household note' ~ (' (past due, may be out of date)' if n.stale else '') ~ ': ' ~ n.note ~ ('. ' ~ n.detail if n.detail else ''))]] -%}
+            {%- endfor -%}
+            {%- if _su_sensor_flagged -%}
+              {%- set ns.rows = ns.rows + [[1, 'sensor_flagged_by_household', 'A household note says the chemistry sensor is unreliable: treat the readings as unconfirmed and do not call the spa ready from them.']] -%}
+            {%- endif -%}
+            {{ ns.rows }}
       - variables:
           _su_urgency: "{{ (_su_scored | map(attribute=0) | max) if _su_scored | count > 0 else 0 }}"
       - variables:
@@ -1692,12 +1745,14 @@ script:
               readings: "{{ _su_n }}"
               trends_24h: "{{ _su_tr }}"
               profile: "{{ _profile_name }}"
+              trust: "{{ 'flagged_by_household_note' if _su_sensor_flagged else 'as_measured' }}"
               targets:
                 chlorine_ppm: "{{ [_chem.get('chlorine_min', 1), _chem.get('chlorine_max', 5)] }}"
                 ph: "{{ [_chem.get('ph_min', 7.2), _chem.get('ph_max', 7.8)] }}"
                 salt_ppm: "{{ [_chem.get('salt_min', 1500), _chem.get('salt_max', 2000)] }}"
                 orp_mv_min: "{{ _chem.get('orp_min', 600) }}"
             cover: "{{ _su_cover }}"
+            operator_notes: "{{ _su_notes }}"
             caller_token: "{{ caller_token | default('', true) }}"
 
     # ── KF6.5 decision_bind: the evidence (the summary just computed) ─────────

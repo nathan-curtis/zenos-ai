@@ -1,6 +1,7 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Labels
-# Version: 5.11.1
+# Version: 5.12.0
+# v5.12.0 (#10749): area_assign places devices too: target_devices, and an entity HA will not place (no name of its own, e.g. a vacuum) moves through its device. The answer is the area each entity and device reads back; an unknown device is an error.
 # v5.11.1: the Security Auto-Arm Watcher is also re-armed for appliance and
 #   appliance_sentry (the appliance sentry, Security Manager 5.24.0).
 # v5.11.0: tag and untag re-arm the watchers whose template triggers read a label that
@@ -79,6 +80,7 @@ script:
         target_ent_list: '{{ target_entities | default([]) }}'
         have_target_ents: '{{ ( target_ent_list | length > 0 ) }}'
         target_area_list: '{{ target_areas | default([]) }}'
+        target_dev_list: '{{ (target_devices | default([])) if target_devices is defined and target_devices is not string else ([target_devices] if (target_devices is defined and target_devices is string and target_devices | length > 0) else []) }}'
         have_target_areas: '{{ ( target_area_list | length > 0 ) }}'
         labels_by_ent: "{% if have_target_ents %}\n  {\n  {%- for ent in target_ent_list
           %}\n    \"{{ ent }}\": {{ labels(ent) }}{{ \",\" if not loop.last else \"\"
@@ -90,7 +92,7 @@ script:
           in user_labels %}\n    \"{{ lbl }}\": {\n      \"description\": \"{{ label_description(
           lbl ) | default('') }}\"\n    }{{ \",\" if not loop.last else \"\" }}\n  {%-
           endfor %}\n  }\n{% else %}\n  {}\n{% endif %}"
-        minihelp: 'Minihelp: actions = create, read, delete, tag, untag, update, reset, install, area_assign, area_remove. tag/untag accept target_entities and/or target_areas. area_assign requires target_entities + exactly one target_areas entry (Spook homeassistant.add_entity_to_area). area_remove requires target_entities only, clears the entity-level area override (Spook homeassistant.remove_entity_from_area) -- device area, if any, still applies afterward.'
+        minihelp: 'Minihelp: actions = create, read, delete, tag, untag, update, reset, install, area_assign, area_remove. tag/untag accept target_entities and/or target_areas. area_assign requires target_entities and/or target_devices + exactly one target_areas entry (Spook add_entity_to_area; an entity HA will not place, e.g. a vacuum with no name of its own, goes through its device via add_device_to_area). Returns what each one actually reads back. area_remove requires target_entities only, clears the entity-level area override (Spook homeassistant.remove_entity_from_area) -- device area, if any, still applies afterward.'
         results_list: []
         failures_list: []
 
@@ -261,7 +263,7 @@ script:
                 summary='Add, remove, and manage labels on entities and areas',
                 display_name='Labels — HA Label CRUD',
                 tier='dojotools',
-                version='5.11.1',
+                version='5.12.0',
                 health={'configured': true, 'status': 'ok', 'notes': []},
                 required_labels=['dojotools'],
                 optional_labels=['labels'],
@@ -310,7 +312,7 @@ script:
                   update: "Patch description/icon/color for exactly one label in label_list. force_rewrite=true overwrites unprovided fields to HA defaults (default: patch-only). Requires confirm=true."
                   reset: "Reset all zen_ labels to canonical defs — clobbers zen_ customizations. Requires a fresh live household-admin ack every call (no persisted grant) plus confirm=true."
                   install: "Same as reset — install canonical zen_ label defs. Requires confirm=true."
-                  area_assign: "Move target_entities into exactly one target_areas entry (Spook homeassistant.add_entity_to_area). Requires confirm=true."
+                  area_assign: "Move target_entities and/or target_devices into exactly one target_areas entry. An entity HA will not place (no name of its own) is moved through its device. Reports entities_assigned/failed and devices_assigned/failed/unknown from readback. Requires confirm=true."
                   area_remove: "Clear target_entities' entity-level area override (Spook homeassistant.remove_entity_from_area) — device area, if any, still applies after. target_areas not used. Requires confirm=true."
                   tool_manifest: "Self-description — capabilities, cert requirements, dependencies."
                 footguns: >-
@@ -1209,13 +1211,13 @@ script:
                 caller_token: '{{ caller_token }}'
         - if:
           - condition: template
-            value_template: '{{ target_area_list | length != 1 or not have_target_ents }}'
+            value_template: '{{ target_area_list | length != 1 or (not have_target_ents and target_dev_list | length == 0) }}'
           then:
           - variables:
               response:
                 status: error
                 error: bad_targets
-                message: "area_assign requires exactly one target_areas entry and at least one target_entities entry (an entity can only be in one area)."
+                message: "area_assign requires exactly one target_areas entry and at least one target_entities or target_devices entry (an entity or device can only be in one area)."
                 caller_token: '{{ caller_token }}'
         - if:
           - condition: template
@@ -1238,17 +1240,72 @@ script:
                   message: "homeassistant.add_entity_to_area not found -- requires Spook. Check the Spook integration is installed and current."
                   caller_token: '{{ caller_token }}'
             else:
-            - action: homeassistant.add_entity_to_area
-              data:
-                area_id: '{{ target_area_list[0] }}'
-                entity_id: '{{ target_ent_list }}'
+            # #10749: entity first, one at a time, so one refusal does not
+            # stop the rest. HA refuses an entity with no name of its own
+            # (a vacuum, for one); such an entity, and any device asked for
+            # in target_devices, is placed through its device instead. The
+            # answer is the area each one actually reads back, not the ask.
             - variables:
+                _aa_area: '{{ target_area_list[0] }}'
+                _aa_bad_devs: >-
+                  {%- set ns = namespace(b=[]) -%}
+                  {%- for d in target_dev_list -%}
+                    {%- if not (d is string and device_attr(d, 'id') is not none) -%}{%- set ns.b = ns.b + [d | string] -%}{%- endif -%}
+                  {%- endfor -%}
+                  {{ ns.b }}
+            - repeat:
+                for_each: '{{ target_ent_list }}'
+                sequence:
+                  - action: homeassistant.add_entity_to_area
+                    continue_on_error: true
+                    data:
+                      area_id: '{{ _aa_area }}'
+                      entity_id: '{{ repeat.item }}'
+            - variables:
+                _aa_need_dev: >-
+                  {%- set ns = namespace(d=[]) -%}
+                  {%- for e in target_ent_list -%}
+                    {%- set d = device_id(e) -%}
+                    {%- if area_id(e) != _aa_area and d and d not in ns.d -%}{%- set ns.d = ns.d + [d] -%}{%- endif -%}
+                  {%- endfor -%}
+                  {%- for d in target_dev_list if d not in ns.d and d not in _aa_bad_devs -%}{%- set ns.d = ns.d + [d] -%}{%- endfor -%}
+                  {{ ns.d }}
+            - repeat:
+                for_each: '{{ _aa_need_dev }}'
+                sequence:
+                  - action: homeassistant.add_device_to_area
+                    continue_on_error: true
+                    data:
+                      area_id: '{{ _aa_area }}'
+                      device_id: '{{ repeat.item }}'
+            - variables:
+                _aa_ent_report: >-
+                  {%- set ns = namespace(ok=[], bad=[]) -%}
+                  {%- for e in target_ent_list -%}
+                    {%- if area_id(e) == _aa_area -%}{%- set ns.ok = ns.ok + [e] -%}{%- else -%}{%- set ns.bad = ns.bad + [e] -%}{%- endif -%}
+                  {%- endfor -%}
+                  {{ {'ok': ns.ok, 'failed': ns.bad} }}
+                _aa_dev_report: >-
+                  {%- set ns = namespace(ok=[], bad=[]) -%}
+                  {%- for d in _aa_need_dev -%}
+                    {%- if device_attr(d, 'area_id') == _aa_area -%}{%- set ns.ok = ns.ok + [d] -%}{%- else -%}{%- set ns.bad = ns.bad + [d] -%}{%- endif -%}
+                  {%- endfor -%}
+                  {{ {'ok': ns.ok, 'failed': ns.bad} }}
+            - variables:
+                _aa_all_ok: "{{ (_aa_ent_report.failed | length == 0) and (_aa_dev_report.failed | length == 0) and (_aa_bad_devs | length == 0) }}"
                 response:
-                  status: ok
+                  status: "{{ 'ok' if _aa_all_ok else 'error' }}"
+                  error: "{{ none if _aa_all_ok else ('unknown_device' if _aa_bad_devs | length > 0 else 'not_assigned') }}"
                   action: area_assign
-                  area_id: '{{ target_area_list[0] }}'
+                  area_id: '{{ _aa_area }}'
                   entity_id: '{{ target_ent_list }}'
-                  message: "{{ target_ent_list | length }} entit{{ 'y' if target_ent_list | length == 1 else 'ies' }} assigned to area {{ target_area_list[0] }}."
+                  entities_assigned: '{{ _aa_ent_report.ok }}'
+                  entities_failed: '{{ _aa_ent_report.failed }}'
+                  devices_assigned: '{{ _aa_dev_report.ok }}'
+                  devices_failed: '{{ _aa_dev_report.failed }}'
+                  devices_unknown: '{{ _aa_bad_devs }}'
+                  message: >-
+                    {{ (_aa_ent_report.ok | length) }} of {{ target_ent_list | length }} entities and {{ (_aa_dev_report.ok | length) }} device(s) now read area {{ _aa_area }}.{{ ' Not placed: ' ~ ((_aa_ent_report.failed + _aa_dev_report.failed + _aa_bad_devs) | join(', ')) ~ '.' if not _aa_all_ok else '' }}
                   caller_token: '{{ caller_token }}'
             - event: zen_event
               event_data:
@@ -1386,6 +1443,17 @@ script:
         required: false
         selector:
           entity:
+            multiple: true
+      target_devices:
+        description: >-
+          area_assign only: device_ids to move into the one target_areas
+          entry. Use it when an entity has no name of its own (HA then
+          refuses an entity area, e.g. a vacuum), or to move every entity of
+          a device. area_assign also falls back to an entity's device on its
+          own when the entity cannot take an area.
+        required: false
+        selector:
+          device:
             multiple: true
       target_areas:
         description: >-
