@@ -241,7 +241,7 @@ Unified household communications layer. Supersedes `zen_dojotools_notification_r
 
 ---
 
-## 22b. Zen DojoTool Dispatcher — v5.6.11
+## 22b. Zen DojoTool Dispatcher — v5.6.12
 **File:** [`zen_dojotools_dispatcher_readme.md`](zen_dojotools_dispatcher_readme.md)
 
 Event-driven inter-tool communication layer — fires `zen_event(kind: dojotool_call)`, routes through a single registered `choose` arm per tool, fires correlated `dojotool_return`. Unregistered tools get a structured `unknown_tool` fault instead of a hard crash. Single-automation architecture since v5.2.0 (2026.6.0) — the old two-tier dispatcher/tool-router split and its `dojotool_route` event are gone. v5.3.0 (2026.7.1) removed the dead `zen_dojotools_notification_router` compat arm (no backing script existed) and added `zen_stack_battery`. The drain router (5.6, 2026.12.0) recovers stale components with a `summary_request`, staleness worked out from each component's own schedule.

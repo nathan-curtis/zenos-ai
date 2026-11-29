@@ -1,6 +1,6 @@
 # Taskmaster — KFC Guide
 
-> **dojotools 0.12.0** | ZenOS-AI 2026.12.0. 0.12.0: a service-desk ticket or a Grocy task only when asked; ordinary tasks go to To Do. 0.11.0: an Oracle decision host; see [Decisions (KF6.5)](#decisions-kf65).
+> **dojotools 0.12.1** | ZenOS-AI 2026.12.0. 0.12.0: a service-desk ticket or a Grocy task only when asked; ordinary tasks go to To Do. 0.11.0: an Oracle decision host; see [Decisions (KF6.5)](#decisions-kf65).
 
 > **Meds have their own summary (0.9.0).** `briefing` takes `case`: `household` (everything but medications), `medications` (only medications), or none (everything, as before). The `taskmaster` summary seeds `household`, and the new `taskmaster_meds` summary seeds `medications`, which carries the read cert `zenos.health.read`. Bare `briefing` is no longer a seed mode; a summary that still seeds it keeps working, mapped to `briefing:household` through Taskmaster's `seed_aliases` (0.9.1), with a one-time notice saying so. Under `seed_cert_mode` enforce, meds reach a background summary only while that cert is granted with stage `s`.
 
@@ -37,7 +37,7 @@ Taskmaster self-registers with the Lens Bus (same pattern as `zen_dojotools_inve
 | `facilities_brief` | Building-super/housekeeping-lead view. Reads live kata cabinet entries for physical-plant components directly (`electrical` and `water` from the [Plant codexes](../components/plant_manager.md#the-plant-codexes) since 0.10.2, `hot_tub_manager`, `garage_freezer_thermal_model`, `dishwasher_manager`, `laundry_manager`) — no re-query — surfaces only urgency ≥ 2. Plus open Radar tickets tagged to a physical area and the house-wide chore backlog. |
 | `task_create` | Create a task. Routes to the best available backend per the priority chain above. Requires the `zenos.comms.pii_disclosure` certification (level 1) as of 2026-09-10 (#10390) — see the [Security Certification Manual](../getting_started/security_certification_manual.md). |
 | `task_list` | List tasks across whichever backends are configured. The data `briefing` and `stale_review` build on. |
-| `task_complete` | Mark a task complete on whichever backend it lives on. |
+| `task_complete` | Mark a task complete on whichever backend it lives on. With `backend: inventory` it needs `inventory_kind` (`task` or `chore`, as `task_create` or `task_list` returned it): Grocy numbers tasks and chores separately, so without the kind nothing is written (0.12.1). |
 | `tier_status` | Reports which backends (Radar/Inventory/CRM) are actually configured right now, via each backend's own `tool_manifest`. |
 | `setup` | Self-provisioning audit + fix — checks whether `zen_kfc_provider` label is applied (bootstrap_kfc discovery) and whether Taskmaster is on the summarizer seed whitelist (live briefing seed vs. index-fallback path). Both checked live, both fixed automatically unless `dry_run=true`. Same shape as `zen_dojotools_autovac mode=setup`. |
 | `help` | Standard mode/field listing. |

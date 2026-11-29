@@ -153,6 +153,7 @@ It's a preview you try by hand; nothing in the background calls it yet. Where it
 - **With the Grocy plugin, run `zen_dojotools_inventory mode=userfields_deploy`** to move to schema 1.4.0 (the receipt entities). Then `mode=product_unit_audit` lists any product saved without a real unit; fix each with `product_unit_repair`.
 - **`bulk_stock_add` refuses a line it can't resolve, and one bad line stops the whole call.** Pass `hold_invalid: true` to book the clean lines and hold the rest. A product whose default best-before is 0 days needs a date on the line.
 - **Autovac's `clean` answers `dispatched`, not `ok`.** Anything that reads `ok` from it needs updating.
+- **Room Manager's `area_create` takes `area_name_new`;** `area_name` is gone. Completing a Grocy task through Taskmaster needs `inventory_kind`.
 - **Ordinary tasks go to your To Do list, not the service desk.** Anything of yours that expects a Radar ticket from `task_create` has to pass `backend: radar` (and `backend: inventory` for a plain Grocy task).
 - **Includes 2026.11.1,** with its security fixes.
 
@@ -228,6 +229,11 @@ It's a preview you try by hand; nothing in the background calls it yet. Where it
 - **A mop wash in the middle of a run no longer ends it,** so rooms are tracked to the end and no false manual-clean alert is sent. Label the robot's status sensor `autovac_status`.
 - **An everyday component update, such as the dishwasher being ready to unload, no longer opens a service-desk ticket.**
 - **Finding storage spots by parent location, name or room works on large inventories.** It stopped at 500 locations.
+- **Creating a room through Room Manager works.**
+- **Discovering media without naming a room lists every room again.**
+- **A failed vacuum map check no longer marks rooms as cleaned.**
+- **Your appliances show as installed,** not as spare stock to restock.
+- **Completing an inventory task can no longer mark an unrelated chore as done.**
 - **Editing a stock entry's best-before date saves.** Inventory's `stock_entry_update` addressed the entry in a way Grocy refused, then reported the values you asked for as saved. It now writes to the right entry and reads it back from Grocy before reporting success.
 
 ---

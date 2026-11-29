@@ -1,6 +1,6 @@
 # ZenOS-AI Room Manager (RoomReg)
 
-**Version:** 5.22.0
+**Version:** 5.23.0
 
 > **2026.12.0 (5.21.0, 5.22.0):** Room Manager is an [Oracle](../scripts/zen_dojotools_oracle_readme.md) host (KF6.5 preview): `resummary_warranted`, and per room `room_occupancy` and `hold_review`. `mode=decision` lists its decision templates and `mode=decision_bind` binds the evidence for Oracle. Nothing existing changed, and nothing happens unless the operator turns decision mode on. See [Decisions (KF6.5)](#decisions-kf65).
 
@@ -88,7 +88,7 @@ mode=set  area=<area_id>  walls=4  description="Main living space"
 For rooms that don't exist in HA yet, use `area_create` — it creates the HA area, applies `room_layout`, and optionally inits topology in one call:
 
 ```
-mode=area_create  area_name="Room Name"  description="Rear bedroom"
+mode=area_create  area_name_new="Room Name"  description="Rear bedroom"
 ```
 
 **Settling delay:** `area_create` waits 1.5 seconds after HA area creation before writing topology. HA sometimes needs this window to fully register the area — without it, back-to-back `area_create` calls in OOBE can fire topology writes before the area is resolvable.
@@ -128,7 +128,7 @@ Room state is **off until you turn it on**. Nothing in setup, onboarding, or an 
 | `setup_coverage` | Read-only report of how much of the house Room Manager knows: per area registered, layout, managed, floor and exits, plus the household address and rally point. Returns a color (green, yellow, red), `incomplete[]` and a `next_step`. Same definition as `sensor.zen_room_manager_health`. Informational only; nothing is gated on it. |
 | `hvac_coverage` | Which areas each air handler serves and what is not covered; `hvac_coverage_notice_enabled` turns the optional overview line on or off. See the 5.20.0 note. |
 | `home_overview` | Whole-house snapshot: `signal{}`, `alerts{}`, `domain_summaries{}`, `floors[]`, `weather{}`, `plant{}`, `home_mode`, `utility_index{}`. Optional: `include_notices=true`, `include_presence=true`. No `area=` needed. |
-| `area_create` | Create a new HA area, apply `room_layout` label, and optionally init topology in one call. `area_name=` required. `floor_id_new=`, `description=`, `walls=` optional. Pre-flight guard: if the area already exists, returns clean `{status: error}` with a "use area_update or mode=set" hint — no exception, chat survives. Invalid `floor_id_new` also returns clean error with valid floor list. |
+| `area_create` | Create a new HA area, apply `room_layout` label, and optionally init topology in one call. `area_name_new=` required (5.23.0; it was `area_name`, which crashed every call). `floor_id_new=`, `description=`, `walls=` optional. Pre-flight guard: if the area already exists, returns clean `{status: error}` with a "use area_update or mode=set" hint — no exception, chat survives. Invalid `floor_id_new` also returns clean error with valid floor list. |
 | `area_update` | Update floor assignment, topology, and compiled description (`area_note` + adjacency). `area=` required. Rename, icon, and picture must be set via HA Settings → Areas UI (Spook has no `update_area` service — response includes `ha_ui_advisory` when these are requested). Invalid `floor_id_new` returns clean error with valid floor list. |
 | `area_delete` | Delete HA area and remove from room_topology. `area=` required. `confirm_action=true` required. |
 | `utility` | Manage utility_index in household cabinet. `utility_action=list\|get\|set\|delete`. `utility_type=electric\|gas\|water\|...` required for get/set/delete. |

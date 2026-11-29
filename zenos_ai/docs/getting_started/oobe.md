@@ -78,7 +78,7 @@ The AI:
 1. **Deploys the Room Manager KFC** — `zen_dojotools_room_manager mode=setup confirm_action=true` (one-time, safe to re-run)
 2. **Discovers existing HA areas** — queries the compact index and `mode=list` to see which areas are already RM-registered
 3. **Presents the list** — confirms what it found, asks what's missing or in the wrong place
-4. **Creates missing rooms** — for areas not yet in HA, calls `mode=area_create area_name='Room Name'` — creates the HA area, applies the `room_layout` label, and initializes topology in one call
+4. **Creates missing rooms** — for areas not yet in HA, calls `mode=area_create area_name_new='Room Name'` — creates the HA area, applies the `room_layout` label, and initializes topology in one call
 5. **Registers each room** — `mode=set area=X description='...'` — auto-applies `room_layout`; no separate label step needed
 6. **Links adjacency** — for each room, asks what it connects to directly; calls `mode=link area=X area_b=Y portal_type=door|archway|passage` — `adjacent[]` is derived automatically from portals, never built by hand
 7. **Maps exterior exits** — doors/windows to outside get `exterior: true exit: true`; emergency exits get `emerg_exit: true`
