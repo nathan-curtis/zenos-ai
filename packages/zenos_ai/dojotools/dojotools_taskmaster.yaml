@@ -1,6 +1,7 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Taskmaster
-# Version: 0.12.0
+# Version: 0.12.1
+# v0.12.1 (#10792): task_complete on Inventory needs inventory_kind; a task completes the task, never a chore with the same number. Missing kind writes nothing.
 # v0.12.0 (#10693): task_create files a Radar ticket only when backend=radar is passed, and a plain Grocy task only for backend=inventory. An ordinary task goes to the To Do list found by label, even when Radar is configured. CRM anchors and chore-shaped tasks route as before.
 # v0.11.1 (#10786): optional-plugin calls are guarded with if/then instead of enabled:, so the tool loads on HA 2026.10.4.
 # v0.11.0: KF6.5 host (Oracle, #10769). Additive: no existing mode changes. mode=decision lists
@@ -115,7 +116,7 @@ script:
                 summary='Tasks and the day ahead; ask it any when question',
                 display_name='Taskmaster',
                 tier='dojotools',
-                version='0.12.0',
+                version='0.12.1',
                 health={'configured': true, 'status': 'ok', 'notes': []},
                 required_labels=['dojotools', 'zen_kfc_provider'],
                 optional_labels=['taskmaster', 'todo', 'radar', 'inventory', 'crm'],
@@ -416,6 +417,7 @@ script:
         _chore: "{{ chore | default(false) | bool(false) }}"
         _period_days: "{{ period_days | default(7) | int(7) }}"
         _task_id: "{{ task_id | default('') | trim }}"
+        _inv_kind: "{{ inventory_kind | default('', true) | string | lower | trim }}"
         _backend: "{{ backend | default('') | lower | trim }}"
         _list_name_raw: "{{ list_name | default('') | trim }}"
         # The list named, else the household's default To Do list, found by label:
@@ -464,7 +466,7 @@ script:
             optional: [area (HA area_id — scopes to Radar tickets tagged that area + Grocy chores in that room), contact_id (scope to a Twenty contact's linked tasks), company_id (scope to a Twenty company's linked tasks), list_name (To Do list to include, default is the To Do list labeled taskmaster_default, else the first labeled taskmaster), limit]
           task_complete:
             intent: Mark a task done on whichever backend owns it.
-            needs: [task_id, backend (radar/inventory/todo/crm)]
+            needs: [task_id, backend (radar/inventory/todo/crm), inventory_kind (backend=inventory only, task or chore)]
             optional: [item (required for backend=todo or backend=crm, since To Do items are addressed by name not id — crm tasks are To Do items under the hood), list_name (required for backend=crm — the crm_tasks-labeled list)]
           setup:
             intent: Self-provisioning audit + fix — checks whether zen_kfc_provider label is applied (bootstrap_kfc discovery) and whether zen_dojotools_taskmaster is on the summarizer seed whitelist (live briefing seed vs index-fallback). Both checked live, both fixed automatically unless dry_run=true. Same shape as zen_dojotools_autovac mode=setup.
@@ -1314,11 +1316,11 @@ script:
                 {%- set ns = namespace(items=[]) -%}
                 {%- set ch = _tm_inv_chores.get('chores', []) if _tm_inv_chores is defined and _tm_inv_chores is mapping else [] -%}
                 {%- for c in (ch if ch is iterable and ch is not string else []) -%}
-                  {%- set ns.items = ns.items + [{'source': 'inventory', 'id': c.get('chore_id', ''), 'title': c.get('name', ''), 'status': 'due' if c.get('is_due', false) else 'chore', 'next_execution': c.get('next_execution', none), 'area': _area}] -%}
+                  {%- set ns.items = ns.items + [{'source': 'inventory', 'inventory_kind': 'chore', 'id': c.get('chore_id', ''), 'title': c.get('name', ''), 'status': 'due' if c.get('is_due', false) else 'chore', 'next_execution': c.get('next_execution', none), 'area': _area}] -%}
                 {%- endfor -%}
                 {%- set cd = _tm_inv_chores_due.get('chores', []) if _tm_inv_chores_due is defined and _tm_inv_chores_due is mapping else [] -%}
                 {%- for c in (cd if cd is iterable and cd is not string else []) -%}
-                  {%- set ns.items = ns.items + [{'source': 'inventory', 'id': c.get('chore_id', ''), 'title': c.get('name', ''), 'status': 'due', 'next_execution': c.get('next_execution', none), 'area': c.get('area', 'unassigned')}] -%}
+                  {%- set ns.items = ns.items + [{'source': 'inventory', 'inventory_kind': 'chore', 'id': c.get('chore_id', ''), 'title': c.get('name', ''), 'status': 'due', 'next_execution': c.get('next_execution', none), 'area': c.get('area', 'unassigned')}] -%}
                 {%- endfor -%}
                 {{ ns.items }}
               _tm_crm_evidence: >-
@@ -1375,6 +1377,18 @@ script:
                   mode: task_complete
                   message: "backend must be one of radar/inventory/todo/crm — pass the backend value returned by task_create. Note: crm tasks are To Do items under the hood (Twenty's crm_tasks label) — pass item (task title) and list_name (the crm_tasks-labeled list), same as backend=todo."
                   caller_token: "{{ caller_token }}"
+          # #10792: Grocy tasks and chores number independently, so a bare id
+          # could execute an unrelated chore. Never guess the kind.
+          - if: "{{ final_response is not defined and _backend == 'inventory' and _inv_kind not in ['chore', 'task'] }}"
+            then:
+            - variables:
+                final_response:
+                  status: error
+                  mode: task_complete
+                  backend: inventory
+                  task_id: "{{ _task_id }}"
+                  message: "backend=inventory needs inventory_kind (task or chore): pass the value task_create or task_list returned. Nothing was completed."
+                  caller_token: "{{ caller_token }}"
           - if: "{{ final_response is not defined }}"
             then:
             - choose:
@@ -1399,6 +1413,28 @@ script:
                       status: "{{ 'success' if _tm_complete is mapping and _tm_complete.get('status','') == 'success' else 'error' }}"
                       mode: task_complete
                       backend: radar
+                      task_id: "{{ _task_id }}"
+                      caller_token: "{{ caller_token }}"
+              - conditions:
+                - condition: template
+                  value_template: "{{ _backend == 'inventory' and _inv_kind == 'task' }}"
+                sequence:
+                - if:
+                    - condition: template
+                      value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
+                  then:
+                    - action: script.zen_dojotools_inventory
+                      response_variable: _tm_complete
+                      continue_on_error: true
+                      data:
+                        mode: tasks_complete
+                        task_id: "{{ _task_id }}"
+                - variables:
+                    final_response:
+                      status: "{{ 'success' if _tm_complete is defined and _tm_complete is mapping and _tm_complete.get('status','') == 'success' else 'error' }}"
+                      mode: task_complete
+                      backend: inventory
+                      inventory_kind: task
                       task_id: "{{ _task_id }}"
                       caller_token: "{{ caller_token }}"
               - conditions:
@@ -2448,6 +2484,14 @@ script:
           number:
             min: 1
             max: 365
+      inventory_kind:
+        description: "task_complete with backend=inventory: task or chore, as task_create or task_list returned it. Required; tasks and chores number independently."
+        required: false
+        selector:
+          select:
+            options:
+              - task
+              - chore
       task_id:
         description: Backend-native ID for task_complete (Radar ticket number or Grocy chore/task ID). Not used for backend=todo or backend=crm - those complete by item name instead.
         required: false

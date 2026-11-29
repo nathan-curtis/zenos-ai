@@ -1,6 +1,7 @@
 #####################################################################
 # zen_dojotool_dispatcher — Event-driven dojotool dispatch layer
-# Version: 5.6.11
+# Version: 5.6.12
+# v5.6.12 (#10784): the urgency handler itself refuses a low-urgency summary refresh from a component that declares chain_to (no search, note or ticket).
 # v5.6.11 (#10693): the urgency handler asks Taskmaster for a Radar ticket explicitly (backend=radar); an exception still becomes a ticket now that ordinary tasks go to To Do.
 # v5.6.10 (#10786): optional-plugin calls are guarded with if/then instead of enabled:, so the tool loads on HA 2026.10.4.
 # v5.6.9: the drain router's age and staleness come from the shared macro
@@ -245,6 +246,38 @@ automation:
               message: "dojotool_call missing correlation_id — cannot route return."
         - stop: missing correlation_id
 
+      # #10784: read the component's own chain_to (through FileCabinet, so a
+      # live-mounted KFC definition resolves) for the urgency handler's check.
+      - variables:
+          _uh_ref_comp: >-
+            {{ ((_payload.get('component_slug') or _payload.get('kata_key') or '') | string | trim)
+               if (_tool == 'zen_dojotools_urgency_handler' and _payload is mapping
+                   and (_payload.get('suggested_act_event') or '') | string | trim == 'zen_dojotools_ninja_summarizer') else '' }}
+          _uh_dojo: "{{ label_entities('Zen Dojo Cabinet') | select('match', 'sensor\\.') | list | first | default('', true) }}"
+      - if: "{{ _uh_ref_comp != '' and _uh_dojo != '' }}"
+        then:
+          - action: script.zen_sutra_filecabinet
+            continue_on_error: true
+            data:
+              mode: get
+              volume_entity_id: "{{ _uh_dojo }}"
+              path: "{{ _uh_ref_comp }}"
+            response_variable: _uh_ref_drawer
+      - variables:
+          _uh_refresh_only: >-
+            {%- set ok = false -%}
+            {%- if _uh_ref_comp != '' and _uh_ref_drawer is defined and _uh_ref_drawer is mapping -%}
+              {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+              {%- set r = _uh_ref_drawer.get('result') if _uh_ref_drawer.get('result') is mapping else _uh_ref_drawer -%}
+              {%- set v = r.get('value') -%}
+              {%- set ct = v.get('chain_to') if v is mapping else none -%}
+              {%- set hh = label_entities('Zen Household Cabinet') | select('match', 'sensor\.') | list | first | default('', true) -%}
+              {%- set cfg = (CABS.cabinet_drawer_value_mounted(hh, 'zen_ninja_config') | from_json({})) if hh else {} -%}
+              {%- set floor = (cfg.get('push_gate_urgency_floor', 4) if cfg is mapping else 4) | int(4) -%}
+              {%- set ok = ct is not none and (ct | string) not in ['', '[]'] and (_payload.get('urgency', 1) | int(1)) < floor -%}
+            {%- endif -%}
+            {{ ok }}
+
       # ── Registry ───────────────────────────────────────────────────────────
       - choose:
 
@@ -449,6 +482,15 @@ automation:
           # instead (repeat occurrence, still visible, still timestamped,
           # not a new ticket). Not found -> create, then tag the result so
           # the NEXT occurrence finds it.
+          # #10784 receiver check: a low-urgency summary refresh from a component
+          # whose own KFC declares a chain_to is not an exception. Refused here
+          # too, before any ticket search, note or create, whatever emitted it.
+          - conditions: "{{ _uh_refresh_only | bool(false) }}"
+            sequence:
+              - variables:
+                  _result:
+                    status: suppressed_chain_refresh
+                    reason: "a low-urgency refresh of a declared chain_to component is not a ticket"
           - conditions: "{{ _tool == 'zen_dojotools_urgency_handler' and _ver | string == '1' }}"
             sequence:
               - variables:
