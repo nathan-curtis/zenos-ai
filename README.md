@@ -6,7 +6,9 @@ ZenOS-AI blends structure, personality, and unapologetic over-engineering into a
 
 Welcome to the **Home Monastery**.
 
-**Current Stable: 2026.11.1 'This Is Spinal Tap'** (patch on 2026.11.0, `feat/2026.11.1`) | Previous: 2026.11.0 'This Is Spinal Tap' | Legacy line: 2026.9.1 'Steel Magnolia' (patch on 2026.9.0) and 2026.8.1 (patch on 2026.8.0 'Chef'). See [release notes](zenos_ai/docs/releases/spinal_tap.md).
+> **Installing ZenOS 11 on Home Assistant 2026.10 or earlier?** 2026.11.1 has a [known issue](zenos_ai/docs/releases/spinal_tap.md#known-issue) there. You're welcome to test the 2026.11.2 release candidate on this branch, [`feat/2026.11.2`](https://github.com/nathan-curtis/zenos-ai/tree/feat/2026.11.2). It's planned to move to `main` on Monday 2026-11-30.
+
+**Release candidate: 2026.11.2 (RC1)** (`feat/2026.11.2`) | **Current Stable: 2026.11.1 'This Is Spinal Tap'** (patch on 2026.11.0, `feat/2026.11.1`) | Previous: 2026.11.0 'This Is Spinal Tap' | Legacy line: 2026.9.1 'Steel Magnolia' (patch on 2026.9.0) and 2026.8.1 (patch on 2026.8.0 'Chef'). See [release notes](zenos_ai/docs/releases/spinal_tap.md).
 
 > **ZenOS Spook advisory (Home Assistant 2026.11):** update Spook to **[5.12.0](https://github.com/frenck/spook/releases/tag/v5.12.0)**, tested with ZenOS on Home Assistant 2026.11. Skip 5.6.0 to 5.11.1: 5.6.0 to 5.10.0 fail to load on 2026.11 (`cannot import name 'CONF_STOP_ACTIONS'`), and 5.11.0 and 5.11.1 freeze a ZenOS install for 30 to 40 seconds at a time ([frenck/spook#2005](https://github.com/frenck/spook/issues/2005)). If you parked on 5.5.1, update now: the Ectoplasm actions that need Spook 5.7.0 or later (repair and ghost lists, categories, entity icons and aliases, and helper create and delete) work again. In HACS open **Spook**, update to **5.12.0**, and restart Home Assistant.
 
