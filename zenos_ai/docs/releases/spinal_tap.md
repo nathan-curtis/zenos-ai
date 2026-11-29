@@ -446,6 +446,10 @@ Later: the admission-token contract with `zen_root_authentik` (it needs an OIDC 
 
 Fixes found running 2026.11.0 on live installs, and a fresh install that comes up clean on its own.
 
+### Known issue
+
+On Home Assistant releases before 2026.11 (reported on 2026.10.4), 2026.11.1 stops with template errors: Flynn onboarding, ToolScan, `cert_audit` and other calls guarded for an optional plugin fail. The fix is in [2026.11.2](https://github.com/nathan-curtis/zenos-ai/blob/feat/2026.11.2/zenos_ai/docs/releases/spinal_tap.md#2026112--patch), in release candidate and planned for Monday 2026-11-30.
+
 ### Read this before upgrading
 
 - **Grant `zenos.registry.read` for the repairs and ghost lists.** Ectoplasm's `repair_list` and `ghost_list` answered any caller, and their issue ids and titles name your entities, scripts, labels and dashboards. They need `zenos.registry.read` (level 1) now, and nothing grants it for you.
