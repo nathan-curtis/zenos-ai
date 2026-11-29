@@ -1,6 +1,6 @@
 # ZenOS-AI Security Manager
 
-**Version:** 5.29.0
+**Version:** 5.29.2
 
 > **2026.12.0 (5.10.0 to 5.26.2): the foundation, vacuum sync, lighting, exterior covers and the appliance sentry.** Four new reads, no cert: `readiness`, `override_list`, `activity` and `lens`. A record for temporary overrides and an activity ledger, with internal actions that only automations can call. A second automation, the Zen Security Sentry, ends overrides on time. The first behavior built on it is vacuum sync, off by default: with `vac_arm_override_enabled` on, the panel goes from Away to Home while the vacuum cleans and back to Away at the dock. An optional notice when a room reads occupied while armed Away, security lighting at dusk and dawn, and arrival lights after dark, each off by default. While an override is in force the agent knows it (one Priority Inject line). The appliance sentry tells the household when a labeled appliance has been on with nobody home (off by default). Exterior covers (garage doors and gates) left open, at Night, or in damaging wind can be offered a close, closed, or reported, by setting, each off by default; in a secure stance (armed, or Away or Night) a cover left open closes when nobody answers. `auto_arm_config` with no patch now reads the settings. See [Readiness, overrides and activity](#readiness-overrides-and-activity), [Occupied while away](#occupied-while-away) and [Exterior covers](#exterior-covers-5230).
 
@@ -127,6 +127,8 @@ The garage family, by label. **Watched covers** are every cover labeled `secure_
 | `cover_wind_close_enabled` | off | The weather close: act on bad weather lasting five minutes with a watched cover open, by `cover_wind_policy` (default `ask_then_close`). |
 | `cover_wind_threshold` | 50 mph / 80 | For a `wind_speed` sensor labeled `cover_wind`. |
 | `cover_camera_look_enabled` | off | (5.27.0) When a watched cover opens, every camera labeled `cover_camera` takes a look through the camera tool, so who arrived or left is on record. |
+
+**What an answer can do (5.29.2):** a cover question closes only the covers it named that are still open, only while the watch that asked is still on, and only within 15 minutes of asking. A reply that doesn't carry that record, such as one to a question sent before the upgrade, closes nothing.
 
 **What counts as bad weather (5.28.0):** any entity labeled `cover_close_signal` that reads `on`, in any domain. That is the household's own "close the garage" switch: a template, a rain sensor, a weather alert. Otherwise the wind source, in order: a `binary_sensor` labeled `cover_wind` (on means close), a `wind_speed` sensor labeled `cover_wind` against `cover_wind_threshold`, else the weather entity's gust or wind speed against the damaging threshold for its unit.
 

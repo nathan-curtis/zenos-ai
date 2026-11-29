@@ -45,7 +45,7 @@ Each one is off until you turn it on, unless it says otherwise.
 - **The range left on:** an appliance you've marked stays on ten minutes with nobody home, and you're told. It's never switched off for you.
 - **Dusk and dawn:** the lights you've labeled come on at dusk and go off at dawn.
 - **Home after dark:** the landing lights come on as you arrive and go off ten minutes later. A light that was already on stays on.
-- **A garage door left open:** the house asks on your phone; Yes closes it. While the house is armed, Away or at Night, it closes unless you say No.
+- **A garage door left open:** the house asks on your phone; Yes closes it. While the house is armed, Away or at Night, it closes unless you say No. An answer closes only the doors it asked about, within 15 minutes.
 - **High wind with a door open:** the house asks, and closes it if nobody answers.
 - **A window open with the heat on:** five minutes in, the house asks whether to turn the HVAC off. Once everything's closed it offers to turn it back on. At night it asks nothing and restores quietly.
 - **The morning briefing:** the almanac leads with the weather that matters, such as "hard freeze from Tue 18:00". *(Always on, with the Weather tool.)*
