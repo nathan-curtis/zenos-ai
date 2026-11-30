@@ -1,4 +1,6 @@
-# Zen DojoTools Oracle — v0.4.0
+# Zen DojoTools Oracle — v0.5.0
+
+> **2026.12.0 (0.5.0):** stricter contracts. A badly formed setting, question, policy or scope is refused before the host binds (`invalid_config`, `invalid_template`). What the host echoes back must be what was asked (`bind_mismatch`). Answers must match the declared questions exactly, with probabilities in range. A pinned evaluator is used or nothing is. Results say how the evaluator was chosen (`selection_basis`: `pinned` or `ha_preferred`).
 
 > **2026.12.0 (0.1.0 to 0.4.0), prototype, off by default:** Oracle is the decision service (KF6.5). It asks a small, typed question through Home Assistant's `ai_task.evaluate` and returns a typed answer. It judges and never acts. Nothing turns it on but the operator's switch, and nothing in the background pipeline calls it yet: in this release an agent asks it, interactively. Seven components are hosts, with 21 templates ([the hosts](#the-hosts)). 0.3.0: a template names its own outcomes, and a `choice` question can be the outcome. 0.4.0: `subject=` for templates about one item, and `observed`, the raw state a judgment is about.
 
@@ -25,7 +27,7 @@ Evaluation and inference are separate branches. Oracle depends on none of the su
 
 ## Gates
 
-Every gate must pass, or nothing is sent to a model.
+Every gate must pass, or nothing is sent to a model. A missing setting takes its default; a present but malformed one is refused. The switch is read again just before the evaluation is sent.
 
 | Gate | What it checks | Who controls it |
 |---|---|---|
@@ -128,11 +130,13 @@ evidence: {washer: done, minutes_since_done: 95, load: towels, outdoor_temp_f: 8
 | `decision_disabled` | The switch is off |
 | `denied` | A cert gate failed; `gate` names which |
 | `host_not_found`, `unknown_template` | No such host, or no such template (or a template with no questions) |
-| `invalid_template` | The template's policy doesn't name one of its `noul` or `choice` questions; nothing was bound or sent |
+| `invalid_template` | The template's questions, policy or scope are badly formed; nothing was bound or sent |
+| `invalid_config` | A `zen_decision_config` setting is present but malformed |
+| `bind_failed`, `bind_mismatch` | The host couldn't bind, or what it echoed isn't what was asked (a scope never widens) |
 | `needs_input`, `unsupported_scope` | A required `subject=` is missing, or one was given to a template that takes none (both before the bind); or the host refused the binding (an area it doesn't know, a closed ticket) |
 | `invalid_questions` | An `ask` with a bad structure; nothing was sent |
 | `evaluation_context_overflow` | Over `max_evaluation_tokens`; nothing was sent |
-| `evaluator_unavailable` | No evaluation-capable entity |
+| `evaluator_unavailable` | `reason: pinned_unavailable` (the pinned evaluator is missing, unavailable or can't evaluate) or `selection_unresolved` (nothing is pinned and Home Assistant's default can't answer) |
 | `evaluator_error` | No answers (a provider error or refusal), or answers that failed validation |
 
 Every answer comes in the standard DojoTool envelope.
@@ -146,7 +150,7 @@ An optional `zen_decision_config` drawer in the household cabinet:
 | Key | Default | Purpose |
 |---|---|---|
 | `max_evaluation_tokens` | `6000` | The size cap, estimated as characters ÷ 4, over questions and evidence |
-| `evaluate_entity_id` | (none) | Pin the evaluation entity. Without it, Home Assistant's preferred evaluation entity is used, and at least one `ai_task` entity must support evaluation |
+| `evaluate_entity_id` | (none) | Pin the evaluation entity: that one or nothing. Without it, Home Assistant's default evaluation entity is used |
 | `thresholds` | (none) | Per-template tuning, keyed `<host>.<template>`: `yes_at`, `no_below` or `min_probability` (`refresh_at` / `keep_below` still read), for example `{"room_manager.resummary_warranted": {"yes_at": 0.7, "no_below": 0.3}}`. A template's own policy is the default |
 
 The entity pin is temporary. It moves to the mechanism inference uses for engine selection once that is updated.

@@ -1,4 +1,6 @@
-# Zen DojoTools FileCabinet — v6.43.0
+# Zen DojoTools FileCabinet — v6.43.3
+
+> **2026.12.0 (6.43.2, 6.43.3):** a `move` or `copy` of a drawer tree confirms every drawer by value, meta and ACL. A move removes nothing until the whole tree is confirmed; otherwise it answers `partial` (`tree_move_incomplete`, `tree_copy_incomplete` for a copy) with the failed keys, and the source stays. Child labels move with the tree. Moving a drawer into its own subtree is refused (`dest_inside_source`). Both FileCabinet scripts run up to 40 calls at once (10 before), so bursts aren't dropped.
 
 > **2026.12.0 (6.41.0 to 6.43.0):** every cross-cabinet mount carries its whole tree: a key under a softlink resolves in the target, as one under an expanded root already did. A mount pointer is refused (`split_tree_refused`) where it would leave a tree's data in two cabinets. `list` and `fleet` report drawer sizes for cabinet triage. See [VirtualDrawer](#virtualdrawer-mount-point), [`set_mount`](#set_mount) and [`list`](#list).
 

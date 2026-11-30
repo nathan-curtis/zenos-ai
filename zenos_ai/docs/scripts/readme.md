@@ -101,7 +101,7 @@ Identity resolver for household members and AI constructs. MCP-exposed. Resolves
 
 ---
 
-## 6. Zen DojoTools Scheduler — v5.7.2
+## 6. Zen DojoTools Scheduler — v5.7.6
 **File:** [`zen_dojotools_scheduler_readme.md`](zen_dojotools_scheduler_readme.md)
 
 Trigger orchestrator (the Abbot). Admits components by their Dojo drawer subscriptions and hands them to the `zen_abbot_launch` launcher; requests (`summary_request`, `supersummary_request`), maintenance forces (`summary_force`, `ninja_force`, `supersummary_force`), heartbeat drawer. The same file holds the Housekeeping and Safety Admit automations. Hardware triggers strip to `zen_dojotools_scheduler_custom.yaml`.
@@ -115,7 +115,7 @@ Guide: fire a component summarizer run from a real-world trigger and act on the 
 
 ---
 
-## 7. Zen DojoTools Summarizers — Ninja v5.9.4 · SuperSummary v4.10.0
+## 7. Zen DojoTools Summarizers — Ninja v5.9.5 · SuperSummary v4.10.1
 **File:** [`zen_dojotools_summarizers_readme.md`](zen_dojotools_summarizers_readme.md)
 
 The KF6 action pipeline — Ninja Summarizer (per-component kata writer) and SuperSummary (whole-home synthesizer). Both MCP-exposed. Pipeline tier split: `direct` (keeper), `ambient` (Trapper Keeper pre-digest + breadcrumb), `system` (background). Trapper Keeper pre-digests ambient-tier katas into a navigation index. SuperSummary run governor (default 300 s gap); a component at its drift threshold asks for the rollup with `supersummary_request`. Context size guard (>200K abort, 28K max_context_tokens). Three kill switches — default off; enable only after pointing at a local inference model. Both act as the household's responsible agent (2026.11.0): seeds are modes the tool declares, and acts need the emit cert held with the Ninja emit stage.
@@ -192,7 +192,7 @@ Universal, contract-safe telemetry tool for emitting structured ZenOS-AI events 
 
 ---
 
-## 16. Zen DojoTools FileCabinet — v6.43.0
+## 16. Zen DojoTools FileCabinet — v6.43.3
 **File:** [`zen_dojotools_filecabinet_readme.md`](zen_dojotools_filecabinet_readme.md)
 
 Authoritative, health-aware read/write controller for all Cabinet Volumes. Supports create/update/delete, cross-volume move/copy, label indexing, directory listings, JSON-safe parsing, concurrency protection, and health validation. CabCeption nested drawer trees via `/` path separator. VirtualDrawer (cross-cabinet redirect) and LiveDrawer (tool-call-on-read with warm/cold cache). **Tapestry** (`weave`/`weave_preview`/`weave_save`) — multi-cabinet drawer composer; definitions stored as labeled drawers; cycle detection; depth 3 unrolled. `move`/`copy` blocked on mounted drawers by default (`force_action=true` required to transfer mount config intact). `fleet` + `expansion_sitrep` modes. Mode-scoped `tool:mode` callout whitelist entries (KF5 self-registration support) alongside legacy plain/`tool:*` forms. Single exit per action, honest `write_unverified` answers, every write a stated merge or replace, an ACL gate that checks every hop of a mount chain (enforced on a fresh install; audit on an upgrade until the console switch, `prompt_loader mode=fc_acl_mode`), and expansions (`expand_drawer` / `collapse_drawer`) that move a root drawer and its tree to an expansion slot as a permanent redirect. If a drawer changed anywhere in ZenOS-AI, it happened through FileCabinet or the admin door.
@@ -303,7 +303,7 @@ Deterministic entity selector for Home Assistant — the compiled-filter query e
 
 ---
 
-## 31. Zen DojoTools ToDo — v5.4.3
+## 31. Zen DojoTools ToDo — v5.5.2
 **File:** [`zen_dojotools_todo_readme.md`](zen_dojotools_todo_readme.md)
 
 MCP-exposed HA to-do list CRUD. `create`/`update` are cert-gated (`zenos.comms.pii_disclosure`) and `delete` requires `zenos.comms.todo_control` (level 2) as of 2026.10.0; read stays open.
@@ -324,7 +324,7 @@ Flynn's own admin door for the identity wiring the Sentinel does at boot, before
 
 ---
 
-## 34. Zen DojoTools Oracle — v0.4.0 (2026.12.0, prototype, off by default)
+## 34. Zen DojoTools Oracle — v0.5.0 (2026.12.0, prototype, off by default)
 **File:** [`zen_dojotools_oracle_readme.md`](zen_dojotools_oracle_readme.md)
 
 The decision service (KF6.5). A host component's declared template asks a small, typed question through Home Assistant's `ai_task.evaluate` (`noul`, `choice`, `score`) and gets a typed decision back, for example whether a fresh summary is warranted. It judges and never acts. `ask` takes the agent's own questions, advisory only. Gated by the operator's `input_boolean.zen_decision_enabled`, `zenos.decision.use` and `zenos.decision.component.<host>`. Seven hosts (Room Manager, Weather, SpaMaster, Service Desk, Taskmaster, Plant water and electrical); a template names its own outcomes, and `subject=` asks about one item.

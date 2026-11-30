@@ -1,4 +1,6 @@
-# Zen DojoTools Summarizers — Ninja Summarizer v5.9.4 · SuperSummary v4.10.0
+# Zen DojoTools Summarizers — Ninja Summarizer v5.9.5 · SuperSummary v4.10.1
+
+> **2026.12.0 (SuperSummary 4.10.1, Ninja 5.9.5):** SuperSummary logs when it submits the model call and when it returns (logger `zenos.supersummary`). A suggested act that only refreshes a component in the KFC's `chain_to`, below the push floor, is a summary chain and no longer reaches the urgency handler.
 
 > **2026.12.0 (SuperSummary 4.10.0):** stale component summaries are flagged. See [Freshness](#freshness).
 

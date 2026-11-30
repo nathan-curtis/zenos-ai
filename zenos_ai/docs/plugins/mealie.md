@@ -1,5 +1,7 @@
 # ZenOS-AI Mealie / Kitchen Plugin
 
+> **2026.12.0 (Kitchen 5.24.5, 5.24.6):** `recipes_create` saves every field (the name first, then a verified update) and returns the recipe id. `recipes_update` refuses an ingredient food it can't resolve (`unresolved_ingredient`; free text is fine) and reads the recipe back, answering `partial` with the problems when Mealie holds something else. `recipes_find` answers `search_failed` when Mealie can't be searched, instead of finding nothing.
+
 **Version:** 5.24.2
 **Package:** `packages/zenos_ai/plugins/mealie/mealie.yaml`
 **Primary script:** `zen_dojotools_kitchen`

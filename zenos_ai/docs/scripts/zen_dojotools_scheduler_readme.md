@@ -1,4 +1,6 @@
-# Zen DojoTools Scheduler — v5.7.2
+# Zen DojoTools Scheduler — v5.7.6
+
+> **2026.12.0 (5.7.4 to 5.7.6):** each component takes its own 30-second launch slot, even when delays match. The launcher waits for room in FileCabinet and the Ninja's queue, and logs a warning naming any launch it has to drop. A summary run is treated as hung after 2 minutes (15 before) and stopped; every give-up is logged and not retried.
 
 > **2026.12.0 (5.7.2):** every broadcast launch is spaced 30 s apart, not only `ha_start`. Each trigger list has its own offset (0 s for hourly and other broadcasts, 10 s for `quarter_hour`, 20 s for `daily_midnight` and `daily_noon`), so a busy tick that fires several at once interleaves instead of overflowing the Ninja. `summary_request`, `force_summary` and `force_ninja` still launch at once.
 
@@ -95,9 +97,9 @@ The scheduler hands its work to `script.zen_abbot_launch`, one parallel run per 
 
 | Job | What it does |
 |---|---|
-| `ninja` | Sleeps the component's delay, reads its prior kata (with `events[]` older than 24 hours dropped), starts the Ninja Summarizer |
+| `ninja` | Sleeps the component's delay, reads its prior kata (with `events[]` older than 24 hours dropped), waits for room (FileCabinet at 30 or fewer running, up to 30 s; the Ninja's queue, up to 2 minutes, else the launch is dropped with a warning), starts the Ninja Summarizer and stops it if it runs past 2 minutes |
 | `supersummary` | Waits for the Ninja burst to settle (fewer than 2 runs, 30 s ceiling), then starts SuperSummary. A `supersummary_request` skips the wait: its kata is already written |
-| `heartbeat` | Waits for FileCabinet to be idle (60 s ceiling), then writes the `zen_scheduler` drawer |
+| `heartbeat` | Waits for FileCabinet (30 s ceiling), then writes the `zen_scheduler` drawer |
 
 ---
 
@@ -169,7 +171,7 @@ The deferred script reload and `reload_all` also rebuild the cert catalog cache 
 
 ## Stuck-Run Guard
 
-If a model backend stops answering mid-call, the summarizer script waits forever and never takes another run. Normal runs take seconds (cloud) to a few minutes (local), so a `supersummary` or `ninja_summarizer` run older than 15 minutes is stopped and a warning is logged, letting the next dispatch start. The queue-depth gate sheds frequent ticks when the queue backs up; the daily anchors always dispatch, since they fire once with no retry.
+If a model backend stops answering mid-call, the summarizer script waits forever and never takes another run. A run normally takes under a minute or two, so a `supersummary` or `ninja_summarizer` run past 2 minutes is stopped and a warning is logged, letting the next dispatch start. The launcher enforces this on the runs it starts; the scheduler's next tick catches the rest. The queue-depth gate sheds frequent ticks when the queue backs up; the daily anchors always dispatch, since they fire once with no retry.
 
 ---
 
