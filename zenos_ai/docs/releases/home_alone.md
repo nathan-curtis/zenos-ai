@@ -1,6 +1,6 @@
 # Release Notes — 2026.12.0 'Home Alone'
 
-**Status:** Public beta 2
+**Status:** Public beta 3
 **ETA:** <!-- to be announced -->
 **Branch:** `feat/2026.12.0`
 **Base:** 2026.11.1 (patch on 2026.11.0 'This Is Spinal Tap')
@@ -9,7 +9,7 @@
 
 - **Beta 1** (2026-11-18): the release as first published.
 - **Beta 2** (2026-11-25): Cortex 48 'True North', Autovac's `swap_robot`, mounts that carry their whole tree, the Plant summaries, the Abbot's new shape, stale summaries flagged, and the Oracle preview.
-- **Beta 3:** <!-- placeholder -->
+- **Beta 3** (2026-11-30): ZenOS loads on Home Assistant 2026.10.4 again, steadier background summaries, Taskmaster 1.0, confirmed list writes, safe folder moves, stricter Oracle decisions, and fixes across Autovac, rooms, covers, recipes and inventory.
 
 <!-- Minimum Home Assistant version: to confirm. Room Manager's timers use the timer.finished trigger (about 2026.5); Spook needs 2026.11. -->
 
@@ -155,6 +155,9 @@ It's a preview you try by hand; nothing in the background calls it yet. Where it
 - **Autovac's `clean` answers `dispatched`, not `ok`.** Anything that reads `ok` from it needs updating.
 - **Room Manager's `area_create` takes `area_name_new`;** `area_name` is gone. Completing a Grocy task through Taskmaster needs `inventory_kind`.
 - **Ordinary tasks go to your To Do list, not the service desk.** Anything of yours that expects a Radar ticket from `task_create` has to pass `backend: radar` (and `backend: inventory` for a plain Grocy task).
+- **A background summary that runs past 2 minutes is stopped and logged** (it was 15 minutes). A slow local model that needs longer won't finish a summary.
+- **`task_create` no longer marks an existing chore done.** Use `task_complete`.
+- **A list write can answer `write_unconfirmed`:** the change may or may not have landed, and it isn't retried.
 - **Includes 2026.11.1,** with its security fixes.
 
 ---
@@ -184,6 +187,8 @@ It's a preview you try by hand; nothing in the background calls it yet. Where it
 - **Room Manager labels its room sensors by what they are, not what they're named.** A live sensor carrying `room_state_room` gets `zen_room_state` and its room label at the next resync, and a dead leftover gives `zen_room_state` back.
 - **The summarizer kill switches can't be exposed to an agent.** They carry `zen_never_expose`, so Ectoplasm refuses them and Flynn keeps them unexposed.
 - **`sensor.zen_scheduler_queue_depth` measures pressure: Scheduler runs plus Ninja runs.** A dashboard card on it shows different numbers. See [the sensor reference](../sensors/readme.md#sensorzen_scheduler_queue_depth).
+- **Taskmaster 1.0:** asking for a task creates it or makes sure it exists, and never marks a chore done. A task marked maintenance or medication goes to the To Do list carrying that label.
+- **Oracle is stricter:** a badly formed template, setting, request or model answer is refused with a reason.
 - **Everyday tasks go to To Do.** A battery to replace or an errand lands on your list; only problems with the house become service-desk tickets. The Rolodex checkout nudge is a To Do item too.
 - **Autovac tells you once when it starts and once when it finishes,** however the run was started.
 - **Autovac:**
@@ -230,6 +235,13 @@ It's a preview you try by hand; nothing in the background calls it yet. Where it
 - **An everyday component update, such as the dishwasher being ready to unload, no longer opens a service-desk ticket.**
 - **Finding storage spots by parent location, name or room works on large inventories.** It stopped at 500 locations.
 - **Creating a room through Room Manager works.**
+- **Moving a folder of drawers removes nothing until every one has arrived,** and its labels move with it.
+- **Busy moments no longer drop FileCabinet calls or launch several summaries at once,** and a skipped summary is logged by name.
+- **A stuck summary is stopped after two minutes and logged,** instead of blocking for fifteen.
+- **A list that stops answering no longer hangs the agent.** You're told within seconds that the change isn't confirmed.
+- **Deleting items from a Microsoft To Do list works,** completed ones included.
+- **Creating a recipe saves everything you gave it,** and one that didn't save completely says so.
+- **A recipe search that can't reach Mealie says so** instead of finding nothing.
 - **Discovering media without naming a room lists every room again.**
 - **A failed vacuum map check no longer marks rooms as cleaned.**
 - **Your appliances show as installed,** not as spare stock to restock.
