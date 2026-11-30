@@ -1,6 +1,6 @@
 ###############################################################################
 # DojoTools: Oracle
-# zen_dojotools_oracle (v0.4.0)
+# zen_dojotools_oracle (v0.5.0)
 # The one judgment service (KF6.5, #10747). A host component asks a bounded,
 # typed question through Home Assistant's ai_task.evaluate (noul / choice /
 # score) and gets a typed decision back. Oracle judges; it never acts. A
@@ -16,11 +16,17 @@
 #   input_boolean.zen_decision_enabled   the operator's switch (default off; no agent tool writes it)
 #   zenos.decision.use                   may use decisions at all
 #   zenos.decision.component.<host>      may use this host's templates (by pattern)
-#   readiness                            an evaluation-capable ai_task entity
+#   readiness                            the pinned evaluator, or Home Assistant's default
 #   the host's own seed cert             checked by the host in decision_bind
 # Evaluation and inference are separate branches: nothing here depends on the
 # summarizer switches, and a decision never requests or forces a summary.
 #
+# v0.5.0: contract checks (#10747 M1). Bad config, questions, policy or scope are refused
+#   before the host binds; the host's echo and deterministic outcome are checked after it;
+#   answers must match the questions exactly with probabilities in range. A pinned evaluator
+#   is used or nothing is; unpinned, Home Assistant's default is used, and if that cannot
+#   answer the result is evaluator_unavailable (selection_unresolved). Results name how the
+#   evaluator was selected.
 # v0.4.0: subject (per-item templates): decide passes subject= (a ticket number, task id,
 #   plant) to the host's bind, beside area. A template that lists subject in fields.required
 #   is refused (needs_input) without one, and a template that does not list it in required
@@ -136,10 +142,24 @@ script:
           {{ e if e is mapping else ({'text': e | string} if (e | string | trim) != '' else {}) }}
         _cfg: >-
           {%- set _hh = states('sensor.zen_default_household_cabinet_resolved') -%}
-          {%- set _raw = (state_attr(_hh, 'variables') or {}).get('zen_decision_config', {}) if _hh.startswith('sensor.') else {} -%}
-          {%- set _v = _raw.get('value', _raw) if _raw is mapping else {} -%}
-          {%- set _v = (_v | from_json({})) if _v is string else _v -%}
-          {{ _v if _v is mapping else {} }}
+          {%- set _vars = (state_attr(_hh, 'variables') or {}) if _hh.startswith('sensor.') else {} -%}
+          {%- set _raw = _vars.get('zen_decision_config', {}) -%}
+          {%- set _v = _raw.get('value', _raw) if _raw is mapping else _raw -%}
+          {%- set _v = (_v | from_json('unreadable')) if _v is string else _v -%}
+          {{ _v if _v is mapping else {'_unreadable': true} }}
+    # A missing setting takes its default; a present but malformed one is refused.
+    - variables:
+        _cfg_bad: >-
+          {%- set ns = namespace(bad=[]) -%}
+          {%- if _cfg.get('_unreadable') -%}{%- set ns.bad = ns.bad + ['zen_decision_config is not an object'] -%}{%- endif -%}
+          {%- if 'max_evaluation_tokens' in _cfg -%}
+            {%- set m = _cfg.get('max_evaluation_tokens') -%}
+            {%- if m is boolean or m is none or (m | string | trim) is not match('[1-9][0-9]*$') -%}{%- set ns.bad = ns.bad + ['max_evaluation_tokens must be a positive whole number'] -%}{%- endif -%}
+          {%- endif -%}
+          {%- set e = _cfg.get('evaluate_entity_id') -%}
+          {%- if e is not none and (e is not string or (e | trim != '' and not (e | trim).startswith('ai_task.'))) -%}{%- set ns.bad = ns.bad + ['evaluate_entity_id must be an ai_task entity id'] -%}{%- endif -%}
+          {%- if 'thresholds' in _cfg and _cfg.get('thresholds') is not mapping -%}{%- set ns.bad = ns.bad + ['thresholds must be an object'] -%}{%- endif -%}
+          {{ ns.bad }}
     - variables:
         _max_tokens: "{{ _cfg.get('max_evaluation_tokens', 6000) | int(6000) }}"
         _eval_entity: "{{ _cfg.get('evaluate_entity_id', '') | default('', true) | string | trim }}"
@@ -153,7 +173,7 @@ script:
             status: ok
             tool: zen_dojotools_oracle
             display_name: Oracle
-            version: 0.4.0
+            version: 0.5.0
             tier: dojotools
             required_labels: ['dojotools']
             optional_labels: ['oracle']
@@ -234,14 +254,15 @@ script:
               - "input_boolean.zen_decision_enabled on (operator only)"
               - "zenos.decision.use level 1 (decide) or level 2 (ask)"
               - "decide only: zenos.decision.component.<host> level 1"
-              - "an evaluation-capable ai_task entity (zen_decision_config.evaluate_entity_id, else Home Assistant's preferred one)"
+              - "an evaluator: zen_decision_config.evaluate_entity_id if pinned (that one or nothing), else Home Assistant's default (selection_unresolved if it cannot answer)"
               - "decide only: the host's own seed cert (checked by the host when it binds evidence)"
-            outcomes: "decide: the template's own outcomes (mode=templates lists them; Room Manager: keep | refresh) or insufficient_evidence. ask: answers (advisory). Typed failures: decision_disabled, denied, host_not_found, unknown_template, invalid_template, needs_input, unsupported_scope, invalid_questions, evaluation_context_overflow, evaluator_unavailable, evaluator_error"
+            outcomes: "decide: the template's own outcomes (mode=templates lists them; Room Manager: keep | refresh) or insufficient_evidence. ask: answers (advisory). Typed failures: decision_disabled, denied, host_not_found, unknown_template, invalid_template, needs_input, unsupported_scope, invalid_questions, invalid_config, bind_failed, bind_mismatch, evaluation_context_overflow, evaluator_unavailable (reason pinned_unavailable | selection_unresolved), evaluator_error"
             policy_structure:
               noul: "{question: <noul id>, yes_outcome: <outcome>, no_outcome: <outcome>, yes_at: 0.6, no_below: 0.35}  at or above yes_at: yes_outcome; below no_below: no_outcome; between: insufficient_evidence. Defaults refresh/keep. Never bare yes:/no: keys (YAML reads them as booleans)"
               choice: "{question: <choice id>, min_probability: 0.5}  the chosen option is the outcome when its probability is at least min_probability, else insufficient_evidence"
               tuning: "zen_decision_config.thresholds[<host>.<template>] overrides yes_at, no_below or min_probability"
               summary: "full_summary_required is true only on a refresh outcome for a template with a summary_target"
+            host_contract: "Each template declares id (unique in its host), version, scope ([house] and/or [area]), fields {required, optional}, outcomes, questions, policy. Optional, listed as declared: decision.contract_version, and per template consumes and returns (typed ports)."
             size_cap: "max_evaluation_tokens in the household zen_decision_config drawer (default 6000, estimated as characters / 4). Over it, nothing is sent."
             ask_structure:
               questions: "{question_id: {type, instructions, criteria}}: 1 to 5 questions, ids are short snake_case"
@@ -304,6 +325,16 @@ script:
                 {%- set d = OS.cert_denial(_or_use.policy_status, _or_use.authorized, _or_use.cert_level, 'zenos.decision.use', _lvl, 'mode=' ~ _mode, _or_use.block_reason) | from_json -%}
                 {{ d | combine({'mode': _mode, 'outcome': 'denied', 'gate': 'zenos.decision.use level ' ~ _lvl}) }}
 
+    - if: "{{ final_response is not defined and _mode in ['decide', 'ask'] and _cfg_bad | count > 0 }}"
+      then:
+        - variables:
+            final_response:
+              status: error
+              mode: "{{ _mode }}"
+              outcome: invalid_config
+              problems: "{{ _cfg_bad }}"
+              message: The household zen_decision_config drawer is malformed. Nothing was sent.
+
     # ── templates / decide: find the host and its declared templates ────────
     - if: "{{ final_response is not defined and _mode in ['templates', 'decide'] }}"
       then:
@@ -358,11 +389,15 @@ script:
                   {%- for f in _or_found if _host == '' or f.host == _host -%}
                     {%- set tns = namespace(t=[]) -%}
                     {%- for t in (f.decision.get('templates', []) or []) if t is mapping -%}
-                      {%- set tns.t = tns.t + [{'id': t.get('id'), 'version': t.get('version'), 'purpose': t.get('purpose'),
-                                                 'scope': t.get('scope', ['house']), 'fields': t.get('fields', {}),
-                                                 'outcomes': t.get('outcomes', []), 'summary_target': t.get('summary_target', '')}] -%}
+                      {%- set row = {'id': t.get('id'), 'version': t.get('version'), 'purpose': t.get('purpose'),
+                                   'scope': t.get('scope', ['house']), 'fields': t.get('fields', {}),
+                                   'outcomes': t.get('outcomes', []), 'summary_target': t.get('summary_target', '')} -%}
+                    {%- for k in ['consumes', 'returns'] if k in t -%}{%- set row = row | combine({k: t.get(k)}) -%}{%- endfor -%}
+                    {%- set tns.t = tns.t + [row] -%}
                     {%- endfor -%}
-                    {%- set ns.h = ns.h + [{'host': f.host, 'tool': f.tool, 'requires': f.decision.get('requires', {}), 'templates': tns.t}] -%}
+                    {%- set hrow = {'host': f.host, 'tool': f.tool, 'requires': f.decision.get('requires', {}), 'templates': tns.t} -%}
+                    {%- if 'contract_version' in f.decision -%}{%- set hrow = hrow | combine({'contract_version': f.decision.get('contract_version')}) -%}{%- endif -%}
+                    {%- set ns.h = ns.h + [hrow] -%}
                   {%- endfor -%}
                   {{ ns.h }}
                 note: Listing is zero inference and schedules nothing. mode=decide host=<host> decision_template=<id> asks one.
@@ -393,6 +428,21 @@ script:
                 mode: decide
                 outcome: unknown_template
                 message: "{{ _host }} declares no template '{{ _tpl }}'. mode=templates host={{ _host }} lists them."
+      # One owner per host and one template per id; never first-wins.
+      - variables:
+          _or_dupe: >-
+            {%- set d = _or_hostdef.get('decision', {}) if _or_hostdef is mapping else {} -%}
+            {%- set ts = d.get('templates', []) or [] -%}
+            {{ (_or_found | selectattr('host', 'eq', _host) | list | count) > 1
+               or (ts | select('mapping') | selectattr('id', 'eq', _tpl) | list | count) > 1 }}
+      - if: "{{ final_response is not defined and _or_dupe }}"
+        then:
+          - variables:
+              final_response:
+                status: error
+                mode: decide
+                outcome: invalid_template
+                message: "{{ _host }}/{{ _tpl }} is declared more than once. Nothing was sent."
       # The policy must name a noul or choice question of the template. Checked
       # here, before the host binds, so a bad template costs nothing.
       - variables:
@@ -433,6 +483,120 @@ script:
                 mode: decide
                 outcome: unsupported_scope
                 message: "{{ _host }}/{{ _tpl }} takes no subject; it was given '{{ _subject }}'. Nothing was sent."
+      - variables:
+          _or_scope: >-
+            {%- set s = _or_t.get('scope', ['house']) if _or_t is mapping else ['house'] -%}
+            {{ [s] if s is string else s }}
+      - if: "{{ final_response is not defined and 'area' in (_or_fields.get('required', []) or []) and _area == '' }}"
+        then:
+          - variables:
+              final_response:
+                status: error
+                mode: decide
+                outcome: needs_input
+                missing: [area]
+                message: "{{ _host }}/{{ _tpl }} needs area=. Nothing was sent."
+      - if: "{{ final_response is not defined and _area != '' and 'area' not in _or_scope }}"
+        then:
+          - variables:
+              final_response:
+                status: error
+                mode: decide
+                outcome: unsupported_scope
+                message: "{{ _host }}/{{ _tpl }} takes no area; it was given '{{ _area }}'. Nothing was sent."
+
+    # ── decide / ask: question structure, before any bind or model call ─────
+    - if: "{{ final_response is not defined and _mode in ['decide', 'ask'] }}"
+      then:
+      - variables:
+          _or_q_check: >-
+            {{ _or_ask_q if _mode == 'ask'
+               else (_or_t.get('questions') if _or_t.get('questions') is mapping else {}) }}
+      - variables:
+          _or_q_bad: >-
+            {%- set q = _or_q_check -%}
+            {%- set ns = namespace(bad=[]) -%}
+            {%- if q | count == 0 -%}{%- set ns.bad = ns.bad + ['questions is empty: give 1 to 5 questions'] -%}{%- endif -%}
+            {%- if _mode == 'ask' and q | count > 5 -%}{%- set ns.bad = ns.bad + ['more than 5 questions'] -%}{%- endif -%}
+            {%- for qid, d in q.items() -%}
+              {%- set n = qid | string | trim -%}
+              {%- if n == '' -%}{%- set ns.bad = ns.bad + ['a question id is empty'] -%}{%- endif -%}
+              {%- if d is not mapping -%}
+                {%- set ns.bad = ns.bad + [n ~ ': must be an object {type, instructions, ...}'] -%}
+              {%- else -%}
+                {%- set t = d.get('type', '') -%}
+                {%- set c = d.get('criteria') -%}
+                {%- if t not in ['noul', 'choice', 'score'] -%}{%- set ns.bad = ns.bad + [n ~ ': type must be noul, choice or score'] -%}{%- endif -%}
+                {%- if (d.get('instructions') or '') | string | trim == '' -%}{%- set ns.bad = ns.bad + [n ~ ': needs instructions'] -%}{%- endif -%}
+                {%- if t == 'choice' -%}
+                  {%- if c is not mapping or c | count < 2 -%}
+                    {%- set ns.bad = ns.bad + [n ~ ': choice criteria must be {option: description} with 2 or more options'] -%}
+                  {%- else -%}
+                    {%- for k, v in c.items() if (k | string | trim) == '' or v is none or (v | string | trim) == '' -%}{%- set ns.bad = ns.bad + [n ~ ': a choice option or its description is empty'] -%}{%- endfor -%}
+                  {%- endif -%}
+                {%- elif t == 'score' -%}
+                  {%- if c is string or c is mapping or c is not sequence or c | count < 2 -%}
+                    {%- set ns.bad = ns.bad + [n ~ ': score criteria must be a list of 2 or more levels, lowest first'] -%}
+                  {%- else -%}
+                    {%- for v in c if v is none or (v | string | trim) == '' -%}{%- set ns.bad = ns.bad + [n ~ ': a score level is empty'] -%}{%- endfor -%}
+                  {%- endif -%}
+                {%- endif -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {%- if _mode == 'ask' and _or_ask_ev | count == 0 -%}{%- set ns.bad = ns.bad + ['evidence is empty: give the facts the questions are judged on'] -%}{%- endif -%}
+            {{ ns.bad }}
+      - if: "{{ _or_q_bad | count > 0 }}"
+        then:
+          - variables:
+              final_response:
+                status: error
+                mode: "{{ _mode }}"
+                outcome: "{{ 'invalid_questions' if _mode == 'ask' else 'invalid_template' }}"
+                problems: "{{ _or_q_bad }}"
+                message: Nothing was sent. mode=help shows the structure (ask_structure) and examples.
+
+    # ── decide: policy and thresholds, before the host binds ────────────────
+    - if: "{{ final_response is not defined and _mode == 'decide' }}"
+      then:
+      - variables:
+          _or_pol: "{{ _or_t.get('policy', {}) if _or_t.get('policy') is mapping else {} }}"
+          _or_tune_raw: "{{ (_cfg.get('thresholds') or {}).get(_host ~ '.' ~ _tpl, {}) }}"
+      - variables:
+          _or_tune: "{{ _or_tune_raw if _or_tune_raw is mapping else {} }}"
+      - variables:
+          _or_yes: "{{ _or_pol.get('yes_outcome', 'refresh') | string }}"
+          _or_no: "{{ _or_pol.get('no_outcome', 'keep') | string }}"
+          _or_yes_at: "{{ _or_tune.get('yes_at', _or_tune.get('refresh_at', _or_pol.get('yes_at', _or_pol.get('refresh_at', 0.6)))) }}"
+          _or_no_below: "{{ _or_tune.get('no_below', _or_tune.get('keep_below', _or_pol.get('no_below', _or_pol.get('keep_below', 0.35)))) }}"
+          _or_min_p: "{{ _or_tune.get('min_probability', _or_pol.get('min_probability', 0.5)) }}"
+      - variables:
+          _or_pol_bad: >-
+            {%- set ns = namespace(bad=[]) -%}
+            {%- if _or_tune_raw is not mapping -%}{%- set ns.bad = ns.bad + ['zen_decision_config thresholds entry is not an object'] -%}{%- endif -%}
+            {%- set outs = _or_t.get('outcomes', []) or [] -%}
+            {%- set nums = [('yes_at', _or_yes_at), ('no_below', _or_no_below)] if _or_pqt == 'noul' else [('min_probability', _or_min_p)] -%}
+            {%- for name, v in nums if v is boolean or v is none or not (0 <= (v | float(-1)) <= 1) -%}{%- set ns.bad = ns.bad + [name ~ ' must be a number from 0 to 1'] -%}{%- endfor -%}
+            {%- if _or_pqt == 'noul' -%}
+              {%- if ns.bad | count == 0 and (_or_no_below | float(0)) > (_or_yes_at | float(0)) -%}{%- set ns.bad = ns.bad + ['no_below is above yes_at'] -%}{%- endif -%}
+              {%- for o in [_or_yes, _or_no] if outs and o not in outs -%}{%- set ns.bad = ns.bad + ['outcome ' ~ o ~ ' is not declared'] -%}{%- endfor -%}
+            {%- else -%}
+              {%- set crit = _or_t.get('questions', {}).get(_or_pq, {}).get('criteria', {}) -%}
+              {%- for o in crit.keys() if outs and o not in outs -%}{%- set ns.bad = ns.bad + ['outcome ' ~ o ~ ' is not declared'] -%}{%- endfor -%}
+            {%- endif -%}
+            {{ ns.bad }}
+      - if: "{{ _or_pol_bad | count > 0 }}"
+        then:
+          - variables:
+              final_response:
+                status: error
+                mode: decide
+                outcome: invalid_template
+                problems: "{{ _or_pol_bad }}"
+                message: "{{ _host }}/{{ _tpl }}: the policy or its tuning is invalid. Nothing was sent."
+
+    # ── decide: the host's cert, then bind ──────────────────────────────────
+    - if: "{{ final_response is not defined and _mode == 'decide' }}"
+      then:
       # The host's decision cert is always zenos.decision.component.<host> (by
       # pattern). A declaration naming anything else is refused, not honored.
       - if: "{{ final_response is not defined and (_or_req.get('cert', '') | string) != 'zenos.decision.component.' ~ _host }}"
@@ -495,6 +659,39 @@ script:
                   outcome: "{{ _or_bind.get('outcome') or 'bind_failed' }}"
                   message: "{{ _or_bind.get('message') or 'The host could not bind its evidence.' }}"
                   missing: "{{ _or_bind.get('missing', []) }}"
+        # What the host echoes must be what was asked; scope never widens.
+        - if: "{{ final_response is not defined }}"
+          then:
+          - variables:
+              _or_bind_bad: >-
+                {%- set b = _or_bind -%}
+                {%- set ns = namespace(bad=[]) -%}
+                {%- for k, want in [('host', _host), ('template', _tpl), ('subject', _subject)] -%}
+                  {%- set got = b.get(k) | default('', true) | string | trim -%}
+                  {%- if got != '' and want | string != '' and got | lower != want | string | lower -%}{%- set ns.bad = ns.bad + [k ~ ' ' ~ got] -%}{%- endif -%}
+                {%- endfor -%}
+                {%- if _area | string != '' -%}
+                  {%- set want = area_id(_area | string) or (_area if _area in areas() else '') -%}
+                  {%- set got = b.get('area_id') | default('', true) | string -%}
+                  {%- if b.get('scope') == 'house' -%}{%- set ns.bad = ns.bad + ['scope widened to house'] -%}
+                  {%- elif got != '' and want and got != want -%}{%- set ns.bad = ns.bad + ['area_id ' ~ got] -%}{%- endif -%}
+                {%- endif -%}
+                {%- set det = b.get('deterministic') | default('', true) | string -%}
+                {%- set outs = _or_t.get('outcomes', []) or [] -%}
+                {%- if det != '' and outs and det not in outs -%}{%- set ns.bad = ns.bad + ['undeclared outcome ' ~ det] -%}{%- endif -%}
+                {%- if det == '' and (b.get('evidence') is not mapping or b.get('evidence') | count == 0) -%}{%- set ns.bad = ns.bad + ['no evidence'] -%}{%- endif -%}
+                {{ ns.bad }}
+          - if: "{{ _or_bind_bad | count > 0 }}"
+            then:
+              - variables:
+                  final_response:
+                    status: error
+                    mode: decide
+                    host: "{{ _host }}"
+                    template: "{{ _tpl }}"
+                    outcome: bind_mismatch
+                    problems: "{{ _or_bind_bad }}"
+                    message: The host's bound evidence does not match the request or the template. Nothing was sent.
         # A host that can settle the case without a model says so.
         - if: "{{ final_response is not defined and (_or_bind.get('deterministic') or '') != '' }}"
           then:
@@ -515,34 +712,6 @@ script:
                     reason: "{{ _or_bind.get('reason', '') }}"
                     observed: "{{ _or_bind.get('observed') }}"
 
-    # ── ask: check the question structure before anything is sent ───────────
-    - if: "{{ final_response is not defined and _mode == 'ask' }}"
-      then:
-      - variables:
-          _or_ask_bad: >-
-            {%- set q = _or_ask_q -%}
-            {%- set vals = q.values() | list -%}
-            {%- set ch = vals | select('mapping') | selectattr('type', 'eq', 'choice') | map(attribute='criteria') | list -%}
-            {%- set sc = vals | select('mapping') | selectattr('type', 'eq', 'score') | map(attribute='criteria') | list -%}
-            {{ ([] if q | count > 0 else ['questions is empty: give 1 to 5 questions'])
-               + ([] if q | count <= 5 else ['more than 5 questions'])
-               + ([] if (q.keys() | map('string') | map('trim') | select('eq', '') | list | count) == 0 else ['a question id is empty'])
-               + ([] if (vals | reject('mapping') | list | count) == 0 else ['every question must be an object {type, instructions, ...}'])
-               + ([] if (vals | select('mapping') | map(attribute='type') | map('default', '') | reject('in', ['noul', 'choice', 'score']) | list | count) == 0 else ['type must be noul, choice or score'])
-               + ([] if (vals | select('mapping') | map(attribute='instructions') | map('default', '') | map('string') | map('trim') | select('eq', '') | list | count) == 0 else ['every question needs instructions'])
-               + ([] if (ch | reject('mapping') | list | count) == 0 and (ch | map('length') | select('lt', 2) | list | count) == 0 else ['choice criteria must be {option: description} with 2 or more options'])
-               + ([] if (sc | select('string') | list | count) == 0 and (sc | select('mapping') | list | count) == 0 and (sc | map('length') | select('lt', 2) | list | count) == 0 else ['score criteria must be a list of 2 or more levels, lowest first'])
-               + ([] if _or_ask_ev | count > 0 else ['evidence is empty: give the facts the questions are judged on']) }}
-      - if: "{{ _or_ask_bad | count > 0 }}"
-        then:
-          - variables:
-              final_response:
-                status: error
-                mode: ask
-                outcome: invalid_questions
-                problems: "{{ _or_ask_bad }}"
-                message: Nothing was sent. mode=help shows the structure (ask_structure) and examples.
-
     # ── decide / ask: size, readiness, one evaluation ───────────────────────
     - if: "{{ final_response is not defined and _mode in ['decide', 'ask'] }}"
       then:
@@ -554,15 +723,20 @@ script:
           _or_label: "{{ ('ask ' ~ (task_name | default('question', true) | string | trim)) if _mode == 'ask' else (_host ~ ' ' ~ _tpl) }}"
       - variables:
           _or_tokens: "{{ ((({'questions': _or_questions, 'state': _or_state} | tojson) | length) / 4) | round(0) | int }}"
-          # Readiness: the configured entity supports EVALUATE (8). With none
-          # configured, Home Assistant uses its preferred evaluation entity, so at
-          # least one ai_task entity must support it.
+          # A pinned evaluator must exist, be available and support EVALUATE (8):
+          # it or nothing. Unpinned, Home Assistant chooses its default; its
+          # choice is not readable here, so only "nothing could serve" is known early.
           _or_entity_ok: >-
             {%- if _eval_entity == '' -%}
               {{ states.ai_task | rejectattr('state', 'eq', 'unavailable') | map(attribute='attributes.supported_features') | map('int', 0) | map('bitwise_and', 8) | select('gt', 0) | list | count > 0 }}
             {%- else -%}
-              {{ states(_eval_entity) != 'unavailable' and ((state_attr(_eval_entity, 'supported_features') | int(0)) | bitwise_and(8)) > 0 }}
+              {{ states[_eval_entity] is not none and states(_eval_entity) != 'unavailable' and ((state_attr(_eval_entity, 'supported_features') | int(0)) | bitwise_and(8)) > 0 }}
             {%- endif -%}
+          _or_evaluator: >-
+            {{ {'entity_id': _eval_entity,
+                'selection_basis': 'pinned' if _eval_entity != '' else 'ha_preferred',
+                'supported_features': (state_attr(_eval_entity, 'supported_features') if _eval_entity != '' else none),
+                'model': 'unknown'} }}
       - if: "{{ _or_questions | length == 0 }}"
         then:
           - variables:
@@ -596,10 +770,20 @@ script:
                 status: error
                 mode: "{{ _mode }}"
                 outcome: evaluator_unavailable
+                reason: "{{ 'pinned_unavailable' if _eval_entity != '' else 'selection_unresolved' }}"
                 message: >-
                   {{ (_eval_entity ~ ' is unavailable or does not support evaluation (AITaskEntityFeature.EVALUATE).')
                      if _eval_entity != '' else
                      'No ai_task entity supports evaluation (AITaskEntityFeature.EVALUATE). Nothing was sent.' }}
+      # The switch is read again at the moment of dispatch.
+      - if: "{{ final_response is not defined and not is_state('input_boolean.zen_decision_enabled', 'on') }}"
+        then:
+          - variables:
+              final_response:
+                status: error
+                mode: "{{ _mode }}"
+                outcome: decision_disabled
+                message: Decision mode was turned off before the evaluation. Nothing was sent.
       - if: "{{ final_response is not defined }}"
         then:
         - if: "{{ _eval_entity != '' }}"
@@ -622,21 +806,64 @@ script:
                 state: "{{ _or_state }}"
         # Validate every declared question before reading any answer.
         - variables:
-            _or_answers: "{{ (_or_eval.get('answers', {}) if _or_eval is defined and _or_eval is mapping else {}) }}"
+            _or_answers: >-
+              {%- set a = _or_eval.get('answers') if _or_eval is defined and _or_eval is mapping else none -%}
+              {{ a if a is mapping else {} }}
+        # Exactly the declared questions, each answer of its type and in range.
+        # Probabilities may be absent; present ones must be complete and sum to 1
+        # (tolerance 0.01 for provider rounding).
         - variables:
             _or_invalid: >-
-              {%- set ns = namespace(bad=[]) -%}
+              {%- set ns = namespace(bad=[], sum=0, ok=true) -%}
+              {%- set asked = _or_questions.keys() | list -%}
+              {%- for k in _or_answers.keys() if k not in asked -%}{%- set ns.bad = ns.bad + [k ~ ': not asked'] -%}{%- endfor -%}
               {%- for qid, q in _or_questions.items() -%}
                 {%- set a = _or_answers.get(qid) -%}
-                {%- set qt = q.get('type', '') if q is mapping else '' -%}
+                {%- set qt = q.get('type', '') -%}
                 {%- if a is not mapping -%}{%- set ns.bad = ns.bad + [qid ~ ': missing'] -%}
-                {%- elif qt == 'noul' and not (a.get('noul') is number and 0 <= a.get('noul') <= 1) -%}{%- set ns.bad = ns.bad + [qid ~ ': noul not a probability'] -%}
-                {%- elif qt == 'choice' and a.get('choice') not in ((q.get('criteria') or {}).keys() | list) -%}{%- set ns.bad = ns.bad + [qid ~ ': choice not an allowed option'] -%}
-                {%- elif qt == 'score' and not (a.get('score') is number) -%}{%- set ns.bad = ns.bad + [qid ~ ': score not a number'] -%}
+                {%- elif a.get('type', qt) != qt -%}{%- set ns.bad = ns.bad + [qid ~ ': answer type differs from the question'] -%}
+                {%- elif qt == 'noul' -%}
+                  {%- set v = a.get('noul') -%}
+                  {%- if v is boolean or v is not number or not (0 <= v <= 1) -%}{%- set ns.bad = ns.bad + [qid ~ ': noul not a probability'] -%}{%- endif -%}
+                {%- else -%}
+                  {%- set c = q.get('criteria') -%}
+                  {%- set pr = a.get('probabilities') -%}
+                  {%- if qt == 'choice' and a.get('choice') not in c.keys() | list -%}{%- set ns.bad = ns.bad + [qid ~ ': choice not an allowed option'] -%}{%- endif -%}
+                  {%- if qt == 'score' -%}
+                    {%- set v = a.get('score') -%}
+                    {%- if v is boolean or v is not number or not (0 <= v <= (c | count) - 1) -%}{%- set ns.bad = ns.bad + [qid ~ ': score not a level index'] -%}{%- endif -%}
+                  {%- endif -%}
+                  {%- if pr is not none -%}
+                    {%- if qt == 'choice' -%}
+                      {%- set ns.ok = pr is mapping and (pr.keys() | map('string') | sort | list) == (c.keys() | map('string') | sort | list) -%}
+                      {%- set vals = (pr.values() | list) if ns.ok else [] -%}
+                    {%- else -%}
+                      {%- set ns.ok = pr is sequence and pr is not string and pr is not mapping and pr | count == c | count -%}
+                      {%- set vals = pr if ns.ok else [] -%}
+                    {%- endif -%}
+                    {%- set ns.sum = 0 -%}
+                    {%- for p in vals -%}
+                      {%- if p is boolean or p is not number or not (0 <= p <= 1) -%}{%- set ns.ok = false -%}{%- else -%}{%- set ns.sum = ns.sum + p -%}{%- endif -%}
+                    {%- endfor -%}
+                    {%- if not ns.ok or (ns.sum - 1) | abs > 0.01 -%}{%- set ns.bad = ns.bad + [qid ~ ': probabilities invalid'] -%}{%- endif -%}
+                  {%- endif -%}
                 {%- endif -%}
               {%- endfor -%}
               {{ ns.bad }}
-        - if: "{{ _or_answers | length == 0 }}"
+        # Unpinned and the call returned nothing at all: Home Assistant's default
+        # could not be resolved or could not answer.
+        - if: "{{ _eval_entity == '' and (_or_eval is not defined or _or_eval is not mapping) }}"
+          then:
+            - variables:
+                final_response:
+                  status: error
+                  mode: "{{ _mode }}"
+                  host: "{{ _host }}"
+                  template: "{{ _tpl }}"
+                  outcome: evaluator_unavailable
+                  reason: selection_unresolved
+                  message: Home Assistant's default evaluator did not answer (none set, unavailable or failed; see the log). Pin one in zen_decision_config.evaluate_entity_id. Nothing was decided.
+        - if: "{{ final_response is not defined and _or_answers | length == 0 }}"
           then:
             - variables:
                 final_response:
@@ -672,29 +899,22 @@ script:
                   task_name: "{{ task_name | default('', true) }}"
                   answers: "{{ _or_answers }}"
                   tokens_est: "{{ _or_tokens }}"
+                  evaluator: "{{ _or_evaluator }}"
                   note: Advice only. It requests nothing, acts on nothing and never overrides a deterministic or life-safety rule.
         - if: "{{ final_response is not defined and _mode == 'decide' }}"
           then:
             - variables:
-                _or_pol: "{{ _or_t.get('policy', {}) if _or_t.get('policy') is mapping else {} }}"
-                _or_tune: "{{ ((_cfg.get('thresholds', {}) or {}).get(_host ~ '.' ~ _tpl, {})) if _cfg.get('thresholds') is mapping else {} }}"
                 _or_a: "{{ _or_answers.get(_or_pq) if _or_answers.get(_or_pq) is mapping else {} }}"
-            - variables:
-                _or_yes: "{{ _or_pol.get('yes_outcome', 'refresh') | string }}"
-                _or_no: "{{ _or_pol.get('no_outcome', 'keep') | string }}"
-                _or_yes_at: "{{ _or_tune.get('yes_at', _or_tune.get('refresh_at', _or_pol.get('yes_at', _or_pol.get('refresh_at', 0.6)))) | float(0.6) }}"
-                _or_no_below: "{{ _or_tune.get('no_below', _or_tune.get('keep_below', _or_pol.get('no_below', _or_pol.get('keep_below', 0.35)))) | float(0.35) }}"
-                _or_min_p: "{{ _or_tune.get('min_probability', _or_pol.get('min_probability', 0.5)) | float(0.5) }}"
             - variables:
                 _or_outcome: >-
                   {%- if _or_pqt == 'noul' -%}
                     {%- set p = _or_a.get('noul') -%}
-                    {%- if p is not number -%}insufficient_evidence{%- elif p >= _or_yes_at -%}{{ _or_yes }}{%- elif p < _or_no_below -%}{{ _or_no }}{%- else -%}insufficient_evidence{%- endif -%}
+                    {%- if p is not number -%}insufficient_evidence{%- elif p >= (_or_yes_at | float) -%}{{ _or_yes }}{%- elif p < (_or_no_below | float) -%}{{ _or_no }}{%- else -%}insufficient_evidence{%- endif -%}
                   {%- else -%}
                     {%- set c = _or_a.get('choice', '') | string -%}
                     {%- set pr = _or_a.get('probabilities') -%}
                     {%- set p = pr.get(c) if pr is mapping else none -%}
-                    {%- if c != '' and p is number and p >= _or_min_p -%}{{ c }}{%- else -%}insufficient_evidence{%- endif -%}
+                    {%- if c != '' and p is number and p >= (_or_min_p | float) -%}{{ c }}{%- else -%}insufficient_evidence{%- endif -%}
                   {%- endif -%}
             - variables:
                 final_response:
@@ -714,6 +934,7 @@ script:
                     observed: "{{ _or_bind.get('observed') }}"
                     policy: "{{ {'question': _or_pq, 'yes_outcome': _or_yes, 'no_outcome': _or_no, 'yes_at': _or_yes_at, 'no_below': _or_no_below} if _or_pqt == 'noul' else {'question': _or_pq, 'min_probability': _or_min_p} }}"
                     tokens_est: "{{ _or_tokens }}"
+                    evaluator: "{{ _or_evaluator }}"
 
     # ── unknown mode ────────────────────────────────────────────────────────
     - if: "{{ final_response is not defined }}"

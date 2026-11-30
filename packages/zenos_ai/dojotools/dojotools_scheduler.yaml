@@ -1,6 +1,14 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Scheduler
-# Version: 5.7.3
+# Version: 5.7.6
+# v5.7.6 (#10794): the launcher waits for FileCabinet only past 30 running (its limit is 40).
+# v5.7.5 (#10795): a summary run is hung after 2 minutes (was 15). The launcher watches the
+#   run it started and stops it; the tick guard uses the same limit. Waits for the Ninja
+#   queue (2 minutes) and FileCabinet (30 s) are shortened to match. Every give-up is
+#   logged and not retried.
+# v5.7.4 (#10794): components with the same declared delay no longer launch together (each
+#   takes its own 30 s slot). The launcher waits for room in FileCabinet and the Ninja, and
+#   logs a warning naming any component it has to drop.
 # v5.7.3 (#10786): optional-plugin calls are guarded with if/then instead of enabled:, so the tool loads on HA 2026.10.4.
 # v5.7.2: every broadcast launch is spaced, not only ha_start (#10732). A busy tick (the
 #   00:00 tick fires hourly, quarter_hour and daily_midnight in the same second) launched
@@ -538,9 +546,9 @@ automation:
         - stop: trigger_registry_refresh_queued
 
     # Stuck-run guard: a model backend that stops answering mid-call leaves
-    # ai_task waiting forever, and the summarizer never takes another run.
-    # Normal runs take seconds (cloud) to a few minutes (local), so a run
-    # older than 15 minutes is stuck: stop it so the next dispatch can start.
+    # ai_task waiting, and the summarizer never takes another run. A run takes
+    # under a minute or two; past 2 minutes it is hung. The launcher enforces
+    # this on the runs it starts; this catches the rest on the next tick.
     - repeat:
         for_each:
           - script.zen_dojotools_supersummary
@@ -549,7 +557,7 @@ automation:
           - if: >-
               {%- set _lt = state_attr(repeat.item, 'last_triggered') -%}
               {{ is_state(repeat.item, 'on') and _lt is not none
-                 and (now() - _lt).total_seconds() > 900 }}
+                 and (now() - _lt).total_seconds() > 120 }}
             then:
               - action: script.turn_off
                 target:
@@ -774,19 +782,23 @@ automation:
                     job: ninja
                     component: "{{ repeat.item.kata_key | default(repeat.item._drawer_key) }}"
                     # The Ninja runs one at a time, so a broadcast that wakes every
-                    # subscriber at once overflows its queue. Every broadcast is spaced
-                    # 30 s apart (the larger of the declared delay and the slot) (5.6.1
-                    # boot, 5.7.2 all). hourly, quarter_hour and the daily anchors start
-                    # in the same second, so their slots are offset 0 / 10 / 20 s and the
-                    # lists interleave: at most one launch every 10 s.
+                    # subscriber at once overflows its queue. Each launch takes its own
+                    # 30 s slot: never earlier than its declared delay, and always after
+                    # the slot before it (the list is sorted by delay). hourly, quarter_hour
+                    # and the daily anchors start in the same second, so their slots are
+                    # offset 0 / 10 / 20 s and the lists interleave.
                     delay_seconds: >-
-                      {%- set _d = repeat.item.delay_seconds | default(0) | int(0) -%}
                       {#- A targeted request runs one component now, like an event-driven
                           refresh should; the declared delay spaces broadcast bursts (5.7.0). -#}
                       {%- if trigger.id in ['force_summary', 'force_ninja', 'summary_request'] -%}0
                       {%- else -%}
                         {%- set _off = 10 if trigger.id == 'quarter_hour' else (20 if trigger.id in ['daily_midnight', 'daily_noon'] else 0) -%}
-                        {{ [_d, (repeat.index - 1) * 30 + _off] | max }}
+                        {%- set ns = namespace(slot=-30) -%}
+                        {%- for s in _admitted[:repeat.index] -%}
+                          {%- set _d = s.delay_seconds | default(0) | int(0) -%}
+                          {%- set ns.slot = [((_d + 29) // 30) * 30, ns.slot + 30] | max -%}
+                        {%- endfor -%}
+                        {{ ns.slot + _off }}
                       {%- endif -%}
                     trigger_id: "{{ trigger.id | default('') }}"
                     trigger_platform: "{{ trigger.platform | default('') }}"
@@ -1243,6 +1255,20 @@ script:
         then:
         - delay:
             seconds: "{{ delay_seconds | int(0) }}"
+      # Backpressure: past its run limit FileCabinet drops the call.
+      - wait_template: "{{ state_attr('script.zen_sutra_filecabinet', 'current') | int(0) < 30 }}"
+        timeout:
+          seconds: 30
+        continue_on_timeout: true
+      - if: "{{ not wait.completed }}"
+        then:
+        - action: system_log.write
+          data:
+            level: warning
+            logger: zenos.abbot
+            message: >-
+              FileCabinet stayed busy for 30 s before the kata read for
+              '{{ _al_component }}'; moving on.
       - action: script.zen_sutra_filecabinet
         continue_on_error: true
         data:
@@ -1278,6 +1304,22 @@ script:
               {%- endif -%}
             {%- endfor -%}
             {{ _raw | combine({'value': _val | combine({'events': _ns.kept})}) }}
+      # Wait for room in the Ninja's line (one running, nine waiting). A launch that
+      # never gets room is dropped here, by name, instead of silently by the queue.
+      - wait_template: "{{ state_attr('script.zen_dojotools_ninja_summarizer', 'current') | int(0) < 10 }}"
+        timeout:
+          seconds: 120
+        continue_on_timeout: true
+      - if: "{{ not wait.completed }}"
+        then:
+        - action: system_log.write
+          data:
+            level: warning
+            logger: zenos.abbot
+            message: >-
+              Dropped summary for '{{ _al_component }}' ({{ trigger_id | default('', true) }}):
+              the Ninja queue stayed full for 2 minutes.
+        - stop: Ninja queue full
       - action: script.turn_on
         continue_on_error: true
         target:
@@ -1295,6 +1337,24 @@ script:
               {{ _p[:50000] }}
             index_call_override: "{{ index_call_override | default('', true) }}"
             parent_component_id: "{{ parent_component | default('', true) }}"
+      # Watch the run: 2 minutes with no newer start and still running means hung.
+      - wait_template: "{{ is_state('script.zen_dojotools_ninja_summarizer', 'off') }}"
+        timeout:
+          seconds: 120
+        continue_on_timeout: true
+      - if: >-
+          {%- set _lt = state_attr('script.zen_dojotools_ninja_summarizer', 'last_triggered') -%}
+          {{ not wait.completed and is_state('script.zen_dojotools_ninja_summarizer', 'on') and _lt is not none
+             and (now() - _lt).total_seconds() >= 115 }}
+        then:
+        - action: script.turn_off
+          target:
+            entity_id: script.zen_dojotools_ninja_summarizer
+        - action: system_log.write
+          data:
+            level: warning
+            logger: zenos.abbot
+            message: "Stopped script.zen_dojotools_ninja_summarizer: still running after 2 minutes."
     - if: "{{ _al_job == 'supersummary' }}"
       then:
       - if: "{{ wait_burst | default(true) | bool(true) }}"
@@ -1311,6 +1371,24 @@ script:
           variables:
             post_to_kata_cabinet: true
             supplemental_prompt: "{{ payload | default('', true) }}"
+      # Watch the run: 2 minutes with no newer start and still running means hung.
+      - wait_template: "{{ is_state('script.zen_dojotools_supersummary', 'off') }}"
+        timeout:
+          seconds: 120
+        continue_on_timeout: true
+      - if: >-
+          {%- set _lt = state_attr('script.zen_dojotools_supersummary', 'last_triggered') -%}
+          {{ not wait.completed and is_state('script.zen_dojotools_supersummary', 'on') and _lt is not none
+             and (now() - _lt).total_seconds() >= 115 }}
+        then:
+        - action: script.turn_off
+          target:
+            entity_id: script.zen_dojotools_supersummary
+        - action: system_log.write
+          data:
+            level: warning
+            logger: zenos.abbot
+            message: "Stopped script.zen_dojotools_supersummary: still running after 2 minutes."
     - if: "{{ _al_job == 'heartbeat' }}"
       then:
       - wait_template: "{{ not is_state('script.zen_dojotools_filecabinet', 'on') }}"

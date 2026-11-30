@@ -1,6 +1,9 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Taskmaster
-# Version: 0.12.1
+# Version: 1.0.0
+# v1.0.0 (#10693): task_create only creates or ensures. A chore that already exists is
+#   returned (existing: true), never executed; record work as done with task_complete.
+# v0.13.0 (#10693): task_label chooses the To Do list labeled taskmaster plus that label.
 # v0.12.1 (#10792): task_complete on Inventory needs inventory_kind; a task completes the task, never a chore with the same number. Missing kind writes nothing.
 # v0.12.0 (#10693): task_create files a Radar ticket only when backend=radar is passed, and a plain Grocy task only for backend=inventory. An ordinary task goes to the To Do list found by label, even when Radar is configured. CRM anchors and chore-shaped tasks route as before.
 # v0.11.1 (#10786): optional-plugin calls are guarded with if/then instead of enabled:, so the tool loads on HA 2026.10.4.
@@ -116,7 +119,7 @@ script:
                 summary='Tasks and the day ahead; ask it any when question',
                 display_name='Taskmaster',
                 tier='dojotools',
-                version='0.12.1',
+                version='1.0.0',
                 health={'configured': true, 'status': 'ok', 'notes': []},
                 required_labels=['dojotools', 'zen_kfc_provider'],
                 optional_labels=['taskmaster', 'todo', 'radar', 'inventory', 'crm'],
@@ -428,6 +431,14 @@ script:
             {{ list_name | trim }}
           {%- else -%}
             {%- set ns = namespace(pick='') -%}
+            {#- task_label: the list carrying taskmaster plus that label. -#}
+            {%- set _tl = task_label | default('', true) | string | trim | slugify if task_label is defined and (task_label | default('', true) | string | trim) != '' else '' -%}
+            {%- if _tl != '' -%}
+              {%- set _both = label_entities(_tl) -%}
+              {%- for e in (label_entities('taskmaster') | sort) -%}
+                {%- if ns.pick == '' and e.startswith('todo.') and e in _both -%}{%- set ns.pick = e -%}{%- endif -%}
+              {%- endfor -%}
+            {%- endif -%}
             {%- for _lbl in ['taskmaster_default', 'taskmaster'] -%}
               {%- for e in (label_entities(_lbl) | sort) -%}
                 {%- if ns.pick == '' and e.startswith('todo.') -%}{%- set ns.pick = e -%}{%- endif -%}
@@ -460,7 +471,7 @@ script:
           task_create:
             intent: Create a task, auto-selecting the backend by shape first, then by which tiers are configured. Shape priority — contact/company-linked (Rolodex/Twenty) > chore-shaped (Grocy chore) > general tracking (Radar ticket) > location-tied (Grocy task) > base (To Do).
             needs: [item]
-            optional: [note, contact_id (Twenty contact UUID — if set and CRM is configured, always wins: creates a task_link on that contact regardless of other tiers), company_id (Twenty company UUID — same as contact_id, for a company instead of a person), area (HA area_id — tagged on the created backend object when possible), priority (1 low/2 normal/3 high — Radar only), chore (true if this is a recurring chore-shaped task — routes to Grocy chore instead of Grocy task when Inventory is the active tier and no contact/company was given), period_days (recurrence in days when chore=true, default 7), list_name (To Do list name when falling back to base tier, default is the To Do list labeled taskmaster_default, else the first labeled taskmaster)]
+            optional: [task_label (maintenance, chores, medication, health: chooses the matching To Do list), note, contact_id (Twenty contact UUID — if set and CRM is configured, always wins: creates a task_link on that contact regardless of other tiers), company_id (Twenty company UUID — same as contact_id, for a company instead of a person), area (HA area_id — tagged on the created backend object when possible), priority (1 low/2 normal/3 high — Radar only), chore (true if this is a recurring chore-shaped task — routes to Grocy chore instead of Grocy task when Inventory is the active tier and no contact/company was given), period_days (recurrence in days when chore=true, default 7), list_name (To Do list name when falling back to base tier, default is the To Do list labeled taskmaster_default, else the first labeled taskmaster)]
           task_list:
             intent: Cross-system read. Call with no arguments at all for the landing overview — all open Radar tickets, all house-wide due chores from Inventory, all active CRM-linked tasks, and the base To Do list, merged with per-source counts. Pass area/contact_id/company_id to scope instead — area narrows to Radar tickets tagged that area + Grocy chores in that room specifically (via chores_by_area), contact_id/company_id narrows to that person/company's linked CRM tasks.
             optional: [area (HA area_id — scopes to Radar tickets tagged that area + Grocy chores in that room), contact_id (scope to a Twenty contact's linked tasks), company_id (scope to a Twenty company's linked tasks), list_name (To Do list to include, default is the To Do list labeled taskmaster_default, else the first labeled taskmaster), limit]
@@ -963,23 +974,10 @@ script:
               # configured — Radar has no chore/stock concept at all, so it is
               # never the right fit for this shape.
               #
-              # Grocy chores are a persistent recurring DEFINITION, not a fresh
-              # record per occurrence — calling chores_add with the same fixed
-              # title every time (e.g. stay_release's "Standard turnover clean")
-              # only actually creates a chore the first time; every call after
-              # that silently produced chore_id: null, which the old comparison
-              # below (`_tm_chore_id != ''`) treated as a NON-empty, "successful"
-              # id because None != '' is true in Jinja — a false success that hid
-              # a real, ongoing dispatch failure. Find-by-name first: if the
-              # chore already exists, EXECUTE it (the correct Grocy operation for
-              # "this recurring thing happened again" — logs the occurrence,
-              # advances next_due); only chores_add when it's genuinely new.
-              # Trade-off: a per-call note/tag (e.g. a stay_release correlation
-              # tag) only lands on the chore description at first creation —
-              # chores_execute has no per-execution note field in Grocy. That's
-              # an accepted limitation of chore semantics, not a bug: shared
-              # recurring chores aren't meant to carry per-occurrence detail:
-              # Grocy's own execution log timestamps are the traceability here.
+              # A Grocy chore is a lasting recurring definition. task_create ensures it
+              # exists and never executes it: recording work as done is
+              # task_complete's job. An existing chore is returned as it is (existing:
+              # true); a new note or tag only lands when the chore is first created.
               - conditions:
                 - condition: template
                   value_template: "{{ _tm_inv_ok and _chore }}"
@@ -1004,16 +1002,6 @@ script:
                     - condition: template
                       value_template: "{{ _tm_existing_chore_id is not none }}"
                     sequence:
-                    - if:
-                        - condition: template
-                          value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
-                      then:
-                        - action: script.zen_dojotools_inventory
-                          response_variable: _tm_chore_exec
-                          continue_on_error: true
-                          data:
-                            mode: chores_execute
-                            chore_id: "{{ _tm_existing_chore_id }}"
                     - variables:
                         _tm_chore_id: "{{ _tm_existing_chore_id }}"
                   default:
@@ -1050,6 +1038,7 @@ script:
                       backend: inventory
                       inventory_kind: chore
                       chore_id: "{{ _tm_chore_id }}"
+                      existing: "{{ _tm_existing_chore_id is not none }}"
                       item: "{{ _item }}"
                       area: "{{ _area }}"
                       caller_token: "{{ caller_token }}"
@@ -2507,6 +2496,11 @@ script:
               - inventory
               - todo
               - crm
+      task_label:
+        description: "Optional kind of task as an HA label, e.g. maintenance, chores, medication or health: picks the To Do list labeled taskmaster plus that label. No match, or list_name given, behaves as without it."
+        required: false
+        selector:
+          text:
       list_name:
         description: To Do list name, used when the base tier is active (task_create/task_list/task_complete). Default is the To Do list labeled taskmaster_default, else the first labeled taskmaster.
         required: false

@@ -1,6 +1,10 @@
 ###############################################################################
 # ZenOS-AI Plugin: Kitchen — Mealie Recipe/Kitchen Integration
-# Version: 5.24.3
+# Version: 5.24.6
+# v5.24.6 (#10808): recipes_find answers search_failed when Mealie cannot be searched.
+# v5.24.5 (#10735): recipes_create saves every field (name first, then a verified update) and
+#   returns the recipe id; recipes_update refuses an ingredient food it cannot resolve and
+#   reads the recipe back, answering partial with the problems when it differs.
 # v5.24.3 (#10786): optional-plugin calls are guarded with if/then instead of enabled:, so the tool loads on HA 2026.10.4.
 # v5.24.2: the ingredient-to-recipe reverse map is built; every entry
 #   was lost inside the ingredient loop.
@@ -5706,6 +5710,109 @@ script:
         - stop: return
           response_variable: final_response
 
+    # Mealie's create takes only a name; every other field is written by the
+    # verified update, so nothing is silently dropped.
+    - alias: Early exit — recipes_create
+      choose:
+      - conditions:
+        - condition: template
+          value_template: '{{ case == "recipes_create" }}'
+        sequence:
+        - variables:
+            _rc_in: >-
+              {{ safe_payload if safe_payload is mapping
+                 else (safe_payload | from_json({}) if safe_payload | string | trim != '' else {}) }}
+        - if: "{{ _rc_in is not mapping or (_rc_in.get('name') or '') | string | trim == '' }}"
+          then:
+          - variables:
+              error_response:
+                status: error
+                case: recipes_create
+                message: recipes_create requires a JSON payload with a name. Nothing was written.
+          - stop: return
+            response_variable: error_response
+        - variables:
+            _rc_rest: >-
+              {%- set ns = namespace(o={}) -%}
+              {%- for k, v in _rc_in.items() if k != 'name' -%}
+                {%- if k in ['ingredients', 'recipeIngredient'] and v is not string -%}
+                  {%- set l = namespace(x=[]) -%}
+                  {%- for i in v -%}{%- set l.x = l.x + [{'note': i} if i is string else i] -%}{%- endfor -%}
+                  {%- set ns.o = dict(ns.o, recipeIngredient=l.x) -%}
+                {%- elif k in ['instructions', 'recipeInstructions'] and v is not string -%}
+                  {%- set l = namespace(x=[]) -%}
+                  {%- for i in v -%}{%- set l.x = l.x + [{'text': i} if i is string else i] -%}{%- endfor -%}
+                  {%- set ns.o = dict(ns.o, recipeInstructions=l.x) -%}
+                {%- elif k == 'categories' -%}
+                  {%- set ns.o = dict(ns.o, recipeCategory=v) -%}
+                {%- else -%}
+                  {%- set ns.o = dict(ns.o, **{k: v}) -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ ns.o }}
+        - action: script.zen_sutra_mealie
+          response_variable: _rc_raw
+          data:
+            mode: run
+            method: POST
+            endpoint: recipes
+            payload: '{{ {"name": _rc_in.name} | tojson }}'
+        - variables:
+            _rc_slug: >-
+              {{ _rc_raw.result.content | string | trim | trim('"')
+                 if (_rc_raw.result is mapping and _rc_raw.result.status | default(500) | int(500) < 400) else '' }}
+        - if: "{{ _rc_slug == '' }}"
+          then:
+          - variables:
+              error_response:
+                status: error
+                case: recipes_create
+                message: Mealie did not create the recipe.
+                mealie_api_error: '{{ _rc_raw.result | default({}) }}'
+          - stop: return
+            response_variable: error_response
+        - variables:
+            _rc_upd: {}
+        - if: '{{ _rc_rest | count > 0 }}'
+          then:
+          - action: script.zen_dojotools_kitchen
+            response_variable: _rc_upd
+            continue_on_error: true
+            data:
+              mode: run
+              case: recipes_update
+              recipe_id: '{{ _rc_slug }}'
+              payload: '{{ _rc_rest | tojson }}'
+        - action: script.zen_sutra_mealie
+          response_variable: _rc_get
+          continue_on_error: true
+          data:
+            mode: run
+            method: GET
+            endpoint: 'recipes/{{ _rc_slug }}'
+            payload: '{{ none }}'
+        - variables:
+            _rc_ok: "{{ _rc_rest | count == 0 or (_rc_upd is defined and _rc_upd.get('status') == 'success') }}"
+            _rc_saved: >-
+              {{ _rc_get.result.content if (_rc_get is defined and _rc_get.result is mapping
+                 and _rc_get.result.content is mapping) else {} }}
+        - variables:
+            final_response:
+              status: "{{ 'success' if _rc_ok else 'partial' }}"
+              case: recipes_create
+              recipe_id: "{{ _rc_saved.get('id', '') }}"
+              slug: '{{ _rc_slug }}'
+              verified: '{{ _rc_ok }}'
+              summary: >-
+                {{ 'Recipe created.' if _rc_ok else
+                   'The recipe exists but not every field was saved. Fix it with recipes_update recipe_id=' ~ _rc_slug ~ '; do not create it again.' }}
+              problems: >-
+                {{ [] if _rc_ok else ((_rc_upd.get('problems') or [_rc_upd.get('message', 'update failed')])
+                   if _rc_upd is defined else ['update failed']) }}
+              writes:
+                level: single
+        - stop: return
+          response_variable: final_response
     - alias: Early exit — recipes_create_from_url
       choose:
       - conditions:
@@ -5741,6 +5848,9 @@ script:
                 error_response:
                   status: error
                   case: recipes_create_from_url
+                  next_step: >-
+                    Mealie could not import that page (blocked, bad address or unsupported layout).
+                    Check recipes_find, then use recipes_create with name, ingredients and instructions.
                   message: "{{\n  {\n    \"mealie_api_error\": {\n      \"http_status\": _rcu_create_raw.result.status | default(''),\n      \"detail\": _rcu_create_raw.result.content.detail | default(_rcu_create_raw.result.content) | default('')\n    }\n  }\n}}"
             - stop: return
               response_variable: error_response
@@ -6316,6 +6426,19 @@ script:
             mode: run
             case: recipes_list
             queryFilter: 'tags.slug="{{ _rf_slug }}"'
+        # A search that could not reach Mealie is not "no such recipe" (#10808).
+        - if: "{{ _rf_name_resp is not defined or _rf_name_resp is not mapping or _rf_name_resp.get('status') != 'success' }}"
+          then:
+          - variables:
+              error_response:
+                status: error
+                case: recipes_find
+                code: search_failed
+                message: >-
+                  The recipe search did not run: Mealie could not be reached or refused the
+                  request. This does not mean the recipe is missing.
+          - stop: return
+            response_variable: error_response
         - variables:
             _rf_name_items: >-
               {{ _rf_name_resp.get('raw', {}).get('api', {}).get('result', {}).get('content', {}).get('items', [])
@@ -6520,6 +6643,35 @@ script:
                   {{ ns.out }}
             - variables:
                 _ru_merged: '{{ _ru_merged | combine({"recipeIngredient": _ru_ing_list}) }}'
+        # A food reference Mealie cannot resolve is saved as food:null, so refuse it
+        # before the write. Free text (no food) is fine.
+        - variables:
+            _ru_bad_food: >-
+              {%- set ns = namespace(bad=[]) -%}
+              {%- for ing in (_ru_merged.get('recipeIngredient') or []) -%}
+                {%- set f = ing.get('food') if ing is mapping else none -%}
+                {%- if ing is not mapping or (f is not none and (f is not mapping
+                       or (f.get('id') or '') | string | trim == ''
+                       or (f.get('name') or '') | string | trim == '')) -%}
+                  {%- set ns.bad = ns.bad + [loop.index] -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ ns.bad }}
+        - if: '{{ _ru_bad_food | count > 0 }}'
+          then:
+          - variables:
+              error_response:
+                status: error
+                case: recipes_update
+                code: unresolved_ingredient
+                recipe_id: '{{ _ru_recipe_id }}'
+                ingredient_positions: '{{ _ru_bad_food }}'
+                message: >-
+                  Nothing was written. Ingredient(s) {{ _ru_bad_food | join(', ') }} need a food
+                  with an existing id (find it with foods_find, or food_add first), or no food
+                  at all with the text in note.
+          - stop: return
+            response_variable: error_response
         # --- TAG HYDRATION — same bug class as the
         #     food-reference hydration above, one field over. The GET response's
         #     tags field is a list of FULL tag objects ({id, groupId, name, slug}),
@@ -6609,13 +6761,54 @@ script:
                   message: "{{\n  {\n    \"mealie_api_error\": {\n      \"http_status\": _ru_put_raw.result.status | default(''),\n      \"detail\": _ru_put_raw.result.content.detail | default(_ru_put_raw.result.content) | default('')\n    }\n  }\n}}"
             - stop: return
               response_variable: error_response
+        # Read back: "success" means Mealie holds what was sent.
+        - action: script.zen_sutra_mealie
+          response_variable: _ru_back_raw
+          continue_on_error: true
+          data:
+            mode: run
+            method: GET
+            endpoint: 'recipes/{{ _ru_recipe.get("id") or _ru_recipe_id }}'
+            payload: '{{ none }}'
+        - variables:
+            _ru_problems: >-
+              {%- set r = _ru_back_raw.result.content if (_ru_back_raw is defined and _ru_back_raw.result is mapping) else none -%}
+              {%- set ns = namespace(p=[]) -%}
+              {%- if r is not mapping -%}
+                {%- set ns.p = ['the saved recipe could not be read back'] -%}
+              {%- else -%}
+                {%- set sent = _ru_payload_parsed -%}
+                {%- for k in ['name', 'description', 'recipeServings', 'orgURL', 'recipeYield'] if k in sent -%}
+                  {%- if (r.get(k) | string | trim) != (sent[k] | string | trim)
+                         and (r.get(k) | float(none)) != (sent[k] | float('x')) -%}
+                    {%- set ns.p = ns.p + [k ~ ' was not saved as sent'] -%}
+                  {%- endif -%}
+                {%- endfor -%}
+                {%- for k in ['recipeIngredient', 'recipeInstructions'] if k in sent -%}
+                  {%- if (r.get(k) or []) | count != (_ru_merged.get(k) or []) | count -%}
+                    {%- set ns.p = ns.p + [k ~ ' count differs'] -%}
+                  {%- endif -%}
+                {%- endfor -%}
+                {%- if 'recipeIngredient' in sent -%}
+                  {%- set got = r.get('recipeIngredient') or [] -%}
+                  {%- for ing in _ru_merged.get('recipeIngredient') or [] -%}
+                    {%- if ing.get('food') is mapping and loop.index0 < got | count
+                           and got[loop.index0].get('food') is not mapping -%}
+                      {%- set ns.p = ns.p + ['ingredient ' ~ loop.index ~ ' lost its food'] -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                {%- endif -%}
+              {%- endif -%}
+              {{ ns.p }}
         - variables:
             final_response:
-              status: success
+              status: "{{ 'success' if _ru_problems | count == 0 else 'partial' }}"
               case: recipes_update
               recipe_id: '{{ _ru_recipe_id }}'
               recipe_name: '{{ _ru_merged.name | default("") }}'
               fields_changed: '{{ _ru_payload_parsed.keys() | list if _ru_payload_parsed is mapping else [] }}'
+              verified: '{{ _ru_problems | count == 0 }}'
+              problems: '{{ _ru_problems }}'
               writes:
                 level: single
         - stop: return

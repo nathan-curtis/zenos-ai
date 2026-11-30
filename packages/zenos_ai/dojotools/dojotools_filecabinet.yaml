@@ -1,7 +1,12 @@
 ###############################################################################
 # ZenOS-AI: FileCabinet DojoTool + FileCabinet Sutra
 # File: dojotools_filecabinet.yaml
-# Version: 6.43.1
+# Version: 6.43.3
+# v6.43.3 (#10794): both FileCabinet scripts run up to 40 at once; the default of 10 dropped
+#   calls in bursts. The warning past 40 stays: it means something is looping.
+# v6.43.2 (#10793): move and copy confirm every drawer of a tree by value, meta and ACL, not by
+#   timestamp alone. Move removes nothing until the whole tree is confirmed; a failure returns
+#   partial with the failed keys and leaves the source intact. Child labels move with the tree.
 # v6.43.1 (#10786): optional-plugin calls are guarded with if/then instead of enabled:, so the tool loads on HA 2026.10.4.
 # v6.43.0: no split trees. A cross-cabinet mount and its tree live in one place: set_mount, a
 #   create/update/upsert whose value is a mount pointer is refused
@@ -269,6 +274,7 @@ script:
       trees. get returns subdrawers+has_children. move/delete/copy cascade
       to all children. move child writes are verified before source delete.
     mode: parallel
+    max: 40
     icon: mdi:cabinet
     fields:
       mode:
@@ -3072,6 +3078,21 @@ script:
                   message: "guarded: destination '{{ destination_path | default('') }}' resolves to the source key '{{ _key }}'; nothing was moved."
                   trace:
                     caller_token: "{{ _caller_token }}"
+          - conditions:
+            - condition: template
+              value_template: "{{ _dest.startswith(_key ~ '/') and (_dest_vol in ['', _vol]) }}"
+            sequence:
+            - variables:
+                result:
+                  status: error
+                  tool: zen_sutra_filecabinet
+                  action: move
+                  code: dest_inside_source
+                  key: "{{ _key }}"
+                  volume: "{{ _vol }}"
+                  message: "guarded: the destination is inside the source tree; nothing was moved."
+                  trace:
+                    caller_token: "{{ _caller_token }}"
         - if: "{{ result is not defined }}"
           then:
           - variables:
@@ -3158,131 +3179,6 @@ script:
                           caller_token: "{{ _caller_token }}"
               - if: "{{ result is not defined }}"
                 then:
-                - event: remove_variable_legacy
-                  event_data:
-                    key: "{{- _key -}}"
-                    volume_entity: "{{- _vol -}}"
-                - variables:
-                    _src_slug: "{{- _key -}}"
-                    _dest_slug: "{{- _dest -}}"
-                - variables:
-                    _raw_index_move: >-
-                      {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
-                      {%- set _v_s = (state_attr(_vol, 'variables') if state_attr(_vol, 'variables') is mapping else {}) -%}
-                      {%- set _v = _v_s if _v_s is mapping else (_v_s | from_json(none) if _v_s is string else none) -%}
-                      {%- set _ci = ((_v if _v is mapping else {}).get('_label_index', {}).get('value', {})) -%}
-                      {%- set _ci = _ci if _ci is mapping else (_ci | from_json(none) if _ci is string and _ci | trim not in ['', '{}', 'null'] else {}) -%}
-                      {{- _ci if _ci is mapping else {} -}}
-                    _is_xcab_move: "{{ _dest_vol != '' and _dest_vol != _vol }}"
-                - variables:
-                    _src_index_pruned: >-
-                      {%- if _raw_index_move is mapping -%}
-                        {%- set _ns = namespace(val = {}) -%}
-                        {%- for label, drawers in _raw_index_move.items() -%}
-                          {%- if drawers is iterable and not drawers is string -%}
-                            {%- set new_list = drawers | reject('equalto', _src_slug) | list -%}
-                            {%- if new_list | length > 0 -%}
-                              {%- set _ns.val = _ns.val | combine({label: new_list}) -%}
-                            {%- endif -%}
-                          {%- elif drawers not in [_src_slug, '', none] -%}
-                            {%- set _ns.val = _ns.val | combine({label: [drawers]}) -%}
-                          {%- endif -%}
-                        {%- endfor -%}
-                        {{- _ns.val -}}
-                      {%- else -%}
-                        {}
-                      {%- endif -%}
-                    _moved_labels: >-
-                      {%- if _raw_index_move is mapping -%}
-                        {%- set _ns = namespace(labels=[]) -%}
-                        {%- for label, drawers in _raw_index_move.items() -%}
-                          {%- if (drawers is iterable and not drawers is string and _src_slug in drawers) or drawers == _src_slug -%}
-                            {%- set _ns.labels = _ns.labels + [label] -%}
-                          {%- endif -%}
-                        {%- endfor -%}
-                        {{- _ns.labels -}}
-                      {%- else -%}
-                        []
-                      {%- endif -%}
-                    _migrated_index: >-
-                      {%- if _raw_index_move is mapping and not _is_xcab_move -%}
-                        {%- set _ns = namespace(val = {}) -%}
-                        {%- for label, drawers in _raw_index_move.items() -%}
-                          {%- if drawers is iterable and not drawers is string -%}
-                            {%- set had_src = _src_slug in drawers -%}
-                            {%- set new_list = drawers | reject('equalto', _src_slug) | list -%}
-                            {%- if had_src -%}
-                              {%- set new_list = (new_list + [_dest_slug]) | unique | list -%}
-                            {%- endif -%}
-                            {%- if new_list | length > 0 -%}
-                              {%- set _ns.val = _ns.val | combine({label: new_list}) -%}
-                            {%- endif -%}
-                          {%- elif drawers == _src_slug -%}
-                            {%- set _ns.val = _ns.val | combine({label: [_dest_slug]}) -%}
-                          {%- elif drawers not in ['', none] -%}
-                            {%- set _ns.val = _ns.val | combine({label: [drawers]}) -%}
-                          {%- endif -%}
-                        {%- endfor -%}
-                        {{- _ns.val -}}
-                      {%- else -%}
-                        {}
-                      {%- endif -%}
-                - choose:
-                  - conditions:
-                    - condition: template
-                      value_template: "{{ _is_xcab_move and _moved_labels | length > 0 }}"
-                    sequence:
-                    - event: set_variable_legacy
-                      event_data:
-                        key: _label_index
-                        value: "{{- _src_index_pruned | tojson -}}"
-                        set_timestamp: true
-                        volume_entity: "{{- _vol -}}"
-                    - variables:
-                        _dest_raw_index: >-
-                          {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
-                          {%- set _v_s = (state_attr(_dest_vol, 'variables') if state_attr(_dest_vol, 'variables') is mapping else {}) -%}
-                          {%- set _v = _v_s if _v_s is mapping else (_v_s | from_json(none) if _v_s is string else none) -%}
-                          {%- set _ci = ((_v if _v is mapping else {}).get('_label_index', {}).get('value', {})) -%}
-                          {%- set _ci = _ci if _ci is mapping else (_ci | from_json(none) if _ci is string and _ci | trim not in ['', '{}', 'null'] else {}) -%}
-                          {{- _ci if _ci is mapping else {} -}}
-                    - variables:
-                        _dest_merged_index: >-
-                          {%- set _ns = namespace(val = _dest_raw_index if _dest_raw_index is mapping else {}) -%}
-                          {%- for label in _moved_labels -%}
-                            {%- set existing = _ns.val.get(label, []) -%}
-                            {%- set existing = existing if existing is iterable and existing is not string else [existing] -%}
-                            {%- set _ns.val = _ns.val | combine({label: (existing + [_dest_slug]) | unique | list}) -%}
-                          {%- endfor -%}
-                          {{- _ns.val -}}
-                    - event: set_variable_legacy
-                      event_data:
-                        key: _label_index
-                        value: "{{- _dest_merged_index | tojson -}}"
-                        set_timestamp: true
-                        volume_entity: "{{- _dest_vol -}}"
-                  - conditions:
-                    - condition: template
-                      value_template: "{{ not _is_xcab_move and _migrated_index != _raw_index_move }}"
-                    sequence:
-                    - event: set_variable_legacy
-                      event_data:
-                        key: _label_index
-                        value: "{{- _migrated_index | tojson -}}"
-                        set_timestamp: true
-                        volume_entity: "{{- _vol -}}"
-                - variables:
-                    result:
-                      status: success
-                      tool: zen_sutra_filecabinet
-                      action: move
-                      from_key: "{{ _key }}"
-                      to_key: "{{ _dest }}"
-                      from_volume: "{{ _vol }}"
-                      to_volume: "{{ _dest_vol if _dest_vol != '' else _vol }}"
-                      write_verified: true
-                      trace:
-                        caller_token: "{{ _caller_token }}"
                 - variables:
                     _child_keys_mov: >-
                       {%- set _v0 = state_attr(_vol, 'variables') | default({}, true) -%}
@@ -3313,14 +3209,182 @@ script:
                         {{ (state_attr(_dest_vol if _dest_vol != '' else _vol, 'variables') or {}).get(_child_dest_mov, {}).get('timestamp', '') >= _now }}
                       timeout: "00:00:30"
                       continue_on_timeout: true
-                    - if:
-                      - condition: template
-                        value_template: "{{ wait.completed }}"
-                      then:
-                      - event: remove_variable_legacy
-                        event_data:
-                          key: "{{ repeat.item }}"
-                          volume_entity: "{{ _vol }}"
+                - variables:
+                    _mov_failed: >-
+                      {%- set _s = state_attr(_vol, 'variables') or {} -%}
+                      {%- set _d = state_attr((_dest_vol if _dest_vol != '' else _vol), 'variables') or {} -%}
+                      {%- set ns = namespace(bad=[]) -%}
+                      {%- for k in [_key] + _child_keys_mov -%}
+                        {%- set a = _s.get(k) -%}
+                        {%- set b = _d.get(_dest if k == _key else k | replace(_key ~ '/', _dest ~ '/', 1)) -%}
+                        {%- set ok = false -%}
+                        {%- if a is mapping and b is mapping and b.get('timestamp', '') >= _now -%}
+                          {%- set av = a.get('value') -%}{%- set bv = b.get('value') -%}
+                          {%- set av = av | from_json(av) if av is string else av -%}
+                          {%- set bv = bv | from_json(bv) if bv is string else bv -%}
+                          {%- set ok = av == bv or av | string | trim == bv | string | trim -%}
+                          {%- if a.get('meta') is mapping -%}
+                            {%- for mk, mv in a.get('meta').items() -%}
+                              {%- if (b.get('meta') or {}).get(mk) != mv -%}{%- set ok = false -%}{%- endif -%}
+                            {%- endfor -%}
+                          {%- endif -%}
+                          {%- if a.get('acl') is mapping and a.get('acl') | count > 0 and b.get('acl') != a.get('acl') -%}
+                            {%- set ok = false -%}
+                          {%- endif -%}
+                        {%- endif -%}
+                        {%- if not ok -%}{%- set ns.bad = ns.bad + [k] -%}{%- endif -%}
+                      {%- endfor -%}
+                      {{ ns.bad }}
+                - if: "{{ _mov_failed | count > 0 }}"
+                  then:
+                  - variables:
+                      result:
+                        status: partial
+                        tool: zen_sutra_filecabinet
+                        action: move
+                        code: tree_move_incomplete
+                        from_key: "{{ _key }}"
+                        to_key: "{{ _dest }}"
+                        from_volume: "{{ _vol }}"
+                        to_volume: "{{ _dest_vol if _dest_vol != '' else _vol }}"
+                        write_verified: false
+                        failed_keys: "{{ _mov_failed }}"
+                        retained_keys: "{{ [_key] + _child_keys_mov }}"
+                        message: >-
+                          Nothing was removed: {{ _mov_failed | count }} of {{ (_child_keys_mov | count) + 1 }} drawers
+                          were not confirmed at the destination. The whole source tree is intact; verified copies
+                          remain at the destination. Fix the cause and run the same move again.
+                        trace:
+                          caller_token: "{{ _caller_token }}"
+              - if: "{{ result is not defined }}"
+                then:
+                - event: remove_variable_legacy
+                  event_data:
+                    key: "{{- _key -}}"
+                    volume_entity: "{{- _vol -}}"
+                - repeat:
+                    for_each: "{{ _child_keys_mov }}"
+                    sequence:
+                    - event: remove_variable_legacy
+                      event_data:
+                        key: "{{ repeat.item }}"
+                        volume_entity: "{{ _vol }}"
+                - variables:
+                    _src_slug: "{{- _key -}}"
+                    _dest_slug: "{{- _dest -}}"
+                - variables:
+                    _raw_index_move: >-
+                      {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+                      {%- set _v_s = (state_attr(_vol, 'variables') if state_attr(_vol, 'variables') is mapping else {}) -%}
+                      {%- set _v = _v_s if _v_s is mapping else (_v_s | from_json(none) if _v_s is string else none) -%}
+                      {%- set _ci = ((_v if _v is mapping else {}).get('_label_index', {}).get('value', {})) -%}
+                      {%- set _ci = _ci if _ci is mapping else (_ci | from_json(none) if _ci is string and _ci | trim not in ['', '{}', 'null'] else {}) -%}
+                      {{- _ci if _ci is mapping else {} -}}
+                    _is_xcab_move: "{{ _dest_vol != '' and _dest_vol != _vol }}"
+                - variables:
+                    _src_index_pruned: >-
+                      {%- set _map = {_src_slug: _dest_slug} -%}
+                      {%- set mp = namespace(m=_map) -%}
+                      {%- for k in _child_keys_mov -%}
+                        {%- set mp.m = dict(mp.m, **{k: k | replace(_src_slug ~ '/', _dest_slug ~ '/', 1)}) -%}
+                      {%- endfor -%}
+                      {%- set _ns = namespace(val={}) -%}
+                      {%- for label, drawers in (_raw_index_move if _raw_index_move is mapping else {}).items() -%}
+                        {%- set cur = [drawers] if drawers is string else (drawers | list if drawers is iterable else []) -%}
+                        {%- set cur = cur | reject('equalto', '') | list -%}
+                        {%- set new = cur | reject('in', mp.m) | list -%}
+                        {%- if new | count > 0 -%}{%- set _ns.val = _ns.val | combine({label: new}) -%}{%- endif -%}
+                      {%- endfor -%}
+                      {{- _ns.val -}}
+                    _moved_labels: >-
+                      {%- set _map = {_src_slug: _dest_slug} -%}
+                      {%- set mp = namespace(m=_map) -%}
+                      {%- for k in _child_keys_mov -%}
+                        {%- set mp.m = dict(mp.m, **{k: k | replace(_src_slug ~ '/', _dest_slug ~ '/', 1)}) -%}
+                      {%- endfor -%}
+                      {%- set _ns = namespace(val={}) -%}
+                      {%- for label, drawers in (_raw_index_move if _raw_index_move is mapping else {}).items() -%}
+                        {%- set cur = [drawers] if drawers is string else (drawers | list if drawers is iterable else []) -%}
+                        {%- set cur = cur | reject('equalto', '') | list -%}
+                        {%- set new = cur | select('in', mp.m) | list -%}
+                        {%- if new | count > 0 -%}
+                          {%- set m2 = namespace(l=[]) -%}
+                          {%- for d in new -%}{%- set m2.l = m2.l + [mp.m[d]] -%}{%- endfor -%}
+                          {%- set _ns.val = _ns.val | combine({label: m2.l}) -%}
+                        {%- endif -%}
+                      {%- endfor -%}
+                      {{- _ns.val -}}
+                    _migrated_index: >-
+                      {%- set _map = {_src_slug: _dest_slug} -%}
+                      {%- set mp = namespace(m=_map) -%}
+                      {%- for k in _child_keys_mov -%}
+                        {%- set mp.m = dict(mp.m, **{k: k | replace(_src_slug ~ '/', _dest_slug ~ '/', 1)}) -%}
+                      {%- endfor -%}
+                      {%- set _ns = namespace(val={}) -%}
+                      {%- for label, drawers in (_raw_index_move if _raw_index_move is mapping else {}).items() -%}
+                        {%- set cur = [drawers] if drawers is string else (drawers | list if drawers is iterable else []) -%}
+                        {%- set cur = cur | reject('equalto', '') | list -%}
+                        {%- set m2 = namespace(l=[]) -%}
+                        {%- for d in cur -%}{%- set m2.l = m2.l + [mp.m.get(d, d)] -%}{%- endfor -%}
+                        {%- if m2.l | count > 0 -%}{%- set _ns.val = _ns.val | combine({label: m2.l | unique | list}) -%}{%- endif -%}
+                      {%- endfor -%}
+                      {{- _ns.val -}}
+                - choose:
+                  - conditions:
+                    - condition: template
+                      value_template: "{{ _is_xcab_move and _moved_labels | length > 0 }}"
+                    sequence:
+                    - event: set_variable_legacy
+                      event_data:
+                        key: _label_index
+                        value: "{{- _src_index_pruned | tojson -}}"
+                        set_timestamp: true
+                        volume_entity: "{{- _vol -}}"
+                    - variables:
+                        _dest_raw_index: >-
+                          {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+                          {%- set _v_s = (state_attr(_dest_vol, 'variables') if state_attr(_dest_vol, 'variables') is mapping else {}) -%}
+                          {%- set _v = _v_s if _v_s is mapping else (_v_s | from_json(none) if _v_s is string else none) -%}
+                          {%- set _ci = ((_v if _v is mapping else {}).get('_label_index', {}).get('value', {})) -%}
+                          {%- set _ci = _ci if _ci is mapping else (_ci | from_json(none) if _ci is string and _ci | trim not in ['', '{}', 'null'] else {}) -%}
+                          {{- _ci if _ci is mapping else {} -}}
+                    - variables:
+                        _dest_merged_index: >-
+                          {%- set _ns = namespace(val = _dest_raw_index if _dest_raw_index is mapping else {}) -%}
+                          {%- for label, added in _moved_labels.items() -%}
+                            {%- set existing = _ns.val.get(label, []) -%}
+                            {%- set existing = existing if existing is iterable and existing is not string else [existing] -%}
+                            {%- set _ns.val = _ns.val | combine({label: (existing | list + added) | unique | list}) -%}
+                          {%- endfor -%}
+                          {{- _ns.val -}}
+                    - event: set_variable_legacy
+                      event_data:
+                        key: _label_index
+                        value: "{{- _dest_merged_index | tojson -}}"
+                        set_timestamp: true
+                        volume_entity: "{{- _dest_vol -}}"
+                  - conditions:
+                    - condition: template
+                      value_template: "{{ not _is_xcab_move and _migrated_index != _raw_index_move }}"
+                    sequence:
+                    - event: set_variable_legacy
+                      event_data:
+                        key: _label_index
+                        value: "{{- _migrated_index | tojson -}}"
+                        set_timestamp: true
+                        volume_entity: "{{- _vol -}}"
+                - variables:
+                    result:
+                      status: success
+                      tool: zen_sutra_filecabinet
+                      action: move
+                      from_key: "{{ _key }}"
+                      to_key: "{{ _dest }}"
+                      from_volume: "{{ _vol }}"
+                      to_volume: "{{ _dest_vol if _dest_vol != '' else _vol }}"
+                      write_verified: true
+                      trace:
+                        caller_token: "{{ _caller_token }}"
     - choose:
       - conditions:
         - condition: template
@@ -3521,6 +3585,48 @@ script:
                       acl: "{{ (_child_raw_cpy.get('acl') if (_child_raw_cpy is mapping and _child_raw_cpy.get('acl') is mapping and _child_raw_cpy.get('acl') | count > 0) else '') }}"
                       volume_entity: "{{ _cpy_dest_vol }}"
                       set_timestamp: true
+              - wait_template: >-
+                  {% set _d = state_attr(_cpy_dest_vol, 'variables') or {} %}
+                  {% set ns = namespace(ok=true) %}
+                  {% for k in (_child_keys_cpy if _write_verified else []) %}
+                    {% if (_d.get(k | replace(_key ~ '/', _dest ~ '/', 1)) or {}).get('timestamp', '') < _now %}{% set ns.ok = false %}{% endif %}
+                  {% endfor %}
+                  {{ ns.ok }}
+                timeout: "00:00:30"
+                continue_on_timeout: true
+              - variables:
+                  _cpy_failed: >-
+                    {%- set _s = state_attr(_vol, 'variables') or {} -%}
+                    {%- set _d = state_attr(_cpy_dest_vol, 'variables') or {} -%}
+                    {%- set ns = namespace(bad=[]) -%}
+                    {%- for k in (_child_keys_cpy if _write_verified else []) -%}
+                      {%- set a = _s.get(k) -%}
+                      {%- set b = _d.get(_dest if k == _key else k | replace(_key ~ '/', _dest ~ '/', 1)) -%}
+                      {%- set ok = false -%}
+                      {%- if a is mapping and b is mapping and b.get('timestamp', '') >= _now -%}
+                        {%- set av = a.get('value') -%}{%- set bv = b.get('value') -%}
+                        {%- set av = av | from_json(av) if av is string else av -%}
+                        {%- set bv = bv | from_json(bv) if bv is string else bv -%}
+                        {%- set ok = av == bv or av | string | trim == bv | string | trim -%}
+                        {%- if a.get('meta') is mapping -%}
+                          {%- for mk, mv in a.get('meta').items() -%}
+                            {%- if (b.get('meta') or {}).get(mk) != mv -%}{%- set ok = false -%}{%- endif -%}
+                          {%- endfor -%}
+                        {%- endif -%}
+                        {%- if a.get('acl') is mapping and a.get('acl') | count > 0 and b.get('acl') != a.get('acl') -%}
+                          {%- set ok = false -%}
+                        {%- endif -%}
+                      {%- endif -%}
+                      {%- if not ok -%}{%- set ns.bad = ns.bad + [k] -%}{%- endif -%}
+                    {%- endfor -%}
+                    {{ ns.bad }}
+              - if: "{{ _cpy_failed | count > 0 }}"
+                then:
+                - variables:
+                    result: >-
+                      {{ result | combine({'status': 'partial', 'write_verified': false, 'code': 'tree_copy_incomplete',
+                           'failed_keys': _cpy_failed,
+                           'message': 'The parent was copied but ' ~ (_cpy_failed | count) ~ ' child drawers were not confirmed at the destination. The source is unchanged; run the same copy again.'}) }}
     - choose:
       - conditions:
         - condition: template
@@ -5420,6 +5526,7 @@ script:
       move/delete/copy cascade to all children, child writes verified before delete.
       Use mode=help for field reference.
     mode: parallel
+    max: 40
     icon: mdi:bookshelf
     fields:
       mode:
@@ -5894,7 +6001,7 @@ script:
                 summary='Read and write cabinet drawers and the wiki',
                 display_name='FileCabinet — Knowledge Stack Surface',
                 tier='dojotools',
-                version='6.43.1',
+                version='6.43.3',
                 health={'configured': true, 'status': 'ok', 'notes': []},
                 required_labels=['dojotools'],
                 optional_labels=['cabinet', 'wiki_js', 'knowledge', 'documents'],
