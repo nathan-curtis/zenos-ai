@@ -9,7 +9,7 @@
 
 - **Beta 1** (2026-11-18): the release as first published.
 - **Beta 2** (2026-11-25): Cortex 48 'True North', Autovac's `swap_robot`, mounts that carry their whole tree, the Plant summaries, the Abbot's new shape, stale summaries flagged, and the Oracle preview.
-- **Beta 3** (2026-11-30): ZenOS loads on Home Assistant 2026.10.4 again, steadier background summaries, Taskmaster 1.0, confirmed list writes, safe folder moves, stricter Oracle decisions, and fixes across Autovac, rooms, covers, recipes and inventory.
+- **Beta 3** (2026-12-01): ZenOS loads on Home Assistant 2026.10.4 again, decision mode starts working in the background, a much faster room summary, steadier background summaries, Taskmaster 1.0, confirmed list writes, safe folder moves, stricter Oracle decisions, and fixes across Autovac, rooms, covers, recipes and inventory.
 
 <!-- Minimum Home Assistant version: to confirm. Room Manager's timers use the timer.finished trigger (about 2026.5); Spook needs 2026.11. -->
 
@@ -21,7 +21,7 @@ The house gets left home alone.
 
 Spinal Tap put locks on the cabinets and a pass in every agent's hand. Home Alone gives the house something to do with them. Security Manager grows from a panel reader into the house's security. It can tell you whether the house is ready to arm and keeps a record of what it did on its own. Once you turn them on, it also lights the house at dusk, lights the way in when you get home after dark, watches the garage doors, steps the alarm aside for the vacuum, and tells you when the range is on with nobody home. Climate learns which rooms each air handler serves and offers to pause the HVAC when a window's left open. A new Weather tool gives every other tool the forecast.
 
-The tools come up to a capability baseline: each gets a scored summary, a read cert of its own, and a background summary the agent can rely on. Underneath, the house's background thinking gets a calmer head. The Abbot only decides what runs. Maintenance and life-safety have their own lanes, and a routine refresh is a request, never a force. And a preview, Oracle, lets a component ask whether a change is worth a fresh summary before it pays for one.
+The tools come up to a capability baseline: each gets a scored summary, a read cert of its own, and a background summary the agent can rely on. Underneath, the house's background thinking gets a calmer head. The Abbot only decides what runs. Maintenance and life-safety have their own lanes, and a routine refresh is a request, never a force. And a preview, Oracle, lets the house ask whether a change is worth a fresh summary before it pays for one.
 
 Every new behavior is off until you turn it on, and each one acts only on grants you approved.
 
@@ -58,14 +58,14 @@ Each one is off until you turn it on, unless it says otherwise.
 - **Expired stock:** the agent lists what has really expired, leaves out dates that were never real, and wastes only what you approve. *(Grocy plugin.)*
 - **Nobody could be asked:** a question that reached no phone answers that straight away, instead of waiting out a tap that can't come. *(Always on.)*
 - **A leak, an alarm or smoke:** the agent's summary of it starts at once, ahead of routine work. *(With the background summaries on.)*
-- **Judgment calls:** ask whether the forecast has changed enough to matter, when's the best time to mow, whether the hot tub is ready for a soak, whether a ticket looks ready to close, whether an overdue task is still real, or whether a room is really empty. Each answer is advice and says what it looked at. *(Preview; off until you turn on decision mode.)*
+- **Judgment calls:** ask whether the forecast has changed enough to matter, when's the best time to mow, whether the hot tub is ready for a soak, whether two tickets are duplicates, whether tasks can be grouped or clash, whether an outdoor job should move, whether a room is ready for a guest, or whether an event is worth interrupting you. Each answer is advice and says what it looked at. *(Preview; off until you turn on decision mode.)*
 
 ---
 
 ## Added
 
 - **Security Manager 5.10.0 to 5.29.0:** readiness, temporary overrides, the activity ledger, `lens`, the Zen Security Sentry, vacuum sync, the occupied-while-away notice, dusk and dawn lighting, arrival lights, exterior covers, the appliance sentry, a camera look when a watched cover opens, the weather close on any `cover_close_signal`, and `summary` behind `zenos.security.read`. See [Security Manager](../components/security_manager.md#readiness-overrides-and-activity).
-- **Autovac 5.8.0 to 5.14.2:**
+- **Autovac 5.8.0 to 5.14.9:**
   - its own scored component, behind `zenos.autovac.status`;
   - `swap_robot`: replace your robot vacuum, and Autovac moves to the new one and keeps the old one's maintenance records;
   - the Roborock Qrevo Edge 3 Pro parts catalog; a part not confirmed for the exact model is tracked but never reordered;
@@ -76,19 +76,19 @@ Each one is off until you turn it on, unless it says otherwise.
   - the vacuum's security settings.
 
   See [Autovac](../components/autovac.md#replacing-the-robot).
-- **Weather 1.0 to 1.2 (new):** current conditions, the forecast by day part, and scored hazards for freeze, heat, storm, wind, rain and snow, behind `zenos.weather.read`. The source is the entity labeled `main_weather`. It's also an Oracle host, four templates behind `zenos.decision.component.weather`. See [Weather](../scripts/zen_dojotools_weather_readme.md).
+- **Weather 1.0 to 1.4 (new):** current conditions, the forecast by day part, and scored hazards for freeze, heat, storm, wind, rain and snow, behind `zenos.weather.read`. The source is the entity labeled `main_weather`. It's also an Oracle host, five templates behind `zenos.decision.component.weather`. See [Weather](../scripts/zen_dojotools_weather_readme.md).
 - **Climate 2.3.0 to 2.5.1:** a scored summary and the `climate` component, and the envelope offer. Room Manager's `hvac_coverage` says which rooms each air handler serves. See [Climate](../scripts/zen_dojotools_climate_readme.md).
-- **Taskmaster 0.10.0, 0.11.0:** briefing and almanac read the Weather tool: the next 24 hours' high and low, and hazards with when they start. It's also an Oracle host (never medications). See [Taskmaster](../kung_fu/taskmaster.md).
-- **Spa Master 5.7.0 to 5.10.0:** a scored summary and the `spamaster` component, behind `zenos.spa.read`, and an Oracle host. Chemistry is judged against its 24-hour trend. See [Spa Master](../components/spamaster.md).
-- **Service Desk 0.6.0 to 0.8.0 (Zammad plugin):** a scored summary and the `servicedesk` component, behind `zenos.service.read`, and an Oracle host. See [Zammad](../plugins/zammad.md).
+- **Taskmaster 0.10.0 to 1.2.1:** briefing and almanac read the Weather tool: the next 24 hours' high and low, and hazards with when they start. It's also an Oracle host (never medications). See [Taskmaster](../kung_fu/taskmaster.md).
+- **Spa Master 5.7.0 to 5.11.1:** a scored summary and the `spamaster` component, behind `zenos.spa.read`, and an Oracle host. Chemistry is judged against its 24-hour trend. See [Spa Master](../components/spamaster.md).
+- **Service Desk 0.6.0 to 0.10.0 (Zammad plugin):** a scored summary and the `servicedesk` component, behind `zenos.service.read`, and an Oracle host. See [Zammad](../plugins/zammad.md).
 - **Rolodex 1.16.0 to 1.16.2 (Twenty plugin):** a scored summary of guest stays (rooms and dates, never names) that seeds the `rolodex` component, behind `zenos.rolodex.read`. See [Twenty](../plugins/twenty.md).
 - **Library 6.16.0, 6.16.1:** a scored summary of the Paperless inbox and failed imports (counts and file names, never content) and the first `library` component, behind `zenos.library.read`. See [Library](../scripts/zen_dojotools_library_readme.md).
 - **A plugin that's installed but not set up scores 0** in the Service Desk, Rolodex and Library summaries, instead of reporting itself unreachable every hour.
-- **Room Manager 5.19.2 to 5.22.0:**
+- **Room Manager 5.19.2 to 5.30.1:**
   - `home_overview` and `summary` carry a temporary security override;
   - `summary` reports a room occupied while armed Away;
   - `hvac_coverage`;
-  - an Oracle host: `resummary_warranted`, and per room `room_occupancy` and `hold_review`, behind `zenos.decision.component.room_manager`.
+  - an Oracle host: `resummary_warranted`, `event_disposition`, and per room `room_occupancy`, `room_status`, `hold_review`, `disturbance` and `guest_ready`, behind `zenos.decision.component.room_manager`.
 
   See [Room Manager](../components/room_manager.md).
 - **Postman 5.6.0:** a call that reached nobody answers `no_channel`.
@@ -98,12 +98,12 @@ Each one is off until you turn it on, unless it says otherwise.
 
   See [SystemTools](../scripts/zen_dojotools_systemtools_readme.md).
 - **Labels 5.11.0, 5.11.1:** tagging or untagging through the tool re-arms the watchers that read that label. Labeling in the Home Assistant UI still needs the watcher turned off and on.
-- **Plant 5.14.0 to 5.16.0:** water and electrical summaries, the `water` and `electrical` components, behind `zenos.water.read` and `zenos.electrical.read`, from two new Plant codexes. Both are Oracle hosts; a decision never touches a valve or a breaker. See [The Plant codexes](../components/plant_manager.md#the-plant-codexes).
+- **Plant 5.14.0 to 5.17.0:** water and electrical summaries, the `water` and `electrical` components, behind `zenos.water.read` and `zenos.electrical.read`, from two new Plant codexes. Both are Oracle hosts; a decision never touches a valve or a breaker. See [The Plant codexes](../components/plant_manager.md#the-plant-codexes).
 - **Inventory 5.10.0 to 5.13.5 (Grocy plugin):** `receipt_intake`; `bulk_stock_add` checks every line before it writes; `stock_bbd_audit` and `stock_waste_expired`; `product_unit_audit` and `product_unit_repair`. See [Inventory](../plugins/grocy.md).
 - **Labels 5.12.0:** `area_assign` places devices, including vacuums, and reports where each one landed. See [Labels](../scripts/zen_dojotools_labels_readme.md#area_assign).
 - **Spa Master 5.10.4:** your open hot tub notes show in the summary, and readings you've flagged aren't treated as confirmed.
 - **FileCabinet 6.41.0:** `list` and `fleet` report drawer sizes, so you can see what fills a cabinet. See [FileCabinet](../scripts/zen_dojotools_filecabinet_readme.md#list).
-- **Oracle 0.4.0 (new, preview, off by default):** typed judgments through Home Assistant's `ai_task.evaluate`. 21 templates across seven components (Room Manager, Weather, Spa Master, Service Desk, Taskmaster, and Plant's water and electrical), each naming its own outcomes, and `ask` for an agent's own questions as advice. It never acts. Behind the operator's decision switch, `zenos.decision.use` and each component's decision cert (`zenos.decision.component.<component>`). See [Oracle](../scripts/zen_dojotools_oracle_readme.md#the-hosts) and [the story](#an-oracle-in-a-pear-tree).
+- **Oracle 0.10.0 (new, preview, off by default):** typed judgments through Home Assistant's `ai_task.evaluate`. 31 templates across seven components (Room Manager, Weather, Spa Master, Service Desk, Taskmaster, and Plant's water and electrical), each naming its own outcomes, and `ask` for an agent's own questions as advice. One question can tell you whether a room is occupied, whether something is wrong and who is likely there. Asking the same thing about an unchanged room uses no model, every decision is logged with how it was answered, and looking up a label with the oracle lens lists what you can ask. It never acts. Behind the operator's decision switch, `zenos.decision.use` and each component's decision cert (`zenos.decision.component.<component>`). See [Oracle](../scripts/zen_dojotools_oracle_readme.md#the-hosts) and [the story](#an-oracle-in-a-pear-tree).
 
 ---
 
@@ -121,11 +121,11 @@ Grocy handles tare weights, but it expects every stock write as the total on the
 
 Every background summary costs the same whether the house changed or not. A trigger fires, the Ninja gathers the evidence, and a model writes the whole picture again. Most of the time the answer is "nothing much".
 
-Home Assistant 2026.11 added a model call that doesn't write. `ai_task.evaluate` answers a question: yes or no as a probability, one of a few choices, or a score. Oracle is ZenOS's door to it. A component asks a small question about its own evidence (*has the forecast changed enough to matter? is the hot tub ready for a soak? is that overdue chore still real? is the back office empty, or just quiet?*) and gets a typed answer back, usually in under a second. Seven components ask 21 questions so far.
+Home Assistant 2026.11 added a model call that doesn't write. `ai_task.evaluate` answers a question: yes or no as a probability, one of a few choices, or a score. Oracle is ZenOS's door to it. A component asks a small question about its own evidence (*has the forecast changed enough to matter? is the hot tub ready for a soak? is that overdue chore still real? is the back office empty, or just quiet?*) and gets a typed answer back, usually in under a second. Seven components ask 31 questions so far.
 
 The rules come first. No hazard needs no model, a reading out of range is a problem without asking anyone, a severe storm is never judged away, and a smoke or leak state is never judged at all. And Oracle judges, never acts: it can say a fresh summary is warranted, but it can't request one or touch a device.
 
-It's a preview you try by hand; nothing in the background calls it yet. Where it's headed is a house that asks before it pays for a full summary. Whether that saves anything is something we'll measure, not promise. Oracle is off until you turn on decision mode, which no agent can reach, and grant `zenos.decision.use` and each component's decision cert. See [Oracle](../scripts/zen_dojotools_oracle_readme.md).
+It's a preview. With decision mode on, you can ask it yourself, and the house asks it before some background summaries: it skips one when nothing important has changed, and refreshes the room summary when rooms change enough to matter. Whether that saves anything is something we'll measure, not promise. Oracle is off until you turn on decision mode, which no agent can reach, and grant `zenos.decision.use` and each component's decision cert. See [Oracle](../scripts/zen_dojotools_oracle_readme.md).
 
 ---
 
@@ -158,6 +158,7 @@ It's a preview you try by hand; nothing in the background calls it yet. Where it
 - **A background summary that runs past 2 minutes is stopped and logged** (it was 15 minutes). A slow local model that needs longer won't finish a summary.
 - **`task_create` no longer marks an existing chore done.** Use `task_complete`.
 - **A list write can answer `write_unconfirmed`:** the change may or may not have landed, and it isn't retried.
+- **The first permission request after upgrading may say the catalog is refreshing.** Ask again.
 - **Includes 2026.11.1 and 2026.11.2,** with 11.1's security fixes.
 
 ---
@@ -188,7 +189,10 @@ It's a preview you try by hand; nothing in the background calls it yet. Where it
 - **The summarizer kill switches can't be exposed to an agent.** They carry `zen_never_expose`, so Ectoplasm refuses them and Flynn keeps them unexposed.
 - **`sensor.zen_scheduler_queue_depth` measures pressure: Scheduler runs plus Ninja runs.** A dashboard card on it shows different numbers. See [the sensor reference](../sensors/readme.md#sensorzen_scheduler_queue_depth).
 - **Taskmaster 1.0:** asking for a task creates it or makes sure it exists, and never marks a chore done. A task marked maintenance or medication goes to the To Do list carrying that label.
-- **Oracle is stricter:** a badly formed template, setting, request or model answer is refused with a reason.
+- **Oracle is stricter:** a badly formed template, setting, request or model answer is refused with a reason. A decision stops if its permission or settings change while it is running.
+- **The room summary is much faster.** It no longer gathers what only the home overview reports.
+- **Room occupancy questions your sensors already answer no longer use a model.**
+- **With decision mode on,** the house skips a summary when nothing important has changed, notices rooms changing and refreshes the room summary only when it matters, and checks that summary hourly, never letting it get older than four hours. Turning a component on asks for any decision permissions it needs. Without decision mode, nothing changes.
 - **Everyday tasks go to To Do.** A battery to replace or an errand lands on your list; only problems with the house become service-desk tickets. The Rolodex checkout nudge is a To Do item too.
 - **Autovac tells you once when it starts and once when it finishes,** however the run was started.
 - **Autovac:**
@@ -242,6 +246,9 @@ It's a preview you try by hand; nothing in the background calls it yet. Where it
 - **Deleting items from a Microsoft To Do list works,** completed ones included.
 - **Creating a recipe saves everything you gave it,** and one that didn't save completely says so.
 - **A recipe search that can't reach Mealie says so** instead of finding nothing.
+- **Permission requests reach your phone quickly,** even with many tools installed.
+- **If your to-do integration is down, ZenOS keeps working** and tells you it couldn't read your lists.
+- **Room cleaning works again for Xiaomi vacuums.** Not yet tested on one.
 - **Discovering media without naming a room lists every room again.**
 - **A failed vacuum map check no longer marks rooms as cleaned.**
 - **Your appliances show as installed,** not as spare stock to restock.

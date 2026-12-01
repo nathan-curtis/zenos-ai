@@ -1,4 +1,6 @@
-# Zen DojoTools Scribe — v5.15.1
+# Zen DojoTools Scribe — v5.16.1
+
+> **2026.12.0 (5.16.0, 5.16.1):** with decision mode on, turning on a component that can be [decision gated](zen_dojotools_scheduler_readme.md#the-decision-gate) also asks for the scheduler-stage certs the gate needs, one ask per cert, keeping the stages and level already held.
 
 > **2026.11.1 (5.15.0):** `enable` and `disable` work on every component, including tool-owned live mounts that `bootstrap_kfc` registered from a tool's `kfc_manifest`. Turning an act component on runs the preflight that asks for its emit cert.
 

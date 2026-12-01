@@ -1,4 +1,6 @@
-# Zen AdminTools CertAdmin — v1.8.5
+# Zen AdminTools CertAdmin — v1.9.0
+
+> **2026.12.0 (1.9.0):** a grant reads only the tools that declare the requested cert or bundle, so the approval reaches your phone quickly however many tools are installed. The first grant after an upgrade can answer that the cert catalog is refreshing; ask again. Requests and answers are logged as `zen_event`.
 
 > **2026.11.1 (1.8.4):** `cert_audit` skips `zen_dojotools_persona_editor` when it reads the catalog, so a grant no longer logs a "Disallowed recursion" warning.
 >

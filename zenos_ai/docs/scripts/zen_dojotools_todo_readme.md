@@ -1,4 +1,6 @@
-# Zen DojoTools ToDo — v5.5.2
+# Zen DojoTools ToDo — v5.5.3
+
+> **2026.12.0 (5.5.3):** with no to-do list available, the tool answers `todo_unavailable` instead of failing. Room Manager, SpaMaster and Taskmaster carry on and say they couldn't read your lists.
 
 > **2026.12.0 (5.5.0 to 5.5.2):** a list write is confirmed within 10 seconds (30 for the whole call) or answers `write_unconfirmed` and is logged, never retried. Calls run in parallel, so one stuck list no longer blocks the rest. Microsoft To Do lists are recognized, so `delete` removes items by id, completed ones included.
 

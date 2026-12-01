@@ -1,4 +1,6 @@
-# Zen DojoTools Weather — v1.2.0
+# Zen DojoTools Weather — v1.4.0
+
+> **2026.12.0 (1.3.0, 1.4.0):** supports [scheduled decisions](zen_dojotools_oracle_readme.md#modes), and adds the `outdoor_task_reschedule` question.
 
 > **2026.12.0 (1.1.0, 1.2.0):** Weather is an [Oracle](zen_dojotools_oracle_readme.md) host (KF6.5 preview): `forecast_changed`, `hazard_relevance`, `forecast_recheck` and `outdoor_window`. Nothing existing changed, and nothing happens unless the operator turns decision mode on. See [Decisions (KF6.5)](#decisions-kf65).
 
@@ -87,6 +89,7 @@ Weather is a host for [Oracle](zen_dojotools_oracle_readme.md), the decision ser
 | `hazard_relevance` | Do the hazards in the forecast matter to the household right now? No hazard is nominal and a hazard at urgency 4 or more is always attention, both settled without a model; only lesser hazards are judged. | `attention` / `nominal` | none |
 | `forecast_recheck` | Is the forecast uncertain enough that it should be checked again later? A severe hazard is recheck and a clear forecast (no hazard, rain chance 10% or less) is settled, both without a model. | `recheck` / `settled` | none |
 | `outdoor_window` | Which of the next morning, afternoon and evening is best for time outside, or none? subject= may name the activity (for example mow the lawn). A part of the day already over means the same part tomorrow. | `next_morning` / `next_afternoon` / `next_evening` / `none` (a choice) | `subject=` optional |
+| `outdoor_task_reschedule` | Should one outdoor household task (subject= its id or exact title) move because of the weather? Advice only: nothing is rescheduled. | `reschedule` / `keep_plan` | `subject=` required |
 
 Every template's model question is one `noul` at 0.6 and 0.35 unless the table says it's a choice (the chosen option wins at 0.5 or more). Anything in between, or a missing reading, is `insufficient_evidence`, never a confident answer. Each answer is advice: nothing is changed by a decision.
 

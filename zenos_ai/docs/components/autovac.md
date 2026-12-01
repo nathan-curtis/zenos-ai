@@ -1,6 +1,8 @@
 # ZenOS-AI AutoVac
 
-**Version:** 5.14.8
+**Version:** 5.14.9
+
+> **5.14.9:** room cleaning works again for Xiaomi vacuums (not yet tested on one). The check that a vacuum belongs to the Xiaomi integration could never pass.
 **Script:** `zen_dojotools_autovac`
 
 > **2026.12.0 (5.8.0 to 5.12.0):** a bare call answers help (it answered `status`). `mode=summary` is a scored read for the `autovac` component, behind the new read cert `zenos.autovac.status`. Schedules can be added, edited and removed from the tool. The pre-run briefing push and the run confirmations are settings, off on a fresh setup and kept on for an upgraded one. A run can be stopped (`mode=stop`) and read (`mode=run_state`), the new option `run_on_away` (off by default) runs what's due once the house goes Away, and the vacuum's two security settings show and edit here. See [The autovac component](#the-autovac-component), [Editing schedules](#editing-schedules), [Notices](#notices), [Run on Away](#run-on-away) and [Security options](#security-options).

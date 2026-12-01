@@ -59,7 +59,7 @@ Read this diagram left to right by zone: authoring fills Dojo, triggers start wo
 
 ---
 
-## 0. Zen DojoTools Scribe — v5.15.1
+## 0. Zen DojoTools Scribe — v5.16.1
 **File:** [`zen_dojotools_scribe_readme.md`](zen_dojotools_scribe_readme.md)
 
 Guided authoring and lifecycle management for KF6 artifacts. Full lifecycle: `new_thought` → `patch` → `formalize_scroll` → `publish_kfc`. MCP-exposed — Friday can run the full authoring loop without operator intervention. `zen_dojotools_kungfu_writer` is retired; Scribe is the replacement.
@@ -101,7 +101,7 @@ Identity resolver for household members and AI constructs. MCP-exposed. Resolves
 
 ---
 
-## 6. Zen DojoTools Scheduler — v5.7.6
+## 6. Zen DojoTools Scheduler — v5.9.0
 **File:** [`zen_dojotools_scheduler_readme.md`](zen_dojotools_scheduler_readme.md)
 
 Trigger orchestrator (the Abbot). Admits components by their Dojo drawer subscriptions and hands them to the `zen_abbot_launch` launcher; requests (`summary_request`, `supersummary_request`), maintenance forces (`summary_force`, `ninja_force`, `supersummary_force`), heartbeat drawer. The same file holds the Housekeeping and Safety Admit automations. Hardware triggers strip to `zen_dojotools_scheduler_custom.yaml`.
@@ -115,7 +115,7 @@ Guide: fire a component summarizer run from a real-world trigger and act on the 
 
 ---
 
-## 7. Zen DojoTools Summarizers — Ninja v5.9.5 · SuperSummary v4.10.1
+## 7. Zen DojoTools Summarizers — Ninja v5.10.0 · SuperSummary v4.10.1
 **File:** [`zen_dojotools_summarizers_readme.md`](zen_dojotools_summarizers_readme.md)
 
 The KF6 action pipeline — Ninja Summarizer (per-component kata writer) and SuperSummary (whole-home synthesizer). Both MCP-exposed. Pipeline tier split: `direct` (keeper), `ambient` (Trapper Keeper pre-digest + breadcrumb), `system` (background). Trapper Keeper pre-digests ambient-tier katas into a navigation index. SuperSummary run governor (default 300 s gap); a component at its drift threshold asks for the rollup with `supersummary_request`. Context size guard (>200K abort, 28K max_context_tokens). Three kill switches — default off; enable only after pointing at a local inference model. Both act as the household's responsible agent (2026.11.0): seeds are modes the tool declares, and acts need the emit cert held with the Ninja emit stage.
@@ -157,7 +157,7 @@ GET+SET for `climate` and `fan` entities with topology context (open doors and w
 
 ---
 
-## 11b. Zen DojoTools Weather — v1.2.0
+## 11b. Zen DojoTools Weather — v1.4.0
 **File:** [`zen_dojotools_weather_readme.md`](zen_dojotools_weather_readme.md)
 
 Weather now and the forecast with a locked schema (`schema_version` 1.0): the source is the entity labeled `main_weather`, else the first `weather.*`; `current`, `forecast` (averaged summary, high and low, flags for rain, snow, freeze, heat, wind and storm, named day parts) and a scored `summary` for the ambient-tier weather KFC. Read only; `zenos.weather.read` gates only the background seed.
@@ -199,7 +199,7 @@ Authoritative, health-aware read/write controller for all Cabinet Volumes. Suppo
 
 ---
 
-## 17. Zen DojoTools Manifest — v6.18.1
+## 17. Zen DojoTools Manifest — v6.19.1
 **File:** [`zen_dojotools_manifest_readme.md`](zen_dojotools_manifest_readme.md)
 
 System manifest broker. Entity namespace scanning (`zen_dojotools_*`, `zen_stack_*`, `zen_sutra_*`). Modes: `cabinets` (zero-persistence cabinet health scanner), `tools`, `identity`, `labels`, `automations`, `audit`, `audit_help`, `health`, `health_refresh`, `autotag`, `publish`, `mcp_sync`, `bootstrap_stacks`, `bootstrap_kfc`, `domains`, `all`. `bootstrap_stacks` auto-registers Lens Bus providers including `script.zen_dojotools_library`. `bootstrap_kfc` auto-registers KF6 self-declaring tools — see [Building a KFC — KF6](../kung_fu/building_a_kfc.md#kf6-two-ways-in-one-contract). Domain routing table maps domains to authoritative scripts (now built dynamically from `label_entities('zen_domain_*')`, not hardcoded). UMP `tool_manifest` contract supported.
@@ -262,7 +262,7 @@ Agent-composable casting of a Lovelace dashboard/view to any display in the hous
 
 ---
 
-## 25. Zen AdminTools CertAdmin — v1.8.5
+## 25. Zen AdminTools CertAdmin — v1.9.0
 **File:** [`zen_admintools_certadmin_readme.md`](zen_admintools_certadmin_readme.md)
 
 Admin-only cert issuance/revocation authority for AI persona (`ai_user`) cabinets. Not agent-reachable (`mcp_exposed: false`) — every call is a household-admin action, not something an agent invokes on itself. Grants name the pipeline stages they cover (`cert_stages`), and `zenos_agent_autonomous` covers the summarizer's background sends.
@@ -303,7 +303,7 @@ Deterministic entity selector for Home Assistant — the compiled-filter query e
 
 ---
 
-## 31. Zen DojoTools ToDo — v5.5.2
+## 31. Zen DojoTools ToDo — v5.5.3
 **File:** [`zen_dojotools_todo_readme.md`](zen_dojotools_todo_readme.md)
 
 MCP-exposed HA to-do list CRUD. `create`/`update` are cert-gated (`zenos.comms.pii_disclosure`) and `delete` requires `zenos.comms.todo_control` (level 2) as of 2026.10.0; read stays open.
@@ -324,7 +324,7 @@ Flynn's own admin door for the identity wiring the Sentinel does at boot, before
 
 ---
 
-## 34. Zen DojoTools Oracle — v0.5.0 (2026.12.0, prototype, off by default)
+## 34. Zen DojoTools Oracle — v0.10.0 (2026.12.0, prototype, off by default)
 **File:** [`zen_dojotools_oracle_readme.md`](zen_dojotools_oracle_readme.md)
 
 The decision service (KF6.5). A host component's declared template asks a small, typed question through Home Assistant's `ai_task.evaluate` (`noul`, `choice`, `score`) and gets a typed decision back, for example whether a fresh summary is warranted. It judges and never acts. `ask` takes the agent's own questions, advisory only. Gated by the operator's `input_boolean.zen_decision_enabled`, `zenos.decision.use` and `zenos.decision.component.<host>`. Seven hosts (Room Manager, Weather, SpaMaster, Service Desk, Taskmaster, Plant water and electrical); a template names its own outcomes, and `subject=` asks about one item.

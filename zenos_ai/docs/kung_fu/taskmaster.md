@@ -1,6 +1,6 @@
 # Taskmaster — KFC Guide
 
-> **dojotools 1.0.0** (1.0.0: `task_create` only creates or ensures; 0.13.0: `task_label`) | ZenOS-AI 2026.12.0. 0.12.0: a service-desk ticket or a Grocy task only when asked; ordinary tasks go to To Do. 0.11.0: an Oracle decision host; see [Decisions (KF6.5)](#decisions-kf65).
+> **dojotools 1.2.1** (1.2.0, 1.2.1: three more decision questions and scheduled support; with To Do missing, `briefing` and `catch_up` say so. 1.0.0: `task_create` only creates or ensures; 0.13.0: `task_label`) | ZenOS-AI 2026.12.0. 0.12.0: a service-desk ticket or a Grocy task only when asked; ordinary tasks go to To Do. 0.11.0: an Oracle decision host; see [Decisions (KF6.5)](#decisions-kf65).
 
 > **Meds have their own summary (0.9.0).** `briefing` takes `case`: `household` (everything but medications), `medications` (only medications), or none (everything, as before). The `taskmaster` summary seeds `household`, and the new `taskmaster_meds` summary seeds `medications`, which carries the read cert `zenos.health.read`. Bare `briefing` is no longer a seed mode; a summary that still seeds it keeps working, mapped to `briefing:household` through Taskmaster's `seed_aliases` (0.9.1), with a one-time notice saying so. Under `seed_cert_mode` enforce, meds reach a background summary only while that cert is granted with stage `s`.
 
@@ -99,6 +99,9 @@ Taskmaster is a host for [Oracle](../scripts/zen_dojotools_oracle_readme.md), th
 |---|---|---|---|
 | `overdue_relevance` | Is one task (subject= its id or exact title) still relevant, or likely stale? The evidence is that task, its same-titled copies and the household context. Advice only: nothing is completed or removed. | `relevant` / `likely_stale` | `subject=` required |
 | `interrupt_now` | Interrupt the household now about a task, or wait for the next briefing? subject= one task, else the items at urgency 3 or more. Urgency 4 or more is now, quiet hours or night is next_briefing and nothing to raise is next_briefing, all without a model. Never medications. | `now` / `next_briefing` (a choice) | `subject=` optional |
+| `task_grouping` | Are there open tasks worth doing in one go? Tasks sharing a category or a title word are offered as groups (`observed`); no shared group is `separate` without a model. Never medications. | `group` / `separate` | none |
+| `reminder_moment` | When is a good moment to remind about one task? Urgency 4 or more is `now`, and an undated task under urgency 3 waits for the next briefing, without a model. No reminder is set. | `now` / `this_evening` / `tomorrow_morning` / `next_briefing` (a choice) | `subject=` required |
+| `schedule_conflict` | Do upcoming appointments clash with tasks due today or tomorrow? No appointments or nothing due is `clear`, without a model. | `conflict` / `clear` | none |
 
 Every template's model question is one `noul` at 0.6 and 0.35 unless the table says it's a choice (the chosen option wins at 0.5 or more). Anything in between, or a missing reading, is `insufficient_evidence`, never a confident answer. Each answer is advice: nothing is changed by a decision.
 

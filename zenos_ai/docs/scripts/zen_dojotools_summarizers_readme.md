@@ -1,4 +1,6 @@
-# Zen DojoTools Summarizers — Ninja Summarizer v5.9.5 · SuperSummary v4.10.1
+# Zen DojoTools Summarizers — Ninja Summarizer v5.10.0 · SuperSummary v4.10.1
+
+> **2026.12.0 (Ninja 5.10.0):** when a component's seed carries `drift_signature`, the Ninja saves it with the summary it writes. Later drift is measured against that saved picture.
 
 > **2026.12.0 (SuperSummary 4.10.1, Ninja 5.9.5):** SuperSummary logs when it submits the model call and when it returns (logger `zenos.supersummary`). A suggested act that only refreshes a component in the KFC's `chain_to`, below the push floor, is a summary chain and no longer reaches the urgency handler.
 

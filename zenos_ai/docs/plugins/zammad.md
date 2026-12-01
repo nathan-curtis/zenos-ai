@@ -1,6 +1,6 @@
 # ZenOS-AI Zammad (Radar) Plugin
 
-**Version:** 0.8.0 (`zen_dojotools_servicedesk`; 0.7.0 and 0.8.0: an Oracle decision host, see [Decisions (KF6.5)](#decisions-kf65)) / 1.0.0 (`zen_stack_radar`)
+**Version:** 0.10.0 (`zen_dojotools_servicedesk`; 0.9.0 and 0.10.0: scheduled decisions, `human_decision` and `duplicate_check`; 0.7.0 and 0.8.0: an Oracle decision host, see [Decisions (KF6.5)](#decisions-kf65)) / 1.0.0 (`zen_stack_radar`)
 **Package:** `packages/zenos_ai/plugins/zammad/zammad.yaml`
 **MCP-facing script:** `zen_dojotools_servicedesk`
 **Lens Bus stack provider:** `zen_stack_radar`
@@ -73,6 +73,8 @@ The Service Desk is a host for [Oracle](../scripts/zen_dojotools_oracle_readme.m
 | `triage_needed` | Do the new tickets need someone's triage now? An unreachable desk is insufficient_evidence, an escalated ticket is always attention and nothing new is nominal, all without a model. Advice only: nothing is assigned or changed. | `attention` / `nominal` | none |
 | `stalled_resurface` | Should the stalled open tickets (open with no update for 30 days or more) be surfaced again? An unreachable desk is insufficient_evidence and nothing stalled is nominal, without a model. Advice only: nothing is closed or changed. | `attention` / `nominal` | none |
 | `ready_to_close` | Does one ticket (subject= its number) look ready to close? Advice only: nothing is closed. A ticket not found, or already closed or merged, is refused. | `ready` / `not_ready` | `subject=` required |
+| `human_decision` | Is one ticket waiting on a person's decision? Advice only: nothing is assigned or changed. | `needed` / `not_needed` | `subject=` required |
+| `duplicate_check` | Does another open ticket ask for the same thing? Open tickets sharing two or more title words are compared (returned as `observed`); none is `distinct` without a model. Nothing is merged. | `possible_duplicate` / `distinct` | `subject=` required |
 
 Every template's model question is one `noul` at 0.6 and 0.35 unless the table says it's a choice (the chosen option wins at 0.5 or more). Anything in between, or a missing reading, is `insufficient_evidence`, never a confident answer. Each answer is advice: nothing is changed by a decision.
 

@@ -1,4 +1,6 @@
-# Zen DojoTools Scheduler — v5.7.6
+# Zen DojoTools Scheduler — v5.9.0
+
+> **2026.12.0 (5.8.0 to 5.9.0):** with decision mode on, a component can be asked whether a summary is worth running, and a room changing state can start the room summary. See [the decision gate](#the-decision-gate). With decision mode off, nothing changes.
 
 > **2026.12.0 (5.7.4 to 5.7.6):** each component takes its own 30-second launch slot, even when delays match. The launcher waits for room in FileCabinet and the Ninja's queue, and logs a warning naming any launch it has to drop. A summary run is treated as hung after 2 minutes (15 before) and stopped; every give-up is logged and not retried.
 
@@ -124,6 +126,22 @@ event_data:
   event:
     kind: supersummary_request
 ```
+
+## The decision gate
+
+Only with `input_boolean.zen_decision_enabled` on. The Scheduler asks [Oracle](zen_dojotools_oracle_readme.md) (`mode=scheduled`) before a component's summary when the component supports scheduled decisions and has a template naming it as `summary_target`, with a `keep` outcome and no required fields.
+
+| Case | Result |
+|---|---|
+| `keep` | The summary is skipped, logged on `zenos.abbot`, and the heartbeat lists the component under `skipped` instead of `dispatched` |
+| Any other answer, a refusal or an error | The summary runs |
+| The summary is stale | Runs without asking |
+| A targeted or forced request (`summary_request`, `force_summary`, `force_ninja`) | Runs without asking |
+| A room changed state (`room_state_changed`) | Waits until no room has changed for about a minute, then runs only on `refresh` |
+
+Turning a component on with [Scribe](zen_dojotools_scribe_readme.md) asks for the scheduler-stage certs the gate needs. Room Manager also adds an hourly check and a 4 hour staleness limit in decision mode.
+
+---
 
 ## Maintenance forces
 

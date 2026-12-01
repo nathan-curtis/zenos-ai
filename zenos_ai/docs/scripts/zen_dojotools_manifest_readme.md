@@ -1,4 +1,6 @@
-# Zen DojoTools Manifest — v6.18.1 (ZenOS-AI 2026.12.0)
+# Zen DojoTools Manifest — v6.19.1 (ZenOS-AI 2026.12.0)
+
+> **2026.12.0 (6.19.0, 6.19.1):** `cert_audit` takes `scan_tools=` to read only the named tools, and a full audit saves which tools declare each cert and bundle. `bootstrap_kfc` keeps a component's declared `staleness_minutes` on its mounted drawer.
 
 > **2026.12.0 (6.18.1):** `bootstrap_kfc` scans only provider scripts that exist. A removed provider's orphaned registry entry kept its label, and the call to it ended the bootstrap.
 

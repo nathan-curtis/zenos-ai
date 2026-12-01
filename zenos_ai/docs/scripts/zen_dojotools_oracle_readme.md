@@ -1,8 +1,10 @@
-# Zen DojoTools Oracle — v0.5.0
+# Zen DojoTools Oracle — v0.10.0
+
+> **2026.12.0 (0.5.1 to 0.10.0):** certs and settings are read again right before the model call (`config_changed`). `mode=scheduled` is `decide` for unattended runs. A template can give several questions their own outcomes, and can let Oracle reuse an answer while the evidence is unchanged. Every call writes one log line. With decision mode on, a label lookup lists the questions you can ask.
 
 > **2026.12.0 (0.5.0):** stricter contracts. A badly formed setting, question, policy or scope is refused before the host binds (`invalid_config`, `invalid_template`). What the host echoes back must be what was asked (`bind_mismatch`). Answers must match the declared questions exactly, with probabilities in range. A pinned evaluator is used or nothing is. Results say how the evaluator was chosen (`selection_basis`: `pinned` or `ha_preferred`).
 
-> **2026.12.0 (0.1.0 to 0.4.0), prototype, off by default:** Oracle is the decision service (KF6.5). It asks a small, typed question through Home Assistant's `ai_task.evaluate` and returns a typed answer. It judges and never acts. Nothing turns it on but the operator's switch, and nothing in the background pipeline calls it yet: in this release an agent asks it, interactively. Seven components are hosts, with 21 templates ([the hosts](#the-hosts)). 0.3.0: a template names its own outcomes, and a `choice` question can be the outcome. 0.4.0: `subject=` for templates about one item, and `observed`, the raw state a judgment is about.
+> **2026.12.0 (0.1.0 to 0.4.0), prototype, off by default:** Oracle is the decision service (KF6.5). It asks a small, typed question through Home Assistant's `ai_task.evaluate` and returns a typed answer. It judges and never acts. Nothing turns it on but the operator's switch, and with the switch on, an agent can ask it and the Scheduler asks it before some background summaries ([the summary gate](#the-summary-gate)). Seven components are hosts, with 31 templates ([the hosts](#the-hosts)). 0.3.0: a template names its own outcomes, and a `choice` question can be the outcome. 0.4.0: `subject=` for templates about one item, and `observed`, the raw state a judgment is about.
 
 **File:** `packages/zenos_ai/dojotools/dojotools_oracle.yaml`
 **Script:** `zen_dojotools_oracle` (parallel, max 10)
@@ -17,7 +19,7 @@ A background summary is expensive: the Ninja runs the component's seed and then 
 
 - **The host** (a component's tool, for example Room Manager) owns the question. It declares its decision templates: the questions, the policy thresholds and what a full summary would refresh. It also binds its own evidence.
 - **Oracle** checks the gates, checks the size, calls `ai_task.evaluate` once, validates every answer and applies the host's policy. It returns a typed decision.
-- **The consumer** (an agent now, the Abbot later) decides what to do with it. A decision never authorizes an action, and it never requests or forces a summary by itself.
+- **The consumer** (an agent, or the Scheduler) decides what to do with it. A decision never authorizes an action, and Oracle never requests or forces a summary itself.
 
 Evaluation is cheap. On the reference install one question over about 500 to 700 tokens of evidence took about 0.7 s. Most of a decision's time is the host's own seed, which a full summary would run anyway.
 
@@ -32,10 +34,11 @@ Every gate must pass, or nothing is sent to a model. A missing setting takes its
 | Gate | What it checks | Who controls it |
 |---|---|---|
 | Decision switch | `input_boolean.zen_decision_enabled` is on | The operator only (below) |
-| `zenos.decision.use` | The agent may use decisions: level 1 for `decide`, level 2 for `ask` | Cert grant |
-| `zenos.decision.component.<host>` | The agent may use this host's templates (`decide` only) | Cert grant |
+| `zenos.decision.use` | The agent may use decisions: level 1 for `decide` and `scheduled`, level 2 for `ask` | Cert grant |
+| `zenos.decision.component.<host>` | The agent may use this host's templates (`decide` and `scheduled`) | Cert grant |
 | Readiness | An evaluation-capable `ai_task` entity is available | Install configuration |
-| The host's seed cert | The agent may read the evidence (`decide` only; the host checks it when it binds) | Cert grant |
+| The host's seed cert | The agent may read the evidence (`decide` and `scheduled`; the host checks it when it binds) | Cert grant |
+| Scheduler stage | `scheduled` only: those certs are granted to the household's responsible agent at stage `c`, and an evaluator is pinned | Cert grant, `zen_decision_config` |
 
 **Health reports it.** Zen Flynn Health carries `decision_mode`: `on`, `disabled` (the normal default, never a degradation) or `not_installed`.
 
@@ -53,6 +56,9 @@ Every gate must pass, or nothing is sent to a model. A missing setting takes its
 | `tool_manifest` | Identity, the `zenos.decision.use` cert, and the inference declaration (`ai_task_type: evaluate`). |
 | `templates` | Every host's decision templates (`host=` filters). Zero inference, schedules nothing. |
 | `decide` | `host=<key> decision_template=<id> [area=<area>] [subject=<item>]`: one judgment over the host's evidence. |
+| `scheduled` | `decide` for an unattended run: same fields and outcomes, with the [scheduler-stage gates](#gates). The host must support it. |
+| `by_anchor` | Lens provider: for the given labels, the questions every registered component offers and how to ask each. A listing only: no cert, no model call. `not_configured` while decision mode is off. |
+| `register`, `unregister` | Add or remove Oracle in the lens registry. With decision mode on, boot registers it by itself. |
 | `ask` | `questions={...} evidence={...} [task_name=...]`: the agent's own questions over evidence it supplies. Advisory only. |
 
 ### `decide`
@@ -76,7 +82,7 @@ decision:
   template: resummary_warranted
   template_version: 1
   outcome: refresh              # one of the template's outcomes, or insufficient_evidence
-  basis: evaluated              # deterministic | evaluated
+  basis: evaluated              # deterministic | cached | evaluated
   full_summary_required: true   # only on refresh, for a template with a summary_target
   evidence_revision: "..."
   as_of: "..."
@@ -86,6 +92,12 @@ decision:
   observed: null                # the raw state the judgment is about, when the host returns it
   tokens_est: 640
 ```
+
+### Several answers, and saved answers
+
+A template may give further questions their own outcomes (`question_policies`). One evaluation then answers several things: `decision.results` carries an outcome per question, and `decision.outcome` is still the main one. `only_when` limits a question to certain main outcomes; under any other it reads `not_applicable`.
+
+A template may also allow reuse (`reuse: true`). While the evidence, template, tuning and evaluator are unchanged, Oracle answers from its saved answers: `basis: cached` with `answered_at`, and no model call. Every gate and the host's bind still run first. The template sets how long an answer lasts (`reuse_minutes`, 15 by default; Room Manager's room templates use 3).
 
 `observed` is carried beside the judgment, unchanged: Room Manager's room templates return the room's own state there, so the agent can see what was judged and never has to take the judgment's word for it.
 
@@ -135,11 +147,25 @@ evidence: {washer: done, minutes_since_done: 95, load: towels, outdoor_temp_f: 8
 | `bind_failed`, `bind_mismatch` | The host couldn't bind, or what it echoed isn't what was asked (a scope never widens) |
 | `needs_input`, `unsupported_scope` | A required `subject=` is missing, or one was given to a template that takes none (both before the bind); or the host refused the binding (an area it doesn't know, a closed ticket) |
 | `invalid_questions` | An `ask` with a bad structure; nothing was sent |
+| `config_changed` | The decision settings changed while the call ran; nothing was sent |
+| `unsupported_stage` | The host doesn't support `scheduled` |
 | `evaluation_context_overflow` | Over `max_evaluation_tokens`; nothing was sent |
-| `evaluator_unavailable` | `reason: pinned_unavailable` (the pinned evaluator is missing, unavailable or can't evaluate) or `selection_unresolved` (nothing is pinned and Home Assistant's default can't answer) |
+| `evaluator_unavailable` | `reason: pinned_unavailable` (the pinned evaluator is missing, unavailable or can't evaluate) `selection_unresolved` (nothing is pinned and Home Assistant's default can't answer) or `pin_required` (`scheduled` with nothing pinned) |
 | `evaluator_error` | No answers (a provider error or refusal), or answers that failed validation |
 
 Every answer comes in the standard DojoTool envelope.
+
+---
+
+## The summary gate
+
+With decision mode on, a component that supports scheduled decisions, and has a template naming it as `summary_target`, is asked before a background summary. Only a `keep` skips the run. A stale summary and a targeted or forced request run without asking, and a refusal or error runs the summary. A room changing state also asks, and only `refresh` runs it. See [Scheduler](zen_dojotools_scheduler_readme.md#the-decision-gate). With decision mode off, the pipeline behaves as before.
+
+---
+
+## The log
+
+Each `decide`, `scheduled` or `ask` call writes one info line to logger `zenos.oracle`: how it was answered (`rules`, `cached`, `model` or `refused:<outcome>`), mode, host, template, area, milliseconds and estimated tokens sent. The Scheduler's gate logs on `zenos.abbot`.
 
 ---
 
@@ -152,6 +178,8 @@ An optional `zen_decision_config` drawer in the household cabinet:
 | `max_evaluation_tokens` | `6000` | The size cap, estimated as characters ÷ 4, over questions and evidence |
 | `evaluate_entity_id` | (none) | Pin the evaluation entity: that one or nothing. Without it, Home Assistant's default evaluation entity is used |
 | `thresholds` | (none) | Per-template tuning, keyed `<host>.<template>`: `yes_at`, `no_below` or `min_probability` (`refresh_at` / `keep_below` still read), for example `{"room_manager.resummary_warranted": {"yes_at": 0.7, "no_below": 0.3}}`. A template's own policy is the default |
+| `cache_max_entries` | `100` | Saved answers kept (0 to 500; 0 turns reuse off) |
+| `cache_ttl_minutes` | (none) | When set, caps how long any saved answer lasts (0 to 10080; 0 turns reuse off) |
 
 The entity pin is temporary. It moves to the mechanism inference uses for engine selection once that is updated.
 
@@ -190,7 +218,7 @@ What `decision_bind` must honor:
 - **`observed` (optional).** Return the raw state the judgment is about, and Oracle carries it beside the decision, unchanged.
 - **The caller's identity.** The bind runs as the asking agent, so the host's seed-cert check is against that agent, not the host.
 - **Read only, no inference.** The bind changes nothing and calls no model. It returns only the evidence the template needs, because that evidence counts against `max_evaluation_tokens` (Room Manager's is about 540 to 740 tokens).
-- **A stable `evidence_revision`.** The host defines it, and the same evidence must give the same revision. It is what repeated decisions will be recognized by. Room Manager's is urgency, reasons, each room's occupancy, the open sensors and the area.
+- **A stable `evidence_revision`.** The host defines it, and the same evidence must give the same revision. A saved answer is matched on it, so a template that allows reuse must cover everything the model sees. Room Manager fingerprints exactly the evidence it sends.
 
 **The policy reads one question,** named by `policy.question`: a `noul` (with named yes and no outcomes) or a `choice` (each option an outcome; Weather's `outdoor_window`, Taskmaster's `interrupt_now` and Room Manager's `room_occupancy` use one). A template may declare other questions, including `score`: they are validated and returned in `answers`, but they don't drive the outcome.
 
@@ -202,19 +230,19 @@ Every host's rules come first: a case the rules can settle (no prior summary, no
 
 | Host (`host=`) | Tool | Templates | Docs |
 |---|---|---|---|
-| `room_manager` | Room Manager 5.22.0 | `resummary_warranted`, `room_occupancy` (choice, one room), `hold_review` (one room) | [Decisions](../components/room_manager.md#decisions-kf65) |
-| `weather` | Weather 1.2.0 | `forecast_changed`, `hazard_relevance`, `forecast_recheck`, `outdoor_window` (choice) | [Decisions](zen_dojotools_weather_readme.md#decisions-kf65) |
-| `spamaster` | SpaMaster 5.10.0 | `summary_refresh`, `chemistry_attention`, `maintenance_advance`, `sensor_trust`, `soak_ready` | [Decisions](../components/spamaster.md#decisions-kf65) |
-| `servicedesk` | Service Desk 0.8.0 (Zammad) | `triage_needed`, `stalled_resurface`, `ready_to_close` (one ticket) | [Decisions](../plugins/zammad.md#decisions-kf65) |
-| `taskmaster` | Taskmaster 0.11.0 | `overdue_relevance` (one task), `interrupt_now` (choice) | [Decisions](../kung_fu/taskmaster.md#decisions-kf65) |
-| `water`, `electrical` | Plant 5.16.0 | `water_summary_refresh`, `water_attention`, `electrical_summary_refresh`, `load_attention` | [Decisions](../components/plant_manager.md#decisions-kf65) |
+| `room_manager` | Room Manager 5.30.1 | `resummary_warranted`, `room_occupancy`, `room_status`, `hold_review`, `disturbance`, `guest_ready`, `event_disposition` | [Decisions](../components/room_manager.md#decisions-kf65) |
+| `weather` | Weather 1.4.0 | `forecast_changed`, `hazard_relevance`, `forecast_recheck`, `outdoor_window` (choice), `outdoor_task_reschedule` | [Decisions](zen_dojotools_weather_readme.md#decisions-kf65) |
+| `spamaster` | SpaMaster 5.11.1 | `summary_refresh`, `chemistry_attention`, `maintenance_advance`, `sensor_trust`, `soak_ready` | [Decisions](../components/spamaster.md#decisions-kf65) |
+| `servicedesk` | Service Desk 0.10.0 (Zammad) | `triage_needed`, `stalled_resurface`, `ready_to_close`, `human_decision`, `duplicate_check` | [Decisions](../plugins/zammad.md#decisions-kf65) |
+| `taskmaster` | Taskmaster 1.2.1 | `overdue_relevance`, `interrupt_now` (choice), `task_grouping`, `reminder_moment`, `schedule_conflict` | [Decisions](../kung_fu/taskmaster.md#decisions-kf65) |
+| `water`, `electrical` | Plant 5.17.0 | `water_summary_refresh`, `water_attention`, `electrical_summary_refresh`, `load_attention` | [Decisions](../components/plant_manager.md#decisions-kf65) |
 
 ---
 
 ## Known limits
 
 - **A provider's error text stays in Home Assistant's log.** A script can't capture an action's exception, so a provider failure (a wrong model name, for example) answers `evaluator_error` with "no answers", and the reason is only in the log.
-- **A host's seed sets the time.** Room Manager's evidence is its full summary seed, about 35 s on the reference install. The evaluation itself takes under a second.
+- **A host's seed sets the time.** A bind runs the host's own gathering first; the evaluation itself usually takes under a second.
 - **New fields reach MCP clients only after a restart, then a client reconnect.** That applies to `ask`'s fields after an upgrade.
 
 ---

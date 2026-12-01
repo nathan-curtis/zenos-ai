@@ -1,6 +1,8 @@
 # ZenOS-AI Room Manager (RoomReg)
 
-**Version:** 5.23.0
+**Version:** 5.30.1
+
+> **2026.12.0 (5.24.0 to 5.30.1):** four more decision questions and scheduled support. Plain occupancy is settled by the room's sensors without a model, and answers about an unchanged room are reused for 3 minutes. `mode=summary` is much faster: it no longer gathers what only `home_overview` reports (weather, power and water, schedule, presence, vacuum, inventory, lenses, notices). With decision mode on, the summary is checked hourly and on room changes, runs only when enough has changed since the last one, and is never older than 4 hours. With To Do missing, the task and schedule parts say so.
 
 > **2026.12.0 (5.21.0, 5.22.0):** Room Manager is an [Oracle](../scripts/zen_dojotools_oracle_readme.md) host (KF6.5 preview): `resummary_warranted`, and per room `room_occupancy` and `hold_review`. `mode=decision` lists its decision templates and `mode=decision_bind` binds the evidence for Oracle. Nothing existing changed, and nothing happens unless the operator turns decision mode on. See [Decisions (KF6.5)](#decisions-kf65).
 
@@ -395,7 +397,8 @@ All three are optional and additive — omitting them preserves existing values 
 
 Room Manager is a host for [Oracle](../scripts/zen_dojotools_oracle_readme.md), the decision service (KF6.5 preview, off until the operator turns decision mode on).
 
-- **`resummary_warranted`** binds the summary seed (about 35 s on the reference install) beside the last `room_manager` kata. An area Room Manager doesn't know is `unsupported_scope`, never widened to the whole house. With no prior kata it's `refresh` without a model.
+- **`resummary_warranted`** binds the summary seed beside the last `room_manager` kata. It scores the drift since the last full summary: 5 or more is `refresh` and under 2 is `keep`, without a model. An area Room Manager doesn't know is `unsupported_scope`, never widened to the whole house. With no prior kata it's `refresh` without a model.
+- **Room evidence** also reads the label `bed_occupancy` (an occupied bed sensor counts as a person; an unreadable one is unknown, never empty) and the household's presence model (`zen_presence_room`; names are not sent to the model).
 - **`room_occupancy` and `hold_review`** read the room's own v3 room-state sensor (labeled `zen_room_state`, matched by `room_state_room`), with no summary. The raw room state comes back as `observed`, beside the judgment and never replaced by it. A life-safety state (emergency, smoke, leak, trouble) is never judged: `insufficient_evidence`.
 
 | Template | Asks (and what's settled without a model) | Outcomes | Input |
@@ -403,6 +406,10 @@ Room Manager is a host for [Oracle](../scripts/zen_dojotools_oracle_readme.md), 
 | `resummary_warranted` | Does the house's room picture differ enough from the last room summary that a fresh one is warranted? | `keep` / `refresh` (refreshes the `room_manager` kata) | `area=` optional |
 | `room_occupancy` | Is one room (area=) occupied, vacant, or is the evidence ambiguous? Read from the room's own state sensor, without the full summary. The raw state comes back as observed, beside the judgment. A life-safety state is never judged. | `occupied` / `vacant` / `ambiguous` (a choice) | `area=` required |
 | `hold_review` | Is a room's Hold (area=) expected, or worth a look? A room not in Hold is not_in_hold without a model. The raw state comes back as observed. A life-safety state is never judged. | `expected` / `investigate` / `not_in_hold` | `area=` required |
+| `room_status` | One room in one call: is it occupied, is anything wrong, and who is likely there? `decision.results` adds `issue` and `who`, a kind of person and never an identity. A vacant room with nothing open and no signal is settled without a model. | `occupied` / `vacant` / `ambiguous` (a choice) | `area=` required |
+| `disturbance` | Would changing the lights or audio in a room disturb someone in it or next to it? Nobody in reach is `clear` and someone asleep in the room is `may_disturb`, without a model. | `may_disturb` / `clear` | `area=` required, `subject=` optional |
+| `guest_ready` | Is a room ready for a guest? Dirty, in service or occupied is `not_ready` without a model. | `ready` / `not_ready` | `area=` required, `subject=` optional |
+| `event_disposition` | What should happen with a room event? Safety wording or an active safety state is `notify` without a model. Nothing is sent, and mandatory alerts are unaffected. | `notify` / `briefing` / `none` (a choice) | `subject=` required, `area=` optional |
 
 Every template's model question is one `noul` at 0.6 and 0.35 unless the table says it's a choice (the chosen option wins at 0.5 or more). Anything in between, or a missing reading, is `insufficient_evidence`, never a confident answer. Each answer is advice: nothing is changed by a decision.
 
