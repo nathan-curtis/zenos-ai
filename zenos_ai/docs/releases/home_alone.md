@@ -3,7 +3,7 @@
 **Status:** Public beta 3
 **ETA:** <!-- to be announced -->
 **Branch:** `feat/2026.12.0`
-**Base:** 2026.11.1 (patch on 2026.11.0 'This Is Spinal Tap')
+**Base:** 2026.11.2 (patch on 2026.11.0 'This Is Spinal Tap')
 
 ### Betas
 
@@ -158,7 +158,7 @@ It's a preview you try by hand; nothing in the background calls it yet. Where it
 - **A background summary that runs past 2 minutes is stopped and logged** (it was 15 minutes). A slow local model that needs longer won't finish a summary.
 - **`task_create` no longer marks an existing chore done.** Use `task_complete`.
 - **A list write can answer `write_unconfirmed`:** the change may or may not have landed, and it isn't retried.
-- **Includes 2026.11.1,** with its security fixes.
+- **Includes 2026.11.1 and 2026.11.2,** with 11.1's security fixes.
 
 ---
 

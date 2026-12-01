@@ -446,6 +446,10 @@ Later: the admission-token contract with `zen_root_authentik` (it needs an OIDC 
 
 Fixes found running 2026.11.0 on live installs, and a fresh install that comes up clean on its own.
 
+### Known issue
+
+On Home Assistant releases before 2026.11 (reported on 2026.10.4), 2026.11.1 stops with template errors: Flynn onboarding, ToolScan, `cert_audit` and other calls guarded for an optional plugin fail. Fixed in [2026.11.2](#2026112--patch).
+
 ### Read this before upgrading
 
 - **Grant `zenos.registry.read` for the repairs and ghost lists.** Ectoplasm's `repair_list` and `ghost_list` answered any caller, and their issue ids and titles name your entities, scripts, labels and dashboards. They need `zenos.registry.read` (level 1) now, and nothing grants it for you.
@@ -493,3 +497,20 @@ Fixes found running 2026.11.0 on live installs, and a fresh install that comes u
 - **The health report doesn't stop a fresh install over Spook findings.** Unknown icons, entities and labels no longer count as approval-path blockers; only a missing notify target does.
 - **Ectoplasm names an unknown mode.** A mode it doesn't have answers "Unknown mode", where it answered that the call had hit a bug.
 - **Ectoplasm fields left out stay empty.** `area_name`, `floor_id`, `floor_name`, `device_id` and `label_id` share names with Home Assistant template functions, and when they were left out, they read as the function. `area_create` without a floor printed `floor_id=<function ...>` in its advisory.
+
+---
+
+## 2026.11.2 — Patch
+
+**Status:** Released 2026-11-30 (patch on 2026.11.1, `feat/2026.11.2`)
+
+ZenOS loads and runs on Home Assistant 2026.10.4 again.
+
+### Read this before upgrading
+
+- **Restart Home Assistant after upgrading.**
+
+### Fixed
+
+- **Optional-plugin calls no longer fail on older Home Assistant.** 2026.11.1 guarded them in an action's `enabled:`, which Home Assistant 2026.10.4 renders as a limited template that can't read states. Every guard is now a condition checked at run time, with the same meaning, so Flynn onboarding, ToolScan and `cert_audit` run again.
+
