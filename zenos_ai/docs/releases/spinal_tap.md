@@ -448,7 +448,7 @@ Fixes found running 2026.11.0 on live installs, and a fresh install that comes u
 
 ### Known issue
 
-On Home Assistant releases before 2026.11 (reported on 2026.10.4), 2026.11.1 stops with template errors: Flynn onboarding, ToolScan, `cert_audit` and other calls guarded for an optional plugin fail. The fix is [2026.11.2](#2026112--patch), in release candidate.
+On Home Assistant releases before 2026.11 (reported on 2026.10.4), 2026.11.1 stops with template errors: Flynn onboarding, ToolScan, `cert_audit` and other calls guarded for an optional plugin fail. Fixed in [2026.11.2](#2026112--patch).
 
 ### Read this before upgrading
 
@@ -502,14 +502,13 @@ On Home Assistant releases before 2026.11 (reported on 2026.10.4), 2026.11.1 sto
 
 ## 2026.11.2 — Patch
 
-**Status:** Release candidate 1 (patch on 2026.11.1, `feat/2026.11.2`). General availability planned for Monday 2026-11-30 if no issues are found.
+**Status:** Released 2026-11-30 (patch on 2026.11.1, `feat/2026.11.2`)
 
 ZenOS loads and runs on Home Assistant 2026.10.4 again.
 
 ### Read this before upgrading
 
 - **Restart Home Assistant after upgrading.**
-- **Testing on Home Assistant 2026.10 is welcome.** Report anything you find before general availability.
 
 ### Fixed
 
