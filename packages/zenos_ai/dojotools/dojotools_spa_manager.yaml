@@ -1,6 +1,10 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Zen Spa
-# Version: 5.10.6
+# Version: 5.11.1
+# v5.11.1 (#10815): with To Do missing, status and summary carry on; the summary says the
+#   household notes could not be read.
+# v5.11.0: scheduled decisions (#10764). mode=decision_bind_scheduled binds for an unattended
+#   Oracle run, with the read cert checked at stage c.
 # v5.10.6 (#10796): "isn't bad" and "no bad readings" are not faults; "not reliable" is.
 # v5.10.5 (#10796): the household sensor flag needs a stated fault (a replaced or fixed sensor is not one), a past-due open note still counts, and the reason is chemistry-prefixed so the Oracle evidence sees it.
 # v5.10.4 (#10726): summary carries the household's open hot tub notes (operator_notes, from the hot_tub To Do list; completed = resolved, past due = stale). A note that says the chemistry sensor is unreliable flags chemistry.trust and adds an attention line, so the Kata does not call the spa ready from those readings.
@@ -171,6 +175,7 @@ script:
             - kfc_manifest
             - decision
             - decision_bind
+            - decision_bind_scheduled
         required: false
       decision_template:
         name: Decision Template
@@ -558,6 +563,7 @@ script:
     - variables:
         _sp_decision:
           requires: {cert: zenos.decision.component.spamaster, level: 1}
+          scheduled: true
           templates:
             - id: summary_refresh
               version: 1
@@ -675,7 +681,7 @@ script:
                 summary='Hot tub control and water chemistry',
                 display_name='Spa Master',
                 tier='dojotools',
-                version='5.10.6',
+                version='5.11.1',
                 health={'configured': true, 'status': 'ok', 'notes': []},
                 required_labels=['dojotools'],
                 optional_labels=['spa', 'hot_tub_manager'],
@@ -703,7 +709,7 @@ script:
                   'description': "Use SpaMaster's decision templates through Oracle",
                   'detail': "Lets the agent ask Oracle SpaMaster's decision templates (summary_refresh: does the spa differ enough from the last spa summary to warrant a fresh one; chemistry_attention: does the chemistry warrant attention; maintenance_advance: bring the cartridge replacement forward; sensor_trust: do the readings look trustworthy; soak_ready: is the spa ready for a soak). Needs zenos.decision.use as well, and the operator's decision switch. Binding the evidence also needs zenos.spa.read. Grants no inference, no summary and no spa control.",
                   'max_level': 1,
-                  'st_ok': 'i',
+                  'st_ok': 'ic',
                   'gates': ['zen_dojotools_oracle mode=decide host=spamaster (interactive, stage i)'],
                   'grant_via': 'persona_editor mode=cert_req_grant cert_component=zenos.decision.component.spamaster'
                 }, {
@@ -715,10 +721,10 @@ script:
                   'max_level': 1,
                   'level': 1,
                   'modes': ['summary'],
-                  'st_ok': 'isl',
+                  'st_ok': 'islc',
                   'gates': ['mode=summary (interactive, stage i)', 'the Ninja seed of the spamaster component (stage s)', 'a live drawer mounted on mode=summary (stage l)'],
                   'live_ack_required_for': [],
-                  'grant_via': "persona_editor mode=cert_req_grant cert_component=zenos.spa.read cert_stages=isl"
+                  'grant_via': "persona_editor mode=cert_req_grant cert_component=zenos.spa.read cert_stages=islc"
                 }, {
                   'cert': 'zenos.actuation.spa_control',
                   'display_name': 'Spa/Hot Tub Control',
@@ -752,7 +758,7 @@ script:
           _result:
             status: ok
             tool: zen_dojotools_spamaster
-            version: "5.10.6"
+            version: "5.11.1"
             mode: kfc_manifest
             count: 1
             caller_token: "{{ caller_token | default('', true) }}"
@@ -933,7 +939,7 @@ script:
 
     # KF6.5 decision_bind (called by Oracle): template, scope and the seed cert
     # first. The evidence comes from the summary computation below, in this run.
-    - if: "{{ _result is not defined and _mode == 'decision_bind' }}"
+    - if: "{{ _result is not defined and _mode in ['decision_bind', 'decision_bind_scheduled'] }}"
       then:
       - variables:
           _db_tpl: "{{ decision_template | default('', true) | string | lower | trim }}"
@@ -956,26 +962,45 @@ script:
               _result: {status: error, mode: decision_bind, outcome: unsupported_scope, message: "subject must be one of chlorine, ph, orp, salt; it was '{{ _db_subject }}'.", caller_token: "{{ caller_token | default('', true) }}"}
       - if: "{{ _result is not defined }}"
         then:
-          - action: script.zen_dojotools_identity
-            response_variable: _db_id_raw
-            continue_on_error: true
-            data:
-              mode: resolve_caller_identity
-              required_cert: zenos.spa.read
-              required_cert_level: 1
-              caller_token: "{{ caller_token | default('', true) }}"
-          - variables:
-              _db_id: >-
-                {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
-                {%- set _r = OS.resolve_identity_fields(_db_id_raw | default({})) -%}
-                {{- (_r | from_json) if _r is string else _r -}}
-          - if: "{{ not _db_id.authorized }}"
+          - if: "{{ _mode == 'decision_bind_scheduled' }}"
             then:
               - variables:
-                  _result: >-
+                  _db_sc: >-
+                    {%- import 'zenos_ai/zen_identity.jinja' as ID -%}
+                    {{- ID.caller('zenos.spa.read', 1, states('sensor.zen_default_household_cabinet_resolved'), 'c') | from_json -}}
+              - if: "{{ not (_db_sc.cert_ok | default(false)) }}"
+                then:
+                  - variables:
+                      _result:
+                        status: error
+                        mode: decision_bind
+                        outcome: denied
+                        gate: "{{ 'zenos.spa.read' }}"
+                        stage: c
+                        why: "{{ _db_sc.cert_why }}"
+                        message: The responsible agent does not hold the read cert at the scheduler stage (c).
+          - if: "{{ _mode == 'decision_bind' }}"
+            then:
+              - action: script.zen_dojotools_identity
+                response_variable: _db_id_raw
+                continue_on_error: true
+                data:
+                  mode: resolve_caller_identity
+                  required_cert: zenos.spa.read
+                  required_cert_level: 1
+                  caller_token: "{{ caller_token | default('', true) }}"
+              - variables:
+                  _db_id: >-
                     {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
-                    {%- set d = OS.cert_denial(_db_id.policy_status, _db_id.authorized, _db_id.cert_level, 'zenos.spa.read', 1, 'mode=decision_bind', _db_id.block_reason) | from_json -%}
-                    {{ d | combine({'status': 'error', 'mode': 'decision_bind', 'outcome': 'denied', 'gate': 'zenos.spa.read', 'caller_token': caller_token | default('', true)}) }}
+                    {%- set _r = OS.resolve_identity_fields(_db_id_raw | default({})) -%}
+                    {{- (_r | from_json) if _r is string else _r -}}
+              - if: "{{ not _db_id.authorized }}"
+                then:
+                  - variables:
+                      _result: >-
+                        {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+                        {%- set d = OS.cert_denial(_db_id.policy_status, _db_id.authorized, _db_id.cert_level, 'zenos.spa.read', 1, 'mode=decision_bind', _db_id.block_reason) | from_json -%}
+                        {{ d | combine({'status': 'error', 'mode': 'decision_bind', 'outcome': 'denied', 'gate': 'zenos.spa.read', 'caller_token': caller_token | default('', true)}) }}
 
     # ─────────────────────────────────────────────────────────────────────────
     # 2. Discovery block — runs unconditionally (template-only, no actions)
@@ -1535,7 +1560,7 @@ script:
     # attention[] with what to do. The seed of the spamaster KFC (cert
     # zenos.spa.read, background only: asking in conversation needs no cert).
     # A reading that is not a number is skipped, never scored.
-    - if: "{{ _result is not defined and _mode in ['summary', 'decision_bind'] }}"
+    - if: "{{ _result is not defined and _mode in ['summary', 'decision_bind', 'decision_bind_scheduled'] }}"
       then:
       - variables:
           _su_n: >-
@@ -1677,7 +1702,7 @@ script:
       # chemistry readings instead of letting them read as trustworthy.
       - variables:
           _su_todo: "{{ label_entities('hot_tub') | select('match', 'todo\\..*') | list | first | default('') }}"
-      - if: "{{ _su_todo != '' }}"
+      - if: "{{ _su_todo != '' and (states.todo | rejectattr('state', 'eq', 'unavailable') | list | count > 0) and has_value(_su_todo) }}"
         then:
           - action: todo.get_items
             continue_on_error: true
@@ -1722,6 +1747,9 @@ script:
       - variables:
           _su_scored: >-
             {%- set ns = namespace(rows=_su_scored) -%}
+            {%- if _su_todo != '' and not ((states.todo | rejectattr('state', 'eq', 'unavailable') | list | count > 0) and has_value(_su_todo)) -%}
+              {%- set ns.rows = ns.rows + [[1, 'operator_notes_unavailable', 'The hot tub To Do list could not be read: household notes are missing.']] -%}
+            {%- endif -%}
             {%- for n in _su_notes -%}
               {%- set ns.rows = ns.rows + [[1, 'operator_note', ('Household note' ~ (' (past due, may be out of date)' if n.stale else '') ~ ': ' ~ n.note ~ ('. ' ~ n.detail if n.detail else ''))]] -%}
             {%- endfor -%}
@@ -1765,7 +1793,7 @@ script:
             caller_token: "{{ caller_token | default('', true) }}"
 
     # ── KF6.5 decision_bind: the evidence (the summary just computed) ─────────
-    - if: "{{ _mode == 'decision_bind' and _result is defined and _result is mapping and (_result.get('mode', '') | string) == 'summary' }}"
+    - if: "{{ _mode in ['decision_bind', 'decision_bind_scheduled'] and _result is defined and _result is mapping and (_result.get('mode', '') | string) == 'summary' }}"
       then:
       - variables:
           _db_cur: "{{ _result }}"
@@ -1932,11 +1960,13 @@ script:
       - variables:
           _htb_labeled: "{{ label_entities('hot_tub') }}"
           _todo_entity: >-
-            {{ _htb_labeled | select('match', 'todo\\..*') | list | first | default('') }}
+            {{ '' if not (states.todo | rejectattr('state', 'eq', 'unavailable') | list | count > 0) else _htb_labeled | select('match', 'todo\\..*') | list | first | default('') }}
           _cal_entity: >-
             {{ _htb_labeled | select('match', 'calendar\\..*') | list | first | default('') }}
 
-      - if: "{{ _todo_entity != '' }}"
+      - variables:
+          _todo_resp: {}
+      - if: "{{ _todo_entity != '' and has_value(_todo_entity) }}"
         then:
         - action: todo.get_items
           target:
@@ -3002,7 +3032,7 @@ script:
           _hrs_low:   "{{ _hours > 0 and _hours < _hrs_warn }}"
           _htb_labeled: "{{ label_entities('hot_tub') }}"
           _todo_entity: >-
-            {{ label_entities('hot_tub') | select('match', 'todo\\..*') | list | first | default('') }}
+            {{ '' if not (states.todo | rejectattr('state', 'eq', 'unavailable') | list | count > 0) else label_entities('hot_tub') | select('match', 'todo\\..*') | list | first | default('') }}
           _cal_entity: >-
             {{ label_entities('hot_tub') | select('match', 'calendar\\..*') | list | first | default('') }}
           _issues: >-

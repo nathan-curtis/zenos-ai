@@ -1,6 +1,11 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Scribe
-# Version: 5.15.1
+# Version: 5.16.1
+# v5.16.1: the preflight's suggested grants keep the stages already held (a grant sets the
+#   whole stage set, so following the old list by hand dropped them).
+# v5.16.0 (#10774): with decision mode on, turning on a component that can be decision gated
+#   also asks for the scheduler-stage certs the gate needs. One ask per cert, covering every
+#   stage it lacks, never at a lower level than the agent already holds. Switch off: no change.
 # v5.15.1: new_thought and formalize_scroll are treated as touching a live KFC when the
 #   drawer already at the key is a KFC, so overwriting one needs zenos.knowledge.kfc_publish
 #   like the other KFC writes (#10698). New keys and non-KFC drawers stay open.
@@ -1401,7 +1406,7 @@ script:
                       summary='Write and publish thoughts, scrolls, and KFC components',
                       display_name='Scribe',
                       tier='dojotools',
-                      version='5.15.1',
+                      version='5.16.1',
                       health={'configured': true, 'status': 'ok', 'notes': []},
                       required_labels=['dojotools'],
                       optional_labels=['scribe', 'kfc'],
@@ -3092,19 +3097,44 @@ script:
                 {%- if ec.c != '' -%}
                   {%- set ns.n = ns.n + [{'cert': ec.c, 'level': 1, 'stage': 'e', 'for': 'act ' ~ _pf_act_tool, 'enforced': true}] -%}
                 {%- endif -%}
+                {#- The decision gate (Scheduler 5.8.0) needs these at stage c. Same test as the gate. #}
+                {%- set comp = (_pf_kfc.get('kata_key') or _storage_key) | string -%}
+                {%- set dec = _pf_kfc.get('decision') -%}
+                {%- set gt = namespace(on=false) -%}
+                {%- if is_state('input_boolean.zen_decision_enabled', 'on') and dec is mapping and dec.get('scheduled') == true -%}
+                  {%- for t in dec.get('templates', []) or [] if t is mapping and t.get('summary_target', '') == comp
+                        and 'keep' in (t.get('outcomes', []) or [])
+                        and ((t.get('fields', {}) or {}).get('required', []) or []) | count == 0 -%}
+                    {%- set gt.on = true -%}
+                  {%- endfor -%}
+                {%- endif -%}
+                {%- if gt.on -%}
+                  {%- set dq = dec.get('requires') if dec.get('requires') is mapping else {} -%}
+                  {%- set ns.n = ns.n + [{'cert': 'zenos.decision.use', 'level': 1, 'stage': 'c', 'for': 'decision gate', 'enforced': true},
+                                         {'cert': (dq.get('cert') or ('zenos.decision.component.' ~ comp)) | string, 'level': [dq.get('level', 1) | int(1), 1] | max, 'stage': 'c', 'for': 'decision gate', 'enforced': true}] -%}
+                  {%- if ((rq.get('cert') or '') | string | trim) != '' and (rq.get('level', 0) | int(0)) > 0 -%}
+                    {%- set ns.n = ns.n + [{'cert': rq.get('cert') | string | trim, 'level': rq.get('level') | int(1), 'stage': 'c', 'for': 'decision gate read', 'enforced': true}] -%}
+                  {%- endif -%}
+                {%- endif -%}
                 {%- set out = namespace(needs=[], missing=[]) -%}
                 {%- for n in ns.n -%}
                   {%- set w = ID.caller(n.cert, n.level, hh, n.stage) | from_json({}) -%}
                   {%- set held = w.get('cert_ok', false) -%}
-                  {%- set row = n | combine({'held': held, 'held_stages': w.get('cert_stages', '')}) -%}
+                  {%- set row = n | combine({'held': held, 'held_stages': w.get('cert_stages', ''), 'held_level': w.get('cert_level', 0) | int(0)}) -%}
                   {%- set out.needs = out.needs + [row] -%}
                   {%- if not held -%}{%- set out.missing = out.missing + [row] -%}{%- endif -%}
                 {%- endfor -%}
                 {%- set blocking = out.missing | selectattr('enforced') | selectattr('stage', 'eq', 's') | list -%}
                 {%- set actblock = out.missing | selectattr('enforced') | selectattr('stage', 'eq', 'e') | list -%}
+                {%- set gateblock = out.missing | selectattr('stage', 'eq', 'c') | list -%}
+                {#- One grant per cert: a grant sets the whole stage set, so two would undo each other. #}
                 {%- set gr = namespace(l=[]) -%}
-                {%- for m in out.missing -%}
-                  {%- set gr.l = gr.l + [{'tool': 'zen_dojotools_persona_editor', 'mode': 'cert_req_grant', 'cert_component': m.cert, 'cert_level': m.level, 'cert_stages': 'i' ~ m.stage}] -%}
+                {%- for c in out.missing | map(attribute='cert') | unique -%}
+                  {%- set rows = out.missing | selectattr('cert', 'eq', c) | list -%}
+                  {%- set lv = ((rows | map(attribute='level') | list) + (rows | map(attribute='held_level') | list)) | max -%}
+                  {%- set want = (rows | map(attribute='held_stages') | map('string') | join('')) ~ 'i' ~ (rows | map(attribute='stage') | join('')) -%}
+                  {%- set st = (ID.stage_letters(want) | from_json({})).get('st', want) -%}
+                  {%- set gr.l = gr.l + [{'tool': 'zen_dojotools_persona_editor', 'mode': 'cert_req_grant', 'cert_component': c, 'cert_level': lv, 'cert_stages': st}] -%}
                 {%- endfor -%}
                 {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
                 {%- set _rg = CABS.cabinet_drawer_value(states('sensor.zen_system_cabinet_resolved'), 'zen_trigger_registry', {}) | from_json({}) -%}
@@ -3134,6 +3164,7 @@ script:
                                'Ready: the agent that will run it holds every cert it needs.' if out.missing | count == 0 else
                                 ((('Will not run until granted: ' ~ (blocking | map(attribute='cert') | join(', ')) ~ '. ') if blocking | count > 0 else '')
                                  ~ (('Runs, but its act is refused until granted: ' ~ (actblock | map(attribute='cert') | join(', ')) ~ '. ') if actblock | count > 0 else '')
+                                 ~ (('Runs without the decision gate until granted: ' ~ (gateblock | map(attribute='cert') | join(', ')) ~ '. ') if gateblock | count > 0 else '')
                                  ~ (('Runs in audit now; would be refused under enforce: ' ~ (out.missing | rejectattr('enforced') | map(attribute='cert') | join(', ')) ~ '.') if (out.missing | rejectattr('enforced') | list | count) > 0 else '')) | trim))} }}
           # Ask for each missing cert on behalf of the agent that will run
           # it, keeping the stages it already holds. Started, not waited on;
@@ -3143,9 +3174,8 @@ script:
                 {%- import 'zenos_ai/zen_identity.jinja' as ID -%}
                 {%- set ns = namespace(l=[]) -%}
                 {%- if (_pf.agent | default('', true)) != '' and (_pf.agent_onboarded | default(false)) -%}
-                  {%- for m in _pf.missing | default([]) -%}
-                    {%- set st = (ID.stage_letters((m.held_stages | default('', true)) ~ 'i' ~ m.stage) | from_json({})).get('st', 'i' ~ m.stage) -%}
-                    {%- set ns.l = ns.l + [{'mode': 'cert_req_grant', 'cert_component': m.cert, 'cert_level': m.level, 'cert_stages': st, 'target': _pf.agent}] -%}
+                  {%- for g in _pf.grant | default([]) -%}
+                    {%- set ns.l = ns.l + [{'mode': 'cert_req_grant', 'cert_component': g.cert_component, 'cert_level': g.cert_level, 'cert_stages': g.cert_stages, 'target': _pf.agent}] -%}
                   {%- endfor -%}
                 {%- endif -%}
                 {{ ns.l }}

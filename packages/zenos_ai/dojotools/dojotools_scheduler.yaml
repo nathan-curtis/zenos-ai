@@ -1,6 +1,16 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Scheduler
-# Version: 5.7.6
+# Version: 5.9.0
+# v5.9.0 (#10748): room changes join the cadence. Trigger room_state_changed (the room-state
+#   blueprint's event) runs only with decision mode on. The launch waits until no room has
+#   changed for a minute, so a walk through the house counts once, and runs the summary only
+#   when the component's decision answers refresh. Switch off: the trigger starts nothing.
+# v5.8.1 (#10774): the heartbeat no longer calls a decision-skipped summary dispatched: it
+#   moves from the run's dispatched list to its skipped list.
+# v5.8.0 (#10774): the decision gate. With decision mode on, a component that declares
+#   scheduled decisions and a template naming it as summary_target is asked first: keep
+#   skips this summary, anything else runs it. A stale summary (kfc_freshness) and a
+#   targeted request run without asking. With the switch off or absent nothing changes.
 # v5.7.6 (#10794): the launcher waits for FileCabinet only past 30 running (its limit is 40).
 # v5.7.5 (#10795): a summary run is hung after 2 minutes (was 15). The launcher watches the
 #   run it started and stops it; the tick guard uses the same limit. Waits for the Ninja
@@ -420,6 +430,18 @@ automation:
         type: event_print_failed
       id: print_done
       alias: 'print_done: a Bambu Lab print failed'
+    # A room changed state (the room-state blueprint's event). Gated to decision mode below.
+    - trigger: event
+      event_type: zen_event
+      id: room_state_changed
+      event_data:
+        event:
+          kind: room_state_changed
+      alias: 'Zen Event: a room changed state (decision mode only)'
+    conditions:
+    - condition: template
+      value_template: >-
+        {{ trigger.id != 'room_state_changed' or is_state('input_boolean.zen_decision_enabled', 'on') }}
     actions:
 
     # ── Capture run start time for duration tracking ─────────────────────────
@@ -433,7 +455,7 @@ automation:
     # (an upgrade whose start-time registration did not land). The list sits
     # here, next to the triggers it describes.
     - variables:
-        _core_pack_version: "5.7.1"
+        _core_pack_version: "5.9.0"
     - variables:
         _core_register_raw: >-
             {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
@@ -454,6 +476,7 @@ automation:
           ha_start: {fires: "when Home Assistant starts", frequency: event}
           home_mode_updates: {fires: "when the home mode changes", frequency: event}
           home_occupancy_change: {fires: "when the number of people home changes", frequency: event}
+          room_state_changed: {fires: "when a room changes state, only with decision mode on; the summary runs only if its decision answers refresh", frequency: event}
           start_home_wake: {fires: "when the home mode becomes Home-Wake", frequency: daily}
           start_home_evening: {fires: "when the home mode becomes Home-Evening", frequency: daily}
           vacuum_started: {fires: "when an autovac-labeled vacuum starts cleaning", frequency: event, labels: [autovac]}
@@ -800,6 +823,7 @@ automation:
                         {%- endfor -%}
                         {{ ns.slot + _off }}
                       {%- endif -%}
+                    run_started: "{{ _run_start_ts }}"
                     trigger_id: "{{ trigger.id | default('') }}"
                     trigger_platform: "{{ trigger.platform | default('') }}"
                     index_call_override: >-
@@ -863,6 +887,7 @@ automation:
           {{ _admitted | default([]) | map(attribute='kata_key') | list }}
         _this_run: >-
           {{
+            dict(({"started": _run_start_ts} if is_state('input_boolean.zen_decision_enabled', 'on') else {}), **
             {
               "ts":               now().isoformat(),
               "trigger":          this_trigger | default({}),
@@ -873,7 +898,7 @@ automation:
               "pressure":         _queue_depth | int(0),
               "shed_tier":        _tier_shed | default([]),
               "shed_depth":       ((_subscribers | default([])) | map(attribute='kata_key') | reject('in', (_admitted | default([])) | map(attribute='kata_key') | list) | list) if trigger.id != 'force_supersummary' else []
-            }
+            })
           }}
         _prev_runs: >-
           {%- set raw = states(_kata_cab) -%}
@@ -1238,6 +1263,9 @@ script:
       parent_component:
         selector:
           text:
+      run_started:
+        selector:
+          text:
       payload:
         selector:
           text:
@@ -1255,6 +1283,18 @@ script:
         then:
         - delay:
             seconds: "{{ delay_seconds | int(0) }}"
+      # Room changes arrive in bursts. Wait a minute; if a room changed since, the launch
+      # that change started will look instead.
+      - if: "{{ trigger_id | default('', true) == 'room_state_changed' }}"
+        then:
+        - delay:
+            seconds: 60
+        - if: >-
+            {%- set cut = now() - timedelta(seconds=59) -%}
+            {{ not is_state('input_boolean.zen_decision_enabled', 'on')
+               or (expand(label_entities('zen_room_state')) | selectattr('last_changed', 'gt', cut) | list | count > 0) }}
+          then:
+          - stop: Rooms still changing
       # Backpressure: past its run limit FileCabinet drops the call.
       - wait_template: "{{ state_attr('script.zen_sutra_filecabinet', 'current') | int(0) < 30 }}"
         timeout:
@@ -1304,6 +1344,132 @@ script:
               {%- endif -%}
             {%- endfor -%}
             {{ _raw | combine({'value': _val | combine({'events': _ns.kept})}) }}
+      # Decision gate (5.8.0). Nothing in this block runs unless the operator's decision
+      # switch is on. Only a clear "keep" ends the launch; a refusal, an error or a
+      # missing piece leaves the summary to run as it always has.
+      - if: >-
+          {{ is_state('input_boolean.zen_decision_enabled', 'on')
+             and (trigger_id | default('', true)) not in ['force_summary', 'force_ninja', 'summary_request']
+             and states('script.zen_dojotools_oracle') in ['on', 'off'] }}
+        then:
+        - action: script.zen_sutra_filecabinet
+          continue_on_error: true
+          data:
+            action_type: get
+            show_hidden_volumes: false
+            volume_entity_id:
+            - "{{ states('sensor.zen_dojo_cabinet_resolved') }}"
+            key: "{{ _al_component }}"
+          response_variable: _al_drawer
+        # The template that gates this component, only while its summary is not stale.
+        - variables:
+            _al_gate_template: >-
+              {%- import 'zenos_ai/zenos_health.jinja' as HL -%}
+              {%- set d = _al_drawer if _al_drawer is defined and _al_drawer is mapping else {} -%}
+              {%- set r = d.get('result', d) -%}
+              {%- set v = r.get('value') if r is mapping else none -%}
+              {%- set v = (v | from_json({})) if v is string else v -%}
+              {#- A mounted drawer answers with the tool's component list. #}
+              {%- if v is mapping and v.get('kfc') is not none -%}
+                {%- set v = v.get('kfc') | selectattr('kata_key', 'eq', _al_component) | list | first | default({}) -%}
+              {%- endif -%}
+              {%- set dec = v.get('decision') if v is mapping else none -%}
+              {%- set ns = namespace(t='') -%}
+              {%- if dec is mapping and dec.get('scheduled') == true -%}
+                {%- for t in dec.get('templates', []) or [] if ns.t == '' and t is mapping
+                      and t.get('summary_target', '') == _al_component
+                      and 'keep' in (t.get('outcomes', []) or [])
+                      and ((t.get('fields', {}) or {}).get('required', []) or []) | count == 0 -%}
+                  {%- set ns.t = t.get('id', '') -%}
+                {%- endfor -%}
+              {%- endif -%}
+              {%- if ns.t != '' -%}
+                {%- set k = _iter_last_kata if _iter_last_kata is defined and _iter_last_kata is mapping else {} -%}
+                {%- set k = k.get('result', k) -%}
+                {%- set kv = k.get('value') if k is mapping else none -%}
+                {%- set kv = (kv | from_json({})) if kv is string else kv -%}
+                {%- set f = HL.kfc_freshness(v, kv, now().timestamp()) | from_json({}) -%}
+                {#- A room change always asks: only refresh may run it, so staleness is left to the other triggers. #}
+                {{ ns.t if (f.get('stale') == false or trigger_id | default('', true) == 'room_state_changed') else '' }}
+              {%- endif -%}
+        - if: "{{ _al_gate_template | default('', true) | trim != '' }}"
+          then:
+          - action: script.zen_dojotools_oracle
+            continue_on_error: true
+            data:
+              mode: scheduled
+              host: "{{ _al_component }}"
+              decision_template: "{{ _al_gate_template | trim }}"
+            response_variable: _al_decision
+          - if: >-
+              {%- set d = _al_decision if _al_decision is defined and _al_decision is mapping else {} -%}
+              {%- set r = d.get('result') if d.get('result') is mapping else {} -%}
+              {%- set ok = d.get('status') == 'success' and r.get('status') == 'ok' -%}
+              {%- set out = (r.get('decision') or {}).get('outcome') if ok else '' -%}
+              {{ out == 'keep' or (trigger_id | default('', true) == 'room_state_changed' and out != 'refresh') }}
+            then:
+            - action: system_log.write
+              continue_on_error: true
+              data:
+                level: info
+                logger: zenos.abbot
+                message: >-
+                  Kept the summary for '{{ _al_component }}' ({{ trigger_id | default('', true) }}):
+                  {{ _al_gate_template | trim }} answered
+                  {%- set d = _al_decision if _al_decision is defined and _al_decision is mapping else {} %}
+                  {%- set r = d.get('result') if d.get('result') is mapping else {} %}
+                  {{ (r.get('decision') or {}).get('outcome', 'nothing') }}
+                  ({{ (r.get('decision') or {}).get('basis', 'refused or failed') }}).
+            - wait_template: >-
+                {%- set d = (state_attr(_kata_cab, 'variables') or {}).get('zen_scheduler', {}) -%}
+                {%- set v = d.get('value', d) if d is mapping else {} -%}
+                {%- set v = (v | from_json({})) if v is string else v -%}
+                {{ v is mapping and (v.get('recent_runs', []) or []) | selectattr('started', 'defined')
+                   | selectattr('started', 'eq', run_started | default('', true) | string) | list | count > 0 }}
+              timeout:
+                seconds: 60
+              continue_on_timeout: true
+            - if: "{{ wait.completed }}"
+              then:
+              - variables:
+                  _al_hb: &al_hb_read >-
+                    {%- set d = (state_attr(_kata_cab, 'variables') or {}).get('zen_scheduler', {}) -%}
+                    {%- set v = d.get('value', d) if d is mapping else {} -%}
+                    {%- set v = (v | from_json({})) if v is string else v -%}
+                    {{ v if v is mapping else {} }}
+              - variables:
+                  _al_hb_new: >-
+                    {%- set ns = namespace(runs=[]) -%}
+                    {%- for r in _al_hb.get('recent_runs', []) -%}
+                      {%- if r.get('started') == run_started | string -%}
+                        {%- set sk = ((r.get('skipped', []) or []) + [_al_component]) | unique | list -%}
+                        {%- set left = r.get('dispatched', []) | reject('in', sk) | list -%}
+                        {%- set r = dict(r, **{'dispatched': left, 'count': left | count, 'skipped': sk}) -%}
+                      {%- endif -%}
+                      {%- set ns.runs = ns.runs + [r] -%}
+                    {%- endfor -%}
+                    {{ dict(_al_hb, **{'recent_runs': ns.runs,
+                         'dispatched': ns.runs[0].get('dispatched', []) if ns.runs else _al_hb.get('dispatched', [])}) | tojson }}
+              - action: script.zen_sutra_filecabinet
+                continue_on_error: true
+                data:
+                  action_type: upsert
+                  mode: replace
+                  set_timestamp: true
+                  show_hidden_volumes: false
+                  volume_entity_id:
+                  - "{{ _kata_cab }}"
+                  path: zen_scheduler
+                  value: "{{ _al_hb_new }}"
+            - stop: Decision keep
+      # A room change runs the summary only on a clear refresh.
+      - if: >-
+          {%- set d = _al_decision if _al_decision is defined and _al_decision is mapping else {} -%}
+          {%- set r = d.get('result') if d.get('result') is mapping else {} -%}
+          {{ trigger_id | default('', true) == 'room_state_changed'
+             and not (d.get('status') == 'success' and (r.get('decision') or {}).get('outcome') == 'refresh') }}
+        then:
+        - stop: Room change without a refresh decision
       # Wait for room in the Ninja's line (one running, nine waiting). A launch that
       # never gets room is dropped here, by name, instead of silently by the queue.
       - wait_template: "{{ state_attr('script.zen_dojotools_ninja_summarizer', 'current') | int(0) < 10 }}"
@@ -1395,6 +1561,30 @@ script:
         timeout:
           seconds: 60
         continue_on_timeout: true
+      # A skip can be recorded after this payload was built: carry it into the new write.
+      - variables:
+          _al_hb_value: >-
+            {%- set d = (state_attr(_kata_cab, 'variables') or {}).get('zen_scheduler', {}) -%}
+            {%- set v = d.get('value', d) if d is mapping else {} -%}
+            {%- set v = (v | from_json({})) if v is string else v -%}
+            {%- set old = (v.get('recent_runs', []) if v is mapping else []) | selectattr('skipped', 'defined') | selectattr('started', 'defined') | list -%}
+            {%- set new = payload | default('', true) -%}
+            {%- set new = (new | from_json({})) if new is string else new -%}
+            {%- if old | count == 0 or new is not mapping or not new.get('recent_runs') -%}
+              {{ payload | default('', true) }}
+            {%- else -%}
+              {%- set ns = namespace(runs=[]) -%}
+              {%- for r in new.get('recent_runs') -%}
+                {%- set o = old | selectattr('started', 'eq', r.get('started', '')) | list | first | default(none) -%}
+                {%- if o is not none -%}
+                  {%- set sk = ((r.get('skipped', []) or []) + o.get('skipped')) | unique | list -%}
+                  {%- set left = r.get('dispatched', []) | reject('in', sk) | list -%}
+                  {%- set r = dict(r, **{'dispatched': left, 'count': left | count, 'skipped': sk}) -%}
+                {%- endif -%}
+                {%- set ns.runs = ns.runs + [r] -%}
+              {%- endfor -%}
+              {{ dict(new, **{'recent_runs': ns.runs, 'dispatched': ns.runs[0].get('dispatched', [])}) | tojson }}
+            {%- endif -%}
       - action: script.zen_sutra_filecabinet
         continue_on_error: true
         data:
@@ -1405,4 +1595,4 @@ script:
           volume_entity_id:
           - "{{ _kata_cab }}"
           path: zen_scheduler
-          value: "{{ payload | default('', true) }}"
+          value: "{{ _al_hb_value }}"

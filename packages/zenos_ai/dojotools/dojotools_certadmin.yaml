@@ -1,6 +1,10 @@
 ###############################################################################
 # ZENOS-AI ADMINTOOL: CERTADMIN (v1.8.5)
 #
+# v1.9.0: a grant reads only the tools that declare the cert or bundle, from the saved
+#   index, so the approval is sent quickly however many tools there are. A cert not in the
+#   index starts a background refresh and answers at once. Request and answer are logged
+#   as zen_events (#10814).
 # v1.8.5: cert_stages help: Autovac's zenos.autovac.status also allows l.
 # v1.8.4: its catalog reads also exclude zen_dojotools_persona_editor. A grant
 #   arrives through persona_editor (a queued script), so cert_audit's scan
@@ -293,7 +297,7 @@ script:
                   summary='Admin: issue and revoke agent certifications',
                   display_name='CertAdmin — KFC Cert Issuance',
                   tier='admintools',
-                  version='1.8.5',
+                  version='1.9.0',
                   health={'configured': true, 'status': 'ok', 'notes': []},
                   required_labels=['admintools'],
                   optional_labels=[],
@@ -617,239 +621,306 @@ script:
               # ─────────────────────────────────────────────────────────────
               - if: "{{ _comp == '' and _bundle != '' }}"
                 then:
-                  - action: script.zen_dojotools_manifest
-                    response_variable: _bg_catalog_raw
-                    continue_on_error: true
-                    data:
-                      mode: cert_audit
-                      force_refresh: true
-                      exclude: zen_admintools_certadmin,zen_dojotools_persona_editor
-                      caller_token: "{{ caller_token }}"
+                  - event: zen_event
+                    event_data:
+                      event:
+                        kind: cert_grant_requested
+                        component: zen_admintools_certadmin
+                        severity: info
+                        summary: "Cert grant requested: {{ 'bundle ' ~ _bundle }}"
                   - variables:
-                      _bg_audit: "{{ (_bg_catalog_raw.get('result', _bg_catalog_raw) if _bg_catalog_raw is mapping else {}) }}"
-                      _bg_catalog: "{{ _bg_audit.get('catalog', {}) }}"
-                      _bg_existing_members: "{{ _bg_audit.get('bundles', {}).get(_bundle, []) }}"
-                  # ── Unknown-bundle handling: a bundle
-                  # name that resolves to nothing used to just error out here,
-                  # even though cert_bundle_set (the only way to define one)
-                  # is operator-only and never agent-reachable -- there was no
-                  # path at all for an agent to originate a brand-new bundle.
-                  # If the caller also passed cert_bundle_members, treat this
-                  # as "define this bundle, then grant it" in ONE combined
-                  # live-ack -- the human sees and approves both the new
-                  # bundle's membership and the grant together, same
-                  # human-in-the-loop bar as editing an existing bundle via
-                  # cert_bundle_set. Only fires when the bundle is genuinely
-                  # unknown -- an existing bundle's membership still can't be
-                  # edited from cert_req_grant, only cert_bundle_set (operator). ──
+                      _gx_index: >-
+                        {%- set v = state_attr('sensor.zenos_scratchpad_cabinet', 'variables') or {} -%}
+                        {%- set d = v.get('_cert_tool_index', {}) -%}
+                        {%- set d = d.get('value', d) if d is mapping else d -%}
+                        {%- set d = (d | from_json({})) if d is string else d -%}
+                        {{ d if d is mapping else {} }}
                   - variables:
-                      _bg_is_new: "{{ _bg_existing_members | length == 0 and _bndl_mem_requested | length > 0 }}"
-                      _bg_members: "{{ (_bndl_mem_requested | unique | list) if (_bg_existing_members | length == 0 and _bndl_mem_requested | length > 0) else _bg_existing_members }}"
-                  # ── Stages on a bundle grant (#10549). cert_stages adds those
-                  # stages to each member whose tool allows them (catalog
-                  # st_ok); members keep the stages they hold. The derived
-                  # zenos_agent_autonomous bundle adds ie when none is given. ──
-                  - variables:
-                      _bg_st: >-
-                        {%- import 'zenos_ai/zen_identity.jinja' as ID -%}
-                        {%- set _raw = cert_stages | default('', true) | string | trim -%}
-                        {%- set _raw = _raw if _raw != '' else ('ie' if _bundle == 'zenos_agent_autonomous' else ('ise' if _bundle == 'zenos_agent_parity' else '')) -%}
-                        {%- set _req = (ID.stage_letters(_raw) | from_json) if _raw != '' else {'st': '', 'bad': []} -%}
-                        {%- set _cr = _cab_vars.get('zen_ai_certs', {}) -%}
-                        {%- set _cv = _cr.get('value', _cr) if _cr is mapping else {} -%}
-                        {%- set _cv = (_cv | from_json({})) if _cv is string else _cv -%}
-                        {%- set _held = (_cv.get('kfc_certifications', {}) if _cv is mapping else {}) or {} -%}
-                        {%- set _names = ID.cert_stages() | from_json -%}
-                        {%- set ns = namespace(per={}, lvl={}, bg=[]) -%}
-                        {%- for _m in _bg_members -%}
-                          {%- set _h = _held.get(_m) if _held.get(_m) is mapping else {} -%}
-                          {%- set _have = ((_h.get('st') or 'i') if _h else 'i') | string -%}
-                          {%- set _ok = (ID.stage_letters(_bg_catalog.get(_m, {}).get('st_ok') or 'i') | from_json).st -%}
-                          {%- set _add = _req.st | list | select('in', _ok | list) | join('') -%}
-                          {%- set ns.per = ns.per | combine({_m: (ID.stage_letters(_have ~ _add) | from_json).st}) -%}
-                          {%- set ns.lvl = ns.lvl | combine({_m: (_h.get('level', 0) | int(0)) if _h else 0}) -%}
-                          {%- for _l in _add | list if _l != 'i' and _names.get(_l, _l) not in ns.bg -%}{%- set ns.bg = ns.bg + [_names.get(_l, _l)] -%}{%- endfor -%}
-                        {%- endfor -%}
-                        {{ {'given': _raw != '', 'bad': _req.bad, 'per': ns.per, 'held_level': ns.lvl, 'background': ns.bg} }}
-                  - if: "{{ _bg_members | length > 0 and _bg_st.bad | count > 0 }}"
+                      _gx_tools: >-
+                        {%- set certs = _gx_index.get('certs', {}) -%}
+                        {%- set raw = cert_bundle_members | default('', true) -%}
+                        {%- set new = (raw | from_json([])) if raw is string else raw -%}
+                        {%- set known = _gx_index.get('bundles', {}).get(_bundle, []) -%}
+                        {%- set t = namespace(l=[], miss=false) -%}
+                        {%- if not known and new -%}
+                          {%- for m in new -%}
+                            {%- if certs.get(m) -%}{%- set t.l = t.l + certs.get(m) -%}{%- else -%}{%- set t.miss = true -%}{%- endif -%}
+                          {%- endfor -%}
+                        {%- endif -%}
+                        {{ known if known else ([] if t.miss else (t.l | unique | list)) }}
+                      _gx_age_min: >-
+                        {%- set b = _gx_index.get('built_at') -%}
+                        {{ ((now() - (b | as_datetime)).total_seconds() / 60) | int if b else 99999 }}
+                  # Not in the index: never read every tool while the caller waits.
+                  - if: "{{ _gx_tools | count == 0 }}"
                     then:
-                      - variables:
-                          final_response:
-                            status: error
-                            mode: cert_req_grant
-                            cert_bundle: "{{ _bundle }}"
-                            message: "guarded: cert_stages has unknown stages {{ _bg_st.bad | join(', ') }}. Stages: i interactive, l live drawer, s Ninja seed, e Ninja emit, m SuperSummary, c scheduler."
-                            caller_token: "{{ caller_token }}"
-                  - if: "{{ _bg_members | length == 0 }}"
+                    - if: "{{ _gx_age_min | int > 10 }}"
+                      then:
+                      - action: script.turn_on
+                        target:
+                          entity_id: script.zen_dojotools_manifest
+                        data:
+                          variables:
+                            mode: cert_audit
+                            force_refresh: true
+                            exclude: zen_admintools_certadmin,zen_dojotools_persona_editor
+                    - action: system_log.write
+                      data:
+                        level: warning
+                        logger: zen_admintools_certadmin
+                        message: "Cert grant not sent: {{ 'bundle ' ~ _bundle }} is not in the cert index (age {{ _gx_age_min }} min)."
+                    - variables:
+                        final_response:
+                          status: error
+                          mode: cert_req_grant
+                          reason: "{{ 'catalog_refreshing' if _gx_age_min | int > 10 else 'not_declared' }}"
+                          message: >-
+                            {%- if _gx_age_min | int > 10 -%}No approval was sent: {{ 'bundle ' ~ _bundle }} is not in the saved cert index. A refresh started; ask again in a few minutes.
+                            {%- else -%}No approval was sent: {{ 'bundle ' ~ _bundle }} is not declared by any tool (index built {{ _gx_age_min }} minutes ago).{%- endif -%}
+                          caller_token: "{{ caller_token }}"
+                  - if: "{{ final_response is not defined }}"
                     then:
-                      - variables:
-                          final_response:
-                            status: error
-                            mode: cert_req_grant
-                            message: "cert_bundle '{{ _bundle }}' has no member certs (unknown bundle name, or no cert tags itself with bundle: ['{{ _bundle }}']). Available bundles: {{ _bg_audit.get('bundles', {}).keys() | list }}. To define '{{ _bundle }}' as a new bundle and grant it in one ask, pass cert_bundle_members as a JSON array of cert names."
-                            caller_token: "{{ caller_token }}"
-                  - if: "{{ final_response is not defined and _bg_members | length > 0 }}"
-                    then:
-                      - variables:
-                          _bg_persona_name: >-
-                            {%- set raw = _cab_vars.get('zenai_essence', {}) -%}
-                            {%- set ev_raw = raw.get('value', {}) if raw is mapping else {} -%}
-                            {%- set ev = ev_raw if ev_raw is mapping else (ev_raw | from_json if ev_raw is string else {}) -%}
-                            {%- set _j = ev.get('jacket', {}) if ev.get('jacket') is mapping else {} -%}
-                            {{ _j.get('name', '') }}
-                      - action: script.zen_dojotools_identity
-                        response_variable: _bg_ack_result_raw
+                      - action: script.zen_dojotools_manifest
+                        response_variable: _bg_catalog_raw
                         continue_on_error: true
                         data:
-                          mode: request_live_ack
-                          ack_message: >-
-                            {%- set _who = _bg_persona_name if _bg_persona_name != '' else 'Your assistant' -%}
-                            {%- if _bg_is_new and not _bg_also_grant -%}
-                            {{ _who }} asks to set up a new permission set '{{ _bundle }}'
-                            ({{ _bg_members | length }} permissions, not given to anyone yet):
-                            {%- elif _bg_is_new and _bg_also_grant -%}
-                            {{ _who }} asks to set up a new permission set '{{ _bundle }}' and get it
-                            ({{ _bg_members | length }} permissions, level {{ _lvl }}):
-                            {%- else -%}
-                            {{ _who }} asks for the '{{ _bundle }}' set ({{ _bg_members | length }} permissions, level {{ _lvl }}):
-                            {%- endif %}
-                            {%- for _m in _bg_members %} {{ _bg_catalog.get(_m, {}).get('description') or _bg_catalog.get(_m, {}).get('display_name', _m) }};{% endfor %}
-                            {%- if _bg_st.background | count > 0 %} It may do these from: {{ _bg_st.background | join(', ') }}, in the background with no one asking.{% endif %}
-                            Approve?
+                          mode: cert_audit
+                          force_refresh: true
+                          scan_tools: "{{ _gx_tools | join(',') }}"
+                          exclude: zen_admintools_certadmin,zen_dojotools_persona_editor
                           caller_token: "{{ caller_token }}"
                       - variables:
-                          _bg_approved: "{{ _bg_ack_result_raw.get('approved', false) if _bg_ack_result_raw is mapping else false }}"
-                          _bg_ack_reason: "{{ _bg_ack_result_raw.get('reason', 'dispatch_failed') if _bg_ack_result_raw is mapping else 'dispatch_failed' }}"
-                      - if: "{{ not _bg_approved }}"
+                          _bg_audit: "{{ (_bg_catalog_raw.get('result', _bg_catalog_raw) if _bg_catalog_raw is mapping else {}) }}"
+                          _bg_catalog: "{{ _bg_audit.get('catalog', {}) }}"
+                          _bg_existing_members: "{{ _bg_audit.get('bundles', {}).get(_bundle, []) }}"
+                      # ── Unknown-bundle handling: a bundle
+                      # name that resolves to nothing used to just error out here,
+                      # even though cert_bundle_set (the only way to define one)
+                      # is operator-only and never agent-reachable -- there was no
+                      # path at all for an agent to originate a brand-new bundle.
+                      # If the caller also passed cert_bundle_members, treat this
+                      # as "define this bundle, then grant it" in ONE combined
+                      # live-ack -- the human sees and approves both the new
+                      # bundle's membership and the grant together, same
+                      # human-in-the-loop bar as editing an existing bundle via
+                      # cert_bundle_set. Only fires when the bundle is genuinely
+                      # unknown -- an existing bundle's membership still can't be
+                      # edited from cert_req_grant, only cert_bundle_set (operator). ──
+                      - variables:
+                          _bg_is_new: "{{ _bg_existing_members | length == 0 and _bndl_mem_requested | length > 0 }}"
+                          _bg_members: "{{ (_bndl_mem_requested | unique | list) if (_bg_existing_members | length == 0 and _bndl_mem_requested | length > 0) else _bg_existing_members }}"
+                      # ── Stages on a bundle grant (#10549). cert_stages adds those
+                      # stages to each member whose tool allows them (catalog
+                      # st_ok); members keep the stages they hold. The derived
+                      # zenos_agent_autonomous bundle adds ie when none is given. ──
+                      - variables:
+                          _bg_st: >-
+                            {%- import 'zenos_ai/zen_identity.jinja' as ID -%}
+                            {%- set _raw = cert_stages | default('', true) | string | trim -%}
+                            {%- set _raw = _raw if _raw != '' else ('ie' if _bundle == 'zenos_agent_autonomous' else ('ise' if _bundle == 'zenos_agent_parity' else '')) -%}
+                            {%- set _req = (ID.stage_letters(_raw) | from_json) if _raw != '' else {'st': '', 'bad': []} -%}
+                            {%- set _cr = _cab_vars.get('zen_ai_certs', {}) -%}
+                            {%- set _cv = _cr.get('value', _cr) if _cr is mapping else {} -%}
+                            {%- set _cv = (_cv | from_json({})) if _cv is string else _cv -%}
+                            {%- set _held = (_cv.get('kfc_certifications', {}) if _cv is mapping else {}) or {} -%}
+                            {%- set _names = ID.cert_stages() | from_json -%}
+                            {%- set ns = namespace(per={}, lvl={}, bg=[]) -%}
+                            {%- for _m in _bg_members -%}
+                              {%- set _h = _held.get(_m) if _held.get(_m) is mapping else {} -%}
+                              {%- set _have = ((_h.get('st') or 'i') if _h else 'i') | string -%}
+                              {%- set _ok = (ID.stage_letters(_bg_catalog.get(_m, {}).get('st_ok') or 'i') | from_json).st -%}
+                              {%- set _add = _req.st | list | select('in', _ok | list) | join('') -%}
+                              {%- set ns.per = ns.per | combine({_m: (ID.stage_letters(_have ~ _add) | from_json).st}) -%}
+                              {%- set ns.lvl = ns.lvl | combine({_m: (_h.get('level', 0) | int(0)) if _h else 0}) -%}
+                              {%- for _l in _add | list if _l != 'i' and _names.get(_l, _l) not in ns.bg -%}{%- set ns.bg = ns.bg + [_names.get(_l, _l)] -%}{%- endfor -%}
+                            {%- endfor -%}
+                            {{ {'given': _raw != '', 'bad': _req.bad, 'per': ns.per, 'held_level': ns.lvl, 'background': ns.bg} }}
+                      - if: "{{ _bg_members | length > 0 and _bg_st.bad | count > 0 }}"
                         then:
                           - variables:
                               final_response:
-                                status: denied
+                                status: error
                                 mode: cert_req_grant
                                 cert_bundle: "{{ _bundle }}"
-                                is_new_bundle: "{{ _bg_is_new }}"
-                                members: "{{ _bg_members }}"
-                                reason: "{{ _bg_ack_reason }}"
+                                message: "guarded: cert_stages has unknown stages {{ _bg_st.bad | join(', ') }}. Stages: i interactive, l live drawer, s Ninja seed, e Ninja emit, m SuperSummary, c scheduler."
                                 caller_token: "{{ caller_token }}"
-                      - if: "{{ _bg_approved }}"
+                      - if: "{{ _bg_members | length == 0 }}"
                         then:
-                          - if: "{{ _bg_is_new }}"
-                            then:
-                              - variables:
-                                  _bg_bundles_existing: "{{ _hh_vars.get('cert_bundles_custom', {}) }}"
-                                  _bg_bundles_existing_val: "{{ _bg_bundles_existing.get('value', _bg_bundles_existing) if _bg_bundles_existing is mapping else {} }}"
-                              - variables:
-                                  _bg_bundles_updated: "{{ (_bg_bundles_existing_val if _bg_bundles_existing_val is mapping else {}) | combine({_bundle: _bg_members}) }}"
-                              - action: script.zen_sutra_filecabinet
-                                data:
-                                  mode: create
-                                  force_action: true
-                                  set_timestamp: true
-                                  show_hidden_volumes: false
-                                  volume_entity_id:
-                                    - "{{ _hh_cabinet }}"
-                                  key: cert_bundles_custom
-                                  value: "{{ _bg_bundles_updated | tojson }}"
-                          # ── Define-only exit: new bundle, also_grant not set --
-                          # registered above, granted to nobody. Stop here,
-                          # never fall through to the grant-write below. ──
-                          - if: "{{ _bg_is_new and not _bg_also_grant }}"
+                          - variables:
+                              final_response:
+                                status: error
+                                mode: cert_req_grant
+                                message: "cert_bundle '{{ _bundle }}' has no member certs (unknown bundle name, or no cert tags itself with bundle: ['{{ _bundle }}']). Available bundles: {{ _bg_audit.get('bundles', {}).keys() | list }}. To define '{{ _bundle }}' as a new bundle and grant it in one ask, pass cert_bundle_members as a JSON array of cert names."
+                                caller_token: "{{ caller_token }}"
+                      - if: "{{ final_response is not defined and _bg_members | length > 0 }}"
+                        then:
+                          - variables:
+                              _bg_persona_name: >-
+                                {%- set raw = _cab_vars.get('zenai_essence', {}) -%}
+                                {%- set ev_raw = raw.get('value', {}) if raw is mapping else {} -%}
+                                {%- set ev = ev_raw if ev_raw is mapping else (ev_raw | from_json if ev_raw is string else {}) -%}
+                                {%- set _j = ev.get('jacket', {}) if ev.get('jacket') is mapping else {} -%}
+                                {{ _j.get('name', '') }}
+                          - action: script.zen_dojotools_identity
+                            response_variable: _bg_ack_result_raw
+                            continue_on_error: true
+                            data:
+                              mode: request_live_ack
+                              ack_message: >-
+                                {%- set _who = _bg_persona_name if _bg_persona_name != '' else 'Your assistant' -%}
+                                {%- if _bg_is_new and not _bg_also_grant -%}
+                                {{ _who }} asks to set up a new permission set '{{ _bundle }}'
+                                ({{ _bg_members | length }} permissions, not given to anyone yet):
+                                {%- elif _bg_is_new and _bg_also_grant -%}
+                                {{ _who }} asks to set up a new permission set '{{ _bundle }}' and get it
+                                ({{ _bg_members | length }} permissions, level {{ _lvl }}):
+                                {%- else -%}
+                                {{ _who }} asks for the '{{ _bundle }}' set ({{ _bg_members | length }} permissions, level {{ _lvl }}):
+                                {%- endif %}
+                                {%- for _m in _bg_members %} {{ _bg_catalog.get(_m, {}).get('description') or _bg_catalog.get(_m, {}).get('display_name', _m) }};{% endfor %}
+                                {%- if _bg_st.background | count > 0 %} It may do these from: {{ _bg_st.background | join(', ') }}, in the background with no one asking.{% endif %}
+                                Approve?
+                              caller_token: "{{ caller_token }}"
+                          - variables:
+                              _bg_approved: "{{ _bg_ack_result_raw.get('approved', false) if _bg_ack_result_raw is mapping else false }}"
+                              _bg_ack_reason: "{{ _bg_ack_result_raw.get('reason', 'dispatch_failed') if _bg_ack_result_raw is mapping else 'dispatch_failed' }}"
+                          - event: zen_event
+                            event_data:
+                              event:
+                                kind: cert_grant_answered
+                                component: zen_admintools_certadmin
+                                severity: info
+                                summary: "Cert grant {{ 'bundle ' ~ _bundle }}: {{ 'approved' if _bg_approved else 'not approved' }} ({{ _bg_ack_reason | default('', true) }})"
+                          - if: "{{ not _bg_approved }}"
                             then:
                               - variables:
                                   final_response:
-                                    status: ok
+                                    status: denied
                                     mode: cert_req_grant
                                     cert_bundle: "{{ _bundle }}"
-                                    bundle_created: true
-                                    granted: false
+                                    is_new_bundle: "{{ _bg_is_new }}"
                                     members: "{{ _bg_members }}"
-                                    message: "New cert bundle {{ _bundle }} defined ({{ _bg_members | length }} certs), granted to nobody. Pass also_grant=true (same cert_bundle_members) to also grant it to a target."
+                                    reason: "{{ _bg_ack_reason }}"
                                     caller_token: "{{ caller_token }}"
-                          - if: "{{ final_response is not defined }}"
+                          - if: "{{ _bg_approved }}"
                             then:
-                            - variables:
-                                _bg_craw: "{{ _cab_vars.get('zen_ai_certs', {}) }}"
-                                _bg_cev:  "{{ _bg_craw.get('value', _bg_craw) if _bg_craw is mapping else {} }}"
-                            - variables:
-                                _bg_jacket_id: >-
-                                  {%- if _bg_cev is mapping and _bg_cev.get('jacket_id', '') != '' -%}
-                                    {{ _bg_cev.get('jacket_id') }}
-                                  {%- else -%}
-                                    {%- set _ess = _cab_vars.get('zenai_essence', {}) -%}
-                                    {%- set _ev  = _ess.get('value', _ess) if _ess is mapping else {} -%}
-                                    {{ (_ev.get('jacket', {}) if _ev is mapping else {}).get('id', '') }}
-                                  {%- endif -%}
-                                _bg_existing_certs: "{{ _bg_cev.get('kfc_certifications', {}) if _bg_cev is mapping else {} }}"
-                                _bg_existing_stats: "{{ _bg_cev.get('stats', {}) if _bg_cev is mapping else {} }}"
-                            # ── One merged entry per member, same level, no
-                            # scope/constraints -- built in one pass so the
-                            # whole bundle lands in a SINGLE filecabinet write
-                            # (no partial-bundle state if something failed
-                            # mid-loop across multiple writes). ──
-                            - variables:
-                                _bg_updated_certs: >-
-                                  {%- import 'zenos_ai/zen_identity.jinja' as ID -%}
-                                  {#- 2026.11 rename alias: a dotted member replaces its old flat grant. -#}
-                                  {%- set _drop = namespace(keys=[]) -%}
-                                  {%- for _m in _bg_members if (_m | string).startswith('zenos.') -%}
-                                    {%- set _al = ID.cert_alias_of(_m) | trim -%}
-                                    {%- if _al != '' -%}{%- set _drop.keys = _drop.keys + [_al] -%}{%- endif -%}
-                                  {%- endfor -%}
-                                  {%- set ns = namespace(certs={}) -%}
-                                  {%- for _k, _v in _bg_existing_certs.items() if _k not in _drop.keys -%}
-                                    {%- set ns.certs = ns.certs | combine({_k: _v}) -%}
-                                  {%- endfor -%}
-                                  {#- Validity period (X.509 notBefore/notAfter): one year by default.
-                                      Recorded now; the expiry check comes later. -#}
-                                  {%- set _nb = utcnow().replace(microsecond=0).isoformat() -%}
-                                  {%- set _na = (utcnow().replace(microsecond=0) + timedelta(days=365)).isoformat() -%}
-                                  {%- for _m in _bg_members -%}
-                                    {#- #10549: a bundle grant keeps the stages a member already holds
-                                        and adds the requested ones its tool allows. A stage grant never
-                                        lowers a level already held. -#}
-                                    {%- set _mlvl = ([_lvl | int(0), _bg_st.held_level.get(_m, 0) | int(0)] | max) if _bg_st.given else _lvl -%}
-                                    {%- set _entry = {'level': _mlvl, 'certified': now().strftime('%Y-%m-%d'), 'not_before': _nb, 'not_after': _na, 'tool': _ctool, 'granted_via_bundle': _bundle} -%}
-                                    {%- set _pst = _bg_st.per.get(_m, '') | string -%}
-                                    {%- set _entry = _entry | combine({'st': _pst}) if _pst not in ['', 'i'] else _entry -%}
-                                    {%- set ns.certs = ns.certs | combine({_m: _entry}) -%}
-                                  {%- endfor -%}
-                                  {{ ns.certs }}
-                                _bg_new_doc: >-
-                                  {{
-                                    (_bg_cev if _bg_cev is mapping else {})
-                                    | combine({
-                                        'jacket_id': _bg_jacket_id,
-                                        'kfc_certifications': _bg_updated_certs,
-                                        'stats': _bg_existing_stats
-                                      })
-                                    | tojson
-                                  }}
-                            - action: script.zen_sutra_filecabinet
-                              data:
-                                mode: create
-                                force_action: true
-                                set_timestamp: true
-                                show_hidden_volumes: false
-                                volume_entity_id:
-                                  - "{{ _target }}"
-                                key: zen_ai_certs
-                                value: "{{ _bg_new_doc }}"
-                            - variables:
-                                final_response:
-                                  status: ok
-                                  mode: cert_req_grant
-                                  target: "{{ _target }}"
-                                  cert_bundle: "{{ _bundle }}"
-                                  bundle_created: "{{ _bg_is_new }}"
-                                  level: "{{ _lvl }}"
-                                  members_granted: "{{ _bg_members }}"
-                                  stages: "{{ _bg_st.per }}"
-                                  jacket_id: "{{ _bg_jacket_id }}"
-                                  message: >-
-                                    {{ ('New cert bundle ' ~ _bundle ~ ' created (' ~ (_bg_members | length | string) ~ ' certs) and granted level ' ~ (_lvl | string) ~ '.')
-                                       if _bg_is_new else
-                                       ('Cert bundle granted: ' ~ _bundle ~ ' (' ~ (_bg_members | length | string) ~ ' certs) level ' ~ (_lvl | string) ~ '.') }}
-                                  caller_token: "{{ caller_token }}"
+                              - if: "{{ _bg_is_new }}"
+                                then:
+                                  - variables:
+                                      _bg_bundles_existing: "{{ _hh_vars.get('cert_bundles_custom', {}) }}"
+                                      _bg_bundles_existing_val: "{{ _bg_bundles_existing.get('value', _bg_bundles_existing) if _bg_bundles_existing is mapping else {} }}"
+                                  - variables:
+                                      _bg_bundles_updated: "{{ (_bg_bundles_existing_val if _bg_bundles_existing_val is mapping else {}) | combine({_bundle: _bg_members}) }}"
+                                  - action: script.zen_sutra_filecabinet
+                                    data:
+                                      mode: create
+                                      force_action: true
+                                      set_timestamp: true
+                                      show_hidden_volumes: false
+                                      volume_entity_id:
+                                        - "{{ _hh_cabinet }}"
+                                      key: cert_bundles_custom
+                                      value: "{{ _bg_bundles_updated | tojson }}"
+                              # ── Define-only exit: new bundle, also_grant not set --
+                              # registered above, granted to nobody. Stop here,
+                              # never fall through to the grant-write below. ──
+                              - if: "{{ _bg_is_new and not _bg_also_grant }}"
+                                then:
+                                  - variables:
+                                      final_response:
+                                        status: ok
+                                        mode: cert_req_grant
+                                        cert_bundle: "{{ _bundle }}"
+                                        bundle_created: true
+                                        granted: false
+                                        members: "{{ _bg_members }}"
+                                        message: "New cert bundle {{ _bundle }} defined ({{ _bg_members | length }} certs), granted to nobody. Pass also_grant=true (same cert_bundle_members) to also grant it to a target."
+                                        caller_token: "{{ caller_token }}"
+                              - if: "{{ final_response is not defined }}"
+                                then:
+                                - variables:
+                                    _bg_craw: "{{ _cab_vars.get('zen_ai_certs', {}) }}"
+                                    _bg_cev:  "{{ _bg_craw.get('value', _bg_craw) if _bg_craw is mapping else {} }}"
+                                - variables:
+                                    _bg_jacket_id: >-
+                                      {%- if _bg_cev is mapping and _bg_cev.get('jacket_id', '') != '' -%}
+                                        {{ _bg_cev.get('jacket_id') }}
+                                      {%- else -%}
+                                        {%- set _ess = _cab_vars.get('zenai_essence', {}) -%}
+                                        {%- set _ev  = _ess.get('value', _ess) if _ess is mapping else {} -%}
+                                        {{ (_ev.get('jacket', {}) if _ev is mapping else {}).get('id', '') }}
+                                      {%- endif -%}
+                                    _bg_existing_certs: "{{ _bg_cev.get('kfc_certifications', {}) if _bg_cev is mapping else {} }}"
+                                    _bg_existing_stats: "{{ _bg_cev.get('stats', {}) if _bg_cev is mapping else {} }}"
+                                # ── One merged entry per member, same level, no
+                                # scope/constraints -- built in one pass so the
+                                # whole bundle lands in a SINGLE filecabinet write
+                                # (no partial-bundle state if something failed
+                                # mid-loop across multiple writes). ──
+                                - variables:
+                                    _bg_updated_certs: >-
+                                      {%- import 'zenos_ai/zen_identity.jinja' as ID -%}
+                                      {#- 2026.11 rename alias: a dotted member replaces its old flat grant. -#}
+                                      {%- set _drop = namespace(keys=[]) -%}
+                                      {%- for _m in _bg_members if (_m | string).startswith('zenos.') -%}
+                                        {%- set _al = ID.cert_alias_of(_m) | trim -%}
+                                        {%- if _al != '' -%}{%- set _drop.keys = _drop.keys + [_al] -%}{%- endif -%}
+                                      {%- endfor -%}
+                                      {%- set ns = namespace(certs={}) -%}
+                                      {%- for _k, _v in _bg_existing_certs.items() if _k not in _drop.keys -%}
+                                        {%- set ns.certs = ns.certs | combine({_k: _v}) -%}
+                                      {%- endfor -%}
+                                      {#- Validity period (X.509 notBefore/notAfter): one year by default.
+                                          Recorded now; the expiry check comes later. -#}
+                                      {%- set _nb = utcnow().replace(microsecond=0).isoformat() -%}
+                                      {%- set _na = (utcnow().replace(microsecond=0) + timedelta(days=365)).isoformat() -%}
+                                      {%- for _m in _bg_members -%}
+                                        {#- #10549: a bundle grant keeps the stages a member already holds
+                                            and adds the requested ones its tool allows. A stage grant never
+                                            lowers a level already held. -#}
+                                        {%- set _mlvl = ([_lvl | int(0), _bg_st.held_level.get(_m, 0) | int(0)] | max) if _bg_st.given else _lvl -%}
+                                        {%- set _entry = {'level': _mlvl, 'certified': now().strftime('%Y-%m-%d'), 'not_before': _nb, 'not_after': _na, 'tool': _ctool, 'granted_via_bundle': _bundle} -%}
+                                        {%- set _pst = _bg_st.per.get(_m, '') | string -%}
+                                        {%- set _entry = _entry | combine({'st': _pst}) if _pst not in ['', 'i'] else _entry -%}
+                                        {%- set ns.certs = ns.certs | combine({_m: _entry}) -%}
+                                      {%- endfor -%}
+                                      {{ ns.certs }}
+                                    _bg_new_doc: >-
+                                      {{
+                                        (_bg_cev if _bg_cev is mapping else {})
+                                        | combine({
+                                            'jacket_id': _bg_jacket_id,
+                                            'kfc_certifications': _bg_updated_certs,
+                                            'stats': _bg_existing_stats
+                                          })
+                                        | tojson
+                                      }}
+                                - action: script.zen_sutra_filecabinet
+                                  data:
+                                    mode: create
+                                    force_action: true
+                                    set_timestamp: true
+                                    show_hidden_volumes: false
+                                    volume_entity_id:
+                                      - "{{ _target }}"
+                                    key: zen_ai_certs
+                                    value: "{{ _bg_new_doc }}"
+                                - variables:
+                                    final_response:
+                                      status: ok
+                                      mode: cert_req_grant
+                                      target: "{{ _target }}"
+                                      cert_bundle: "{{ _bundle }}"
+                                      bundle_created: "{{ _bg_is_new }}"
+                                      level: "{{ _lvl }}"
+                                      members_granted: "{{ _bg_members }}"
+                                      stages: "{{ _bg_st.per }}"
+                                      jacket_id: "{{ _bg_jacket_id }}"
+                                      message: >-
+                                        {{ ('New cert bundle ' ~ _bundle ~ ' created (' ~ (_bg_members | length | string) ~ ' certs) and granted level ' ~ (_lvl | string) ~ '.')
+                                           if _bg_is_new else
+                                           ('Cert bundle granted: ' ~ _bundle ~ ' (' ~ (_bg_members | length | string) ~ ' certs) level ' ~ (_lvl | string) ~ '.') }}
+                                      caller_token: "{{ caller_token }}"
               - choose:
                   - conditions: "{{ final_response is not defined and _comp == '' }}"
                     sequence:
@@ -869,269 +940,328 @@ script:
                 # ── Catalog check — cert_component
                 # must be declared by some tool's own tool_manifest
                 # certs_required, no separate hand-maintained catalog. ──
-                - action: script.zen_dojotools_manifest
-                  response_variable: _cg_catalog_raw
-                  continue_on_error: true
-                  data:
-                    mode: cert_audit
-                    force_refresh: true
-                    exclude: zen_admintools_certadmin,zen_dojotools_persona_editor
-                    caller_token: "{{ caller_token }}"
+                - event: zen_event
+                  event_data:
+                    event:
+                      kind: cert_grant_requested
+                      component: zen_admintools_certadmin
+                      severity: info
+                      summary: "Cert grant requested: {{ _comp }}"
                 - variables:
-                    _cert_catalog: "{{ (_cg_catalog_raw.get('result', _cg_catalog_raw) if _cg_catalog_raw is mapping else {}).get('catalog', {}) }}"
-                - choose:
-                    - conditions: "{{ _comp not in _cert_catalog }}"
-                      sequence:
-                        - variables:
-                            final_response:
-                              status: error
-                              message: "cert_req_grant refused: '{{ _comp }}' is not declared by any tool's tool_manifest certs_required. Available: {{ _cert_catalog.keys() | list }}."
-                              caller_token: "{{ caller_token }}"
-                - if: "{{ final_response is not defined }}"
+                    _gx_index: >-
+                      {%- set v = state_attr('sensor.zenos_scratchpad_cabinet', 'variables') or {} -%}
+                      {%- set d = v.get('_cert_tool_index', {}) -%}
+                      {%- set d = d.get('value', d) if d is mapping else d -%}
+                      {%- set d = (d | from_json({})) if d is string else d -%}
+                      {{ d if d is mapping else {} }}
+                - variables:
+                    _gx_tools: >-
+                      {%- set certs = _gx_index.get('certs', {}) -%}
+                      {%- import 'zenos_ai/zen_identity.jinja' as ID -%}
+                      {{ certs.get(_comp, []) or certs.get(ID.cert_alias_of(_comp) | trim, []) }}
+                    _gx_age_min: >-
+                      {%- set b = _gx_index.get('built_at') -%}
+                      {{ ((now() - (b | as_datetime)).total_seconds() / 60) | int if b else 99999 }}
+                # Not in the index: never read every tool while the caller waits.
+                - if: "{{ _gx_tools | count == 0 }}"
                   then:
-                  - variables:
-                      _ccons: >-
-                        {{ _ccons_raw if _ccons_raw is sequence and _ccons_raw is not string
-                           else ((_ccons_raw | from_json(default=[])) if (_ccons_raw is string and _ccons_raw != '' and _ccons_raw[:1] == '[') else []) }}
-                      _cscope: >-
-                        {{ _cscope_raw if _cscope_raw is sequence and _cscope_raw is not string
-                           else ((_cscope_raw | from_json(default=[])) if (_cscope_raw is string and _cscope_raw != '' and _cscope_raw[:1] == '[') else []) }}
-                      _cg_catalog_entry: "{{ _cert_catalog.get(_comp, {}) }}"
-                  # ── Stages (#10549): the requested set, or the stages already
-                  # held (i for a new grant). Every letter must be one the
-                  # cert's tool allows (catalog st_ok). ──
-                  - variables:
-                      _cg_st: >-
-                        {%- import 'zenos_ai/zen_identity.jinja' as ID -%}
-                        {%- set _raw = cert_stages | default('', true) -%}
-                        {%- set _given = (_raw | string | trim) != '' -%}
-                        {%- set _req = (ID.stage_letters(_raw) | from_json) if _given else {'st': '', 'bad': []} -%}
-                        {%- set _cr = _cab_vars.get('zen_ai_certs', {}) -%}
-                        {%- set _cv = _cr.get('value', _cr) if _cr is mapping else {} -%}
-                        {%- set _cv = (_cv | from_json({})) if _cv is string else _cv -%}
-                        {%- set _held = ((_cv.get('kfc_certifications', {}) if _cv is mapping else {}) or {}).get(_comp, {}) -%}
-                        {%- set _have = ((_held.get('st') if _held is mapping else '') or 'i') | string -%}
-                        {%- set _ok = (ID.stage_letters(_cg_catalog_entry.get('st_ok') or 'i') | from_json).st -%}
-                        {%- set _new = _req.st if _given else _have -%}
-                        {%- set _names = ID.cert_stages() | from_json -%}
-                        {%- set nm = namespace(add=[], drop=[]) -%}
-                        {%- for _l in _new | list if _l not in (((_have if _held else 'i') ~ 'i') | list) -%}{%- set nm.add = nm.add + [_names.get(_l, _l)] -%}{%- endfor -%}
-                        {%- for _l in (_have if (_held and _given) else '') | list if _l not in (_new | list) -%}{%- set nm.drop = nm.drop + [_names.get(_l, _l)] -%}{%- endfor -%}
-                        {{ {'given': _given, 'new': _new, 'have': _have if _held else '', 'ok': _ok, 'bad': _req.bad,
-                            'not_allowed': (_new | list | reject('in', _ok | list) | list),
-                            'added_names': nm.add, 'dropped_names': nm.drop} }}
-                  - if: "{{ _cg_st.bad | count > 0 or _cg_st.new == '' or _cg_st.not_allowed | count > 0 }}"
+                  - if: "{{ _gx_age_min | int > 10 }}"
                     then:
-                      - variables:
-                          final_response:
-                            status: error
-                            mode: cert_req_grant
-                            component: "{{ _comp }}"
-                            message: >-
-                              guarded: cert_stages
-                              {%- if _cg_st.bad | count > 0 %} has unknown stages {{ _cg_st.bad | join(', ') }}
-                              {%- elif _cg_st.new == '' %} names no stage
-                              {%- else %} asks for {{ _cg_st.not_allowed | join('') }}, which {{ _comp }} does not allow (it allows {{ _cg_st.ok }})
-                              {%- endif %}. Stages: i interactive, l live drawer, s Ninja seed, e Ninja emit, m SuperSummary, c scheduler.
-                            caller_token: "{{ caller_token }}"
-                - if: "{{ final_response is not defined }}"
-                  then:
-                  - variables:
-                      _cg_persona_name: >-
-                        {%- set raw = _cab_vars.get('zenai_essence', {}) -%}
-                        {%- set ev_raw = raw.get('value', {}) if raw is mapping else {} -%}
-                        {%- set ev = ev_raw if ev_raw is mapping else (ev_raw | from_json if ev_raw is string else {}) -%}
-                        {%- set _j = ev.get('jacket', {}) if ev.get('jacket') is mapping else {} -%}
-                        {{ _j.get('name', '') }}
-                  # Console-admin bypass: a real console session (non-empty
-                  # context.user_id, populated by HA only when a human
-                  # triggers this call directly, never for an automation/
-                  # script/agent chain) skips the push/persistent-
-                  # notification round-trip. Derived via the shared
-                  # zen_dojotools_identity mode=whoami resolver (not
-                  # re-derived here) -- same chokepoint principle this file
-                  # already uses for cert checks.
-                  #
-                  # KNOWN LIMITATION: live testing found this agent's own MCP
-                  # service account ALSO carries a real, non-empty
-                  # context.user_id -- HA has no template-level or REST-level
-                  # way to distinguish "a real human at the console" from
-                  # "any account with a user_id" (verified against the
-                  # current Template Functions Reference, context docs, and
-                  # this project's own REST-only zen_sutra_ha_api -- none
-                  # expose auth/admin status). whoami's is_hoh field is
-                  # informational only, not enforced here, pending Home Assistant
-                  # exposing real admin status to templates/context. This is covering what's actually
-                  # checkable today, not a complete fix.
-                  - action: script.zen_dojotools_identity
-                    response_variable: _cg_whoami_raw
-                    continue_on_error: true
+                    - action: script.turn_on
+                      target:
+                        entity_id: script.zen_dojotools_manifest
+                      data:
+                        variables:
+                          mode: cert_audit
+                          force_refresh: true
+                          exclude: zen_admintools_certadmin,zen_dojotools_persona_editor
+                  - action: system_log.write
                     data:
-                      mode: whoami
-                      caller_token: "{{ caller_token }}"
+                      level: warning
+                      logger: zen_admintools_certadmin
+                      message: "Cert grant not sent: {{ _comp }} is not in the cert index (age {{ _gx_age_min }} min)."
                   - variables:
-                      # The session's own user, not whoami's: whoami trims itself for an agent
-                      # without zenos.agent.basic, and the first grant (onboarding) is exactly that.
-                      _cg_console_user: "{{ ((context.user_id if context is defined else '') or '') | trim }}"
-                      _cg_admin_person: "{{ (_cg_whoami_raw.get('resolved_person', '') if _cg_whoami_raw is mapping else '') | trim }}"
-                  - variables:
-                      _cg_bypass_raw: >-
-                        {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
-                        {{- CABS.cabinet_drawer_value(states('sensor.zen_system_cabinet_resolved'), 'cert_admin_console_bypass', {}) | from_json() -}}
-                      _cg_bypass_enabled: "{{ (_cg_bypass_raw.get('enabled', false) if _cg_bypass_raw is mapping else false) | string | lower == 'true' }}"
-                  - if: "{{ _cg_console_user != '' and _cg_bypass_enabled }}"
-                    then:
+                      final_response:
+                        status: error
+                        mode: cert_req_grant
+                        reason: "{{ 'catalog_refreshing' if _gx_age_min | int > 10 else 'not_declared' }}"
+                        message: >-
+                          {%- if _gx_age_min | int > 10 -%}No approval was sent: {{ _comp }} is not in the saved cert index. A refresh started; ask again in a few minutes.
+                          {%- else -%}No approval was sent: {{ _comp }} is not declared by any tool (index built {{ _gx_age_min }} minutes ago).{%- endif -%}
+                        caller_token: "{{ caller_token }}"
+                - if: "{{ final_response is not defined }}"
+                  then:
+                    - action: script.zen_dojotools_manifest
+                      response_variable: _cg_catalog_raw
+                      continue_on_error: true
+                      data:
+                        mode: cert_audit
+                        force_refresh: true
+                        scan_tools: "{{ _gx_tools | join(',') }}"
+                        exclude: zen_admintools_certadmin,zen_dojotools_persona_editor
+                        caller_token: "{{ caller_token }}"
+                    - variables:
+                        _cert_catalog: "{{ (_cg_catalog_raw.get('result', _cg_catalog_raw) if _cg_catalog_raw is mapping else {}).get('catalog', {}) }}"
+                    - choose:
+                        - conditions: "{{ _comp not in _cert_catalog }}"
+                          sequence:
+                            - variables:
+                                final_response:
+                                  status: error
+                                  message: "cert_req_grant refused: '{{ _comp }}' is not declared by any tool's tool_manifest certs_required. Available: {{ _cert_catalog.keys() | list }}."
+                                  caller_token: "{{ caller_token }}"
+                    - if: "{{ final_response is not defined }}"
+                      then:
                       - variables:
-                          _cg_approved: true
-                          _cg_ack_reason: "console_admin_bypass user_id={{ _cg_console_user }} person={{ _cg_admin_person }}"
-                    else:
-                      - action: script.zen_dojotools_identity
-                        response_variable: _cg_ack_result_raw
-                        continue_on_error: true
-                        data:
-                          mode: request_live_ack
-                          ack_message: >-
-                            {{ _cg_persona_name if _cg_persona_name != '' else 'Your assistant' }} asks to:
-                            {{ _cg_catalog_entry.get('description') or (_cg_catalog_entry.get('display_name') or _comp) }}
-                            ({{ _cg_catalog_entry.get('display_name') or _comp }}, level {{ _lvl }}).
-                            {%- if _cscope | length > 0 %} Only for: {{ (_cscope | map(attribute='entity') | list) | join(', ') if (_cscope[0] is mapping) else _cscope | join(', ') }}.{% endif -%}
-                            {%- if _ccons | length > 0 %} Still asks you each time for: {{ _ccons | join(', ') }}.{% endif -%}
-                            {%- if _wla_granted %} ⚠ Also asks to stop asking you each time for those.{% endif %}
-                            {%- if _cg_st.added_names | count > 0 %} Also lets it use this from: {{ _cg_st.added_names | join(', ') }}, in the background with no one asking.{% endif -%}
-                            {%- if _cg_st.dropped_names | count > 0 %} Stops using it from: {{ _cg_st.dropped_names | join(', ') }}.{% endif %} Approve?
-                          caller_token: "{{ caller_token }}"
+                          _ccons: >-
+                            {{ _ccons_raw if _ccons_raw is sequence and _ccons_raw is not string
+                               else ((_ccons_raw | from_json(default=[])) if (_ccons_raw is string and _ccons_raw != '' and _ccons_raw[:1] == '[') else []) }}
+                          _cscope: >-
+                            {{ _cscope_raw if _cscope_raw is sequence and _cscope_raw is not string
+                               else ((_cscope_raw | from_json(default=[])) if (_cscope_raw is string and _cscope_raw != '' and _cscope_raw[:1] == '[') else []) }}
+                          _cg_catalog_entry: "{{ _cert_catalog.get(_comp, {}) }}"
+                      # ── Stages (#10549): the requested set, or the stages already
+                      # held (i for a new grant). Every letter must be one the
+                      # cert's tool allows (catalog st_ok). ──
                       - variables:
-                          _cg_approved: "{{ _cg_ack_result_raw.get('approved', false) if _cg_ack_result_raw is mapping else false }}"
-                          _cg_ack_reason: "{{ _cg_ack_result_raw.get('reason', 'dispatch_failed') if _cg_ack_result_raw is mapping else 'dispatch_failed' }}"
-                  - choose:
-                      - conditions: "{{ not _cg_approved }}"
-                        sequence:
+                          _cg_st: >-
+                            {%- import 'zenos_ai/zen_identity.jinja' as ID -%}
+                            {%- set _raw = cert_stages | default('', true) -%}
+                            {%- set _given = (_raw | string | trim) != '' -%}
+                            {%- set _req = (ID.stage_letters(_raw) | from_json) if _given else {'st': '', 'bad': []} -%}
+                            {%- set _cr = _cab_vars.get('zen_ai_certs', {}) -%}
+                            {%- set _cv = _cr.get('value', _cr) if _cr is mapping else {} -%}
+                            {%- set _cv = (_cv | from_json({})) if _cv is string else _cv -%}
+                            {%- set _held = ((_cv.get('kfc_certifications', {}) if _cv is mapping else {}) or {}).get(_comp, {}) -%}
+                            {%- set _have = ((_held.get('st') if _held is mapping else '') or 'i') | string -%}
+                            {%- set _ok = (ID.stage_letters(_cg_catalog_entry.get('st_ok') or 'i') | from_json).st -%}
+                            {%- set _new = _req.st if _given else _have -%}
+                            {%- set _names = ID.cert_stages() | from_json -%}
+                            {%- set nm = namespace(add=[], drop=[]) -%}
+                            {%- for _l in _new | list if _l not in (((_have if _held else 'i') ~ 'i') | list) -%}{%- set nm.add = nm.add + [_names.get(_l, _l)] -%}{%- endfor -%}
+                            {%- for _l in (_have if (_held and _given) else '') | list if _l not in (_new | list) -%}{%- set nm.drop = nm.drop + [_names.get(_l, _l)] -%}{%- endfor -%}
+                            {{ {'given': _given, 'new': _new, 'have': _have if _held else '', 'ok': _ok, 'bad': _req.bad,
+                                'not_allowed': (_new | list | reject('in', _ok | list) | list),
+                                'added_names': nm.add, 'dropped_names': nm.drop} }}
+                      - if: "{{ _cg_st.bad | count > 0 or _cg_st.new == '' or _cg_st.not_allowed | count > 0 }}"
+                        then:
                           - variables:
                               final_response:
-                                status: denied
+                                status: error
                                 mode: cert_req_grant
                                 component: "{{ _comp }}"
-                                reason: "{{ _cg_ack_reason }}"
+                                message: >-
+                                  guarded: cert_stages
+                                  {%- if _cg_st.bad | count > 0 %} has unknown stages {{ _cg_st.bad | join(', ') }}
+                                  {%- elif _cg_st.new == '' %} names no stage
+                                  {%- else %} asks for {{ _cg_st.not_allowed | join('') }}, which {{ _comp }} does not allow (it allows {{ _cg_st.ok }})
+                                  {%- endif %}. Stages: i interactive, l live drawer, s Ninja seed, e Ninja emit, m SuperSummary, c scheduler.
                                 caller_token: "{{ caller_token }}"
-                  - if: "{{ final_response is not defined }}"
-                    then:
-                    - variables:
-                        _spatch: >-
-                          {{ _spatch_raw | from_json(default={}) if (_spatch_raw != '' and _spatch_raw[:1] == '{') else {} }}
-                        _craw: "{{ _cab_vars.get('zen_ai_certs', {}) }}"
-                        _cev:  "{{ _craw.get('value', _craw) if _craw is mapping else {} }}"
-                        _jacket_id: >-
-                          {%- if _cev is mapping and _cev.get('jacket_id', '') != '' -%}
-                            {{ _cev.get('jacket_id') }}
-                          {%- else -%}
-                            {%- set _ess = _cab_vars.get('zenai_essence', {}) -%}
-                            {%- set _ev  = _ess.get('value', _ess) if _ess is mapping else {} -%}
-                            {{ (_ev.get('jacket', {}) if _ev is mapping else {}).get('id', '') }}
-                          {%- endif -%}
-                        _existing_certs: "{{ _cev.get('kfc_certifications', {}) if _cev is mapping else {} }}"
-                        _existing_stats: "{{ _cev.get('stats', {}) if _cev is mapping else {} }}"
-                    # ── Scope MERGE, not replace. waives_live_ack is stamped
-                    # onto each merged scope entry that was part of THIS request's
-                    # _cscope when _wla_granted -- existing entries from prior
-                    # grants keep whatever waiver state they already had unless
-                    # re-listed here. ──
-                    - variables:
-                        # 2026.11 rename alias: a reissue under the new name
-                        # carries the old flat grant's scope and replaces it.
-                        _cg_alias: >-
-                          {%- import 'zenos_ai/zen_identity.jinja' as ID -%}
-                          {{ ID.cert_alias_of(_comp) | trim }}
-                        _cg_existing_scope: >-
-                          {%- set _al = (_cg_alias | default('', true) | string) if (_comp | string).startswith('zenos.') else '' -%}
-                          {%- if _comp in _existing_certs -%}{{ _existing_certs.get(_comp, {}).get('scope', []) }}
-                          {%- elif _al != '' and _al in _existing_certs -%}{{ _existing_certs.get(_al, {}).get('scope', []) }}
-                          {%- else -%}{{ [] }}{%- endif -%}
-                        _cg_requested_entities: "{{ _cscope | map(attribute='entity') | list if (_cscope | length > 0 and _cscope[0] is mapping) else (_cscope | list) }}"
-                        _cg_merged_scope: >-
-                          {%- set ns = namespace(out=[]) -%}
-                          {%- for raw in _cg_existing_scope -%}
-                            {%- if raw is mapping -%}
-                              {%- set n = {'entity': raw.get('entity', ''), 'acl': raw.get('acl', 'allow') | lower, 'waives_live_ack': raw.get('waives_live_ack', false)} -%}
-                            {%- else -%}
-                              {%- set n = {'entity': raw | string, 'acl': 'allow', 'waives_live_ack': false} -%}
-                            {%- endif -%}
-                            {%- set ns.out = ns.out + [n] -%}
-                          {%- endfor -%}
-                          {%- for raw in _cscope -%}
-                            {%- if raw is mapping -%}
-                              {%- set n = {'entity': raw.get('entity', ''), 'acl': raw.get('acl', 'allow') | lower, 'waives_live_ack': _wla_granted} -%}
-                            {%- else -%}
-                              {%- set n = {'entity': raw | string, 'acl': 'allow', 'waives_live_ack': _wla_granted} -%}
-                            {%- endif -%}
-                            {%- set ns.out = (ns.out | rejectattr('entity', 'equalto', n.entity) | list) -%}
-                            {%- if n.acl != 'remove' -%}
-                              {%- set ns.out = ns.out + [n] -%}
-                            {%- endif -%}
-                          {%- endfor -%}
-                          {{ ns.out }}
-                    - variables:
-                        _new_cert_entry: >-
-                          {#- Validity period (X.509 notBefore/notAfter): one year by default.
-                              Recorded now; the expiry check comes later. -#}
-                          {%- set _nb = utcnow().replace(microsecond=0).isoformat() -%}
-                          {%- set _na = (utcnow().replace(microsecond=0) + timedelta(days=365)).isoformat() -%}
-                          {%- set e = {'level': _lvl, 'certified': now().strftime('%Y-%m-%d'), 'not_before': _nb, 'not_after': _na, 'tool': _ctool} -%}
-                          {%- if _ccons is sequence and _ccons | length > 0 -%}
-                            {%- set e = e | combine({'constraints': _ccons}) -%}
-                          {%- endif -%}
-                          {%- if _cg_merged_scope is sequence and _cg_merged_scope | length > 0 -%}
-                            {%- set e = e | combine({'scope': _cg_merged_scope}) -%}
-                          {%- endif -%}
-                          {%- if _cg_st.new not in ['', 'i'] -%}
-                            {%- set e = e | combine({'st': _cg_st.new}) -%}
-                          {%- endif -%}
-                          {{ e }}
-                        _updated_certs: >-
-                          {%- set _al = (_cg_alias | default('', true) | string) if (_comp | string).startswith('zenos.') else '' -%}
-                          {%- set ns = namespace(out={}) -%}
-                          {%- for _k, _v in _existing_certs.items() if _k != _al -%}
-                            {%- set ns.out = ns.out | combine({_k: _v}) -%}
-                          {%- endfor -%}
-                          {{ ns.out | combine({_comp: _new_cert_entry}) }}
-                        _updated_stats: >-
-                          {{ _existing_stats | combine(_spatch, recursive=true)
-                             if (_spatch is mapping and _spatch | length > 0)
-                             else _existing_stats }}
-                        _new_doc: >-
-                          {{
-                            (_cev if _cev is mapping else {})
-                            | combine({
-                                'jacket_id': _jacket_id,
-                                'kfc_certifications': _updated_certs,
-                                'stats': _updated_stats
-                              })
-                            | tojson
-                          }}
-                    - action: script.zen_sutra_filecabinet
-                      data:
-                        mode: create
-                        force_action: true
-                        set_timestamp: true
-                        show_hidden_volumes: false
-                        volume_entity_id:
-                          - "{{ _target }}"
-                        key: zen_ai_certs
-                        value: "{{ _new_doc }}"
-                    - variables:
-                        final_response:
-                          status: ok
-                          mode: cert_req_grant
-                          target: "{{ _target }}"
-                          component: "{{ _comp }}"
-                          level: "{{ _lvl }}"
-                          jacket_id: "{{ _jacket_id }}"
-                          waives_live_ack_granted: "{{ _wla_granted }}"
-                          waives_live_ack_note: >-
-                            {{ '' if not _wla_requested else ('Granted -- ' ~ (_cscope | length) ~ ' scoped entit(y/ies) now skip live-ack.' if _wla_granted else 'Requested but NOT granted -- confirm_action and/or exact ack_phrase missing. Grant proceeded as a normal (non-waiving) cert_req_grant.') }}
-                          stages: "{{ _cg_st.new }}"
-                          message: "Cert granted: {{ _comp }} level {{ _lvl }}."
-                          cert: "{{ _new_cert_entry }}"
+                    - if: "{{ final_response is not defined }}"
+                      then:
+                      - variables:
+                          _cg_persona_name: >-
+                            {%- set raw = _cab_vars.get('zenai_essence', {}) -%}
+                            {%- set ev_raw = raw.get('value', {}) if raw is mapping else {} -%}
+                            {%- set ev = ev_raw if ev_raw is mapping else (ev_raw | from_json if ev_raw is string else {}) -%}
+                            {%- set _j = ev.get('jacket', {}) if ev.get('jacket') is mapping else {} -%}
+                            {{ _j.get('name', '') }}
+                      # Console-admin bypass: a real console session (non-empty
+                      # context.user_id, populated by HA only when a human
+                      # triggers this call directly, never for an automation/
+                      # script/agent chain) skips the push/persistent-
+                      # notification round-trip. Derived via the shared
+                      # zen_dojotools_identity mode=whoami resolver (not
+                      # re-derived here) -- same chokepoint principle this file
+                      # already uses for cert checks.
+                      #
+                      # KNOWN LIMITATION: live testing found this agent's own MCP
+                      # service account ALSO carries a real, non-empty
+                      # context.user_id -- HA has no template-level or REST-level
+                      # way to distinguish "a real human at the console" from
+                      # "any account with a user_id" (verified against the
+                      # current Template Functions Reference, context docs, and
+                      # this project's own REST-only zen_sutra_ha_api -- none
+                      # expose auth/admin status). whoami's is_hoh field is
+                      # informational only, not enforced here, pending Home Assistant
+                      # exposing real admin status to templates/context. This is covering what's actually
+                      # checkable today, not a complete fix.
+                      - action: script.zen_dojotools_identity
+                        response_variable: _cg_whoami_raw
+                        continue_on_error: true
+                        data:
+                          mode: whoami
                           caller_token: "{{ caller_token }}"
+                      - variables:
+                          # The session's own user, not whoami's: whoami trims itself for an agent
+                          # without zenos.agent.basic, and the first grant (onboarding) is exactly that.
+                          _cg_console_user: "{{ ((context.user_id if context is defined else '') or '') | trim }}"
+                          _cg_admin_person: "{{ (_cg_whoami_raw.get('resolved_person', '') if _cg_whoami_raw is mapping else '') | trim }}"
+                      - variables:
+                          _cg_bypass_raw: >-
+                            {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+                            {{- CABS.cabinet_drawer_value(states('sensor.zen_system_cabinet_resolved'), 'cert_admin_console_bypass', {}) | from_json() -}}
+                          _cg_bypass_enabled: "{{ (_cg_bypass_raw.get('enabled', false) if _cg_bypass_raw is mapping else false) | string | lower == 'true' }}"
+                      - if: "{{ _cg_console_user != '' and _cg_bypass_enabled }}"
+                        then:
+                          - variables:
+                              _cg_approved: true
+                              _cg_ack_reason: "console_admin_bypass user_id={{ _cg_console_user }} person={{ _cg_admin_person }}"
+                        else:
+                          - action: script.zen_dojotools_identity
+                            response_variable: _cg_ack_result_raw
+                            continue_on_error: true
+                            data:
+                              mode: request_live_ack
+                              ack_message: >-
+                                {{ _cg_persona_name if _cg_persona_name != '' else 'Your assistant' }} asks to:
+                                {{ _cg_catalog_entry.get('description') or (_cg_catalog_entry.get('display_name') or _comp) }}
+                                ({{ _cg_catalog_entry.get('display_name') or _comp }}, level {{ _lvl }}).
+                                {%- if _cscope | length > 0 %} Only for: {{ (_cscope | map(attribute='entity') | list) | join(', ') if (_cscope[0] is mapping) else _cscope | join(', ') }}.{% endif -%}
+                                {%- if _ccons | length > 0 %} Still asks you each time for: {{ _ccons | join(', ') }}.{% endif -%}
+                                {%- if _wla_granted %} ⚠ Also asks to stop asking you each time for those.{% endif %}
+                                {%- if _cg_st.added_names | count > 0 %} Also lets it use this from: {{ _cg_st.added_names | join(', ') }}, in the background with no one asking.{% endif -%}
+                                {%- if _cg_st.dropped_names | count > 0 %} Stops using it from: {{ _cg_st.dropped_names | join(', ') }}.{% endif %} Approve?
+                              caller_token: "{{ caller_token }}"
+                          - variables:
+                              _cg_approved: "{{ _cg_ack_result_raw.get('approved', false) if _cg_ack_result_raw is mapping else false }}"
+                              _cg_ack_reason: "{{ _cg_ack_result_raw.get('reason', 'dispatch_failed') if _cg_ack_result_raw is mapping else 'dispatch_failed' }}"
+                      - event: zen_event
+                        event_data:
+                          event:
+                            kind: cert_grant_answered
+                            component: zen_admintools_certadmin
+                            severity: info
+                            summary: "Cert grant {{ _comp }}: {{ 'approved' if _cg_approved else 'not approved' }} ({{ _cg_ack_reason }})"
+                      - choose:
+                          - conditions: "{{ not _cg_approved }}"
+                            sequence:
+                              - variables:
+                                  final_response:
+                                    status: denied
+                                    mode: cert_req_grant
+                                    component: "{{ _comp }}"
+                                    reason: "{{ _cg_ack_reason }}"
+                                    caller_token: "{{ caller_token }}"
+                      - if: "{{ final_response is not defined }}"
+                        then:
+                        - variables:
+                            _spatch: >-
+                              {{ _spatch_raw | from_json(default={}) if (_spatch_raw != '' and _spatch_raw[:1] == '{') else {} }}
+                            _craw: "{{ _cab_vars.get('zen_ai_certs', {}) }}"
+                            _cev:  "{{ _craw.get('value', _craw) if _craw is mapping else {} }}"
+                            _jacket_id: >-
+                              {%- if _cev is mapping and _cev.get('jacket_id', '') != '' -%}
+                                {{ _cev.get('jacket_id') }}
+                              {%- else -%}
+                                {%- set _ess = _cab_vars.get('zenai_essence', {}) -%}
+                                {%- set _ev  = _ess.get('value', _ess) if _ess is mapping else {} -%}
+                                {{ (_ev.get('jacket', {}) if _ev is mapping else {}).get('id', '') }}
+                              {%- endif -%}
+                            _existing_certs: "{{ _cev.get('kfc_certifications', {}) if _cev is mapping else {} }}"
+                            _existing_stats: "{{ _cev.get('stats', {}) if _cev is mapping else {} }}"
+                        # ── Scope MERGE, not replace. waives_live_ack is stamped
+                        # onto each merged scope entry that was part of THIS request's
+                        # _cscope when _wla_granted -- existing entries from prior
+                        # grants keep whatever waiver state they already had unless
+                        # re-listed here. ──
+                        - variables:
+                            # 2026.11 rename alias: a reissue under the new name
+                            # carries the old flat grant's scope and replaces it.
+                            _cg_alias: >-
+                              {%- import 'zenos_ai/zen_identity.jinja' as ID -%}
+                              {{ ID.cert_alias_of(_comp) | trim }}
+                            _cg_existing_scope: >-
+                              {%- set _al = (_cg_alias | default('', true) | string) if (_comp | string).startswith('zenos.') else '' -%}
+                              {%- if _comp in _existing_certs -%}{{ _existing_certs.get(_comp, {}).get('scope', []) }}
+                              {%- elif _al != '' and _al in _existing_certs -%}{{ _existing_certs.get(_al, {}).get('scope', []) }}
+                              {%- else -%}{{ [] }}{%- endif -%}
+                            _cg_requested_entities: "{{ _cscope | map(attribute='entity') | list if (_cscope | length > 0 and _cscope[0] is mapping) else (_cscope | list) }}"
+                            _cg_merged_scope: >-
+                              {%- set ns = namespace(out=[]) -%}
+                              {%- for raw in _cg_existing_scope -%}
+                                {%- if raw is mapping -%}
+                                  {%- set n = {'entity': raw.get('entity', ''), 'acl': raw.get('acl', 'allow') | lower, 'waives_live_ack': raw.get('waives_live_ack', false)} -%}
+                                {%- else -%}
+                                  {%- set n = {'entity': raw | string, 'acl': 'allow', 'waives_live_ack': false} -%}
+                                {%- endif -%}
+                                {%- set ns.out = ns.out + [n] -%}
+                              {%- endfor -%}
+                              {%- for raw in _cscope -%}
+                                {%- if raw is mapping -%}
+                                  {%- set n = {'entity': raw.get('entity', ''), 'acl': raw.get('acl', 'allow') | lower, 'waives_live_ack': _wla_granted} -%}
+                                {%- else -%}
+                                  {%- set n = {'entity': raw | string, 'acl': 'allow', 'waives_live_ack': _wla_granted} -%}
+                                {%- endif -%}
+                                {%- set ns.out = (ns.out | rejectattr('entity', 'equalto', n.entity) | list) -%}
+                                {%- if n.acl != 'remove' -%}
+                                  {%- set ns.out = ns.out + [n] -%}
+                                {%- endif -%}
+                              {%- endfor -%}
+                              {{ ns.out }}
+                        - variables:
+                            _new_cert_entry: >-
+                              {#- Validity period (X.509 notBefore/notAfter): one year by default.
+                                  Recorded now; the expiry check comes later. -#}
+                              {%- set _nb = utcnow().replace(microsecond=0).isoformat() -%}
+                              {%- set _na = (utcnow().replace(microsecond=0) + timedelta(days=365)).isoformat() -%}
+                              {%- set e = {'level': _lvl, 'certified': now().strftime('%Y-%m-%d'), 'not_before': _nb, 'not_after': _na, 'tool': _ctool} -%}
+                              {%- if _ccons is sequence and _ccons | length > 0 -%}
+                                {%- set e = e | combine({'constraints': _ccons}) -%}
+                              {%- endif -%}
+                              {%- if _cg_merged_scope is sequence and _cg_merged_scope | length > 0 -%}
+                                {%- set e = e | combine({'scope': _cg_merged_scope}) -%}
+                              {%- endif -%}
+                              {%- if _cg_st.new not in ['', 'i'] -%}
+                                {%- set e = e | combine({'st': _cg_st.new}) -%}
+                              {%- endif -%}
+                              {{ e }}
+                            _updated_certs: >-
+                              {%- set _al = (_cg_alias | default('', true) | string) if (_comp | string).startswith('zenos.') else '' -%}
+                              {%- set ns = namespace(out={}) -%}
+                              {%- for _k, _v in _existing_certs.items() if _k != _al -%}
+                                {%- set ns.out = ns.out | combine({_k: _v}) -%}
+                              {%- endfor -%}
+                              {{ ns.out | combine({_comp: _new_cert_entry}) }}
+                            _updated_stats: >-
+                              {{ _existing_stats | combine(_spatch, recursive=true)
+                                 if (_spatch is mapping and _spatch | length > 0)
+                                 else _existing_stats }}
+                            _new_doc: >-
+                              {{
+                                (_cev if _cev is mapping else {})
+                                | combine({
+                                    'jacket_id': _jacket_id,
+                                    'kfc_certifications': _updated_certs,
+                                    'stats': _updated_stats
+                                  })
+                                | tojson
+                              }}
+                        - action: script.zen_sutra_filecabinet
+                          data:
+                            mode: create
+                            force_action: true
+                            set_timestamp: true
+                            show_hidden_volumes: false
+                            volume_entity_id:
+                              - "{{ _target }}"
+                            key: zen_ai_certs
+                            value: "{{ _new_doc }}"
+                        - variables:
+                            final_response:
+                              status: ok
+                              mode: cert_req_grant
+                              target: "{{ _target }}"
+                              component: "{{ _comp }}"
+                              level: "{{ _lvl }}"
+                              jacket_id: "{{ _jacket_id }}"
+                              waives_live_ack_granted: "{{ _wla_granted }}"
+                              waives_live_ack_note: >-
+                                {{ '' if not _wla_requested else ('Granted -- ' ~ (_cscope | length) ~ ' scoped entit(y/ies) now skip live-ack.' if _wla_granted else 'Requested but NOT granted -- confirm_action and/or exact ack_phrase missing. Grant proceeded as a normal (non-waiving) cert_req_grant.') }}
+                              stages: "{{ _cg_st.new }}"
+                              message: "Cert granted: {{ _comp }} level {{ _lvl }}."
+                              cert: "{{ _new_cert_entry }}"
+                              caller_token: "{{ caller_token }}"
 
       ###########################################################################
       # 4 — CERT_REVOKE

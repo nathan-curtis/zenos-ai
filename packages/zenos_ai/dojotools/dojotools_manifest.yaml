@@ -1,6 +1,10 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Manifest
 # Version: 6.18.2
+# v6.19.1: mode=bootstrap_kfc writes a component's declared staleness_minutes into the mounted
+#   drawer (and a changed value rewrites it), so the drain router sees it (#10748).
+# v6.19.0: cert_audit takes scan_tools=, and a full audit saves which tools declare each
+#   cert and bundle (scratchpad _cert_tool_index) for the cert grant (#10814).
 # v6.18.2: mode=bootstrap_kfc writes the component's role into the mounted drawer (and a
 #   changed role rewrites it), next to pipeline_tier and trigger_subscriptions. The drain
 #   router reads the stored mount, not the resolved manifest, so a cache slot
@@ -299,6 +303,10 @@ script:
               - admintools
               - stacks
               - sutra
+      scan_tools:
+        description: "cert_audit only: comma-separated tool names to read instead of every tool. The saved cert index is not rewritten."
+        selector:
+          text:
       force_refresh:
         description: Bypass cached drawer reads, force live calls.
         required: false
@@ -399,7 +407,7 @@ script:
                 summary='System map: cabinets, tools, labels, certs, and audits',
                 display_name='System Manifest Broker',
                 tier='dojotools',
-                version='6.18.2',
+                version='6.19.1',
                 health={'configured': true, 'status': 'ok', 'notes': []},
                 required_labels=['dojotools'],
                 optional_labels=['manifest', 'audit'],
@@ -1121,6 +1129,7 @@ script:
                           and ex_args.get('tool', '') == _bkfc_tool_name
                           and ex_args.get('params', {}).get('component', '') == _bkfc_kata_key
                           and ex.get('trigger_subscriptions') == _bkfc_comp.get('trigger_subscriptions', '')
+                          and ex.get('staleness_minutes') == _bkfc_comp.get('staleness_minutes')
                           and ex.get('pipeline_tier', 'keeper') == (_bkfc_comp.get('pipeline_tier', 'keeper') | lower)
                           and ((ex.get('role') or '') | string | lower) == ((_bkfc_comp.get('role') or '') | string | lower)
                           and ex.get('component_instructions', '') == ''
@@ -1168,7 +1177,8 @@ script:
                                             and _bkfc_dojo_vars.get(_bkfc_kata_key).get('value').get('meta').get('enabled') is not none) else {}),
                               'suggested_act_event': _bkfc_comp.get('suggested_act_event') or none,
                               'chain_to': _bkfc_comp.get('chain_to', []) if (_bkfc_comp.get('chain_to') is sequence and _bkfc_comp.get('chain_to') is not string) else []
-                            } | tojson
+                            } | combine({'staleness_minutes': _bkfc_comp.get('staleness_minutes')}
+                                        if _bkfc_comp.get('staleness_minutes') is not none else {}) | tojson
                           }}
                     - variables:
                         _bkfc_registered: >-
@@ -1699,6 +1709,7 @@ script:
           data:
             mode: scan
             full: true
+            targets: "{{ scan_tools | default('', true) }}"
             exclude: >-
               {{ ([this.entity_id | replace('script.', '')] + ((exclude | default('', true) | string | trim | regex_findall('[^,]+') | map('trim') | list)
                   if (exclude | default('', true) | string | trim) != '' else [])) | join(',') }}
@@ -2020,6 +2031,34 @@ script:
                 {{ 'Same cert name declared with mismatched max_level across tools -- authoring bug, pick one canonical declaration.' if _ca_conflicts | length > 0 else '' }}
               errors: "{{ _ca_errors }}"
               caller_token: "{{ caller_token }}"
+        # The grant reads this to know which tools to ask, so its work does not
+        # grow with the number of tools. Only a full audit writes it.
+        - if: "{{ (scan_tools | default('', true) | string | trim) == '' and (name | default('', true) | string | trim) == '' and _ca_results | count > 0 }}"
+          then:
+          - variables:
+              _ca_index: >-
+                {%- set ns = namespace(c={}, b={}) -%}
+                {%- for e in _ca_results -%}
+                  {%- for c in e.get('certs_required', []) if c.get('cert') -%}
+                    {%- set ns.c = ns.c | combine({c.get('cert'): ((ns.c.get(c.get('cert'), []) + [e.tool]) | unique | list)}) -%}
+                  {%- endfor -%}
+                {%- endfor -%}
+                {%- for b, members in _ca_bundles.items() -%}
+                  {%- set t = namespace(l=[]) -%}
+                  {%- for m in members -%}{%- set t.l = t.l + ns.c.get(m, []) -%}{%- endfor -%}
+                  {%- set ns.b = ns.b | combine({b: (t.l | unique | list)}) -%}
+                {%- endfor -%}
+                {{ {'built_at': now().isoformat(), 'certs': ns.c, 'bundles': ns.b} }}
+          - action: script.zen_sutra_filecabinet
+            continue_on_error: true
+            data:
+              mode: upsert
+              write_mode: replace
+              force_action: true
+              volume_entity_id:
+                - sensor.zenos_scratchpad_cabinet
+              key: _cert_tool_index
+              value: "{{ _ca_index }}"
 
       # ── mode: repair ─────────────────────────────────────────────────────────
       # General-purpose remediation entry point — deliberately named 'repair'
