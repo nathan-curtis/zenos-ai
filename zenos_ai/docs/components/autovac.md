@@ -1,6 +1,8 @@
 # ZenOS-AI AutoVac
 
-**Version:** 5.32.1
+**Version:** 5.32.2
+
+> **2026.12.0 (5.32.2):** an unreadable hold calendar blocks unattended runs, and a hold calendar now works at all. See [Hold calendars](#hold-calendars).
 
 > **2026.12.0 (5.30.0 to 5.32.0):** opportunistic dispatch, off by default ([Opportunistic dispatch](#opportunistic-dispatch)); `allow_occupied` for a room you are happy to clean while it is in use; and a late dock or start event from a vacuum that is no longer Autovac's can no longer stamp the new robot's rooms or move the alarm.
 
@@ -161,6 +163,13 @@ The structured fields (`reason`, `ordered_part`, `eta`) are stored as `key=value
 With a fleet registry (after a `swap_robot`), a ticket also carries an `avrobot_<key>` tag and is matched by the active robot's key, so a retired robot's open ticket never takes the new one out of service. Without a registry the robot-slug match stays. `swap_robot action=plan` lists the old robot's open maintenance tickets.
 
 ---
+
+## Hold calendars
+
+A calendar labeled `autovac_calendar` can hold the vacuum back: an event with `AUTOVAC HOLD` in its summary or description blocks a run while it is on.
+
+- **An unreadable hold calendar blocks unattended runs** (5.32.2). The pre-run briefing is skipped with the reason `calendar_unreadable` and a push notice, and the scheduled run does not start. A manual run is unchanged, and the 7-day schedule view lists `calendar_unreadable`. A calendar that can't be read is never taken to mean there is no hold.
+- **A real `AUTOVAC HOLD` event now blocks.** Before 5.32.2 the loops read each calendar's answer as the events list, so a real hold event was never seen.
 
 ## Opportunistic dispatch
 

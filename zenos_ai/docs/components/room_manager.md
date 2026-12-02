@@ -1,6 +1,8 @@
 # ZenOS-AI Room Manager (RoomReg)
 
-**Version:** 5.31.0
+**Version:** 5.31.1
+
+> **2026.12.0 (5.31.1):** the `+calendar` slice lists a calendar it couldn't read under `unreadable_calendars`, with a note that its events are unknown, not empty.
 
 > **2026.12.0 (5.30.2, 5.31.0):** a rise in urgency alone refreshes the summary. `mode=state_sensor_areas` lists the area each room-state sensor has and, with `confirm_action=true`, fills a missing one (never changing a sensor already in another area), so area-based questions find the room. Run it after adding a room: a template blueprint can't name an area, so the area lives in the registry.
 

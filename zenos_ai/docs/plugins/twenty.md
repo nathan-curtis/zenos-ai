@@ -1,6 +1,8 @@
 # ZenOS-AI Rolodex (Twenty CRM) Plugin
 
-**Version:** 1.16.2  
+**Version:** 1.16.5
+
+> **2026.12.0 (1.16.5):** an unreadable calendar is not answered as "no events". `stays_list` and `appointments_list` answer `status: error`, `error: calendar_unreadable` and `result.calendar_unreadable: true`; `active_stay_prefs` and `active_appointment` answer `active: null` (unknown, not false) with `calendar_unreadable: true`; `timeline` lists that source as failed. `timeline` also read each calendar's answer in a form that never held events, so its stays and appointments were always empty; it now reads the events.
 
 > **2026.11.1 (1.15.3, 1.15.4):** `configure` asks a person (a live ack) before the stored token is sent to a URL that isn't the stored one, and any `configure` with `config_json` needs `zenos.system.home_config_write` level 1. Before 1.15.3, a caller could point the integration at a host it controls and receive the token. `inspect` stays open.
 **Package:** `packages/zenos_ai/plugins/twenty/twenty.yaml`  

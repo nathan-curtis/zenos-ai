@@ -92,6 +92,7 @@ Each one is off until you turn it on, unless it says otherwise.
 - **Exception tickets need a declared condition (Ninja 5.17.0, Dispatcher 5.6.17):** a component whose policy allows a Radar ticket must say when, as an entity state held for a number of minutes. The model's urgency alone no longer files one.
 - **Media Manager 6.7.0:** a request for one room can no longer wake an AVR zone on another floor (`zone_unsafe`; `allow_cross_zone` or an `entity_id` overrides), `zone_plan` shows the plan, and `resolve_debug` and `discover` flag mis-labelled rooms. See [Media Manager](../components/media_manager.md#zone-safe-routing).
 - **Timekeeper 1.6.0:** native satellite timer lists (`name=timer_list.<entity>`) on Home Assistant 2026.12 or later. Helper timers are unchanged.
+- **Permission report (Identity 5.16.0):** `mode=permission_report` is an operator-only, read-only report of cabinet permissions, each agent's grants, what audit mode would refuse, and what tools declare against what is held. It needs the new `zenos.identity.permission_report` cert (in no default grant) and a live approval every time. See [Identity](../scripts/zen_dojotools_identity_readme.md#permission_report--the-operators-permission-report).
 - **Discoverable acts (Manifest 6.20.0, Inspect 5.4.0):** `act_directory` lists every act the house can be asked to take, with live options for its arguments, and Inspect shows the ones that apply to what you inspect. Listing an act is not permission to take it.
 - **Model-spend certs:** `zenos.inference.summarize` (the Ninja and SuperSummary), `zenos.inference.vision` (camera look and scan) and `zenos.inference.generate` (ZenZork's narrator). They are logged until `seed_cert_mode` is on enforce, then a call without the grant is refused. See [the certification manual](../getting_started/security_certification_manual.md).
 - **Room Manager `state_sensor_areas`:** fills the area of each room-state sensor so area questions find the room. Run it after adding a room.
@@ -229,6 +230,9 @@ It judges and never acts itself. A decision you author can hand its pick to a ga
 
 ## Fixed
 
+- **A calendar that can't be read is no longer shown as empty.** Calendar, Spa Manager, Room Manager's calendar slice, Taskmaster's almanac, Twenty and Teams now say it is unreadable, with a reason, and carry on with the rest. A write to an unavailable calendar writes nothing.
+- **Autovac's `AUTOVAC HOLD` calendar events now block a run.** The hold calendars were never read correctly, so a real hold event was missed. A hold calendar that can't be read blocks unattended runs and sends a notice; a manual run is unchanged.
+- **Twenty's `timeline` always showed no stays or appointments.** It read each calendar's answer in a form that never held events.
 - **Ectoplasm's `repair_remove` said success for a repair that wasn't there.** It now reads the repair list, answers `not_found` for an unknown id, and reads the result back.
 - **A bundle regrant keeps each member's scope.** It rewrote every member from scratch, dropping a scoped grant's constraints and held stages.
 - **An unknown-icon repair no longer blocks approval guidance.** The health report counted it as a missing dependency; it is cosmetic. Postman's icon was one, and is now a valid name.

@@ -1,4 +1,6 @@
-# Zen DojoTools Office — Teams v1.3.1 · Mail v5.3.1
+# Zen DojoTools Office — Teams v1.3.2 · Mail v5.3.2
+
+> **2026.12.0 (5.3.2):** Teams `send` and status set answer `teams_unavailable`, with nothing sent or changed, when the chat or status entity is unavailable.
 
 *M365 Teams and Mail tools for Home Assistant*
 

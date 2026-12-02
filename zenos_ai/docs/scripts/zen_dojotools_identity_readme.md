@@ -1,4 +1,6 @@
-# Zen DojoTools Identity — v5.15.1
+# Zen DojoTools Identity — v5.16.0
+
+> **2026.12.0 (5.16.0):** new operator-only `mode=permission_report`, a read-only report of who may do what. See [`permission_report`](#permission_report--the-operators-permission-report).
 
 *Identity resolution, presence, and household/family group management for ZenOS-AI*
 
@@ -93,6 +95,7 @@ flowchart TD
 | `cert_cache_refresh` | Internal (Flynn, the scheduler's script reload), not in the MCP mode list. Rebuilds the cert catalog cache in the vault when it is stale (a day old, or older than HA's start), or always with `force_refresh: true`. No vault: `skipped`, nothing cached | No |
 | `acl_migrate` | Brings every cabinet's VolumeInfo to the ACL v2 record and repairs bad identity data. Dry run by default | Yes |
 | `acl_set` | The owner changes `ops` on a cabinet's or a drawer's ACL | Yes |
+| `permission_report` | (5.16.0) The operator's read-only permission report: cabinet ACLs, agent grants, audit would-deny evidence and declared versus granted. Cert + live ack on every call | Yes |
 | `take_ownership` | Escape hatch: makes the caller the ACL owner (or rewrites a drawer's ops). Cert + live ack on every call, audited | Yes |
 
 **Schema gate.** `household_add_family`, `household_add_member`, `set_principal`, `family_add_member` and `provision_member` refuse with `code: acl_schema_upgrade_required` (with `cabinet`, `why` and `next_steps`) when their household or family is still on the old ACL schema. `force_action: true` upgrades that cabinet first, then continues; a failed upgrade answers `acl_schema_upgrade_failed`. Flynn passes `force_action`.
@@ -641,6 +644,19 @@ Needs cert `zenos.identity.acl_take_ownership` and a live ack on every call (the
 **Expansions.** An expansion's cabinet ACL is its host's, so `acl_set` and `take_ownership` on an expansion cabinet are refused, and the refusal names the host to set it on. A drawer `expand_drawer` moved keeps its own ACL, so a drawer-scope call on that key in the host writes the drawer's ACL on the copy in the expansion, where the drawer lives.
 
 Answer fields: `status`, `target`, `old_acl`, `new_acl`, `approver` (`live_ack`, `console_bypass` or `owner`). Refusal codes: `invalid_request`, `caller_unresolved`, `cert_required`, `ack_declined`, `ack_not_approved`. Audited as `zen_event acl_ownership_taken`.
+
+### `permission_report` — The Operator's Permission Report
+
+(5.16.0, #10674.) Operator only, read only: it changes no grant and flips no enforcement. It answers "who can do what here, and what would enforcement refuse?" in one place.
+
+- **Gate:** the cert `zenos.identity.permission_report` (level 2, stage `i`, never in a default grant) **and** a live approval on every call; the console override stands in for the approval, as with `take_ownership`. Without the cert, the refusal discloses nothing. A declined or timed-out approval reads nothing.
+- **Fields:** `report_section` (`summary`, the default, `cabinets`, `grants`, `evidence` or `declared`) and `report_offset`, which pages the long lists (cabinets 8 a page, grants and declared 40).
+- **`cabinets`:** per cabinet, its class, owner and prime, and for each of read, write, delete and administer, who may do it, the cert and ack it needs, and which layer set that (default, cabinet or drawer), plus drawer overrides (names only, never values).
+- **`grants`:** per agent, every cert held, with level, stages, whether it is scoped or constrained, its expiry, and whether any tool declares it.
+- **`evidence`:** what the audit mode would deny, counted from the `fc_acl_audit` and `door_gate_audit` lines still in the Home Assistant log. That is a window, not full history. Live cert audit events aren't kept in the log, so they read as unknown.
+- **`declared`:** certs that tools declare but nobody holds, beside the grants. A declaration is what a tool asks for, not authority.
+- **Every value is known, known-empty, or unknown with the reason.** Unreadable never reads as empty.
+- **Not in the report:** drawer values, credentials and the raw audit lines.
 
 ### `cert_list` — Combined Cert Catalog + Live-Grant View (2026-08-15)
 

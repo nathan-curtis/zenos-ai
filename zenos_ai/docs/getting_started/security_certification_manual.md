@@ -120,6 +120,7 @@ Every certification has a short plain `description`, written for the phone appro
 | `zenos.helper.timer_control` | Start, pause and stop timers |
 | `zenos.helper.zones_edit` | Add and change map zones like Home or Work |
 | `zenos.identity.acl_take_ownership` | Unlock a locked file (asks you each time) |
+| `zenos.identity.permission_report` | Read the permission report (asks you each time) |
 | `zenos.identity.profile_write` | Edit household and family profiles |
 | `zenos.infra.container_control` | Restart server apps; level 3 also stops or removes them |
 | `zenos.infra.zwave_control` | Turn on hidden Z-Wave device sensors |
