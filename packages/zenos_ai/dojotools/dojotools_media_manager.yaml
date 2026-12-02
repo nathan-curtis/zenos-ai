@@ -1,5 +1,17 @@
 ###############################################################################
-# zen_dojotools_media_manager v6.6.5 (codename: NyxMau5)
+# zen_dojotools_media_manager v6.7.0 (codename: NyxMau5)
+# v6.7.0 (#10741): zone-safe routing. Before any single-room actuation the tool works out what the resolved target would really touch: the entity itself, a Universal Media Player's active_child, and the group members of
+#   either. An AVR zone (a player labelled zen_mm_av_tuner or av_tuner) on a DIFFERENT FLOOR from the requested room is a foreign zone (a back-porch or hot-tub request must not wake the living room's main zone). An
+#   actuating call that has a room, no entity_id and an intent other than announce is refused zone_unsafe (with the plan) when it would touch a foreign zone; allow_cross_zone=true overrides per call, entity_id is the explicit
+#   override, a room with no floor is not judged, and read modes are never guarded. New read-only mode=zone_plan shows the same plan for any room, intent or role without acting.
+#   The role diagnostics (resolve_debug and the whole-home discover) also flag two more conflicts: duplicate_player_names (two players in a room with the same friendly name, so a name cannot pick one: use the entity_id)
+#   and listen_target_unavailable (the room's listen target is unavailable or unknown). Still read only; help gains zone_safety and role_diagnostics.
+# v6.6.7 (#10741): the whole-home discover reports the same role conflicts as resolve_debug, room by room, so a house-wide look shows where a room is mis-labelled: each room entry adds music_assistant_players, listen_targets and
+#   role_conflicts (listen_not_music_assistant, multiple_listen_targets, music_assistant_without_listen), and the result adds role_conflict_rooms. Read only: nothing is applied and routing is unchanged.
+# v6.6.6 (#10741): resolve_debug says what each player in the room IS, from its own attributes and labels, and flags a role conflict instead of guessing: endpoint_roles (music_assistant_player, universal_media_player,
+#   speaker_group, receiver, other; its state, role labels, whether it carries listen), role_conflicts (listen resolves to a player that is not a Music Assistant player while the room has one; more than one listen
+#   target in the room), shadow_recommendations (the labels the documented taxonomy would add, nothing applied) and route_plan (what the request resolves to now and what it would prefer). Read only: routing,
+#   labels and playback are unchanged. With two or more Music Assistant players in the room nothing is recommended (ambiguous), never a first guess.
 # v6.6.5 (#10741): mode=discover with no room returns the whole-home room map; the room-only result no longer overwrites it.
 # v6.6.3 (#10786): optional-plugin calls are guarded with if/then instead of enabled:, so the tool loads on HA 2026.10.4.
 # v6.6.2: gate fixes (#10698). queue_move_up/down/next, activity_snapshot and prefs_apply
@@ -183,6 +195,7 @@ script:
               - setup
               - label_suggest
               - resolve_debug
+              - zone_plan
               - source_get
               - source_set
               - sound_mode_get
@@ -259,6 +272,12 @@ script:
           (zen_mm_universal first).
         selector:
           text:
+      allow_cross_zone:
+        name: Allow cross zone
+        description: "Actuating modes with room= only: true lets the call go ahead even when it would touch an AVR zone on another floor than the room (the plan is still in the answer). Default false. entity_id= is the other explicit override."
+        required: false
+        selector:
+          boolean:
       intent:
         name: Intent
         description: >-
@@ -575,7 +594,7 @@ script:
                     summary='Play and control media by room and role',
                     display_name='Media Manager — Media Lens Surface',
                     tier='dojotools',
-                    version='6.6.5',
+                    version='6.7.0',
                     health=_h,
                     required_labels=['dojotools'],
                     optional_labels=['media_player', 'zen_mm_music_assistant', 'listen', 'watch', 'zen_home_mode'],
@@ -591,7 +610,7 @@ script:
                                   'note': 'Lens lookup returns media metadata and playback hints only. Playback/control actions remain outside the Lens path.'},
                     modes={'lookup': 'stacks_by_anchor', 'manifest': 'tool_manifest',
                            'discover': 'discover', 'setup': 'setup', 'label_suggest': 'label_suggest',
-                           'resolve_debug': 'resolve_debug', 'source_get': 'source_get', 'source_set': 'source_set',
+                           'resolve_debug': 'resolve_debug', 'zone_plan': 'zone_plan', 'source_get': 'source_get', 'source_set': 'source_set',
                            'sound_mode_get': 'sound_mode_get', 'sound_mode_set': 'sound_mode_set',
                            'power_on': 'power_on', 'power_off': 'power_off',
                            'state_get': 'state_get', 'now_playing': 'now_playing',
@@ -652,6 +671,7 @@ script:
             {{ _a if (area_name(_s) is none and _a is not none) else _s }}
           _target_role:  "{{ target_role | default('', true) | string | trim | lower }}"
           _intent:       "{{ intent | default('', true) | string | trim | lower }}"
+          _allow_xz:     "{{ allow_cross_zone | default(false, true) | bool(false) }}"
           _source:       "{{ source | default('', true) | string | trim }}"
           _sound_mode:   "{{ sound_mode | default('', true) | string | trim }}"
           _context_raw:  "{{ home_context | default('', true) | string | trim }}"
@@ -889,6 +909,55 @@ script:
               _result: >-
                 {{ ((_mm_cd_raw | from_json) if _mm_cd_raw is string else _mm_cd_raw) | combine({'mode': _mode, 'caller_token': _caller_token}) }}
 
+      # ── 0f. Zone plan (#10741): what this target would really touch ──────────────────────────────
+      # The resolved entity, a Universal Media Player's active_child, and the group members of either (at most 12). An AVR zone is a player
+      # labelled zen_mm_av_tuner or av_tuner; it is FOREIGN when its area is on a different floor than the requested room. A room with no floor
+      # (or an unknown area) is not judged: nothing is refused on a guess.
+      - variables:
+          _zp: >-
+            {%- set ns = namespace(t=[], rows=[], fm={}) -%}
+            {%- set e0 = _resolved_entity -%}
+            {%- for f in floors() -%}{%- for a in floor_areas(f) -%}{%- set ns.fm = dict(ns.fm, **{a: f}) -%}{%- endfor -%}{%- endfor -%}
+            {%- set rf = ns.fm.get(_room_slug, '') if _room_slug != '' else '' -%}
+            {%- if e0 != '' and _room_slug != '' -%}
+              {%- set ns.t = [e0] -%}
+              {%- set ac = state_attr(e0, 'active_child') -%}
+              {%- if ac is string and ac != '' -%}{%- set ns.t = ns.t + [ac] -%}{%- endif -%}
+              {%- for e in ns.t[:2] -%}
+                {%- set gm = state_attr(e, 'group_members') -%}
+                {%- if gm is sequence and gm is not string and gm is not mapping -%}{%- set ns.t = ns.t + (gm | map('string') | select('match', 'media_player\\.') | list)[:12] -%}{%- endif -%}
+              {%- endfor -%}
+              {%- set ns.t = (ns.t | unique | list)[:14] -%}
+            {%- endif -%}
+            {%- for e in ns.t -%}
+              {%- set ar = (area_id(e) or '') | string -%}
+              {%- set fl = ns.fm.get(ar, '') -%}
+              {%- set tuner = (e in label_entities('zen_mm_av_tuner')) or (e in label_entities('av_tuner')) -%}
+              {%- set ns.rows = ns.rows + [{'entity_id': e, 'area': ar, 'floor': fl, 'av_zone': tuner, 'foreign_zone': tuner and rf != '' and fl != '' and fl != rf}] -%}
+            {%- endfor -%}
+            {{ {'room': _room_slug, 'room_floor': rf, 'target': e0, 'judged': rf != '', 'touches': ns.rows,
+                'foreign_zones': ns.rows | selectattr('foreign_zone') | map(attribute='entity_id') | list,
+                'safe': (ns.rows | selectattr('foreign_zone') | list | count) == 0} }}
+      - if: >-
+          {{ _result is not defined and (_mm_required_cert | trim) == 'zenos.media.playback_control' and _room_slug != '' and _entity_id == ''
+             and _intent != 'announce' and not (_allow_xz | bool(false)) and not _zp.safe }}
+        then:
+          - variables:
+              _result:
+                status: error
+                error: zone_unsafe
+                tool: zen_dojotools_media_manager
+                mode: "{{ _mode }}"
+                room: "{{ _room_slug }}"
+                target: "{{ _resolved_entity }}"
+                foreign_zones: "{{ _zp.foreign_zones }}"
+                plan: "{{ _zp }}"
+                message: >-
+                  This would touch an AVR zone on another floor than {{ _room_slug }} ({{ _zp.foreign_zones | join(', ') }}), for example a request for this room waking another room's
+                  main zone. Nothing was sent. Pick the room's own player (mode=zone_plan room={{ _room_slug }} shows what each choice touches), pass entity_id= for an explicit
+                  target, or allow_cross_zone=true if this is intended.
+                caller_token: "{{ _caller_token }}"
+
       # ── 1. Help ───────────────────────────────────────────────────────────
       - if: "{{ _result is not defined and _mode == 'help' }}"
         then:
@@ -897,7 +966,7 @@ script:
                 status: ok
                 tool: zen_dojotools_media_manager
                 codename: NyxMau5
-                version: "6.6.5"
+                version: "6.7.0"
                 what_friday_can_do: >-
                   Say 'put on Disney in the LR for the kids' and this tool handles
                   it — discover the room layout once, teach a pref, apply it forever.
@@ -910,6 +979,15 @@ script:
                   zen_mm_universal → user_player → zen_mm_television → entertainment_center
                   → first_in_room. entity_id is direct override + fallback/debug only —
                   prefs store role. prefs_apply re-resolves live — entity IDs can change.
+                zone_safety: >-
+                  An actuating call with a room, no entity_id and an intent other than announce first works out what its target would really touch: the resolved player, a Universal Media Player's
+                  active_child, and the group members of either. An AVR zone (zen_mm_av_tuner or av_tuner) on a different floor than the room is a foreign zone, and the call is refused zone_unsafe
+                  (nothing sent) with the plan. Overrides: entity_id= (explicit target) or allow_cross_zone=true. announce is not guarded. A room with no floor is not judged. mode=zone_plan room=X
+                  [intent=|target_role=] shows the same plan without acting. A request for the back porch or the hot tub deck therefore never wakes the living room's main zone.
+                role_diagnostics: >-
+                  mode=resolve_debug room=X intent=listen and the whole-home mode=discover report, from each player's own attributes and labels: what it is (a Music Assistant player, a Universal Media Player,
+                  a group, a receiver), role_conflicts (listen_not_music_assistant, multiple_listen_targets, music_assistant_without_listen, duplicate_player_names, listen_target_unavailable) and the
+                  labels the taxonomy would add or remove (shadow_recommendations; never applied). Read only.
                 label_taxonomy:
                   hardware_role:
                     zen_mm_universal: "Primary command surface. Top of chain. One per room."
@@ -977,7 +1055,8 @@ script:
                   discover: "No room = whole-home overview (area-driven). Room = full role map with state + source lists (label-driven). Shows setup_advisory if zen_mm_* labels not initialized."
                   setup: "Creates all NyxMau5 label definitions (zen_mm_*, zen_tts, watch, listen, announce, video, voice, primary) in HA. Run once before labeling. Safe to re-run."
                   label_suggest: "Analyzes room entities by name + integration and proposes zen_mm_* label assignments. Returns suggestions for review — does NOT apply labels."
-                  resolve_debug: "Traces the full entity selection chain for a room + optional intent/role/source. Returns selection_chain, selected entity, reason, and warnings. Read-only."
+                  zone_plan: "Read only. room=X [intent=|target_role=|entity_id=]: what an actuating call for that room would touch (the resolved player, a Universal Media Player's active_child, group members) and which of those are AVR zones on another floor. Actuating calls with a room and no entity_id are refused zone_unsafe while foreign zones are touched; allow_cross_zone=true overrides."
+                  resolve_debug: "Traces the full entity selection chain for a room + optional intent/role/source. Returns selection_chain, selected entity, reason, and warnings, plus what each player in the room is (endpoint_roles), role_conflicts (for example listen resolving to a Universal Media Player while a Music Assistant player is in the room), shadow_recommendations (labels the taxonomy would add or remove; never applied) and route_plan. Read-only."
                   source_get: "See what's playing + full source_list for a device. Good before source_set."
                   source_set: "Switch input source + confirms. target_role=zen_mm_television for streaming apps. A target that is off is turned on first (powered_on: true in the result). On a streaming TV this opens the app; it does not start a named show."
                   sound_mode_get: "Current sound_mode + full sound_mode_list."
@@ -1192,7 +1271,30 @@ script:
                             {%- if m not in ns2.matched -%}{%- set ns2.matched = ns2.matched + [m] -%}{%- endif -%}
                           {%- endif -%}
                         {%- endfor -%}
+                        {#- The same role checks as resolve_debug (#10741): a Music Assistant player is told by its own attributes, the listen target by its label. -#}
+                        {%- set nm = namespace(ma=[], lis=[], cf=[]) -%}
+                        {%- for e in a_ents -%}
+                          {%- if (state_attr(e, 'mass_player_type') is not none) or ((state_attr(e, 'app_id') | string) == 'music_assistant') -%}{%- set nm.ma = nm.ma + [e] -%}{%- endif -%}
+                          {%- if e in label_entities('listen') -%}{%- set nm.lis = nm.lis + [e] -%}{%- endif -%}
+                        {%- endfor -%}
+                        {%- set pref = a_ents | select('in', label_entities('primary')) | select('in', nm.lis) | list | first | default('') -%}
+                        {%- set lsel = pref if pref != '' else (nm.lis | first | default('')) -%}
+                        {%- if lsel != '' and (nm.ma | count) > 0 and lsel not in nm.ma -%}{%- set nm.cf = nm.cf + ['listen_not_music_assistant'] -%}{%- endif -%}
+                        {%- if (nm.lis | count) > 1 -%}{%- set nm.cf = nm.cf + ['multiple_listen_targets'] -%}{%- endif -%}
+                        {%- if (nm.ma | count) > 0 and (nm.lis | count) == 0 -%}{%- set nm.cf = nm.cf + ['music_assistant_without_listen'] -%}{%- endif -%}
+                        {%- set dnm = namespace(seen=[], dup=[]) -%}
+                        {%- for e in a_ents -%}
+                          {%- set fnm = (state_attr(e, 'friendly_name') or '') | string | trim -%}
+                          {%- if fnm != '' and fnm in dnm.seen and fnm not in dnm.dup -%}{%- set dnm.dup = dnm.dup + [fnm] -%}{%- endif -%}
+                          {%- if fnm != '' -%}{%- set dnm.seen = dnm.seen + [fnm] -%}{%- endif -%}
+                        {%- endfor -%}
+                        {%- if (dnm.dup | count) > 0 -%}{%- set nm.cf = nm.cf + ['duplicate_player_names'] -%}{%- endif -%}
+                        {%- if (nm.lis | count) > 0 and (nm.lis | select('is_state', ['unavailable', 'unknown']) | list | count) == (nm.lis | count) -%}{%- set nm.cf = nm.cf + ['listen_target_unavailable'] -%}{%- endif -%}
                         {%- set room_entry = {
+                          'music_assistant_players': nm.ma,
+                          'listen_targets': nm.lis,
+                          'role_conflicts': nm.cf,
+                          'duplicate_names': dnm.dup,
                           'area_id': aid,
                           'area_name': area_name(aid),
                           'default_entity': def_ent,
@@ -1212,6 +1314,7 @@ script:
                     scope: whole_home
                     hint: "Pass room= to discover for full role detail + source lists for a specific room."
                     rooms: "{{ _home_map }}"
+                    role_conflict_rooms: "{{ _home_map | selectattr('role_conflicts') | map(attribute='area_id') | list }}"
                     setup_advisory: "{{ _setup_advisory if _setup_advisory != 'null' else none }}"
                     caller_token: "{{ _caller_token }}"
             # #10741: a room-scoped discover only. This ran unconditionally and
@@ -2469,6 +2572,35 @@ script:
                 hint: "Review suggestions, then apply via zen_dojotools_labels. Run mode=discover after labeling to verify."
                 caller_token: "{{ _caller_token }}"
 
+      # ── 14b. zone_plan (#10741): read only, what a room request would touch ──────────────────────
+      - if: "{{ _result is not defined and _mode == 'zone_plan' }}"
+        then:
+          - if: "{{ _room_slug == '' }}"
+            then:
+              - variables:
+                  _result:
+                    status: error
+                    message: room required for zone_plan
+                    caller_token: "{{ _caller_token }}"
+          - if: "{{ _result is not defined }}"
+            then:
+              - variables:
+                  _result:
+                    status: ok
+                    mode: zone_plan
+                    room: "{{ _room_slug }}"
+                    requested:
+                      intent: "{{ _intent if _intent != '' else none }}"
+                      target_role: "{{ _target_role if _target_role != '' else none }}"
+                      entity_id: "{{ _entity_id if _entity_id != '' else none }}"
+                    plan: "{{ _zp }}"
+                    would_refuse: "{{ not _zp.safe and _entity_id == '' and _intent != 'announce' }}"
+                    note: >-
+                      Read only: nothing was sent and nothing was changed. touches lists what an actuating call for this room would act on: the resolved player, a Universal Media Player's active_child
+                      and group members. foreign_zones are AVR zones (zen_mm_av_tuner or av_tuner) on a different floor than the room; an actuating call with a room, no entity_id and an intent other than
+                      announce is refused zone_unsafe while that list is not empty (allow_cross_zone=true or entity_id= overrides). judged false means the room has no floor, so nothing is judged.
+                    caller_token: "{{ _caller_token }}"
+
       # ── 15. resolve_debug ─────────────────────────────────────────────────
       # Traces the full selection chain for a room + optional intent/role.
       # Read-only diagnostic — no hardware actions.
@@ -2561,6 +2693,58 @@ script:
                   'selected_source_list': sel_src_list,
                   'warnings': warnings.w
                 } }}
+          # #10741: what each player IS, read from its own attributes (a Music Assistant player has mass_player_type or app_id music_assistant;
+          # a Universal Media Player has an active_child) and its labels. Diagnostic only: nothing is changed and routing above is untouched.
+          - variables:
+              _dbg_roles: >-
+                {%- set ns = namespace(items=[], ma=[], listen=[], conflicts=[], sugg=[]) -%}
+                {%- set role_labels = ['zen_mm_music_assistant', 'zen_mm_universal', 'zen_mm_television', 'zen_mm_av_tuner', 'zen_mm_speaker', 'zen_mm_speaker_group', 'zen_mm_shadow', 'zen_mm_audio_output', 'zen_mm_voice_assistant', 'zen_mm_primary_screen', 'zen_mm_video_output'] -%}
+                {%- for e in _room_ents | list -%}
+                  {%- set ma = (state_attr(e, 'mass_player_type') is not none) or ((state_attr(e, 'app_id') | string) == 'music_assistant') -%}
+                  {%- set ump = (state_attr(e, 'active_child') is not none) or (e in label_entities('universal_media_player')) -%}
+                  {%- set gm = state_attr(e, 'group_members') -%}
+                  {%- set grp = gm is sequence and gm is not string and (gm | count) > 0 -%}
+                  {%- set kind = 'music_assistant_player' if ma else ('universal_media_player' if ump else ('speaker_group' if grp else ('receiver' if state_attr(e, 'sound_mode_list') is not none else 'other'))) -%}
+                  {%- set rl = namespace(r=[]) -%}
+                  {%- for l in role_labels if e in label_entities(l) -%}{%- set rl.r = rl.r + [l] -%}{%- endfor -%}
+                  {%- set lis = e in label_entities('listen') -%}
+                  {%- set fnm = (state_attr(e, 'friendly_name') or '') | string | trim -%}
+                  {%- set ns.items = ns.items + [{'entity_id': e, 'kind': kind, 'state': states(e), 'roles': rl.r, 'listen': lis, 'active_child': state_attr(e, 'active_child'), 'friendly_name': fnm if fnm != '' else none}] -%}
+                  {%- if ma -%}{%- set ns.ma = ns.ma + [e] -%}{%- endif -%}
+                  {%- if lis -%}{%- set ns.listen = ns.listen + [e] -%}{%- endif -%}
+                {%- endfor -%}
+                {%- set sel = _dbg_chain.selected if _dbg_chain.selected is not none else '' -%}
+                {%- set selkind = (ns.items | selectattr('entity_id', 'eq', sel) | map(attribute='kind') | first) | default('') if sel != '' else '' -%}
+                {%- if _intent == 'listen' and sel != '' and (ns.ma | count) > 0 and sel not in ns.ma -%}
+                  {%- set ns.conflicts = ns.conflicts + [{'code': 'listen_not_music_assistant', 'detail': sel ~ ' is a ' ~ selkind ~ ' (' ~ states(sel) ~ '), but the room has ' ~ (ns.ma | count) ~ ' Music Assistant player(s): ' ~ (ns.ma | join(', ')) ~ '. The taxonomy says listen is the Music Assistant player, not a receiver or Universal Media Player.', 'ambiguous': (ns.ma | count) > 1}] -%}
+                {%- endif -%}
+                {#- Two players with one friendly name cannot be told apart by name: only the entity_id picks one. -#}
+                {%- set dn = namespace(d=[]) -%}
+                {%- for it in ns.items if it.friendly_name is not none and (ns.items | selectattr('friendly_name', 'eq', it.friendly_name) | list | count) > 1 and it.friendly_name not in dn.d -%}{%- set dn.d = dn.d + [it.friendly_name] -%}{%- endfor -%}
+                {%- for nme in dn.d -%}
+                  {%- set ns.conflicts = ns.conflicts + [{'code': 'duplicate_player_names', 'detail': (ns.items | selectattr('friendly_name', 'eq', nme) | map(attribute='entity_id') | join(', ')) ~ ' are all named "' ~ nme ~ '", so a name cannot pick one: use the entity_id.', 'ambiguous': true}] -%}
+                {%- endfor -%}
+                {%- set ulis = (ns.listen | select('is_state', ['unavailable', 'unknown']) | list) -%}
+                {%- if (ulis | count) > 0 and (ns.listen | count) == (ulis | count) -%}
+                  {%- set ns.conflicts = ns.conflicts + [{'code': 'listen_target_unavailable', 'detail': 'The listen target(s) ' ~ (ulis | join(', ')) ~ ' are unavailable or unknown, so a listen request would reach nothing.', 'ambiguous': false}] -%}
+                {%- endif -%}
+                {%- if (ns.listen | count) > 1 -%}
+                  {%- set ns.conflicts = ns.conflicts + [{'code': 'multiple_listen_targets', 'detail': 'More than one entity in the room carries listen (' ~ (ns.listen | join(', ')) ~ '). One room, one listen target: the first is used today.', 'ambiguous': true}] -%}
+                {%- endif -%}
+                {#- A recommendation only when exactly one Music Assistant player is there: with two or more it would be a guess. -#}
+                {%- if (ns.ma | count) == 1 -%}
+                  {%- set m = ns.ma[0] -%}
+                  {%- set mi = ns.items | selectattr('entity_id', 'eq', m) | first -%}
+                  {%- set add = [] -%}
+                  {%- if 'zen_mm_music_assistant' not in mi.roles -%}{%- set add = add + ['zen_mm_music_assistant'] -%}{%- endif -%}
+                  {%- if not mi.listen -%}{%- set add = add + ['listen'] -%}{%- endif -%}
+                  {%- if m not in label_entities('primary') -%}{%- set add = add + ['primary'] -%}{%- endif -%}
+                  {%- if add | count > 0 -%}{%- set ns.sugg = ns.sugg + [{'entity_id': m, 'add_labels': add, 'why': 'the documented taxonomy: the playing Music Assistant player is zen_mm_music_assistant + listen + primary'}] -%}{%- endif -%}
+                  {%- for o in ns.items if o.listen and o.entity_id != m and o.kind in ['universal_media_player', 'receiver'] -%}
+                    {%- set ns.sugg = ns.sugg + [{'entity_id': o.entity_id, 'remove_labels': ['listen'], 'why': 'a ' ~ o.kind ~ ' stays the hardware controller (power, source, volume) through target_role or intent=watch; listen belongs on the Music Assistant player'}] -%}
+                  {%- endfor -%}
+                {%- endif -%}
+                {{ {'items': ns.items, 'conflicts': ns.conflicts, 'sugg': ns.sugg, 'ma': ns.ma} }}
           - variables:
               _result:
                 status: ok
@@ -2582,6 +2766,16 @@ script:
                 selected_state: "{{ _dbg_chain.selected_state }}"
                 selected_source_list: "{{ _dbg_chain.selected_source_list }}"
                 warnings: "{{ _dbg_chain.warnings }}"
+                endpoint_roles: "{{ _dbg_roles['items'] }}"
+                role_conflicts: "{{ _dbg_roles.conflicts }}"
+                shadow_recommendations: "{{ _dbg_roles.sugg }}"
+                route_plan:
+                  intent: "{{ _intent if _intent != '' else none }}"
+                  resolves_to: "{{ _dbg_chain.selected }}"
+                  would_prefer: "{{ _dbg_roles.ma[0] if (_intent == 'listen' and (_dbg_roles.ma | count) == 1 and _dbg_chain.selected not in _dbg_roles.ma) else none }}"
+                  ambiguous: "{{ (_dbg_roles.ma | count) > 1 }}"
+                  applied: false
+                  note: "Diagnostic only. Nothing was changed: routing, labels and playback are as they were. Apply a recommendation with zen_dojotools_labels mode=tag / untag."
                 media_library_tools: >-
                   {%- if _intent == 'listen' or (_dbg_chain.selected is not none and _dbg_chain.selected in label_entities('zen_mm_music_assistant')) -%}
                     {{ label_entities('zen_mm_music_assistant') | select('in', label_entities('listen')) | select('match', 'script\\.') | list }}
@@ -4187,7 +4381,7 @@ script:
               status: error
               message: >-
                 Unknown mode '{{ _mode }}'. Valid: discover, setup, label_suggest,
-                resolve_debug, source_get, source_set, sound_mode_get,
+                resolve_debug, zone_plan, source_get, source_set, sound_mode_get,
                 sound_mode_set, power_on, power_off, state_get, prefs_get,
                 prefs_set, prefs_apply,
                 room_default_get, room_default_set, stacks_by_anchor, search,

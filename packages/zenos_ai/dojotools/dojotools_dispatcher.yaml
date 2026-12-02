@@ -1,6 +1,12 @@
 #####################################################################
 # zen_dojotool_dispatcher — Event-driven dojotool dispatch layer
-# Version: 5.6.15
+# Version: 5.6.17
+# v5.6.17 (#10784): exception conditions and the chain target. A component whose own disposition_policy allows exception_ticket must also declare exception_conditions {<key>: {title (80), when: {entity_id, state (40)},
+#   for_minutes 0-1440}}; an exception_ticket request then names one key and the receiver re-reads the stored definition and the live state (equal to the declared state, held for for_minutes). No key, an unknown or invalid
+#   condition, one not true now, or no conditions declared: refused_disposition with the reason, nothing searched, noted or created. A qualifying request is deduplicated on the component and the condition (tag and
+#   title come from the definition, not from prose). Life-safety urgency, no policy and an unreadable definition are unchanged. A request that carries chain_target is suppressed only when that exact target is in the
+#   component's chain_to, and refused (chain_target_not_declared) when it is not; no target keeps the old behavior.
+# v5.6.16 (#10784): the Dojo cabinet is found by its label id (zen_dojo_cabinet), as every other reader does. The stored definition is now read, so household_task no longer refuses no_policy.
 # v5.6.15 (#10784): the urgency handler takes a typed disposition. household_task: the component's own stored disposition_policy must allow household_task and declare the task condition the request names
 #   (title, and a bounded when: one entity's state equal to one value); the condition is re-checked against the live state here, and a routine task is ensured through Taskmaster task_create (To Do, ensure=true:
 #   an open item with the same title is returned, never filed twice). It never files a Radar ticket. Any failed check is a typed refusal (refused_disposition with the reason). A disposition this handler does
@@ -262,7 +268,7 @@ automation:
                if (_tool == 'zen_dojotools_urgency_handler' and _payload is mapping) else '' }}
           _uh_ref_is_ninja: "{{ _payload is mapping and (_payload.get('suggested_act_event') or '') | string | trim == 'zen_dojotools_ninja_summarizer' }}"
           _uh_disp: "{{ ((_payload.get('disposition') or '') | string | trim | lower) if (_payload is mapping and _tool == 'zen_dojotools_urgency_handler') else '' }}"
-          _uh_dojo: "{{ label_entities('Zen Dojo Cabinet') | select('match', 'sensor\\.') | list | first | default('', true) }}"
+          _uh_dojo: "{{ label_entities('zen_dojo_cabinet') | select('match', 'sensor\\.') | list | first | default('', true) }}"
       - if: "{{ _uh_ref_comp != '' and _uh_dojo != '' }}"
         then:
           - action: script.zen_sutra_filecabinet
@@ -283,13 +289,28 @@ automation:
               {%- set hh = label_entities('Zen Household Cabinet') | select('match', 'sensor\.') | list | first | default('', true) -%}
               {%- set cfg = (CABS.cabinet_drawer_value_mounted(hh, 'zen_ninja_config') | from_json({})) if hh else {} -%}
               {%- set floor = (cfg.get('push_gate_urgency_floor', 4) if cfg is mapping else 4) | int(4) -%}
+              {%- set tg = (_payload.get('chain_target') or '') | string | trim | lower -%}
+              {%- set ok = ct is not none and (ct | string) not in ['', '[]'] and (_payload.get('urgency', 1) | int(1)) < floor and (tg == '' or tg in (ct | map('string') | list)) -%}
+            {%- endif -%}
+            {{ ok }}
+          # #10784: a chain-to component below the push floor, whatever the target (the target itself is checked against chain_to separately).
+          _uh_chain_low: >-
+            {%- set ok = false -%}
+            {%- if _uh_ref_comp != '' and _uh_ref_is_ninja and _uh_ref_drawer is defined and _uh_ref_drawer is mapping -%}
+              {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+              {%- set r = _uh_ref_drawer.get('result') if _uh_ref_drawer.get('result') is mapping else _uh_ref_drawer -%}
+              {%- set v = r.get('value') -%}
+              {%- set ct = v.get('chain_to') if v is mapping else none -%}
+              {%- set hh = label_entities('Zen Household Cabinet') | select('match', 'sensor\.') | list | first | default('', true) -%}
+              {%- set cfg = (CABS.cabinet_drawer_value_mounted(hh, 'zen_ninja_config') | from_json({})) if hh else {} -%}
+              {%- set floor = (cfg.get('push_gate_urgency_floor', 4) if cfg is mapping else 4) | int(4) -%}
               {%- set ok = ct is not none and (ct | string) not in ['', '[]'] and (_payload.get('urgency', 1) | int(1)) < floor -%}
             {%- endif -%}
             {{ ok }}
           # #10784: the component's explicit disposition policy, if its stored definition carries one.
           #   absent: no disposition_policy key (legacy, unchanged); valid: allowed lists only the four known values; invalid: anything else.
           _uh_pol: >-
-            {%- set ns = namespace(st='absent', al=[], life=8, tasks={}) -%}
+            {%- set ns = namespace(st='absent', al=[], life=8, tasks={}, exc={}) -%}
             {%- if _uh_ref_comp != '' and _uh_ref_drawer is defined and _uh_ref_drawer is mapping -%}
               {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
               {%- set r = _uh_ref_drawer.get('result') if _uh_ref_drawer.get('result') is mapping else _uh_ref_drawer -%}
@@ -304,12 +325,47 @@ automation:
                 {%- if al is sequence and al is not string and al is not mapping and (al | reject('in', known) | list | count) == 0 -%}
                   {%- set ns.st = 'valid' -%}{%- set ns.al = al | list -%}
                   {%- set ns.tasks = p.get('task_conditions') if p.get('task_conditions') is mapping else {} -%}
+                  {#- exception_conditions, if present, must be a mapping; anything else is a malformed policy (fails closed). -#}
+                  {%- if p.get('exception_conditions') is not none and p.get('exception_conditions') is not mapping -%}{%- set ns.st = 'invalid' -%}
+                  {%- else -%}{%- set ns.exc = p.get('exception_conditions') if p.get('exception_conditions') is mapping else {} -%}{%- endif -%}
                 {%- else -%}
                   {%- set ns.st = 'invalid' -%}
                 {%- endif -%}
               {%- endif -%}
             {%- endif -%}
-            {{ {'state': ns.st, 'allowed': ns.al, 'life': ns.life, 'tasks': ns.tasks} }}
+            {{ {'state': ns.st, 'allowed': ns.al, 'life': ns.life, 'tasks': ns.tasks, 'exc': ns.exc} }}
+      # #10784 exception conditions: for an explicit policy that allows exception_ticket (below the life-safety bypass) the request must name one
+      # declared condition that is true now. Everything is read from the stored definition and the live state, never from the request.
+      - variables:
+          _ex_applies: >-
+            {{ _tool == 'zen_dojotools_urgency_handler' and _ver | string == '1' and _uh_disp == 'exception_ticket'
+               and _uh_pol.get('state') == 'valid' and 'exception_ticket' in _uh_pol.get('allowed', [])
+               and (_payload.get('urgency', 1) | int(1)) < (_uh_pol.get('life', 8) | int(8)) }}
+          _ex_key: "{{ ((_payload.get('exception_condition') or '') | string | trim | lower) if (_payload is mapping) else '' }}"
+      - variables:
+          _ex: >-
+            {%- set ns = namespace(r='') -%}
+            {%- set t = _uh_pol.get('exc', {}) -%}
+            {%- set dd = t.get(_ex_key) if (t is mapping and _ex_key != '') else none -%}
+            {%- set d = dd if dd is mapping else {} -%}
+            {%- set w = d.get('when') if d.get('when') is mapping else {} -%}
+            {%- set ent = (w.get('entity_id') or '') | string | trim | lower -%}
+            {%- set st = (w.get('state') or '') | string | trim -%}
+            {%- set title = (d.get('title') or '') | string | trim -%}
+            {%- set fm = d.get('for_minutes', 0) -%}
+            {%- set fmok = (fm is number and fm is not boolean) or (fm is string and fm is match('^[0-9]+$')) -%}
+            {%- set mins = (fm | int(-1)) if fmok else -1 -%}
+            {%- set held = (((now() - states[ent].last_changed).total_seconds() / 60) if (ent != '' and states[ent] is not none) else -1) -%}
+            {%- if not _ex_applies -%}{%- set ns.r = '' -%}
+            {%- elif (t | count) == 0 -%}{%- set ns.r = 'exception_conditions_not_declared' -%}
+            {%- elif _ex_key == '' -%}{%- set ns.r = 'exception_condition_required' -%}
+            {%- elif (d | count) == 0 -%}{%- set ns.r = 'exception_condition_unknown' -%}
+            {%- elif title == '' or (title | length) > 80 or ent is not match('^[a-z0-9_]+\\.[a-z0-9_]+$') or st == '' or (st | length) > 40 or mins < 0 or mins > 1440 -%}{%- set ns.r = 'exception_condition_invalid' -%}
+            {%- elif states(ent) != st or held < mins -%}{%- set ns.r = 'exception_condition_not_met' -%}
+            {%- endif -%}
+            {{ {'reason': ns.r, 'title': title, 'entity': ent, 'st': st, 'mins': mins} }}
+          _ex_ok: "{{ _ex_applies and _ex.get('reason', '') == '' }}"
+          _uh_chain_tgt: "{{ ((_payload.get('chain_target') or '') | string | trim | lower) if (_payload is mapping) else '' }}"
 
       # ── Registry ───────────────────────────────────────────────────────────
       - choose:
@@ -593,6 +649,36 @@ automation:
                     disposition: "{{ _uh_disp }}"
                     reason: disposition_not_served_here
                     detail: "The urgency handler serves exception_ticket and household_task. Nothing was created."
+          # #10784 exception conditions: no declared, true condition means no ticket. Typed reason, nothing searched, noted or created.
+          - conditions: "{{ _ex_applies and _ex.get('reason', '') != '' }}"
+            sequence:
+              - action: system_log.write
+                continue_on_error: true
+                data:
+                  level: warning
+                  logger: zenos.dispatcher
+                  message: "Urgency handler refused a ticket: component={{ _uh_ref_comp }} disposition=exception_ticket condition={{ _ex_key }} reason={{ _ex.get('reason', '') }}"
+              - variables:
+                  _result:
+                    status: refused_disposition
+                    disposition: exception_ticket
+                    component: "{{ _uh_ref_comp }}"
+                    condition: "{{ _ex_key }}"
+                    reason: "{{ _ex.get('reason', '') }}"
+                    detail: "A ticket needs a declared exception condition that is true now (and has held for its minutes). Nothing was searched, noted or created."
+          # #10784: a summary chain whose target is not in the component's own chain_to is refused, never turned into a ticket.
+          - conditions: >-
+              {{ _tool == 'zen_dojotools_urgency_handler' and _ver | string == '1' and _uh_ref_is_ninja and _uh_chain_tgt != ''
+                 and (_uh_chain_low | bool(false)) and not (_uh_refresh_only | bool(false))
+                 and (_payload.get('urgency', 1) | int(1)) < (_uh_pol.get('life', 8) | int(8)) }}
+            sequence:
+              - variables:
+                  _result:
+                    status: refused_disposition
+                    disposition: summary_refresh
+                    component: "{{ _uh_ref_comp }}"
+                    reason: chain_target_not_declared
+                    detail: "The requested chain target is not in the component's own chain_to. Nothing was created."
           # #10784: an explicit policy that is malformed or does not allow exception_ticket refuses the ticket (fail closed), whatever the urgency
           # short of the life-safety bypass. No policy key: this branch is skipped and the legacy handler below runs unchanged.
           - conditions: >-
@@ -625,7 +711,8 @@ automation:
                   _uh_attention: "{{ (_payload.get('attention') or '') | string | trim }}"
                   _uh_priority: "{{ 3 if _uh_urgency >= 6 else (2 if _uh_urgency >= 3 else 1) }}"
                   _uh_dedup_tag: >-
-                    {{ 'urgency_component_' ~ (_uh_component if _uh_component != '' else 'unknown') | lower | regex_replace('[^a-z0-9]+', '_') }}
+                    {{ ('exc_' ~ ((_uh_component if _uh_component != '' else 'unknown') | lower | regex_replace('[^a-z0-9]+', '_')) ~ '_' ~ (_ex_key | regex_replace('[^a-z0-9]+', '_'))) if _ex_ok else
+                       ('urgency_component_' ~ (_uh_component if _uh_component != '' else 'unknown') | lower | regex_replace('[^a-z0-9]+', '_')) }}
                   _uh_note: >-
                     urgency={{ _uh_urgency }}{{ ' suggested_act_event=' ~ _uh_suggested if _uh_suggested != '' else (' attention=' ~ _uh_attention if _uh_attention != '' else ' (no suggested action -- human judgment needed)') }}
                     kata_key={{ _payload.get('kata_key', '') }} correlation_id={{ _cid }}
@@ -636,9 +723,9 @@ automation:
                   # "changed" almost every cycle. Urgency bucket +
                   # suggested_act_event slug are the only stable signal of
                   # an actual state change; free text is cosmetic.
-                  _uh_content_sig: "{{ 'u=' ~ _uh_urgency ~ '|s=' ~ _uh_suggested }}"
+                  _uh_content_sig: "{{ ('c=' ~ _ex_key ~ '|s=' ~ _ex.get('st', '')) if _ex_ok else ('u=' ~ _uh_urgency ~ '|s=' ~ _uh_suggested) }}"
               - variables:
-                  _uh_title: "Action required — {{ _uh_component if _uh_component != '' else 'unknown component' }}"
+                  _uh_title: "{{ _ex.get('title') if _ex_ok else ('Action required — ' ~ (_uh_component if _uh_component != '' else 'unknown component')) }}"
               - if:
                   - condition: template
                     value_template: "{{ states('script.zen_dojotools_servicedesk') in ['on', 'off'] }}"

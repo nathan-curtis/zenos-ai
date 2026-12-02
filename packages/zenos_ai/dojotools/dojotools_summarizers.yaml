@@ -3,7 +3,7 @@
 #
 # Scripts:
 #   zen_dojotools_supersummary: SuperSummary - Whole-Home Synthesizer (v4.10.1)
-#   zen_dojotools_ninja_summarizer: Ninja Summarizer - Per-Component Kata Writer (v5.16.0)
+#   zen_dojotools_ninja_summarizer: Ninja Summarizer - Per-Component Kata Writer (v5.17.0)
 #
 # supersummary 4.10.1 (#10795): logs when the model call is submitted and when it returns.
 # supersummary 4.10.0 (#10763): each active component carries its age and staleness
@@ -11,6 +11,9 @@
 #   drain router uses) and stale ones are listed (review_data.stale_components). The rollup is
 #   told a stale component is the last known state: say its age, never present it as current,
 #   never raise urgency from it alone.
+# ninja 5.17.0 (#10784): a component whose own disposition_policy allows exception_ticket must declare exception_conditions {<key>: {title (80), when: {entity_id, state (40)}, for_minutes 0-1440}}. The request for a ticket is then made
+#   only when a declared condition is true now and has held for its minutes (first by key), carrying that key and not the model's urgency or action_required; with no condition declared, or none true, no ticket is requested. The
+#   generic action_required request is skipped for such a component. The urgency-handler request for a summary chain now carries chain_target. Life-safety, no policy, cooldown and ack are unchanged.
 # ninja 5.16.0 (#10784): a component whose own disposition_policy allows household_task and declares task_conditions gets one routine-task request per posted kata: the first declared condition
 #   (title and a bounded when: one entity's state equal to one value) whose state is true right now is sent to the urgency handler as disposition=household_task with the condition's key. The condition,
 #   the title and the state are read from the stored definition, never from the model; the Dispatcher re-checks all of it. Nothing is asked of the model, and no Radar ticket follows.
@@ -1328,7 +1331,7 @@ script:
                   summary='Writes one component summary for the agent',
                   display_name='Ninja Summarizer - Per-Component Kata Writer',
                   tier='dojotools',
-                  version='5.16.0',
+                  version='5.17.0',
                   health={'configured': true, 'status': 'ok', 'notes': []},
                   required_labels=['dojotools'],
                   optional_labels=['ninja_summarizer', 'ai_summarizer'],
@@ -2898,7 +2901,7 @@ script:
           #   absent (no key): legacy, unchanged. valid: allowed lists only the four known values. invalid: anything else (fails closed).
           - variables:
               _sa_policy: >-
-                {%- set ns = namespace(st='absent', al=[], tasks={}) -%}
+                {%- set ns = namespace(st='absent', al=[], tasks={}, exc={}) -%}
                 {%- set v = dojo_drawer_value if (dojo_drawer_value is mapping and 'disposition_policy' in dojo_drawer_value) else (dojo_drawer if dojo_drawer is mapping else {}) -%}
                 {%- if v is mapping and 'disposition_policy' in v -%}
                   {%- set p = v.get('disposition_policy') -%}
@@ -2907,15 +2910,18 @@ script:
                   {%- if al is sequence and al is not string and al is not mapping and (al | reject('in', known) | list | count) == 0 -%}
                     {%- set ns.st = 'valid' -%}{%- set ns.al = al | list -%}
                     {%- set ns.tasks = p.get('task_conditions') if p.get('task_conditions') is mapping else {} -%}
+                    {%- if p.get('exception_conditions') is not none and p.get('exception_conditions') is not mapping -%}{%- set ns.st = 'invalid' -%}
+                    {%- else -%}{%- set ns.exc = p.get('exception_conditions') if p.get('exception_conditions') is mapping else {} -%}{%- endif -%}
                   {%- else -%}
                     {%- set ns.st = 'invalid' -%}
                   {%- endif -%}
                 {%- endif -%}
-                {{ {'state': ns.st, 'allowed': ns.al, 'tasks': ns.tasks} }}
+                {{ {'state': ns.st, 'allowed': ns.al, 'tasks': ns.tasks, 'exc': ns.exc} }}
           - variables:
               _sa_ticket_blocked: >-
                 {{ _sa_policy.get('state') in ['valid', 'invalid']
-                   and (_sa_policy.get('state') == 'invalid' or 'exception_ticket' not in _sa_policy.get('allowed', []))
+                   and (_sa_policy.get('state') == 'invalid' or 'exception_ticket' not in _sa_policy.get('allowed', [])
+                        or (_sa_policy.get('exc', {}) | count) == 0)
                    and (_urgency | int) < (_push_life_safety | int) }}
               _sa_chain_refused: >-
                 {{ _suggested_act_event == 'zen_dojotools_ninja_summarizer'
@@ -2939,6 +2945,54 @@ script:
                   {%- endfor -%}
                 {%- endif -%}
                 {{ ns.k }}
+          # #10784 exception_ticket: the first declared condition (by key) that is true now and has held for its minutes. The evidence is the entity, not the model.
+          - variables:
+              _sa_exc_gated: >-
+                {{ _sa_policy.get('state') == 'valid' and 'exception_ticket' in _sa_policy.get('allowed', []) and (_sa_policy.get('exc', {}) | count) > 0 }}
+              _sa_exc_cond: >-
+                {%- set ns = namespace(k='') -%}
+                {%- if _sa_policy.get('state') == 'valid' and 'exception_ticket' in _sa_policy.get('allowed', []) -%}
+                  {%- set t = _sa_policy.get('exc', {}) -%}
+                  {%- for k in ((t.keys() | list | sort) if t is mapping else []) if ns.k == '' -%}
+                    {%- set d = t.get(k) if t.get(k) is mapping else {} -%}
+                    {%- set w = d.get('when') if d.get('when') is mapping else {} -%}
+                    {%- set ent = (w.get('entity_id') or '') | string | trim | lower -%}
+                    {%- set st = (w.get('state') or '') | string | trim -%}
+                    {%- set title = (d.get('title') or '') | string | trim -%}
+                    {%- set fm = d.get('for_minutes', 0) -%}
+                    {%- set fmok = (fm is number and fm is not boolean) or (fm is string and fm is match('^[0-9]+$')) -%}
+                    {%- set mins = (fm | int(-1)) if fmok else -1 -%}
+                    {%- set held = (((now() - states[ent].last_changed).total_seconds() / 60) if (ent != '' and states[ent] is not none) else -1) -%}
+                    {%- if title != '' and (title | length) <= 80 and ent is match('^[a-z0-9_]+\\.[a-z0-9_]+$') and st != '' and (st | length) <= 40 and mins >= 0 and mins <= 1440 and states(ent) == st and held >= mins -%}
+                      {%- set ns.k = k | string | lower -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                {%- endif -%}
+                {{ ns.k }}
+          - alias: Request an exception ticket for a declared condition (#10784)
+            if:
+              - condition: template
+                value_template: >-
+                  {{ not _cooldown_active and post_to_kata_cabinet | default(false) | bool and not _kfc_ack_suppressed
+                     and (_sa_exc_cond | string | trim) != '' and (_urgency | int) < (_push_life_safety | int) }}
+            then:
+              - variables:
+                  _exc_correlation_id: >-
+                    {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+                    {{- CABS.cabinet_guid_new() -}}
+              - event: zen_event
+                event_data:
+                  event:
+                    kind: dojotool_call
+                    tool: zen_dojotools_urgency_handler
+                    version: "1"
+                    correlation_id: "{{ _exc_correlation_id }}"
+                    payload:
+                      component_slug: "{{ component_slug }}"
+                      kata_key: "{{ kata_key }}"
+                      urgency: "{{ _urgency }}"
+                      disposition: exception_ticket
+                      exception_condition: "{{ _sa_exc_cond | string | trim }}"
           - alias: Request a household task (#10784)
             if:
               - condition: template
@@ -2978,7 +3032,7 @@ script:
                   message: >-
                     Disposition refused by the component's own policy: component={{ component_slug }}
                     policy={{ _sa_policy.get('state') }}
-                    {{ 'no ticket (exception_ticket not allowed)' if (_sa_ticket_blocked | bool(false)) else '' }}
+                    {{ ('no ticket (' ~ ('exception_conditions not declared' if (_sa_policy.get('state') == 'valid' and 'exception_ticket' in _sa_policy.get('allowed', [])) else 'exception_ticket not allowed') ~ ')') if (_sa_ticket_blocked | bool(false)) else '' }}
                     {{ 'no chain (summary_refresh not allowed)' if (_sa_chain_refused | bool(false)) else '' }}
           - alias: Emit dojotool_call for urgency handler if action_required
             if:
@@ -2990,6 +3044,7 @@ script:
                      and not _kfc_ack_suppressed
                      and not (_sa_chain_only | bool)
                      and not (_sa_ticket_blocked | bool(false))
+                     and not ((_sa_exc_gated | bool(false)) and (_urgency | int) < (_push_life_safety | int))
                      and not (_sa_chain_refused | bool(false)) }}
             then:
               - variables:
@@ -3009,6 +3064,7 @@ script:
                       urgency: "{{ _urgency }}"
                       action_required: "{{ _action_required }}"
                       suggested_act_event: "{{ _suggested_act_event }}"
+                      chain_target: "{{ ((_suggested_act_args.get('kung_fu_component_id') if _suggested_act_args is mapping else '') | default('', true) | string | slugify) if _suggested_act_event == 'zen_dojotools_ninja_summarizer' else '' }}"
                       disposition: exception_ticket
                       attention: "{{ _kata_parsed.get('attention', '') if _kata_parsed is mapping else '' }}"
 
