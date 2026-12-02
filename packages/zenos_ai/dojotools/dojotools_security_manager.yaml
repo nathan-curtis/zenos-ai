@@ -1,6 +1,9 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Security Manager
-# Version: 5.29.2
+# Version: 5.30.0
+# v5.30.0 (#10791): each cover question is saved under its own tag and works once. An answer
+#   for an unknown, used, expired or foreign tag, or after any auto-arm settings change,
+#   closes nothing.
 # v5.29.2 (#10791): a cover question closes only the covers it named that are still open, only while its watch
 #   is still on, and only within 15 minutes. A reply without that record closes nothing.
 # v5.29.1 (#10786): optional-plugin calls are guarded with if/then instead of enabled:, so the tool loads on HA 2026.10.4.
@@ -605,7 +608,7 @@ script:
                     summary='Alarm panel, perimeter, and auto-arm',
                     display_name='Security Manager',
                     tier='dojotools',
-                    version='5.29.2',
+                    version='5.30.0',
                     health={'configured': true, 'status': 'ok', 'notes': []},
                     required_labels=['dojotools', 'zen_kfc_provider'],
                     optional_labels=['security_manager', 'alarm', 'secure_on_arm', 'exterior', 'cover_wind', 'appliance', 'appliance_sentry'],
@@ -2154,7 +2157,7 @@ script:
                                   means: "Minutes a watched cover may stay open before the house acts. Default 15. A change applies from the next time a cover opens."
                                 cover_day_policy:
                                   value: "{{ _sm_val.get('_auto_arm_config', {}).get('cover_day_policy', 'ask') }}"
-                                  means: "What happens while the house is awake: ask (announce and ask on the phone, close only on a Yes; default), ask_then_close (close unless someone says No within five minutes; the door's own obstruction sensing is its job), close (close and say so), notify (only say so)."
+                                  means: "What happens while the house is awake: ask (announce and ask on the phone, close only on a Yes; default), ask_then_close (close unless someone says No within five minutes; the door's own obstruction sensing is its job), close (close and say so), notify (only say so). A question works once, lasts 15 minutes and is cancelled by any change to these settings."
                                 cover_secure_close_enabled:
                                   value: "{{ _sm_val.get('_auto_arm_config', {}).get('cover_secure_close_enabled', true) | bool(true) }}"
                                   means: "The secure-stance close handler. Default on, and it only acts while cover_watch_enabled is on. On: in a secure stance cover_armed_policy replaces cover_day_policy, and a cover left open while the house sleeps, or still open at the Night transition, closes quietly. Off: a secure stance uses cover_day_policy, and nothing closes overnight unless cover_night_close_enabled is on."
@@ -2287,6 +2290,17 @@ script:
                             value: "{{ _new_sm_val | tojson }}"
                             caller_token: "{{ _token }}/security_manager_auto_arm_config"
                           response_variable: _aac_fc_result
+                        # A settings change cancels pending cover questions (#10791).
+                        - action: script.zen_sutra_filecabinet
+                          continue_on_error: true
+                          data:
+                            mode: upsert
+                            write_mode: replace
+                            force_action: true
+                            volume_entity_id: ["sensor.zenos_scratchpad_cabinet"]
+                            key: _security_cover_questions
+                            value: "{}"
+                            caller_token: "{{ _token }}/security_manager_cover_question"
                         - variables:
                             result:
                               status: ok
@@ -2524,6 +2538,27 @@ script:
                               {%- set p = label_entities('alarm_panel') | select('match', 'alarm_control_panel\\.') | list | first | default('none', true) -%}
                               {%- set hm = label_entities('zen_home_mode') | select('match', 'input_select\\.') | list | first | default('none', true) -%}
                               {{ states(p).startswith('armed_') or states(hm) in ['Away', 'Night', 'Night-Late'] }}
+                        # #10791: every question is saved (scratch cabinet) under its own tag.
+                        # An answer counts only for a saved question that is under 15 minutes
+                        # old and asked under the settings in force now. Losing the drawer
+                        # only means nothing is closed.
+                        - variables:
+                            _cv_rev: "{{ [_cv_watch, _cv_wind_on, _cv_night_on, _cv_day, _cv_armed_pol, _cv_wind_pol] | string | md5 }}"
+                            _cv_questions: >-
+                              {%- set d = (state_attr('sensor.zenos_scratchpad_cabinet', 'variables') or {}).get('_security_cover_questions', {}) -%}
+                              {%- set v = d.get('value', d) if d is mapping else {} -%}
+                              {%- set v = (v | from_json({})) if v is string else v -%}
+                              {%- set ns = namespace(o={}) -%}
+                              {%- for k, q in (v if v is mapping else {}).items() if q is mapping and (as_timestamp(now()) - (q.get('asked', 0) | float(0))) <= 900 -%}
+                                {%- set ns.o = dict(ns.o, **{k: q}) -%}
+                              {%- endfor -%}
+                              {{ ns.o }}
+                        - variables:
+                            _cv_tag: "{{ _cv_ack.get('pm_tag', '') | string }}"
+                        - variables:
+                            _cv_rec: >-
+                              {%- set q = _cv_questions.get(_cv_tag) -%}
+                              {{ q if (q is mapping and q.get('rev') == _cv_rev) else {} }}
                         - variables:
                             # #10791: an answer may only act on the covers the question
                             # named (ack_context 'reason:policy|ids|asked_at'), and only
@@ -2533,7 +2568,7 @@ script:
                               {%- if _aa_trigger == 'cover_ack' -%}
                                 {%- set seg = (_cv_ack.get('ack_context', '') | string).split('|') -%}
                                 {%- set asked = seg[1].split(',') if seg | count > 2 else [] -%}
-                                {{ o | select('in', asked) | list }}
+                                {{ o | select('in', asked) | select('in', _cv_rec.get('ids', [])) | list }}
                               {%- else -%}{{ o }}{%- endif -%}
                             _cv_ctx: "{{ _cv_ack.get('ack_context', '') | string }}"
                             # The secure-stance handler has its own switch
@@ -2584,9 +2619,34 @@ script:
                               {%- if _cv_why == 'wind' -%}{{ _cv_names }} {{ 'is' if (_cv_open | count) == 1 else 'are' }} open in damaging wind
                               {%- else -%}{{ _cv_names }} {{ 'has' if (_cv_open | count) == 1 else 'have' }} been open since {{ _cv_since }}{%- endif -%}
 
+                        # An answered question is spent, whatever the answer. If that cannot
+                        # be recorded, nothing closes.
+                        - variables:
+                            _cv_spent: "{{ _aa_trigger != 'cover_ack' }}"
+                        - if: "{{ _aa_trigger == 'cover_ack' and _cv_rec | count > 0 }}"
+                          then:
+                            - action: script.zen_sutra_filecabinet
+                              continue_on_error: true
+                              response_variable: _cv_spend
+                              data:
+                                mode: upsert
+                                write_mode: replace
+                                force_action: true
+                                volume_entity_id: ["sensor.zenos_scratchpad_cabinet"]
+                                key: _security_cover_questions
+                                value: >-
+                                  {%- set ns = namespace(o={}) -%}
+                                  {%- for k, q in _cv_questions.items() if k != _cv_tag -%}{%- set ns.o = dict(ns.o, **{k: q}) -%}{%- endfor -%}
+                                  {{ ns.o | tojson }}
+                                caller_token: "{{ _token }}/security_manager_cover_question"
+                            - variables:
+                                _cv_spent: >-
+                                  {%- set r = _cv_spend if _cv_spend is defined and _cv_spend is mapping else {} -%}
+                                  {{ (r.get('result', r) if r.get('result') is mapping else r).get('status') == 'success' }}
+
                         # Close: the covers still open, then the ledger, the agent's line
                         # cleared, and a word to the house (saved for the morning while it sleeps).
-                        - if: "{{ _cv_plan == 'close' }}"
+                        - if: "{{ _cv_plan == 'close' and _cv_spent | bool(false) }}"
                           then:
                             - action: cover.close_cover
                               continue_on_error: true
@@ -2638,6 +2698,21 @@ script:
                                 message: "{{ _cv_say }}. I sent a question to your phone about closing {{ 'it' if (_cv_open | count) == 1 else 'them' }}."
                                 urgency: 5
                                 caller_token: security_manager_cover
+                            - variables:
+                                _cv_new_tag: "pm_cover_{{ (now().timestamp() // 60) | int }}_{{ (context.id | string | replace('-', ''))[-8:] }}"
+                            - action: script.zen_sutra_filecabinet
+                              continue_on_error: true
+                              data:
+                                mode: upsert
+                                write_mode: replace
+                                force_action: true
+                                volume_entity_id: ["sensor.zenos_scratchpad_cabinet"]
+                                key: _security_cover_questions
+                                value: >-
+                                  {%- set ns = namespace(o={}) -%}
+                                  {%- for k, q in (_cv_questions.items() | list)[-4:] -%}{%- set ns.o = dict(ns.o, **{k: q}) -%}{%- endfor -%}
+                                  {{ dict(ns.o, **{_cv_new_tag: {'ids': _cv_open, 'asked': as_timestamp(now()) | int, 'rev': _cv_rev}}) | tojson }}
+                                caller_token: "{{ _token }}/security_manager_cover_question"
                             - event: zen_event
                               event_data:
                                 event:
@@ -2654,7 +2729,7 @@ script:
                                     channel_hint: push
                                     response_type: yes_no
                                     response_timeout_s: 300
-                                    tag: "pm_cover_{{ (now().timestamp() // 60) | int }}"
+                                    tag: "{{ _cv_new_tag }}"
                                     ack_owner: security_manager
                                     ack_context: "{{ 'cover_wind' if _cv_why == 'wind' else 'cover_left_open' }}:{{ _cv_policy }}|{{ _cv_open | join(',') }}|{{ as_timestamp(now()) | int }}"
                                     caller_token: security_manager_cover

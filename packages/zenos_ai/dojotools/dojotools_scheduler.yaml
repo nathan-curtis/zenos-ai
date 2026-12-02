@@ -1,6 +1,8 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Scheduler
-# Version: 5.9.0
+# Version: 5.9.1
+# v5.9.1 (#10748): a room-change check stands down only for a later room change, not for a
+#   sensor that dropped out and came back; the skip log says "Skipped".
 # v5.9.0 (#10748): room changes join the cadence. Trigger room_state_changed (the room-state
 #   blueprint's event) runs only with decision mode on. The launch waits until no room has
 #   changed for a minute, so a walk through the house counts once, and runs the summary only
@@ -455,7 +457,7 @@ automation:
     # (an upgrade whose start-time registration did not land). The list sits
     # here, next to the triggers it describes.
     - variables:
-        _core_pack_version: "5.9.0"
+        _core_pack_version: "5.9.1"
     - variables:
         _core_register_raw: >-
             {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
@@ -1283,18 +1285,25 @@ script:
         then:
         - delay:
             seconds: "{{ delay_seconds | int(0) }}"
-      # Room changes arrive in bursts. Wait a minute; if a room changed since, the launch
-      # that change started will look instead.
+      # Room changes arrive in bursts. Wait a minute; if a later room change started its own
+      # launch (the heartbeat lists it), that one looks instead. Judged by the events, not by
+      # sensor times: a sensor dropping out and back sends no event and must not cancel this.
       - if: "{{ trigger_id | default('', true) == 'room_state_changed' }}"
         then:
         - delay:
             seconds: 60
         - if: >-
-            {%- set cut = now() - timedelta(seconds=59) -%}
-            {{ not is_state('input_boolean.zen_decision_enabled', 'on')
-               or (expand(label_entities('zen_room_state')) | selectattr('last_changed', 'gt', cut) | list | count > 0) }}
+            {%- set d = (state_attr(_kata_cab, 'variables') or {}).get('zen_scheduler', {}) -%}
+            {%- set v = d.get('value', d) if d is mapping else {} -%}
+            {%- set v = (v | from_json({})) if v is string else v -%}
+            {%- set mine = run_started | default('', true) | string -%}
+            {%- set ns = namespace(newer=false) -%}
+            {%- for r in (v.get('recent_runs', []) if v is mapping else []) if r is mapping -%}
+              {%- if (r.get('trigger') or {}).get('id') == 'room_state_changed' and (r.get('started', '') | string) > mine -%}{%- set ns.newer = true -%}{%- endif -%}
+            {%- endfor -%}
+            {{ not is_state('input_boolean.zen_decision_enabled', 'on') or ns.newer }}
           then:
-          - stop: Rooms still changing
+          - stop: A later room change will look
       # Backpressure: past its run limit FileCabinet drops the call.
       - wait_template: "{{ state_attr('script.zen_sutra_filecabinet', 'current') | int(0) < 30 }}"
         timeout:
@@ -1414,7 +1423,7 @@ script:
                 level: info
                 logger: zenos.abbot
                 message: >-
-                  Kept the summary for '{{ _al_component }}' ({{ trigger_id | default('', true) }}):
+                  Skipped the summary for '{{ _al_component }}' ({{ trigger_id | default('', true) }}):
                   {{ _al_gate_template | trim }} answered
                   {%- set d = _al_decision if _al_decision is defined and _al_decision is mapping else {} %}
                   {%- set r = d.get('result') if d.get('result') is mapping else {} %}

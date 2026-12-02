@@ -3,7 +3,7 @@
 #
 # Scripts:
 #   zen_dojotools_supersummary: SuperSummary - Whole-Home Synthesizer (v4.10.1)
-#   zen_dojotools_ninja_summarizer: Ninja Summarizer - Per-Component Kata Writer (v5.10.0)
+#   zen_dojotools_ninja_summarizer: Ninja Summarizer - Per-Component Kata Writer (v5.12.0)
 #
 # supersummary 4.10.1 (#10795): logs when the model call is submitted and when it returns.
 # supersummary 4.10.0 (#10763): each active component carries its age and staleness
@@ -11,6 +11,11 @@
 #   drain router uses) and stale ones are listed (review_data.stale_components). The rollup is
 #   told a stale component is the last known state: say its age, never present it as current,
 #   never raise urgency from it alone.
+# ninja 5.12.0 (#10775): a direct tool act is sent by the shared act emitter (zen_sutra_act), which re-checks the same gate, sends through the
+#   dispatcher, waits for the return, logs the events and stamps the cooldown. A Ninja-to-Ninja chain act and a tool on the old act whitelist keep the
+#   Ninja's own send. The shadow parity hook of 5.11.0 is retired.
+# ninja 5.11.0 (#10775): when an act is suggested, the shared act emitter (zen_sutra_act) answers the same gate in shadow mode and one
+#   act_parity event records whether it agrees with this one. Nothing is sent by it; the Ninja still sends its own acts.
 # ninja 5.10.0 (#10748): a seed carrying drift_signature has it saved to the scratchpad
 #   (_drift_baseline_<component>) when that run writes its summary.
 # ninja 5.9.5 (#10784): a suggested act that only refreshes a component in this KFC's chain_to, below the push floor, is a summary chain, not an exception; it no longer reaches the urgency handler, so it files no Radar ticket.
@@ -1276,7 +1281,7 @@ script:
                   summary='Writes one component summary for the agent',
                   display_name='Ninja Summarizer - Per-Component Kata Writer',
                   tier='dojotools',
-                  version='5.10.0',
+                  version='5.12.0',
                   health={'configured': true, 'status': 'ok', 'notes': []},
                   required_labels=['dojotools'],
                   optional_labels=['ninja_summarizer', 'ai_summarizer'],
@@ -3036,108 +3041,140 @@ script:
                                     'fix': ('Grant ' ~ _act_cert ~ ' with the Ninja emit stage (e) to ' ~ (_ninja_agent.entity_id | default('the agent')) ~ '.')
                                            if _act_block_reason == 'emit_stage_not_granted' else ''} }}
                         else:
-                          - variables:
-                              _act_cid: >-
-                                {%- set _a = range(0, 65535) | random -%}
-                                {%- set _b = range(0, 65535) | random -%}
-                                {%- set _c = range(0, 65535) | random -%}
-                                {%- set _d = range(0, 65535) | random -%}
-                                {{ '%04x%04x-%04x-%04x' | format(_a, _b, _c, _d) }}
-                          - event: zen_event
-                            event_data:
-                              event:
-                                kind: action_emission_fired
-                                component: "{{ kata_key }}"
-                                tool: "{{ _suggested_act_event }}"
-                                correlation_id: "{{ _act_cid }}"
-                                urgency: "{{ _urgency }}"
-                                severity: info
-                          - event: zen_event
-                            event_data:
-                              event:
-                                kind: dojotool_call
-                                tool: "{{ _suggested_act_event }}"
-                                version: "1"
-                                correlation_id: "{{ _act_cid }}"
-                                payload:
-                                  kata_input:
-                                    component: "{{ kata_key }}"
+                          # A direct tool act goes through the shared act emitter (#10775): it re-checks the same gate, sends
+                          # through the dispatcher, waits for the return, logs the same events and stamps the cooldown. A
+                          # Ninja-to-Ninja chain act and a tool passing on the old act whitelist keep the inline send below.
+                          - if: "{{ _suggested_act_event != 'zen_dojotools_ninja_summarizer' and not _act_legacy and states('script.zen_sutra_act') not in ['unknown', 'unavailable'] }}"
+                            then:
+                              - action: script.zen_sutra_act
+                                continue_on_error: true
+                                response_variable: _emit_raw
+                                data:
+                                  mode: emit
+                                  source: summary
+                                  component: "{{ kata_key }}"
+                                  tool: "{{ _suggested_act_event }}"
+                                  args: "{{ _suggested_act_args if _suggested_act_args is mapping else {} }}"
+                                  urgency: "{{ _urgency }}"
+                                  life_safety: "{{ _act_life_safety }}"
+                                  wait_for_return: true
+                                  notify:
                                     attention: "{{ _kata_parsed.get('attention', '') if _kata_parsed is mapping else '' }}"
                                     suggested_act_desc: "{{ _kata_parsed.get('suggested_act_desc', '') if _kata_parsed is mapping else '' }}"
-                                    urgency: "{{ _urgency }}"
                                     period: "{{ _current_period }}"
-                                  tag: "{{ _notify_tag }}"
-                                  response_type: "{{ _notify_response_type if _notify_response_type != '' else 'none' }}"
-                                  act_args: "{{ _act_args_check.clean }}"
-                                  caller_token: "{{ kata_key }}_act"
-                          - wait_for_trigger:
-                              - trigger: event
-                                event_type: zen_event
-                                event_data:
-                                  event:
-                                    kind: dojotool_return
-                                    correlation_id: "{{ _act_cid }}"
-                            # A chain act hands off and does not wait: the chained
-                            # run is a Ninja run, queued behind this one.
-                            timeout: "{{ '00:00:00' if _suggested_act_event == 'zen_dojotools_ninja_summarizer' else '00:00:30' }}"
-                            continue_on_timeout: true
-                          - alias: Log emission result — timeout or dispatcher error
-                            if:
-                              - condition: template
-                                value_template: "{{ wait.trigger is none and _suggested_act_event != 'zen_dojotools_ninja_summarizer' }}"
-                            then:
+                                    tag: "{{ _notify_tag }}"
+                                    response_type: "{{ _notify_response_type if _notify_response_type != '' else 'none' }}"
+                              - variables:
+                                  _emit: "{{ _emit_raw if (_emit_raw is defined and _emit_raw is mapping) else {} }}"
+                              - if: "{{ _emit.get('status', 'no_answer') in ['blocked', 'error', 'no_answer'] }}"
+                                then:
+                                  - variables:
+                                      _act_blocked: >-
+                                        {{ {'tool': _suggested_act_event, 'reason': (_emit.get('reason') or 'emitter_no_answer'), 'cert': _emit.get('cert', ''),
+                                            'args_errors': _emit.get('args_errors', []), 'agent': _ninja_agent.entity_id | default(''), 'fix': _emit.get('fix', '')} }}
+                            else:
+                              - variables:
+                                  _act_cid: >-
+                                    {%- set _a = range(0, 65535) | random -%}
+                                    {%- set _b = range(0, 65535) | random -%}
+                                    {%- set _c = range(0, 65535) | random -%}
+                                    {%- set _d = range(0, 65535) | random -%}
+                                    {{ '%04x%04x-%04x-%04x' | format(_a, _b, _c, _d) }}
                               - event: zen_event
                                 event_data:
                                   event:
-                                    kind: action_emission_timeout
+                                    kind: action_emission_fired
                                     component: "{{ kata_key }}"
                                     tool: "{{ _suggested_act_event }}"
                                     correlation_id: "{{ _act_cid }}"
-                                    severity: warn
-                            else:
-                              - variables:
-                                  _ret_ev: >-
-                                    {{ (wait.trigger.event.data.event if wait.trigger is not none else {'status': 'handed_off'}) | default({}) }}
-                              - if:
+                                    urgency: "{{ _urgency }}"
+                                    severity: info
+                              - event: zen_event
+                                event_data:
+                                  event:
+                                    kind: dojotool_call
+                                    tool: "{{ _suggested_act_event }}"
+                                    version: "1"
+                                    correlation_id: "{{ _act_cid }}"
+                                    payload:
+                                      kata_input:
+                                        component: "{{ kata_key }}"
+                                        attention: "{{ _kata_parsed.get('attention', '') if _kata_parsed is mapping else '' }}"
+                                        suggested_act_desc: "{{ _kata_parsed.get('suggested_act_desc', '') if _kata_parsed is mapping else '' }}"
+                                        urgency: "{{ _urgency }}"
+                                        period: "{{ _current_period }}"
+                                      tag: "{{ _notify_tag }}"
+                                      response_type: "{{ _notify_response_type if _notify_response_type != '' else 'none' }}"
+                                      act_args: "{{ _act_args_check.clean }}"
+                                      caller_token: "{{ kata_key }}_act"
+                              - wait_for_trigger:
+                                  - trigger: event
+                                    event_type: zen_event
+                                    event_data:
+                                      event:
+                                        kind: dojotool_return
+                                        correlation_id: "{{ _act_cid }}"
+                                # A chain act hands off and does not wait: the chained
+                                # run is a Ninja run, queued behind this one.
+                                timeout: "{{ '00:00:00' if _suggested_act_event == 'zen_dojotools_ninja_summarizer' else '00:00:30' }}"
+                                continue_on_timeout: true
+                              - alias: Log emission result — timeout or dispatcher error
+                                if:
                                   - condition: template
-                                    value_template: >-
-                                      {{ _ret_ev is mapping and _ret_ev.get('status', 'success') not in ['success', 'ok', '', 'handed_off'] }}
+                                    value_template: "{{ wait.trigger is none and _suggested_act_event != 'zen_dojotools_ninja_summarizer' }}"
                                 then:
                                   - event: zen_event
                                     event_data:
                                       event:
-                                        kind: action_emission_failed
+                                        kind: action_emission_timeout
                                         component: "{{ kata_key }}"
                                         tool: "{{ _suggested_act_event }}"
                                         correlation_id: "{{ _act_cid }}"
-                                        error: "{{ _ret_ev.get('status', 'unknown') if _ret_ev is mapping else 'unknown' }}"
                                         severity: warn
                                 else:
-                                  - event: zen_event
-                                    event_data:
-                                      event:
-                                        kind: action_emission_success
-                                        component: "{{ kata_key }}"
-                                        tool: "{{ _suggested_act_event }}"
-                                        correlation_id: "{{ _act_cid }}"
-                                        severity: info
-                                  # Independent cooldown stamp — written on every successful emission
-                                  # regardless of post_to_kata_cabinet. Read back by cooldown check
-                                  # as zen_last_emission_<kata_key> (preferred over kata payload).
-                                  # One door (#10636): through FileCabinet, not a raw set_variable event.
-                                  - action: script.zen_sutra_filecabinet
-                                    continue_on_error: true
-                                    data:
-                                      action_type: upsert
-                                      mode: replace
-                                      set_timestamp: true
-                                      volume_entity_id: "{{ kata_cabinet }}"
-                                      path: "zen_last_emission_{{ kata_key }}"
-                                      title: "zen_last_emission_{{ kata_key }}"
-                                      value: >-
-                                        {{ {'last_emission_at': now().timestamp() | string,
-                                            'tool': _suggested_act_event,
-                                            'component': kata_key} | tojson }}
+                                  - variables:
+                                      _ret_ev: >-
+                                        {{ (wait.trigger.event.data.event if wait.trigger is not none else {'status': 'handed_off'}) | default({}) }}
+                                  - if:
+                                      - condition: template
+                                        value_template: >-
+                                          {{ _ret_ev is mapping and _ret_ev.get('status', 'success') not in ['success', 'ok', '', 'handed_off'] }}
+                                    then:
+                                      - event: zen_event
+                                        event_data:
+                                          event:
+                                            kind: action_emission_failed
+                                            component: "{{ kata_key }}"
+                                            tool: "{{ _suggested_act_event }}"
+                                            correlation_id: "{{ _act_cid }}"
+                                            error: "{{ _ret_ev.get('status', 'unknown') if _ret_ev is mapping else 'unknown' }}"
+                                            severity: warn
+                                    else:
+                                      - event: zen_event
+                                        event_data:
+                                          event:
+                                            kind: action_emission_success
+                                            component: "{{ kata_key }}"
+                                            tool: "{{ _suggested_act_event }}"
+                                            correlation_id: "{{ _act_cid }}"
+                                            severity: info
+                                      # Independent cooldown stamp — written on every successful emission
+                                      # regardless of post_to_kata_cabinet. Read back by cooldown check
+                                      # as zen_last_emission_<kata_key> (preferred over kata payload).
+                                      # One door (#10636): through FileCabinet, not a raw set_variable event.
+                                      - action: script.zen_sutra_filecabinet
+                                        continue_on_error: true
+                                        data:
+                                          action_type: upsert
+                                          mode: replace
+                                          set_timestamp: true
+                                          volume_entity_id: "{{ kata_cabinet }}"
+                                          path: "zen_last_emission_{{ kata_key }}"
+                                          title: "zen_last_emission_{{ kata_key }}"
+                                          value: >-
+                                            {{ {'last_emission_at': now().timestamp() | string,
+                                                'tool': _suggested_act_event,
+                                                'component': kata_key} | tojson }}
 
           # last_run_at stamps on every successful write, emission or not --
           # distinct from last_emission_at (only stamped when this run actually
