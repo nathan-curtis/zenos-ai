@@ -12,7 +12,7 @@ ZenOS-AI is a cabinet-centric AI framework for deterministic, inspectable househ
 
 **2026.12.0 'Home Alone' — Public beta 3**
 
-The house left home alone: Security Manager becomes the house's security (readiness, temporary overrides with a record, vacuum sync, dusk and arrival lighting, exterior covers, the appliance sentry), Climate's envelope offer, a new Weather tool, and every tool brought up to caps with a scored summary and a read cert of its own. Each new behavior is off until you turn it on.
+The house left home alone: Security Manager becomes the house's security (readiness, coverage, a night arm that checks first, arming that locks the doors, temporary overrides with a record, vacuum sync, dusk and arrival lighting, exterior covers, the appliance sentry), the Oracle decision service with decisions and plans you author, Autovac decisions, Climate's envelope offer, a new Weather tool, and every tool brought up to caps with a scored summary and a read cert of its own. Each new behavior is off until you turn it on.
 
 See: [Release Notes — Home Alone](releases/home_alone.md)
 

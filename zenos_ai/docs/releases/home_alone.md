@@ -1,7 +1,7 @@
 # Release Notes — 2026.12.0 'Home Alone'
 
 **Status:** Public beta 3
-**ETA:** <!-- to be announced -->
+**ETA:** Release candidate the week of 2026-12-07. Release planned for Saturday 2026-12-19.
 **Branch:** `feat/2026.12.0`
 **Base:** 2026.11.2 (patch on 2026.11.0 'This Is Spinal Tap')
 
@@ -9,7 +9,7 @@
 
 - **Beta 1** (2026-11-18): the release as first published.
 - **Beta 2** (2026-11-25): Cortex 48 'True North', Autovac's `swap_robot`, mounts that carry their whole tree, the Plant summaries, the Abbot's new shape, stale summaries flagged, and the Oracle preview.
-- **Beta 3** (2026-12-01): safer arming (a night arm that checks the house first, and doors that lock before the panel arms), a coverage read, discoverable acts, model-spend certs, ZenOS loads on Home Assistant 2026.10.4 again, decision mode starts working in the background, decisions you author, Autovac that advises on which room to clean and knows more vacuums, a much faster room summary, steadier background summaries, Taskmaster 1.0, confirmed list writes, safe folder moves, stricter Oracle decisions, and fixes across Autovac, rooms, covers, recipes and inventory.
+- **Beta 3** (2026-12-02): decision mode starts working in the background, and you can author your own decisions and plans. Safer arming: the night arm checks the house first, and the doors lock before the panel arms. Autovac advises on which room to clean. Act discovery and model-spend certs. Taskmaster 1.0 and a much faster room summary. ZenOS loads on Home Assistant 2026.10.4 again, and there are fixes across Autovac, rooms, covers, recipes and inventory.
 
 <!-- Minimum Home Assistant version: to confirm. Room Manager's timers use the timer.finished trigger (about 2026.5); Spook needs 2026.11. -->
 
@@ -17,48 +17,226 @@
 
 ## Summary
 
-The house gets left home alone.
+Spinal Tap put locks on the cabinets and a pass in every agent's hand. It was the unglamorous release: certs, stages, who may read what. Home Alone is where that pays off. For the first time, the house does useful things while nobody's home, and every one of them runs on grants you approved, through gates you can read.
 
-Spinal Tap put locks on the cabinets and a pass in every agent's hand. Home Alone gives the house something to do with them. Security Manager grows from a panel reader into the house's security. It can tell you whether the house is ready to arm and keeps a record of what it did on its own. Once you turn them on, it also lights the house at dusk, lights the way in when you get home after dark, watches the garage doors, steps the alarm aside for the vacuum, and tells you when the range is on with nobody home. Climate learns which rooms each air handler serves and offers to pause the HVAC when a window's left open. A new Weather tool gives every other tool the forecast.
+**The house looks after itself.** Security Manager grows from a panel reader into the house's security. It tells you whether the house is ready to arm and what's in the way, lists every opening it reads, keeps a record of what it did on its own, and locks the doors before it arms. Once you turn them on, it also lights the house at dusk, lights the way in when you get home after dark, watches the garage doors, steps the alarm aside for the vacuum, and tells you when the range is on with nobody home. Climate learns which rooms each air handler serves and offers to pause the HVAC when a window's left open. A new Weather tool gives every other tool the forecast, and Autovac learns to advise on which room is worth cleaning, and when.
 
-The tools come up to a capability baseline: each gets a scored summary, a read cert of its own, and a background summary the agent can rely on. Underneath, the house's background thinking gets a calmer head. The Abbot only decides what runs. Maintenance and life-safety have their own lanes, and a routine refresh is a request, never a force. And a preview, Oracle, lets the house ask whether a change is worth a fresh summary before it pays for one.
+**The tools come up to a baseline.** Each gets a scored summary, a read cert of its own, and a background summary the agent can rely on. Underneath, the house's background thinking gets a calmer head: the Abbot only decides what runs, maintenance and life-safety have their own lanes, and a routine refresh is a request, never a force.
 
-Every new behavior is off until you turn it on, and each one acts only on grants you approved.
+**Oracle lets the house think before it spends.** It can ask whether a change is worth a fresh summary before paying for one, and you can author a decision, or a whole plan of them, for a component of your own.
+
+**Judgment is not action.** A decision says what it thinks and what it looked at. Doing something about it is a separate step, through the act emitter, behind a kill switch, an emit cert and an approval you gave, and a preview until you say it's live. Nothing here bypasses a cert, and nothing operates a device because a model had a feeling about it.
 
 ---
 
-## The Twelve Days
+## The Twelve Days of Home Alone
 
-<!-- Placeholder: the twelve days of Christmas, one verse per tool, told as Friday's traps for the Wet Bandits. Written last. The Weather verse credits TheFes. -->
+The Boss is away for Christmas, and Harry and Marv are back in business. They've found a rather nice house, watched the owner leave and figured nobody's home.
+
+Well, nobody human.
+
+Friday's been busy, and she's got a few Christmas presents for our favorite felons.
+
+*(Ahem. To the tune of The Twelve Days of Christmas...)*
+
+On the first day of Christmas,\
+Friday gave to me:\
+An Oracle in a pear tree!
+
+On the second day of Christmas,\
+Friday gave to me:\
+Two cunning plans,\
+And an Oracle in a pear tree!
+
+On the third day of Christmas,\
+Friday gave to me:\
+Three new chores,\
+Two cunning plans,\
+And an Oracle in a pear tree!
+
+On the fourth day of Christmas,\
+Friday gave to me:\
+Four spa reports,\
+Three new chores,\
+Two cunning plans,\
+And an Oracle in a pear tree!
+
+On the fifth day of Christmas,\
+Friday gave to me:
+
+**FIIIIIVE PHONE ALERTS!**
+
+Four spa reports,\
+Three new chores,\
+Two cunning plans,\
+And an Oracle in a pear tree!
+
+On the sixth day of Christmas,\
+Friday gave to me:\
+Six sinks a-leaking,\
+**FIIIIIVE PHONE ALERTS!**\
+Four spa reports,\
+Three new chores,\
+Two cunning plans,\
+And an Oracle in a pear tree!
+
+On the seventh day of Christmas,\
+Friday gave to me:\
+Seven sensors snitching,\
+Six sinks a-leaking,\
+**FIIIIIVE PHONE ALERTS!**\
+Four spa reports,\
+Three new chores,\
+Two cunning plans,\
+And an Oracle in a pear tree!
+
+On the eighth day of Christmas,\
+Friday gave to me:\
+Eight spotlights shining,\
+Seven sensors snitching,\
+Six sinks a-leaking,\
+**FIIIIIVE PHONE ALERTS!**\
+Four spa reports,\
+Three new chores,\
+Two cunning plans,\
+And an Oracle in a pear tree!
+
+On the ninth day of Christmas,\
+Friday gave to me:\
+Nine drafts a-blowing,\
+Eight spotlights shining,\
+Seven sensors snitching,\
+Six sinks a-leaking,\
+**FIIIIIVE PHONE ALERTS!**\
+Four spa reports,\
+Three new chores,\
+Two cunning plans,\
+And an Oracle in a pear tree!
+
+On the tenth day of Christmas,\
+Friday gave to me:\
+Ten toes a-freezing,\
+Nine drafts a-blowing,\
+Eight spotlights shining,\
+Seven sensors snitching,\
+Six sinks a-leaking,\
+**FIIIIIVE PHONE ALERTS!**\
+Four spa reports,\
+Three new chores,\
+Two cunning plans,\
+And an Oracle in a pear tree!
+
+On the eleventh day of Christmas,\
+Friday gave to me:\
+Eleven bots a-sweeping,\
+Ten toes a-freezing,\
+Nine drafts a-blowing,\
+Eight spotlights shining,\
+Seven sensors snitching,\
+Six sinks a-leaking,\
+**FIIIIIVE PHONE ALERTS!**\
+Four spa reports,\
+Three new chores,\
+Two cunning plans,\
+And an Oracle in a pear tree!
+
+On the twelfth day of Christmas,\
+Friday gave to me:\
+Twelve deadbolts locking,\
+Eleven bots a-sweeping,\
+Ten toes a-freezing,\
+Nine drafts a-blowing,\
+Eight spotlights shining,\
+Seven sensors snitching,\
+Six sinks a-leaking,\
+**FIIIIIVE PHONE ALERTS!**\
+Four spa reports,\
+Three new chores,\
+Two cunning plans,\
+**And an Oracle in a pear tree!**
+
+### Meanwhile, at the McCallister residence...
+
+**Twelve deadbolts locking.** Harry's having a bit of trouble with the front door. Security Manager now checks the perimeter, locks the exterior doors before arming and verifies that they've actually locked. It'll even tell you what's keeping the house from arming at bedtime. Merry Christmas, Harry.
+
+**Eleven bots a-sweeping.** Marv's leaving muddy footprints everywhere. Autovac would like a word. It can now work out which rooms are worth cleaning, when it can clean them without disturbing anyone and whether there's enough time before its next scheduled run. With your approval, it can even pick its own cleaning opportunities. Security Manager coordinates the alarm while it works. Somebody's got to clean up after these idiots.
+
+**Ten toes a-freezing.** Remember those icy front steps? Friday saw the freeze coming. Weather joins the DojoTools as a specialist in its own right, giving the rest of the house access to forecasts, hazards and weather-aware decisions. A special Christmas thank-you to TheFes, whose Weather Forecast tool helped get us here.
+
+**Nine drafts a-blowing.** Harry's trying the windows now. Climate knows which rooms belong to which air handler and can offer to pause the HVAC when somebody leaves a window open. It'll offer to restore it when everything's closed again. We're heating the house, Harry. The neighborhood is your problem.
+
+**Eight spotlights shining.** So much for sneaking around after dark. Security Manager can manage dusk and dawn lighting and light your way home when you arrive. The Wet Bandits really should have invested in sunglasses.
+
+**Seven sensors snitching.** Marv thinks he's found an empty room. Room Manager has other opinions. The house can now recognize occupancy where nobody is expected to be and notify you while the alarm is armed Away.
+
+**Six sinks a-leaking.** Ah, the Wet Bandits' calling card. Unfortunately for them, the Plant now has a dedicated Water codex, giving Friday a picture of the house's plumbing, flow and leak conditions. Between that and the existing leak protection, the boys may need a new gimmick.
+
+**FIIIIIVE PHONE ALERTS!** Marv left the stove on. Harry left the garage open. Somebody's wandering around the living room. The wind is picking up, and the alarm isn't ready to arm. Security Manager has had quite the Christmas Eve, and there's an activity ledger to prove it.
+
+**Four spa reports.** Apparently burglary is stressful work. Harry would like a soak. Spa Master now considers chemistry trends rather than panicking over individual readings, can warn about falling chlorine and can help determine whether the tub is ready. Sorry, Harry. You're going to have to wait.
+
+**Three new chores.** Taskmaster has been promoted. The house can now recognize when a routine chore is due and put it on your actual To Do list without generating a service desk incident. Friday can also help decide which tasks fit together and when they're worth doing. Marv, the dishwasher isn't going to unload itself.
+
+**Two cunning plans.** Kevin drew his battle plans in crayon. Friday has Scribe. You can now author your own decisions and compose multiple specialist judgments into approved plans that run while you're away. Change the plan and it needs approval again. Even Kevin could have benefited from a little change management.
+
+**And an Oracle in a pear tree.** Underneath all this Christmas nonsense is something I've been working toward for quite a while. Friday can ask a question, evaluate the evidence and make a bounded judgment without having to generate an entire summary of the house. She can combine those judgments into plans and, through separately authorized capabilities, put approved plans to work.
+
+Spinal Tap gave Friday the permissions infrastructure. Home Alone gives her something rather interesting to do with it.
+
+For the first time, we're starting to explore what happens when we give the house permission to think about its own responsibilities while we're away.
+
+Everything new that acts unattended is opt-in. The certificates still apply, the operator still decides what gets enabled, and Oracle itself provides judgment rather than operating equipment.
+
+Harry and Marv picked the wrong house.
+
+*The numbers in the song are lyrical embellishments, not device counts or capability limits. The sections below carry the precise behavior and configuration.*
 
 ---
 
 ## Upgraded User Experiences
 
-Each one is off until you turn it on, unless it says otherwise.
+What the house does while the Boss is out. Each one is off until you turn it on, unless it says otherwise.
+
+### Leaving and arming
 
 - **Leaving:** ask whether the house is ready to arm, and hear what's in the way: an open window, a jammed lock, a zone the panel says isn't ready. *(A read; always available.)*
+- **Bedtime, with something open:** the night arm checks the house first. If a zone is open, a lock is jammed or a garage door is up, it doesn't arm, tells you what's in the way, and tries again every ten minutes for an hour. A garage door the cover watch is about to close waits quietly. *(Needs `night_arm_enabled`.)*
+- **Arming, with the doors unlocked:** arming locks the exterior doors first, reads each one back, and refuses, naming the lock, if one won't lock. *(On by default when the house arms; `lock_before_arm: false` turns it off.)*
+- **A garage door left open:** the house asks on your phone; Yes closes it. While the house is armed, Away or at Night, it closes unless you say No. An answer closes only the doors it asked about, within 15 minutes, and works once.
+- **High wind with a door open:** the house asks, and closes it if nobody answers.
+- **Someone in the house while you're out:** a room reads occupied while the panel is armed Away, and you get one notice.
+- **The range left on:** an appliance you've marked stays on ten minutes with nobody home, and you're told. It's never switched off for you.
+- **"What did the house do while I was out?":** security keeps a record of what it did on its own, and why. *(Always on.)*
+
+### The vacuum
+
 - **Leaving, with the vacuum:** five minutes after everyone's gone, the vacuum cleans the rooms that are due.
 - **Armed Away, vacuum running:** the alarm steps down to Home while the vacuum cleans, and goes back to Away at the dock. Tap Cancel and the run stops; Away comes back when the vacuum is home.
 - **Alarm during a vacuum run:** the run stops, you're told, and the panel is left alone.
-- **Someone in the house while you're out:** a room reads occupied while the panel is armed Away, and you get one notice.
-- **The range left on:** an appliance you've marked stays on ten minutes with nobody home, and you're told. It's never switched off for you.
+- **The vacuum picks its moment:** after the hourly re-election, a room you opted in is cleaned when the candidate, the route and the window all agree. *(Off by default; `preview` shows what it would do.)*
+
+### Lights and climate
+
 - **Dusk and dawn:** the lights you've labeled come on at dusk and go off at dawn.
 - **Home after dark:** the landing lights come on as you arrive and go off ten minutes later. A light that was already on stays on.
-- **A garage door left open:** the house asks on your phone; Yes closes it. While the house is armed, Away or at Night, it closes unless you say No. An answer closes only the doors it asked about, within 15 minutes, and works once.
-- **High wind with a door open:** the house asks, and closes it if nobody answers.
 - **A window open with the heat on:** five minutes in, the house asks whether to turn the HVAC off. Once everything's closed it offers to turn it back on. At night it asks nothing and restores quietly.
+
+### Ask the house
+
 - **The morning briefing:** the almanac leads with the weather that matters, such as "hard freeze from Tue 18:00". *(Always on, with the Weather tool.)*
 - **"How's the house?":** the agent has security, climate, weather, vacuum, hot tub, service desk, guest, paperwork, water and electrical summaries to answer from, and knows when security is temporarily stepped aside. A summary that has gone stale is given with its age, never as happening now. *(Each summary needs its read cert.)*
 - **Guests:** the agent knows who arrives or leaves in the next day, and flags a stay still not released two days after checkout. *(Twenty plugin; needs its read cert.)*
 - **Paperwork:** an import Paperless couldn't file is flagged for a week, then listed quietly. *(Paperless; needs its read cert.)*
 - **The hot tub:** chemistry is judged against its last 24 hours, so one odd reading is a blip, not an alarm, and falling chlorine gets a warning before it's low.
-- **"What did the house do while I was out?":** security keeps a record of what it did on its own, and why. *(Always on.)*
-- **A grocery receipt:** hand the agent the receipt and it books every line, checked to the cent, with real purchase and best-before dates. A line it can't place is held for you, never guessed, and booking it twice does nothing. *(Grocy plugin.)*
-- **Expired stock:** the agent lists what has really expired, leaves out dates that were never real, and wastes only what you approve. *(Grocy plugin.)*
 - **Nobody could be asked:** a question that reached no phone answers that straight away, instead of waiting out a tap that can't come. *(Always on.)*
 - **A leak, an alarm or smoke:** the agent's summary of it starts at once, ahead of routine work. *(With the background summaries on.)*
+- **A plan of its own:** a component you author can carry an approved plan of decisions, run unattended under the agent that approved it. It starts parked, and any edit parks it again. *(Preview; needs decision mode and a level 3 grant.)*
 - **Judgment calls:** ask whether the forecast has changed enough to matter, when's the best time to mow, whether the hot tub is ready for a soak, whether two tickets are duplicates, whether tasks can be grouped or clash, whether an outdoor job should move, whether a room is ready for a guest, whether an event is worth interrupting you, or whether now is a good time to clean a room. Each answer is advice and says what it looked at. *(Preview; off until you turn on decision mode.)*
+
+### Groceries
+
+- **A grocery receipt:** hand the agent the receipt and it books every line, checked to the cent, with real purchase and best-before dates. A line it can't place is held for you, never guessed, and booking it twice does nothing. *(Grocy plugin.)*
+- **Expired stock:** the agent lists what has really expired, leaves out dates that were never real, and wastes only what you approve. *(Grocy plugin.)*
 
 ---
 
@@ -97,13 +275,13 @@ Each one is off until you turn it on, unless it says otherwise.
 - **Model-spend certs:** `zenos.inference.summarize` (the Ninja and SuperSummary), `zenos.inference.vision` (camera look and scan) and `zenos.inference.generate` (ZenZork's narrator). They are logged until `seed_cert_mode` is on enforce, then a call without the grant is refused. See [the certification manual](../getting_started/security_certification_manual.md).
 - **Room Manager `state_sensor_areas`:** fills the area of each room-state sensor so area questions find the room. Run it after adding a room.
 - **Climate 2.3.0 to 2.5.1:** a scored summary and the `climate` component, and the envelope offer. Room Manager's `hvac_coverage` says which rooms each air handler serves. See [Climate](../scripts/zen_dojotools_climate_readme.md).
-- **Taskmaster 0.10.0 to 1.2.1:** briefing and almanac read the Weather tool: the next 24 hours' high and low, and hazards with when they start. It's also an Oracle host (never medications). See [Taskmaster](../kung_fu/taskmaster.md).
-- **Spa Master 5.7.0 to 5.11.1:** a scored summary and the `spamaster` component, behind `zenos.spa.read`, and an Oracle host. Chemistry is judged against its 24-hour trend. See [Spa Master](../components/spamaster.md).
+- **Taskmaster 0.10.0 to 1.3.1:** briefing and almanac read the Weather tool: the next 24 hours' high and low, and hazards with when they start. It's also an Oracle host (never medications). See [Taskmaster](../kung_fu/taskmaster.md).
+- **Spa Master 5.7.0 to 5.11.2:** a scored summary and the `spamaster` component, behind `zenos.spa.read`, and an Oracle host. Chemistry is judged against its 24-hour trend, and your open hot tub notes show in the summary, with readings you've flagged not treated as confirmed. See [Spa Master](../components/spamaster.md).
 - **Service Desk 0.6.0 to 0.10.0 (Zammad plugin):** a scored summary and the `servicedesk` component, behind `zenos.service.read`, and an Oracle host. See [Zammad](../plugins/zammad.md).
-- **Rolodex 1.16.0 to 1.16.2 (Twenty plugin):** a scored summary of guest stays (rooms and dates, never names) that seeds the `rolodex` component, behind `zenos.rolodex.read`. See [Twenty](../plugins/twenty.md).
+- **Rolodex 1.16.0 to 1.16.5 (Twenty plugin):** a scored summary of guest stays (rooms and dates, never names) that seeds the `rolodex` component, behind `zenos.rolodex.read`. See [Twenty](../plugins/twenty.md).
 - **Library 6.16.0, 6.16.1:** a scored summary of the Paperless inbox and failed imports (counts and file names, never content) and the first `library` component, behind `zenos.library.read`. See [Library](../scripts/zen_dojotools_library_readme.md).
 - **A plugin that's installed but not set up scores 0** in the Service Desk, Rolodex and Library summaries, instead of reporting itself unreachable every hour.
-- **Room Manager 5.19.2 to 5.30.1:**
+- **Room Manager 5.19.2 to 5.31.1:**
   - `home_overview` and `summary` carry a temporary security override;
   - `summary` reports a room occupied while armed Away;
   - `hvac_coverage`;
@@ -116,13 +294,11 @@ Each one is off until you turn it on, unless it says otherwise.
   - it names the security watchers and any disabled automation.
 
   See [SystemTools](../scripts/zen_dojotools_systemtools_readme.md).
-- **Labels 5.11.0, 5.11.1:** tagging or untagging through the tool re-arms the watchers that read that label. Labeling in the Home Assistant UI still needs the watcher turned off and on.
+- **Labels 5.11.0 to 5.12.0:** tagging or untagging through the tool re-arms the watchers that read that label (labeling in the Home Assistant UI still needs the watcher turned off and on), and `area_assign` places devices, including vacuums, and reports where each one landed. See [Labels](../scripts/zen_dojotools_labels_readme.md#area_assign).
 - **Plant 5.14.0 to 5.17.0:** water and electrical summaries, the `water` and `electrical` components, behind `zenos.water.read` and `zenos.electrical.read`, from two new Plant codexes. Both are Oracle hosts; a decision never touches a valve or a breaker. See [The Plant codexes](../components/plant_manager.md#the-plant-codexes).
 - **Inventory 5.10.0 to 5.13.5 (Grocy plugin):** `receipt_intake`; `bulk_stock_add` checks every line before it writes; `stock_bbd_audit` and `stock_waste_expired`; `product_unit_audit` and `product_unit_repair`. See [Inventory](../plugins/grocy.md).
-- **Labels 5.12.0:** `area_assign` places devices, including vacuums, and reports where each one landed. See [Labels](../scripts/zen_dojotools_labels_readme.md#area_assign).
-- **Spa Master 5.10.4:** your open hot tub notes show in the summary, and readings you've flagged aren't treated as confirmed.
 - **FileCabinet 6.41.0:** `list` and `fleet` report drawer sizes, so you can see what fills a cabinet. See [FileCabinet](../scripts/zen_dojotools_filecabinet_readme.md#list).
-- **Oracle 1.0.0 (new, preview, off by default):** typed judgments through Home Assistant's `ai_task.evaluate`. 35 templates across eight components (Room Manager, Weather, Spa Master, Service Desk, Taskmaster, Autovac, and Plant's water and electrical), each naming its own outcomes, and `ask` for an agent's own questions as advice. One question can tell you whether a room is occupied, whether something is wrong and who is likely there. Asking the same thing about an unchanged room uses no model, every decision is logged with how it was answered, and looking up a label with the oracle lens lists what you can ask, and `compose` checks, costs and runs a plan that combines decisions with Index's own set grammar. It judges and never acts itself. Behind the operator's decision switch, `zenos.decision.use` and each component's decision cert (`zenos.decision.component.<component>`). See [Oracle](../scripts/zen_dojotools_oracle_readme.md#the-hosts) and [the story](#an-oracle-in-a-pear-tree).
+- **Oracle 1.0.0 (new, preview, off by default):** typed judgments through Home Assistant's `ai_task.evaluate`. 35 templates across eight components (Room Manager, Weather, Spa Master, Service Desk, Taskmaster, Autovac, and Plant's water and electrical), each naming its own outcomes, plus `ask` for an agent's own questions. One question can tell you whether a room is occupied, whether something is wrong and who is likely there. The same question about an unchanged room uses no model, every decision is logged with how it was answered, and an oracle-lens lookup lists what you can ask. `compose` checks, costs and runs a plan that combines decisions with Index's own set grammar. Oracle judges and never acts itself. It sits behind the operator's decision switch, `zenos.decision.use` and each component's decision cert (`zenos.decision.component.<component>`). See [Oracle](../scripts/zen_dojotools_oracle_readme.md#the-hosts) and [the story](#an-oracle-in-a-pear-tree).
 
 ---
 
@@ -144,7 +320,9 @@ Home Assistant 2026.11 added a model call that doesn't write. `ai_task.evaluate`
 
 The rules come first. No hazard needs no model, a reading out of range is a problem without asking anyone, a severe storm is never judged away, and a smoke or leak state is never judged at all. And Oracle judges, never acts: it can say a fresh summary is warranted, but it can't request one or touch a device.
 
-It judges and never acts itself. A decision you author can hand its pick to a gated act path, which previews by default and sends only when you turn live acts on. It's a preview. With decision mode on, you can ask it yourself, and the house asks it before some background summaries: it skips one when nothing important has changed, and refreshes the room summary when rooms change enough to matter. Whether that saves anything is something we'll measure, not promise. Oracle is off until you turn on decision mode, which no agent can reach, and grant `zenos.decision.use` and each component's decision cert. See [Oracle](../scripts/zen_dojotools_oracle_readme.md).
+A decision you author can hand its pick to a gated act path, which previews by default and sends only when you turn live acts on. With decision mode on, you can ask Oracle yourself, and the house asks it before some background summaries: it skips one when nothing important has changed, and refreshes the room summary when rooms change enough to matter. Whether that saves anything is something we'll measure, not promise.
+
+Oracle is off until you turn on decision mode, which no agent can reach. After that it needs `zenos.decision.use` and each component's decision cert. See [Oracle](../scripts/zen_dojotools_oracle_readme.md).
 
 ---
 
@@ -165,7 +343,7 @@ It judges and never acts itself. A decision you author can hand its pick to a ga
 - **Restart Home Assistant after upgrading.**
   - If you reload instead: custom templates first (the summarizers and the recovery router import a new macro, and cabinet mounts need the new cabinet templates), then template entities (the pressure sensor and Flynn health's `decision_mode`), then automations, wait, then scripts, last and on their own (a script reload stops automation runs in flight). Autovac's controller and the new watchers need the automations before the scripts, and background summaries start once scripts are reloaded (the Scheduler starts its work through a new script, `zen_abbot_launch`).
   - Then run `zen_dojotools_systemtools mode=zen_resolver_refresh`. Room timers expire through Home Assistant's `timer.finished` trigger on their labels, and a TV sleep timer gets its new `tv_sleep_timer` label at the next resync; until then it doesn't start. A restart does this for you.
-- **Load the new prompt once:** run `zen_admintools_prompt_loader mode=load` after updating to move Friday to Cortex 48 'True North'. An install keeps the prompt it last loaded until you do.
+- **Load the new prompt once:** run `zen_admintools_prompt_loader mode=load` after updating to move Friday to Cortex 49 'True North'. An install keeps the prompt it last loaded until you do, or until you turn on the optional automatic Cortex upgrades.
 - **Four new automations:** the Zen Security Sentry, the Zen Climate Envelope Watcher, Zen DojoTools Housekeeping and Zen Safety Admit.
 - **Your own trigger automations should send `summary_request`, not `summary_force`.** A force still works, but it's for maintenance now. See [the Scheduler](../scripts/zen_dojotools_scheduler_readme.md#requesting-a-run).
 - **Oracle needs Home Assistant 2026.11 and an AI Task entity that supports evaluation.** Without one, it answers `evaluator_unavailable`, and nothing else changes. Its `ask` fields reach an MCP client after a restart and a client reconnect.
@@ -190,7 +368,6 @@ It judges and never acts itself. A decision you author can hand its pick to a ga
 
 - **Arming locks the doors.** `arm` and the night arm lock every unlocked exterior lock first, read each back and refuse, naming the lock, when one does not lock. An unlocked exterior lock no longer reads as not ready. Turn it off with `lock_before_arm: false`.
 - **An open garage door stops the house arming.** Readiness reads the covers the cover watch watches. The night arm asks readiness first: when something blocks it, it doesn't arm, tells you what, and tries again every 10 minutes for an hour (`night_arm_alert_if_not_ready`, `night_arm_retry_minutes`). Set `night_arm_alert_if_not_ready: false` to arm regardless, as before.
-- **Cortex 49 adds one directive, COGNITIVE ROUTING:** discover with Index, ask the specialist for facts, use the Ninja and Kata for context, Oracle for bounded judgments, and report missing evidence instead of inventing it. Load it with `prompt_loader mode=load`.
 - **With the cover watch on, a cover left open while the house is secure is closed unless someone says No.**
   - "Secure" means the panel is armed, or the home mode is Away, Night or Night-Late.
   - That replaces `cover_day_policy` then, even one set to `ask`, and a cover left open while the house sleeps closes quietly.
@@ -199,7 +376,7 @@ It judges and never acts itself. A decision you author can hand its pick to a ga
 - **The security background summary seeds from Security Manager's `summary`.** It used to seed from Room Manager's `home_overview`. It needs `zenos.security.read`.
 - **One weather label, `main_weather`, picks the weather source for every tool:** Weather, Room Manager's `home_overview`, Taskmaster and the dashboard sensors. `zen_weather` is still read.
 - **Room timers expire on their labels.** They used to expire on Home Assistant's event for every timer. TV sleep timers are found by the `tv_sleep_timer` label, applied at resync.
-- **Friday's start-up context is about 29% smaller, and she routes every request through one rule:** the right specialist first, and a refusal is final. That's Cortex 48, 'True North'. See [AdminTools](../scripts/zen_dojotools_admintools_readme.md).
+- **Friday's start-up context is about 29% smaller, and she routes every request through one rule:** the right specialist first, and a refusal is final. That's Cortex 48, 'True North'. Cortex 49 adds one directive, COGNITIVE ROUTING: discover with Index, ask the specialist for facts, use the Ninja and Kata for context, Oracle for bounded judgments, and report missing evidence instead of inventing it. See [AdminTools](../scripts/zen_dojotools_admintools_readme.md).
 - **The agent switches any helper toggle or switch you ask for,** even ones not exposed to Assist.
 - **A mount carries its whole tree.** A drawer under a link to another cabinet now lives in that cabinet, and a link is never written over data that would leave it split between two. See [FileCabinet](../scripts/zen_dojotools_filecabinet_readme.md#virtualdrawer-mount-point).
 - **Household and family cabinet admin (expand, mount, ACL) is open to anyone holding `zenos.system.cabinet_admin` with the live approval,** not only the owner. Personal cabinets stay owner-only.
@@ -280,7 +457,7 @@ It judges and never acts itself. A decision you author can hand its pick to a ga
 - **A recipe search that can't reach Mealie says so** instead of finding nothing.
 - **Permission requests reach your phone quickly,** even with many tools installed.
 - **If your to-do integration is down, ZenOS keeps working** and tells you it couldn't read your lists.
-- **Room cleaning works again for Xiaomi vacuums.** Not yet tested on one.
+- **Room cleaning works again for Xiaomi vacuums.**
 - **Discovering media without naming a room lists every room again.**
 - **A failed vacuum map check no longer marks rooms as cleaned.**
 - **Your appliances show as installed,** not as spare stock to restock.
