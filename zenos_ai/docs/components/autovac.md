@@ -1,6 +1,8 @@
 # ZenOS-AI AutoVac
 
-**Version:** 5.29.0
+**Version:** 5.32.0
+
+> **2026.12.0 (5.30.0 to 5.32.0):** opportunistic dispatch, off by default ([Opportunistic dispatch](#opportunistic-dispatch)); `allow_occupied` for a room you are happy to clean while it is in use; and a late dock or start event from a vacuum that is no longer Autovac's can no longer stamp the new robot's rooms or move the alarm.
 
 > **2026.12.0 (5.28.0, 5.29.0):** a robot swap in progress locks dispatch, and a swap that stopped half way can be resumed. See [Replacing the robot](#replacing-the-robot).
 
@@ -160,6 +162,19 @@ With a fleet registry (after a `swap_robot`), a ticket also carries an `avrobot_
 
 ---
 
+## Opportunistic dispatch
+
+Off by default, and never turned on for you. After each [hourly re-election](#decisions), Autovac can send the vacuum to a room on its own, through the shared [act emitter](../scripts/zen_dojotools_act_emitter_readme.md), so the kill switch, the `zenos.autovac.act` cert at stage `e` and the declared act all apply.
+
+- **The system key `opportunistic_dispatch`:** `off` (the default), `preview` or `on`. `preview` runs every layer and logs what it would have sent, and sends nothing.
+- **The room key `opportunistic`** (default `false`): a room is never opted in for you. Set it with `mode=configure room=<room> config={"opportunistic": true}`.
+- **When it sends:** the first opted-in room that all three answers agree on (the candidate says `clean_now`, the route is clear, the window fits), and that is not under a blackout. An unknown or insufficient answer never dispatches.
+- **One dispatch an hour at most.** It is claimed before it is sent.
+
+## Rooms you may clean while they're in use
+
+A room flagged `allow_occupied` (`true` or `false`, default `false`) counts as vacant when its room state is occupied or engaged, and only then. Asleep, hold, paused, emergency, automation, cleaning and unknown still block. It applies in the election, an explicit `clean` (no `force` needed), the room candidate and the route check, for the target room only: other rooms on the route are judged as before. The evidence names `allow_occupied` and the real state.
+
 ## Replacing the robot
 
 `mode=swap_robot` moves Autovac from one vacuum to its replacement. Rooms, schedules and `last_cleaned` stay as they are, and nothing is cleaned during a swap.
@@ -176,6 +191,7 @@ With a fleet registry (after a `swap_robot`), a ticket also carries an `avrobot_
 Between `commit` and `finish`: give the new robot a Home Assistant area, map its segments to areas in Home Assistant, then run `mode=consumables action=provision model_preset=<key>` for its own catalog.
 
 - **A swap locks dispatch.** While a swap is under way, nothing sends the vacuum anywhere the swap has not allowed. In phase `binding` or `recovery_required`, `clean`, `run_elected` and `run_away` refuse. In `pending_verify` the automatic ones refuse, and the explicit `clean` the verification needs still works. With no swap record there is no lock, so an install that never swapped is unaffected.
+- **Late events from the old robot are ignored.** The controller drops a dock or start event from a vacuum that no longer carries the `autovac` label, and every dock or start while a swap is in `binding` or `recovery_required` (5.30.0).
 - **A journal.** The swap record lists the steps done (registry, Autovac off, labels, phase) and how many times it was resumed, so a swap that stopped can be read and continued instead of redone.
 - **One robot at a time.** Exactly one vacuum may carry the `autovac` label. With two, Autovac uses neither and reports `duplicate_autovac_label`.
 - **The `autovac_fleet` drawer** holds the robot registry and the swap record, apart from the `autovac` drawer (every write to that drawer replaces its root). History keeps the last 10 swaps, each a compact entry.

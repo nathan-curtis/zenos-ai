@@ -1,4 +1,6 @@
-# Zen DojoTools Ectoplasm — v6.8.1
+# Zen DojoTools Ectoplasm — v6.8.2
+
+> **2026.12.0 (6.8.2):** `repair_remove` reads the real repair list. It matches an id exactly or as a repair this tool created, answers `not_found` for an unknown id (it used to say success) and reads the result back (`removed: true`, or error `not_removed`). A repair another integration raised on its own can't be removed this way: it answers `not_removable` and says to fix the cause or ignore it in the UI.
 
 > **2026.11.1 (6.7.0, 6.8.0):** the reads `repair_list`, `ghost_list` and the new `orphaned_db_list` need `zenos.registry.read` (level 1), because their issue ids and titles name your entities, scripts, labels and dashboards. New modes: aliases for entities, areas and floors; `entity_set_id`; `area_update` and `floor_update` edit in place; schedule helpers and `timer_set_duration`. See the tables below.
 

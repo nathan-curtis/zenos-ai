@@ -65,7 +65,7 @@ Each one is off until you turn it on, unless it says otherwise.
 ## Added
 
 - **Security Manager 5.10.0 to 5.34.0:** `coverage` (every opening the house reads and where it comes from), a night arm that asks readiness first and tries again, arming that locks the doors, readiness, temporary overrides, the activity ledger, `lens`, the Zen Security Sentry, vacuum sync, the occupied-while-away notice, dusk and dawn lighting, arrival lights, exterior covers, the appliance sentry, a camera look when a watched cover opens, the weather close on any `cover_close_signal`, and `summary` behind `zenos.security.read`. See [Security Manager](../components/security_manager.md#coverage).
-- **Autovac 5.8.0 to 5.29.0:**
+- **Autovac 5.8.0 to 5.32.0:**
   - its own scored component, behind `zenos.autovac.status`;
   - `swap_robot`: replace your robot vacuum, and Autovac moves to the new one and keeps the old one's maintenance records. A swap locks dispatch while it runs, and one that stopped half way can be resumed;
   - the Roborock Qrevo Edge 3 Pro parts catalog; a part not confirmed for the exact model is tracked but never reordered;
@@ -77,12 +77,17 @@ Each one is off until you turn it on, unless it says otherwise.
   - [decisions](../components/autovac.md#decisions): which room is worth cleaning now, whether the route would disturb anyone, whether a room fits before the next scheduled run, hourly re-election and groups of rooms that fit one run, all advice;
   - area cleaning for any vacuum that reports it can clean by area, not only Roborock;
   - a [hardware match](../components/autovac.md#hardware-match-and-preview-models) that suggests the model from the code your vacuum reports, and 99 preview-only models you can look at but not provision;
-  - purchases by the pack, wear units, one alert per crossing and a late dock-fault look.
+  - purchases by the pack, wear units, one alert per crossing and a late dock-fault look;
+  - [opportunistic dispatch](../components/autovac.md#opportunistic-dispatch), off by default and per room: after a re-election, a room you opted in is cleaned when the candidate, the route and the window all agree. It goes through the act emitter, and `preview` shows what it would do;
+  - `allow_occupied`, for a room you are happy to clean while it is in use.
 
   See [Autovac](../components/autovac.md#replacing-the-robot).
 - **Weather 1.0 to 1.4 (new):** current conditions, the forecast by day part, and scored hazards for freeze, heat, storm, wind, rain and snow, behind `zenos.weather.read`. The source is the entity labeled `main_weather`. It's also an Oracle host, five templates behind `zenos.decision.component.weather`. See [Weather](../scripts/zen_dojotools_weather_readme.md).
 - **Decisions you author (Scribe 5.17.0 to 5.22.0):** a component can carry a decision. It starts off, enabling it is your approval (and asks for its certs), the Scheduler asks it before the component's summary, and any edit turns it off until you approve again. See [Scribe](../scripts/zen_dojotools_scribe_readme.md#decision-v5170).
 - **Decision-picked acts (Act Emitter 1.0.0, Ninja 5.12.0, Autovac act):** an approved decision can pick one room for the vacuum to clean. It goes through the same gates as a summary's act and is a preview until you turn live acts on for that component, on your phone. The Ninja's own direct acts now go through the same [act emitter](../scripts/zen_dojotools_act_emitter_readme.md).
+- **Routine tasks from a summary (Ninja 5.14.0 to 5.16.0, Dispatcher 5.6.14, 5.6.15, Taskmaster 1.3.0):** a component can carry a [`disposition_policy`](../scripts/zen_dojotools_dispatcher_readme.md#disposition-policy) saying what its summary may do. One of those is to add a routine item to your task list when a condition you declared is true, such as a chore, without a Radar ticket and without asking the model. Taskmaster `task_create ensure=true` never files the same open item twice.
+- **Optional automatic Cortex upgrades (Flynn 5.5.0, Prompt Loader 5.18.0):** a new operator-only switch, "ZenOS: Automatic Cortex Upgrades", lets ZenOS install the newest bundled Cortex for you. With it off (the default) you get a Repairs notice instead. See [Flynn](../scripts/zen_flynn_readme.md#cortex-currency).
+- **History `mode=history` (5.3.0):** the state intervals of up to 10 entities over up to 24 hours, from Home Assistant 2026.12's `recorder.get_history`. Needs Home Assistant 2026.12.0 or later. Statistics are unchanged.
 - **Discoverable acts (Manifest 6.20.0, Inspect 5.4.0):** `act_directory` lists every act the house can be asked to take, with live options for its arguments, and Inspect shows the ones that apply to what you inspect. Listing an act is not permission to take it.
 - **Model-spend certs:** `zenos.inference.summarize` (the Ninja and SuperSummary), `zenos.inference.vision` (camera look and scan) and `zenos.inference.generate` (ZenZork's narrator). They are logged until `seed_cert_mode` is on enforce, then a call without the grant is refused. See [the certification manual](../getting_started/security_certification_manual.md).
 - **Room Manager `state_sensor_areas`:** fills the area of each room-state sensor so area questions find the room. Run it after adding a room.
@@ -220,6 +225,7 @@ It judges and never acts itself. A decision you author can hand its pick to a ga
 
 ## Fixed
 
+- **Ectoplasm's `repair_remove` said success for a repair that wasn't there.** It now reads the repair list, answers `not_found` for an unknown id, and reads the result back.
 - **A bundle regrant keeps each member's scope.** It rewrote every member from scratch, dropping a scoped grant's constraints and held stages.
 - **An unknown-icon repair no longer blocks approval guidance.** The health report counted it as a missing dependency; it is cosmetic. Postman's icon was one, and is now a valid name.
 - **A missing notify service no longer ends a Postman call.** On a fresh install the default `notify.admin_devices` doesn't exist, and the error stopped the whole call: no wait for the tap, no spoken message, no log. Each push now runs on its own.

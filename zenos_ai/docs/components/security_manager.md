@@ -1,6 +1,8 @@
 # ZenOS-AI Security Manager
 
-**Version:** 5.34.0
+**Version:** 5.34.2
+
+> **2026.12.0 (5.34.1, 5.34.2):** a night arm blocked only by a watched cover that the cover watch is about to close waits quietly. And the security rollup declares Postman as the act it may suggest, so it sends through the same gate as every act.
 
 > **2026.12.0 (5.31.0 to 5.34.0): coverage, a night arm that checks first, and arming that locks the doors.** A new read, `coverage`, lists every opening the house reads and where it comes from. Readiness now also reads the garage and gate covers the cover watch watches, so an open garage door stops the house arming. The night arm asks readiness first and, when something blocks it, does not arm: it pushes what is in the way and tries again every 10 minutes for an hour. **Arming now locks the doors:** an unlocked exterior lock no longer reads as not ready; the `arm` action and the night arm lock it first, read it back, and refuse naming a lock that does not lock. See [Coverage](#coverage), [The night arm](#the-night-arm) and [Lock before arm](#lock-before-arm).
 
@@ -88,7 +90,9 @@ Zero sensors labeled `zen_door` is not zero panel coverage: the panel reports it
 
 With `night_arm_enabled` on, the Night-Late transition arms the panel. Since 5.32.0 it asks readiness first, and with `night_arm_alert_if_not_ready` on (the default) a blocker stops it: an open or faulted zone, a panel that isn't ready, a jammed or unreadable sensor or lock, or an open or unreadable garage cover. It does not arm, sends one push naming what is in the way, and writes a ledger line (`night_arm_blocked`). An unlocked exterior lock never stops it. If readiness can't be read it arms as before, and with the setting off it arms regardless.
 
-A diverted night arm tries again every 10 minutes for `night_arm_retry_minutes` (default 60, `0` turns the retry off), driven by the Sentry's sweep. One push goes out at the start and one when it arms or gives up (ledger lines `night_arm_retry_armed` and `night_arm_gave_up`). The retry stops by itself if the home mode leaves Night-Late, entertaining mode blocks it, or the panel is no longer disarmed.
+A diverted night arm tries again every 10 minutes for `night_arm_retry_minutes` (default 60, `0` turns the retry off), driven by the Sentry's sweep. One push goes out at the start and one when it arms or gives up (ledger lines `night_arm_retry_armed` and `night_arm_gave_up`). A night arm blocked only by a watched cover that the cover watch will close in this stance (`cover_watch_enabled` and `cover_secure_close_enabled` on, `cover_armed_policy` `close` or `ask_then_close`) does not push at the start (5.34.1): it writes a ledger line and retries every 10 minutes until the door is closed. A give-up still pushes.
+
+The retry stops by itself if the home mode leaves Night-Late, entertaining mode blocks it, or the panel is no longer disarmed.
 
 ### Lock before arm
 

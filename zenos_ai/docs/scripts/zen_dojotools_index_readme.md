@@ -1,4 +1,4 @@
-# Zen DojoTools Index — 5.5.0
+# Zen DojoTools Index — 5.5.1
 
 > **2026.12.0 (Index cluster 5.5.0, Inspect 5.4.0):** an inspection also lists the certified acts that apply to its anchors (`domain_context.act_options`), read from the saved act index. See [Inspect](zen_dojotools_inspect_readme.md) and [Manifest `act_directory`](zen_dojotools_manifest_readme.md#act_directory).
 

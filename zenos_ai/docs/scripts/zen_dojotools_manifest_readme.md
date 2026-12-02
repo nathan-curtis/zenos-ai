@@ -1,4 +1,6 @@
-# Zen DojoTools Manifest — v6.20.0 (ZenOS-AI 2026.12.0)
+# Zen DojoTools Manifest — v6.20.4 (ZenOS-AI 2026.12.0)
+
+> **2026.12.0 (6.20.1 to 6.20.4):** `bootstrap_kfc` stores a component's `disposition_policy` (see [the Dispatcher](zen_dojotools_dispatcher_readme.md#disposition-policy)). `act_directory` no longer over-advertises: a shared implementation label (`dojotools`, `zen_kfc_provider`, `tools`, `zen`) never makes an act apply, and an area or device anchor matches no act.
 
 > **2026.12.0 (6.20.0):** new read mode `act_directory` lists the acts the house can be asked to take, and a full `cert_audit` now also saves which tools declare an act. See [`act_directory`](#act_directory).
 
@@ -104,6 +106,7 @@ The `mode` field routes the broker to the appropriate subsystem. Default is `cab
 
 `mode=act_directory` (6.20.0) answers "what can the house be asked to do on its own?" It reads each owner tool's `tool_manifest` `act {mode, args}` and its emit cert (stage `e`), and returns one list. Each entry has the act's id, its owner, a description, each argument (type, `required`, `set_by`, and the options the owner reports now, at most 50), the emit cert, whether the household agent holds it, whether the master switch (`input_boolean.zen_action_emission_enabled`) is on, the owner's readiness and a revision.
 
+- An act applies through its exact tool owner or an owner label that isn't generic. A shared implementation label (`dojotools`, `zen_kfc_provider`, `tools`, `zen`) never counts, and an area or device anchor matches no act, because where a tool sits isn't what an act is for.
 - `name=` narrows it to one tool. `anchor_type=tool|label|entity|device|area_id` with `anchor_ids=` (comma separated or a JSON list, at most 20) narrows it to the owners that apply.
 - Which tools declare an act comes from the index a full `cert_audit` saves (key `acts`), so run a full audit after installing a tool that declares one. [Inspect](zen_dojotools_inspect_readme.md) shows the same index as `domain_context.act_options`.
 - **Discovery only.** No model call, no provider call, no write and no grant request. An owner that isn't exposed to the agent is neither listed nor counted. Listing an act is not permission to take it: the [act emitter](zen_dojotools_act_emitter_readme.md) still decides at emission.

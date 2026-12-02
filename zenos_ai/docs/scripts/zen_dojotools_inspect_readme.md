@@ -1,4 +1,6 @@
-# Zen DojoTools Inspect — v5.4.0
+# Zen DojoTools Inspect — v5.4.1
+
+> **2026.12.0 (5.4.1):** `act_options` no longer treats a shared implementation label as a reason an act applies, nor matches an area, person or zone through what a tool merely accepts as input. Evidence anchored on a ZenOS tool script attaches to that script and no other.
 
 > **2026.12.0 (5.4.0):** `domain_context.act_options` lists the acts that apply to what you inspected, next to `lens_options`.
 **File:** `zen_dojotools_inspect_readme.md`  

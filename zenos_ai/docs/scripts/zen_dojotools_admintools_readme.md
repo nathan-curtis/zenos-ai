@@ -1,6 +1,6 @@
 # Zen DojoTools AdminTools
 
-**Script versions** (per-script `tool_manifest`, canonical): `reset_template` 5.2.0 · `reset_labels` 1.1.0 · `cabinetadmin` 4.9.0 · `cabinetadmin_factory` 1.1.0 · `prompt_loader` 49.0 · `run_repair` 5.2.0.
+**Script versions** (per-script `tool_manifest`, canonical): `reset_template` 5.2.0 · `reset_labels` 1.1.0 · `cabinetadmin` 4.9.0 · `cabinetadmin_factory` 1.1.0 · `prompt_loader` 49.0 (5.18.0) · `run_repair` 5.2.0.
 
 *Ring-2 administrative tools: component registration, cabinet repair, template management, and prompt configuration*
 
@@ -295,7 +295,7 @@ On every run, the prompt loader also stamps `meta.mounted: true` on syscab — e
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `mode` | select | `load` | `load` — stamp Purpose/Directives/Cortex into syscab. `whitelist` — manage act or seed whitelists. `fc_acl_mode` — the FileCabinet lock (see below). `lens_registry` — the one writer for household lens providers. `codex_registry` — the one writer for household finance codices (`list`/`get`/`register`/`unregister`). Runs queued, up to 25 at once. |
-| `cortex_version` | select | `latest` | `latest` or `46` = Open Door (current), `45` = Open Door, `44` = Open Door. Only used when `mode=load`. |
+| `cortex_version` | select | `latest` | `latest` or `49` = True North, `48` = True North, `46` = Open Door. `mode=versions` (read only) reports what is installed against the latest. Only used when `mode=load`. |
 | `sim_mode_allowed` | boolean | — | Stamped into `integrations_config.identity.sim_mode_allowed` only when it is unset; an existing value is never changed. Omitted, the stamp follows Flynn's `input_boolean.zenos_sim_mode_override` (Flynn also keeps the two in step on every boot). `false` fails closed on any simulated/shunted identity result until real Authentik/OIDC (SP1) is live (see `zen_dojotools_identity resolve_caller_identity`). |
 | `whitelist_type` | select | — | `mode=whitelist` only. `act` = `zen_summarizer_act_whitelist`. `seed` = `zen_summarizer_seed_whitelist`. |
 | `action_type` | select | `list` | `mode=whitelist`: `list` \| `add` \| `remove` \| `reset`. `mode=fc_acl_mode`: `status` (default) \| `audit` \| `enforce`. |
@@ -417,6 +417,7 @@ Run when a cabinet fails identity's ACL schema check (identity answers `acl_sche
 
 | Version | Change |
 |---------|--------|
+| v5.18.0 | prompt_loader `mode=versions`, read only: the latest bundled Cortex version and codename, the supported slots, and how the installed Cortex compares (`current`, `behind`, `ahead`, `missing`, `unreadable` or `inconsistent`). Flynn's [automatic Cortex upgrades](zen_flynn_readme.md#cortex-currency) use it. |
 | v5.17.0 | prompt_loader 49.0: cortex 49 (True North) is cortex 48 plus one directive, COGNITIVE ROUTING: Index to discover, specialists for facts, the Ninja and Kata for context, Oracle for bounded judgments, `compose` before inventing, a direct request to the owning tool, a recurring need proposed as a parked Scribe component and enabled only when asked and approved, missing evidence reported and never invented. Slots 46, 48 and 49 (45 retired). |
 | v5.16.0 | prompt_loader 48.0: cortex 48 (True North). ROUTING is the first directive (RULE ZERO is gone): the specialist first, help for a capability you don't recognize, a miss on the native side doesn't mean the thing doesn't exist, a denial ends the action on every route, and a clean return from a tool is not proof the action happened. The cortex carries only what she steers by. `latest` = 48; slot 44 retired (slots 45, 46, 48). |
 | v5.15.1 | An unset `sim_mode_allowed` is stamped on by default; only an explicit off on `input_boolean.zenos_sim_mode_override` stamps false. Intentional: if the switch goes missing, the system fails secure. |

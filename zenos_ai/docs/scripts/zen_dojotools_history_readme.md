@@ -1,4 +1,6 @@
-# Zen DojoTools History — v5.2.0
+# Zen DojoTools History — v5.3.1
+
+> **2026.12.0 (5.3.0, 5.3.1):** new `mode=history` returns the state intervals of up to 10 entities over up to 24 hours. It needs Home Assistant 2026.12.0 or later (still in beta). `mode=read` (statistics) is unchanged. See [`history`](#history).
 
 *Recorder statistics query engine for HA long-term statistics*
 
@@ -55,6 +57,16 @@ units:
 ```
 
 ---
+
+### `history`
+
+(5.3.0) `mode=history entity_id=[...] start_time=<ISO 8601 with a UTC offset> [end_time=...] [allow_truncation=true]`. It reads Home Assistant 2026.12's `recorder.get_history` and returns each entity's state intervals as `{start, end, state}`, without attributes.
+
+- **Limits:** up to 10 entities, a window of up to 24 hours. Entity ids must be concrete (a deleted or renamed entity can still have history). `end_time` must be after `start_time`; the last interval ends at the end you asked for or now, never in the future.
+- **How it reads:** consecutive identical states are merged, a state already in force at the start is clamped to the start (a boundary, not proof of a change then), and `unknown` and `unavailable` come back as they are. No rows means no recorded evidence in the window.
+- **Truncation:** the recorder cuts a series at 1000 rows an entity. Without `allow_truncation` that is an error; with it you get the earliest rows and the cut entities are listed in `truncated`. An answer too large to return is refused, never cut.
+- **Version check:** `mode=tool_manifest` reports `capabilities.recorder_get_history` as `supported`, `unsupported` (a successful check found no such action) or `unknown` (the check itself failed). Never a health problem. On a Home Assistant without it, `mode=history` says so; it never falls back to statistics, which mean something different.
+- Not the logbook, not context, not attribute-only history.
 
 ### `help`
 

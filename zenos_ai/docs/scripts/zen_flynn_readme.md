@@ -1,4 +1,6 @@
-# Flynn — Stepgate Sentinel & Bootstrap Engine — 5.4.11
+# Flynn — Stepgate Sentinel & Bootstrap Engine — 5.5.0
+
+> **2026.12.0 (5.5.0):** optional automatic Cortex upgrades. See [Cortex currency](#cortex-currency).
 
 > **2026.12.0 (5.4.9 to 5.4.11):** the three summarizer kill switches and the decision switch (`input_boolean.zen_decision_enabled`) carry `zen_system` and `zen_never_expose`, so Ectoplasm refuses to expose them and Flynn keeps them unexposed: operator-only, with no agent path. Flynn creates `zen_never_expose` if it's missing. On `ha_start`, an install where every gate is green now runs `flynn_assign_labels` before it exits, so default helper labels added in a release reach a healthy install too.
 
@@ -277,6 +279,20 @@ Creates a persistent notification:
 > *"ZenOS-AI: System Ready — Everything's looking good. All gates green. Handing off to the real talent."*
 
 ---
+
+## Cortex currency
+
+*(5.5.0)* Flynn checks whether the installed Cortex is older than the one bundled with the release, in the Stepgate's maintenance lane (never during warm-up or the `ha_start` pass). It asks the Prompt Loader's read-only `mode=versions`.
+
+| Switch | Installed Cortex is behind |
+|---|---|
+| `input_boolean.zen_cortex_auto_upgrade` **off** (the default on a new install) | One Settings > Repairs item, "ZenOS: a newer Cortex is available", naming both versions and how to upgrade: run the Prompt Loader as the operator with `mode=load cortex_version=latest`, or turn the switch on. |
+| **on** | Flynn loads the bundled Cortex itself, at most once an hour. The repair clears once a later read shows the installed Cortex current. |
+
+- The switch is operator only (`zen_system`, `zen_never_expose`), so no agent tool can expose or change it, and it keeps its setting across restarts.
+- It never downgrades: a newer or hand-picked Cortex is left alone. Missing, unreadable or inconsistent Cortex data is reported, never treated as older.
+- Flynn's first-run content step no longer reloads the Cortex over one that is already installed.
+- Flynn labels new helpers at Home Assistant start. After a plain reload, rather than a restart, the new switch can be unlabelled until the next start.
 
 ## Agent Builder (`script.flynn_build_agent`)
 
