@@ -1,4 +1,6 @@
-# Zen DojoTool Dispatcher — v5.6.15
+# Zen DojoTool Dispatcher — v5.6.17
+
+> **2026.12.0 (5.6.16, 5.6.17):** the urgency handler finds the Dojo cabinet by its label id, and an exception ticket needs a declared, true [exception condition](#disposition-policy).
 
 > **2026.12.0 (5.6.14, 5.6.15):** the urgency handler enforces a component's [`disposition_policy`](#disposition-policy) and serves a new routine-task disposition, `household_task`.
 
@@ -149,6 +151,11 @@ A component's own definition may carry a `disposition_policy`. `bootstrap_kfc` s
 ```yaml
 disposition_policy:
   allowed: [no_action, summary_refresh, household_task, exception_ticket]
+  exception_conditions:
+    <key>:
+      title: "Dishwasher stuck"             # 80 characters at most
+      when: {entity_id: binary_sensor.example, state: "on"}
+      for_minutes: 30                        # 0 to 1440
   task_conditions:
     <key>:
       title: "Unload the dishwasher"          # 80 characters at most
@@ -157,6 +164,8 @@ disposition_policy:
 
 - **Held to it (5.6.14).** A policy that is malformed, or doesn't list `exception_ticket`, refuses the ticket (`refused_disposition`; nothing is searched, noted or created; a warning is logged), unless the urgency is at the life-safety bypass or above.
 - **`household_task` (5.6.15).** The Ninja asks for the first declared condition whose entity is in its state now. The handler re-reads the stored policy and the live state, so a request can't choose the title, entity, state or backend. It creates the item through Taskmaster `task_create ensure=true` (an open item with the same title is returned, never filed twice) and files no Radar ticket. A condition is one entity's state equal to one value: no expressions.
+- **Exception tickets (5.6.17).** A policy that allows `exception_ticket` must declare `exception_conditions`. A ticket request names one key; the receiver re-reads the stored definition and the live state, and the entity must equal the declared state and have held it for `for_minutes`. No key, an unknown or invalid condition, one not true now, or none declared is `refused_disposition` with the reason, and nothing is searched, noted or created. A qualifying request is deduplicated on the component and the condition, and its tag and title come from the definition, not from prose. Life-safety urgency, a component with no policy and an unreadable definition are unchanged.
+- **Chain target (5.6.17).** A request that carries `chain_target` is suppressed only when that exact target is in the component's `chain_to`, and refused `chain_target_not_declared` when it isn't. No target keeps the old behavior.
 - **Refusals** are typed (`refused_disposition` with a reason): `no_policy`, `disposition_policy_invalid`, `household_task_not_allowed`, `task_condition_unknown`, `task_condition_invalid`, `task_condition_not_met`, and `disposition_not_served_here` for any other disposition.
 - **Ack suppression happens upstream.** A KFC component acknowledged via `zen_dojotools_alertmanager mode=ack` (with `condition_key` = the component's `kata_key`) never reaches this handler — the summarizer suppresses the emission first. See [AlertManager → Acknowledgements](../components/alertmanager.md#acknowledgements).
 

@@ -1,6 +1,6 @@
 # ZenOS-AI AutoVac
 
-**Version:** 5.32.0
+**Version:** 5.32.1
 
 > **2026.12.0 (5.30.0 to 5.32.0):** opportunistic dispatch, off by default ([Opportunistic dispatch](#opportunistic-dispatch)); `allow_occupied` for a room you are happy to clean while it is in use; and a late dock or start event from a vacuum that is no longer Autovac's can no longer stamp the new robot's rooms or move the alarm.
 
@@ -181,7 +181,7 @@ A room flagged `allow_occupied` (`true` or `false`, default `false`) counts as v
 
 | Action | What it does |
 |---|---|
-| `plan` | The default, read only. `new_entity_id=vacuum.<new>` (and `old_entity_id`, by default the vacuum Autovac uses now). Shows both robots, blockers, warnings and the `autovac` label moves. |
+| `plan` | The default, read only. `new_entity_id=vacuum.<new>` (and `old_entity_id`, by default the vacuum Autovac uses now). Shows both robots, blockers, warnings and the `autovac` label moves. `plan` and `commit` refuse `same_serial` (5.32.1): when both report the same physical serial number they are one robot, such as a Home Assistant reconnect that made a new device, not a replacement. |
 | `commit` | Needs `zenos.autovac.setup` and `confirm_action=true`. Turns Autovac off, files the old robot and its catalog as retired in the `autovac_fleet` drawer, moves the labels and clears the active catalog. `config={"label_map": {"<old entity>": "<new entity>"}}` pairs entities the names don't. |
 | `resume` | Needs `zenos.autovac.setup` and `confirm_action=true`. Continues a swap that stopped half way (phase `binding` or `recovery_required`) from its saved snapshot: Autovac off, the label moves and the phase. Each step is safe to repeat. |
 | `finish` | `confirm_action=true`. Restores the prior enabled value and returns a `safe_to_decommission` checklist. |

@@ -1,6 +1,6 @@
 # Zen DojoTools Utilities
 
-**Script versions** (per-script `tool_manifest`, canonical): `help` 3.3.0 · `calculator` 1.4.0 · `dice_roller` 1.1.0 · `wait` 1.1.0 · `select_control` 1.3.1 · `boolean` 1.3.1 · `number` 1.3.1 · `text` 1.3.1 · `timekeeper` 1.5.1 · `water_heater` 1.3.1 · `datetime` 1.3.1 · `zones` 1.3.1.
+**Script versions** (per-script `tool_manifest`, canonical): `help` 3.3.0 · `calculator` 1.4.0 · `dice_roller` 1.1.0 · `wait` 1.1.0 · `select_control` 1.3.1 · `boolean` 1.3.1 · `number` 1.3.1 · `text` 1.3.1 · `timekeeper` 1.6.0 · `water_heater` 1.3.1 · `datetime` 1.3.1 · `zones` 1.3.1.
 
 *Calculator, dice, announcements, music search, system help, wait, cabinet audit, and canonical HA domain control tools*
 
@@ -285,6 +285,12 @@ Verb naming (`turn_on`/`turn_off`/`toggle`) models HA's own intents; entity reso
 ---
 
 ### zen_dojotools_timekeeper
+
+> **2026.12.0 (1.6.0):** native satellite timer lists. Pass `name=timer_list.<entity>`. It needs Home Assistant 2026.12; on an older one the answer is `unsupported` and nothing is sent, and helper timers (`timer.*`) work exactly as before.
+>
+> - **Read** lists the list's timers (`status=` filters) or one by `timer_id=`. **Control** is `create`, `pause`, `resume`, `cancel`, `finish`, `remove`, `add_time` and `subtract_time`, each on one timer by `timer_id`, behind the same `zenos.helper.timer_control` cert aimed at the list entity. `start` stays helper only (use `create` or `resume`); `cancel` is silent, `finish` rings and `remove` deletes.
+> - Every request first checks that the exact action exists: `unsupported`, or `capability_unknown` when it can't tell, sends nothing; a missing or unavailable list is `list_unavailable`. An unknown `timer_id` is `timer_not_found`, and a change is read before and after and reported as `changed`, `no_change` or `verification_unknown`.
+> - `dashboard` adds `timer_lists` (up to 10 lists and 100 items; `include_archive` adds finished ones) with partial and overflow markers.
 
 CANONICAL HA DOMAIN TOOL for `timer`, plus three read-only modes with no entity-domain equivalent before this: house-wide dashboard rollup, world clock, and a next-alarm sweep across every alarm-capable device.
 

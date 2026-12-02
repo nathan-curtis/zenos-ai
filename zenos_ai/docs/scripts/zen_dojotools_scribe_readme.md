@@ -1,4 +1,6 @@
-# Zen DojoTools Scribe — v5.22.2
+# Zen DojoTools Scribe — v5.23.0
+
+> **2026.12.0 (5.23.0):** a decision template may be a [plan](#plan-templates-v5230) instead of questions.
 
 > **2026.12.0 (5.22.1, 5.22.2):** `enable` and `disable` are in the mode selector, so a strict-schema caller can choose them. `mode=help thinking_guide` carries the authoring guide: decisions, approval and reapproval, acts and `act_live`, when not to author a component, evidence and governors.
 
@@ -206,6 +208,14 @@ When publishing a KFC, `seed` and `area_seed` are preserved in the Dojo drawer. 
 - **Parked.** A published component with a decision starts off (`meta.enabled` false) until `mode=enable`.
 - **Enable is the approval** (v5.18.0). It records `meta.approved`: the responsible agent and a revision of the decision and the seed. With decision mode on, the preflight (v5.19.0) also asks for `zenos.decision.use` and the component's own `zenos.decision.component.<key>` at stages `i` and `c`, and its read cert at `c`.
 - **An edit parks it** (v5.18.0, v5.20.0). Changing the decision or the seed turns the component off, clears the approval and revokes its decision cert from the agent that approved it. Disabling alone keeps the certs.
+
+### Plan templates (v5.23.0)
+
+A decision template may hold a `plan` (an [Oracle compose](zen_dojotools_oracle_readme.md#compose) plan, an object of at most 6000 characters) and a `policy {yes_outcome, no_outcome}` instead of `questions`. Publish checks that it has no questions and that the plan is valid, and writes nothing when it isn't.
+
+- **The plan is part of the approval.** Editing it parks the component and revokes the approval, as with the rest of a decision.
+- **Enable asks for more.** Besides `zenos.decision.use` and the component's own cert, it asks for the level 3 `zenos.decision.use` grant a plan needs and each inner host's decision cert.
+- **What runs** is the stored, approved plan, unattended, as [Oracle describes](zen_dojotools_oracle_readme.md#plan-templates).
 
 ### Declared act (v5.22.0)
 

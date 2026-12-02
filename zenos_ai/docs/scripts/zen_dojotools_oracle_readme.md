@@ -1,4 +1,6 @@
-# Zen DojoTools Oracle — v0.17.2
+# Zen DojoTools Oracle — v1.0.0
+
+> **2026.12.0 (0.18.0 to 1.0.0):** the decision service is feature complete for 2026.12. [Compose](#compose) short-circuits, a decision can take earlier decisions as [context](#decisions-as-context), a component you author can carry a [plan](#plan-templates) instead of questions and run it unattended, plans share one [hourly call budget](#the-call-budget), a choice can take its options from its host ([host options](#host-options)), and `mode=ports` lists what each template takes and gives ([ports](#ports)).
 
 > **2026.12.0 (0.17.2):** `mode=help` lists `compose` with its grammar, the check-versus-execute split, the level 3 gate and the limits.
 
@@ -62,6 +64,7 @@ Every gate must pass, or nothing is sent to a model. A missing setting takes its
 | `decide` | `host=<key> decision_template=<id> [area=<area>] [subject=<item>]`: one judgment over the host's evidence. |
 | `scheduled` | `decide` for an unattended run: same fields and outcomes, with the [scheduler-stage gates](#gates). The host must support it. |
 | `compose` | `plan={...}`: check and cost a plan of decisions and Index selectors, with no model call. `execute=true` runs it (decision switch and `zenos.decision.use` level 3). See [compose](#compose). |
+| `ports` | (1.0.0) The typed ports of every decision template, with findings and compatible producers. A listing only. See [Ports](#ports). |
 | `by_anchor` | Lens provider: for the given labels or tools, the questions every registered component offers and how to ask each. A listing only: no cert, no model call. `not_configured` while decision mode is off. |
 | `register`, `unregister` | Add or remove Oracle in the lens registry. With decision mode on, boot registers it by itself. |
 | `ask` | `questions={...} evidence={...} [task_name=...]`: the agent's own questions over evidence it supplies. Advisory only. |
@@ -181,7 +184,36 @@ A component you author with [Scribe](zen_dojotools_scribe_readme.md#decision-v51
 - **Limits:** depth 3, 8 model calls, 15 nodes, 60 seconds. A request may lower them with `limits`, never raise them.
 - **The check** refuses unknown hosts, templates, areas, subjects and outcomes, and reports the worst-case calls and seconds.
 - **`execute=true`** runs the checked plan. It needs decision mode on and `zenos.decision.use` at level 3. Index selectors read entities and ask no model. Each decision runs one `decide` per item, up to its limit, so every host and seed cert still applies. Set and flag algebra keeps unknown apart from no: an item the plan couldn't judge is never counted as a no, and an entity with no area is never asked by area (`reason: no_area`). A house-wide decision can gate a set with `AND` or be removed with `NOT`. No new model call starts after 50 seconds, and the answer carries receipts and usage.
-- **Not built:** short-circuiting, conditionals, parent evaluation, a shared budget and unattended compose.
+- **Short circuit (0.18.0).** Between an operator's two sides the run checks the first. An `AND` whose first side is a definite no, an `OR` whose first side is a definite yes, or a `NOT` whose first side is a definite no skips the second side: no decision, no model call, no Index read. An unknown never settles anything, and `XOR` and set `OR` never skip. Put the cheap or decisive side first. Skipped nodes show in the receipts, and `usage` says how many short circuits happened and the most calls they avoided. The check still costs the worst case.
+- **Not built:** conditionals.
+
+### Decisions as context
+
+(0.19.0) `decide` takes an optional `upstream`: the typed results of earlier decisions, handed to a parent as labelled context beside its own live evidence. Only a template that opts in with `consumes: [decision_results]` accepts it, and no stock template does, so nothing changes for them; any other is refused `upstream_not_accepted` before a bind or a model call. Items are reduced to a few short typed fields (never free text), at most 5, and reach the model marked as advisory inferences, not observed facts. Upstream is part of the saved-answer fingerprint and counts toward the size cap, and a deterministic answer ignores it. In a plan, a decision leaf may nest `inputs: [1 to 3 nodes]`, run first, whose results become the parent's upstream. Inputs count toward the depth, node and call limits.
+
+### The call budget
+
+(1.0.0) Every `compose execute=true`, interactive, stored or scheduled, draws on one house-wide budget: `zen_decision_config.compose_calls_per_hour` (default 60, `0` is no cap), counted over a rolling hour. A plan reserves its checked worst case before it starts and is refused `budget_exhausted` (with the numbers and when the hour turns over) if the hour can't take it. When it finishes, the reservation is settled to the calls it really made, so short circuits give calls back. It is an estimate of model calls, not provider cost, and best effort across runs in parallel. The one thing compose writes is that counter, in the scratch cabinet; nothing of the household's.
+
+### Plan templates
+
+(1.0.0) A component you author with [Scribe](zen_dojotools_scribe_readme.md#plan-templates-v5230) can carry a decision template that holds a `plan` (a compose plan) and a `policy {yes_outcome, no_outcome}` instead of questions. `decide` or `scheduled` on it runs the **stored, approved** plan; whatever plan the caller sends is ignored. The component must be authored, enabled and approved at its current revision, and a scheduled run must be by the same responsible agent that approved it.
+
+- **Unattended runs** use the responsible agent's grants at the scheduler stage (`zenos.decision.use` level 3, the component's own decision cert, and each inner host's cert), the pinned evaluator only (no fallback), the same limits (depth 3, 8 model calls, 30 seconds a call, 60 seconds, no retries), and every inner decision as `scheduled`.
+- **The result** maps to the template's outcomes: a flag true is `yes_outcome`, false is `no_outcome`, unknown is `insufficient_evidence`; a set with members is yes, an empty and fully known set is no, anything else is `insufficient_evidence`.
+- **Then the usual handoff.** The outcome goes through the same [decision-picked act](#decision-picked-acts) path as any decision (kill switch, emit cert, approval, `act_live`; a preview unless scheduled with `act_live`). Oracle itself writes and acts on nothing.
+
+### Host options
+
+(1.0.0) A choice template may take its options from its host when it is asked: `options: {from: host, none_outcome: <outcome>, max: 2..12}`, with no criteria on the question. The host's bind returns the options as `{id: description}`; ids are lower-case slugs, descriptions at most 120 characters. No options answers `none_outcome` and one option answers that option, both without a model (`basis: deterministic`). Two or more are the choices of one model call, and the answer is the chosen id, or `insufficient_evidence` below the template's `min_probability`. The options are part of the saved-answer fingerprint, and a host can't invent an outcome: only its own ids, or `none_outcome`, can come back. No stock template uses this yet.
+
+### Ports
+
+`mode=ports` (1.0.0) is the directory of every decision template with its typed ports. No cert beyond the usual visibility, no model call, and it grants nothing: listing a port gives no use, seed, compose, standing or act authority.
+
+- **A port** is `type`, `type@version` or `{type, version}`. Every template implicitly produces `decision_results@1`; declared `returns` add to that. `consumes` is what it accepts.
+- **Findings:** `missing_binding`, `unsupported_version`, `reserved_type`, `duplicate_declaration`, `invalid_port`.
+- **For a consumer** (`host` and `decision_template`), it lists the compatible producers for each port. `decision_results` is an open port: any decision result will do, so the planner chooses by meaning and nothing is guessed. An explicit type resolves only when exactly one producer matches; an ambiguous one lists them and never picks. A skeleton plan comes back only when every port resolves.
 
 ---
 
@@ -216,6 +248,7 @@ An optional `zen_decision_config` drawer in the household cabinet:
 | `max_evaluation_tokens` | `6000` | The size cap, estimated as characters ÷ 4, over questions and evidence |
 | `evaluate_entity_id` | (none) | Pin the evaluation entity: that one or nothing. Without it, Home Assistant's default evaluation entity is used |
 | `thresholds` | (none) | Per-template tuning, keyed `<host>.<template>`: `yes_at`, `no_below` or `min_probability` (`refresh_at` / `keep_below` still read), for example `{"room_manager.resummary_warranted": {"yes_at": 0.7, "no_below": 0.3}}`. A template's own policy is the default |
+| `compose_calls_per_hour` | `60` | The shared [call budget](#the-call-budget) for `compose execute=true` over a rolling hour; `0` is no cap |
 | `cache_max_entries` | `100` | Saved answers kept (0 to 500; 0 turns reuse off) |
 | `cache_ttl_minutes` | (none) | When set, caps how long any saved answer lasts (0 to 10080; 0 turns reuse off) |
 
