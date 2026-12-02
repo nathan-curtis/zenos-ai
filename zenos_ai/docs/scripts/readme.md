@@ -59,7 +59,7 @@ Read this diagram left to right by zone: authoring fills Dojo, triggers start wo
 
 ---
 
-## 0. Zen DojoTools Scribe — v5.22.0
+## 0. Zen DojoTools Scribe — v5.22.2
 **File:** [`zen_dojotools_scribe_readme.md`](zen_dojotools_scribe_readme.md)
 
 Guided authoring and lifecycle management for KF6 artifacts. Full lifecycle: `new_thought` → `patch` → `formalize_scroll` → `publish_kfc`. MCP-exposed — Friday can run the full authoring loop without operator intervention. `zen_dojotools_kungfu_writer` is retired; Scribe is the replacement.
@@ -115,7 +115,7 @@ Guide: fire a component summarizer run from a real-world trigger and act on the 
 
 ---
 
-## 7. Zen DojoTools Summarizers — Ninja v5.12.0 · SuperSummary v4.10.1
+## 7. Zen DojoTools Summarizers — Ninja v5.13.0 · SuperSummary v4.10.1
 **File:** [`zen_dojotools_summarizers_readme.md`](zen_dojotools_summarizers_readme.md)
 
 The KF6 action pipeline — Ninja Summarizer (per-component kata writer) and SuperSummary (whole-home synthesizer). Both MCP-exposed. Pipeline tier split: `direct` (keeper), `ambient` (Trapper Keeper pre-digest + breadcrumb), `system` (background). Trapper Keeper pre-digests ambient-tier katas into a navigation index. SuperSummary run governor (default 300 s gap); a component at its drift threshold asks for the rollup with `supersummary_request`. Context size guard (>200K abort, 28K max_context_tokens). Three kill switches — default off; enable only after pointing at a local inference model. Both act as the household's responsible agent (2026.11.0): seeds are modes the tool declares, and acts need the emit cert held with the Ninja emit stage.
@@ -171,7 +171,7 @@ FileCabinet garbage collector. Enforces drawer hide/delete/recycle lifecycle. `g
 
 ---
 
-## 13. Zen DojoTools SystemTools — v5.6.1
+## 13. Zen DojoTools SystemTools — v5.6.2
 **File:** [`zen_dojotools_systemtools_readme.md`](zen_dojotools_systemtools_readme.md)
 
 HA lifecycle management: config check, safe restart, update install/skip. Log viewer (five modes). Structured `zen_event` emission. `render_dojo` and `render_system` template render tools. `prompt_health` prompt integrity checker. `pipeline` summarizer pipeline status. Internal HA API wrapper (do NOT expose). Requires long-lived HA token in `secrets.yaml`. v5.2.0: `kfc_manifest` (KF5 self-registration, `zen_system` rollup component); `home_status`/`home_mode`, `quiet_hours`/`work_hours`, `scheduler_anchors`, `guest_mode`/`entertaining` — see [components/systemtools.md](../components/systemtools.md).
@@ -199,21 +199,21 @@ Authoritative, health-aware read/write controller for all Cabinet Volumes. Suppo
 
 ---
 
-## 17. Zen DojoTools Manifest — v6.19.2
+## 17. Zen DojoTools Manifest — v6.20.0
 **File:** [`zen_dojotools_manifest_readme.md`](zen_dojotools_manifest_readme.md)
 
 System manifest broker. Entity namespace scanning (`zen_dojotools_*`, `zen_stack_*`, `zen_sutra_*`). Modes: `cabinets` (zero-persistence cabinet health scanner), `tools`, `identity`, `labels`, `automations`, `audit`, `audit_help`, `health`, `health_refresh`, `autotag`, `publish`, `mcp_sync`, `bootstrap_stacks`, `bootstrap_kfc`, `domains`, `all`. `bootstrap_stacks` auto-registers Lens Bus providers including `script.zen_dojotools_library`. `bootstrap_kfc` auto-registers KF6 self-declaring tools — see [Building a KFC — KF6](../kung_fu/building_a_kfc.md#kf6-two-ways-in-one-contract). Domain routing table maps domains to authoritative scripts (now built dynamically from `label_entities('zen_domain_*')`, not hardcoded). UMP `tool_manifest` contract supported.
 
 ---
 
-## 18. Zen DojoTools Index — v5.4.1
+## 18. Zen DojoTools Index — v5.5.0
 **File:** [`zen_dojotools_index_readme.md`](zen_dojotools_index_readme.md)
 
 Entity-and-label correlation engine. Full topology seed chain per operand (`entities > label > device > integration > area > floor`), four set operators, ZQ-1 post-filter, pagination, and Inspect expansion. A device operand includes its child devices' entities (HA 2026.9+). Index Command now accepts compound/recursive dict DSL (`{operator, index_1, index_2}`) with automatic timeout scaling for nested round-trips. Camera entities return `{analysis, cached_at, cache_age_minutes, snapshot_path, found}` inline and in `domain_context.camera`. Friday's graph engine.
 
 ---
 
-## 19. Zen DojoTools Inspect — v5.3.2
+## 19. Zen DojoTools Inspect — v5.4.0
 **File:** [`zen_dojotools_inspect_readme.md`](zen_dojotools_inspect_readme.md)
 
 Deep-inspection tool for entities. Names in HA's parts (`entity_name`, `device_name`, `area_name`; `friendly_name` is legacy). Labels as `{slug: description}` dict, sanitized attributes, statistics eligibility, optional device forensics, and HA registry modes (`area_info`, `floor_info`, `device_info`, `area/floor/label/zone/person/device_list`, `integration_entities`).
@@ -227,14 +227,14 @@ Spook/HA extended surface wrapper. Repairs, areas, floors, entity/device lifecyc
 
 ---
 
-## 21. Zen DojoTools Camera — v5.5.1
+## 21. Zen DojoTools Camera — v5.6.0
 **File:** [`zen_dojotools_camera_readme.md`](zen_dojotools_camera_readme.md)
 
 Friday's visual surface. Wraps HA camera entities with LLM vision analysis, household-cabinet caching, and label-driven sweep. Modes: `look` (analyze + cache), `read` (cached result), `scan` (sweep all `security_camera`-labeled cameras), `info` (entity attributes + stored `_default_ctx` + cache status), `set_default_ctx` (store per-camera default context call), `help`. `camera_hint` resolves entity from free-text. `sendto` dispatches look results to `image.zen_image_<slot>` (dashboard snapshot) or `person.*` (postman with image).
 
 ---
 
-## 22. Zen DojoTools Postman — v5.6.0
+## 22. Zen DojoTools Postman — v5.6.1
 **File:** [`zen_dojotools_postman_readme.md`](zen_dojotools_postman_readme.md)
 
 Unified household communications layer. Supersedes `zen_dojotools_notification_router` (script retired; the dispatcher's legacy-name compat arms for it were removed in 2026.7.1 — old callers now get a structured `unknown_tool` fault instead of referencing a nonexistent script). Resolves urgency + target against the authority stack (house ceiling → family floor → user preference) and dispatches to push/TTS/Teams. Supports image attachments, actionable response buttons with push-ack wait, phone TTS audio attachment, `kata_input` pipeline derivation, `breakthrough` gate bypass, full Android `notification_data` passthrough, and `open_dashboard` tap navigation. `zen_postman_response_router` automation bridges `mobile_app_notification_action` → `zen_event(kind: postman_response)` for ack correlation. `author_policy` seeds `postman_profile` drawers. Full `resolve` dry-run audit before sending. **`direct_dispatch`** (v5.1.0) — authority-stack bypass, straight to `notify.*`; requires `override: true` or the call is blocked and logged.
@@ -262,7 +262,7 @@ Agent-composable casting of a Lovelace dashboard/view to any display in the hous
 
 ---
 
-## 25. Zen AdminTools CertAdmin — v1.9.0
+## 25. Zen AdminTools CertAdmin — v1.9.1
 **File:** [`zen_admintools_certadmin_readme.md`](zen_admintools_certadmin_readme.md)
 
 Admin-only cert issuance/revocation authority for AI persona (`ai_user`) cabinets. Not agent-reachable (`mcp_exposed: false`) — every call is a household-admin action, not something an agent invokes on itself. Grants name the pipeline stages they cover (`cert_stages`), and `zenos_agent_autonomous` covers the summarizer's background sends.
@@ -324,7 +324,7 @@ Flynn's own admin door for the identity wiring the Sentinel does at boot, before
 
 ---
 
-## 34. Zen DojoTools Oracle — v0.17.1 (2026.12.0, prototype, off by default)
+## 34. Zen DojoTools Oracle — v0.17.2 (2026.12.0, prototype, off by default)
 **File:** [`zen_dojotools_oracle_readme.md`](zen_dojotools_oracle_readme.md)
 
 The decision service (KF6.5). A host component's declared template asks a small, typed question through Home Assistant's `ai_task.evaluate` (`noul`, `choice`, `score`) and gets a typed decision back, for example whether a fresh summary is warranted. It judges and never acts. `ask` takes the agent's own questions, advisory only. Gated by the operator's `input_boolean.zen_decision_enabled`, `zenos.decision.use` and `zenos.decision.component.<host>`. Seven hosts (Room Manager, Weather, SpaMaster, Service Desk, Taskmaster, Plant water and electrical); a template names its own outcomes, and `subject=` asks about one item.

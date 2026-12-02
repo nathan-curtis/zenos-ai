@@ -9,7 +9,7 @@
 
 - **Beta 1** (2026-11-18): the release as first published.
 - **Beta 2** (2026-11-25): Cortex 48 'True North', Autovac's `swap_robot`, mounts that carry their whole tree, the Plant summaries, the Abbot's new shape, stale summaries flagged, and the Oracle preview.
-- **Beta 3** (2026-12-01): ZenOS loads on Home Assistant 2026.10.4 again, decision mode starts working in the background, decisions you author, Autovac that advises on which room to clean and knows more vacuums, a much faster room summary, steadier background summaries, Taskmaster 1.0, confirmed list writes, safe folder moves, stricter Oracle decisions, and fixes across Autovac, rooms, covers, recipes and inventory.
+- **Beta 3** (2026-12-01): safer arming (a night arm that checks the house first, and doors that lock before the panel arms), a coverage read, discoverable acts, model-spend certs, ZenOS loads on Home Assistant 2026.10.4 again, decision mode starts working in the background, decisions you author, Autovac that advises on which room to clean and knows more vacuums, a much faster room summary, steadier background summaries, Taskmaster 1.0, confirmed list writes, safe folder moves, stricter Oracle decisions, and fixes across Autovac, rooms, covers, recipes and inventory.
 
 <!-- Minimum Home Assistant version: to confirm. Room Manager's timers use the timer.finished trigger (about 2026.5); Spook needs 2026.11. -->
 
@@ -64,10 +64,10 @@ Each one is off until you turn it on, unless it says otherwise.
 
 ## Added
 
-- **Security Manager 5.10.0 to 5.29.0:** readiness, temporary overrides, the activity ledger, `lens`, the Zen Security Sentry, vacuum sync, the occupied-while-away notice, dusk and dawn lighting, arrival lights, exterior covers, the appliance sentry, a camera look when a watched cover opens, the weather close on any `cover_close_signal`, and `summary` behind `zenos.security.read`. See [Security Manager](../components/security_manager.md#readiness-overrides-and-activity).
-- **Autovac 5.8.0 to 5.27.0:**
+- **Security Manager 5.10.0 to 5.34.0:** `coverage` (every opening the house reads and where it comes from), a night arm that asks readiness first and tries again, arming that locks the doors, readiness, temporary overrides, the activity ledger, `lens`, the Zen Security Sentry, vacuum sync, the occupied-while-away notice, dusk and dawn lighting, arrival lights, exterior covers, the appliance sentry, a camera look when a watched cover opens, the weather close on any `cover_close_signal`, and `summary` behind `zenos.security.read`. See [Security Manager](../components/security_manager.md#coverage).
+- **Autovac 5.8.0 to 5.29.0:**
   - its own scored component, behind `zenos.autovac.status`;
-  - `swap_robot`: replace your robot vacuum, and Autovac moves to the new one and keeps the old one's maintenance records;
+  - `swap_robot`: replace your robot vacuum, and Autovac moves to the new one and keeps the old one's maintenance records. A swap locks dispatch while it runs, and one that stopped half way can be resumed;
   - the Roborock Qrevo Edge 3 Pro parts catalog; a part not confirmed for the exact model is tracked but never reordered;
   - a cleaning run you started that never actually began is reported;
   - schedules added, edited and removed from the tool;
@@ -83,6 +83,8 @@ Each one is off until you turn it on, unless it says otherwise.
 - **Weather 1.0 to 1.4 (new):** current conditions, the forecast by day part, and scored hazards for freeze, heat, storm, wind, rain and snow, behind `zenos.weather.read`. The source is the entity labeled `main_weather`. It's also an Oracle host, five templates behind `zenos.decision.component.weather`. See [Weather](../scripts/zen_dojotools_weather_readme.md).
 - **Decisions you author (Scribe 5.17.0 to 5.22.0):** a component can carry a decision. It starts off, enabling it is your approval (and asks for its certs), the Scheduler asks it before the component's summary, and any edit turns it off until you approve again. See [Scribe](../scripts/zen_dojotools_scribe_readme.md#decision-v5170).
 - **Decision-picked acts (Act Emitter 1.0.0, Ninja 5.12.0, Autovac act):** an approved decision can pick one room for the vacuum to clean. It goes through the same gates as a summary's act and is a preview until you turn live acts on for that component, on your phone. The Ninja's own direct acts now go through the same [act emitter](../scripts/zen_dojotools_act_emitter_readme.md).
+- **Discoverable acts (Manifest 6.20.0, Inspect 5.4.0):** `act_directory` lists every act the house can be asked to take, with live options for its arguments, and Inspect shows the ones that apply to what you inspect. Listing an act is not permission to take it.
+- **Model-spend certs:** `zenos.inference.summarize` (the Ninja and SuperSummary), `zenos.inference.vision` (camera look and scan) and `zenos.inference.generate` (ZenZork's narrator). They are logged until `seed_cert_mode` is on enforce, then a call without the grant is refused. See [the certification manual](../getting_started/security_certification_manual.md).
 - **Room Manager `state_sensor_areas`:** fills the area of each room-state sensor so area questions find the room. Run it after adding a room.
 - **Climate 2.3.0 to 2.5.1:** a scored summary and the `climate` component, and the envelope offer. Room Manager's `hvac_coverage` says which rooms each air handler serves. See [Climate](../scripts/zen_dojotools_climate_readme.md).
 - **Taskmaster 0.10.0 to 1.2.1:** briefing and almanac read the Weather tool: the next 24 hours' high and low, and hazards with when they start. It's also an Oracle host (never medications). See [Taskmaster](../kung_fu/taskmaster.md).
@@ -176,6 +178,9 @@ It judges and never acts itself. A decision you author can hand its pick to a ga
 
 ## Changed
 
+- **Arming locks the doors.** `arm` and the night arm lock every unlocked exterior lock first, read each back and refuse, naming the lock, when one does not lock. An unlocked exterior lock no longer reads as not ready. Turn it off with `lock_before_arm: false`.
+- **An open garage door stops the house arming.** Readiness reads the covers the cover watch watches. The night arm asks readiness first: when something blocks it, it doesn't arm, tells you what, and tries again every 10 minutes for an hour (`night_arm_alert_if_not_ready`, `night_arm_retry_minutes`). Set `night_arm_alert_if_not_ready: false` to arm regardless, as before.
+- **Cortex 49 adds one directive, COGNITIVE ROUTING:** discover with Index, ask the specialist for facts, use the Ninja and Kata for context, Oracle for bounded judgments, and report missing evidence instead of inventing it. Load it with `prompt_loader mode=load`.
 - **With the cover watch on, a cover left open while the house is secure is closed unless someone says No.**
   - "Secure" means the panel is armed, or the home mode is Away, Night or Night-Late.
   - That replaces `cover_day_policy` then, even one set to `ask`, and a cover left open while the house sleeps closes quietly.
@@ -215,6 +220,8 @@ It judges and never acts itself. A decision you author can hand its pick to a ga
 
 ## Fixed
 
+- **A bundle regrant keeps each member's scope.** It rewrote every member from scratch, dropping a scoped grant's constraints and held stages.
+- **An unknown-icon repair no longer blocks approval guidance.** The health report counted it as a missing dependency; it is cosmetic. Postman's icon was one, and is now a valid name.
 - **A missing notify service no longer ends a Postman call.** On a fresh install the default `notify.admin_devices` doesn't exist, and the error stopped the whole call: no wait for the tap, no spoken message, no log. Each push now runs on its own.
 - **Security's panel, perimeter and camera components read your house.** They named one house's entities and hours. They now read by label.
 - **Cancel on the vacuum notice stops the vacuum.** It sent the vacuum home and left Away armed while it was still moving. It now stops the run through Autovac and keeps the panel at Home until the vacuum docks.

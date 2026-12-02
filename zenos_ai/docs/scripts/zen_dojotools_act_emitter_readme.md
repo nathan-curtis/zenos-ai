@@ -60,6 +60,10 @@ See [Autovac](../components/autovac.md#decisions) for the first tool that declar
 
 ---
 
+## Discovering acts
+
+[`zen_dojotools_manifest mode=act_directory`](zen_dojotools_manifest_readme.md#act_directory) lists every act the house can be asked to take, with live argument options, and [Inspect](zen_dojotools_inspect_readme.md) shows the ones that apply to what you inspect. Discovery is not authority: a listed act still has to pass the layers above when it is emitted.
+
 ## Cross-References
 
 - [Oracle: decision-picked acts](zen_dojotools_oracle_readme.md#decision-picked-acts)

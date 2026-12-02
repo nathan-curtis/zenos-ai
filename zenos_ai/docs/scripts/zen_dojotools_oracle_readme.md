@@ -1,4 +1,6 @@
-# Zen DojoTools Oracle — v0.17.1
+# Zen DojoTools Oracle — v0.17.2
+
+> **2026.12.0 (0.17.2):** `mode=help` lists `compose` with its grammar, the check-versus-execute split, the level 3 gate and the limits.
 
 > **2026.12.0 (0.11.0 to 0.17.1):** a component you author with Scribe can carry a decision and becomes a host ([authored hosts](#authored-hosts)). `mode=compose` checks, costs and, at level 3, runs a plan of decisions in Index's own grammar ([compose](#compose)). A decision can hand its pick to the [act emitter](zen_dojotools_act_emitter_readme.md) ([decision-picked acts](#decision-picked-acts)): a preview unless you turn live acts on. The lens also answers to the tool that owns a component.
 

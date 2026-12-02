@@ -123,7 +123,10 @@ Every certification has a short plain `description`, written for the phone appro
 | `zenos.identity.profile_write` | Edit household and family profiles |
 | `zenos.infra.container_control` | Restart server apps; level 3 also stops or removes them |
 | `zenos.infra.zwave_control` | Turn on hidden Z-Wave device sensors |
-| `zenos.knowledge.catalog_edit` | Update the home item catalog and loans |
+| `zenos.inference.generate` | Let ZenZork's narrator call a model (stage `i`); without it the engine's own text stands |
+| `zenos.inference.summarize` | Let the Ninja and SuperSummary call a model for a background summary (stage `s`) |
+| `zenos.inference.vision` | Let the camera `look` and `scan` call a model on a picture (stage `i`) |
+| `zenos.knowledge.catalog_edit` |
 | `zenos.knowledge.inventory_schema_edit` | Change how the pantry inventory is organized; level 2 also deletes |
 | `zenos.knowledge.kfc_publish` | Update what the assistant knows how to do |
 | `zenos.knowledge.stacks_edit` | Edit and file your scanned documents |
@@ -376,6 +379,8 @@ data:
 ```
 
 No phone? The console override stands in for the approval, the same as any other grant (Section 4).
+
+**Model spend asks for its own certs (2026.12.0).** A call that pays for a model asks first, right before the provider call, so revoking a grant stops the next spend, queued work included. The three capabilities are `zenos.inference.summarize` (the Ninja and SuperSummary, stage `s`), `zenos.inference.vision` (camera `look` and `scan`, stage `i`) and `zenos.inference.generate` (ZenZork's narrator, stage `i`). Image generation keeps `zenos.media.generate`. `seed_cert_mode` decides what a missing grant does, the same switch as the read certs: in audit, the default, the call goes ahead and the miss is logged; in enforce, the call is refused with `inference_not_granted`, no provider is asked, and nothing falls back to another model. Life-safety and deterministic paths never ask. These certs are in no standard bundle yet, so on enforce they are granted one by one.
 
 **Turning a component on asks for its own certs.** Scribe's `enable` lists what the component will need and requests anything missing for the agent that will run it. `zen_dojotools_manifest mode=component_certs` shows every component and what it's still missing.
 

@@ -1,4 +1,6 @@
-# Zen DojoTools Postman — v5.6.0
+# Zen DojoTools Postman — v5.6.1
+
+> **2026.12.0 (5.6.1):** the script's icon is `mdi:email-outline` (the old name isn't in the icon set, which raised an unknown-icon repair).
 
 > **2026.11.0:** Postman declares its act, `resolve_and_dispatch` (no args), next to its emit cert `zenos.comms.dispatch`. Its hand-written dispatcher route still wins, so nothing changes.
 

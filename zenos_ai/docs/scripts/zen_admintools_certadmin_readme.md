@@ -1,4 +1,6 @@
-# Zen AdminTools CertAdmin — v1.9.0
+# Zen AdminTools CertAdmin — v1.9.1
+
+> **2026.12.0 (1.9.1):** a bundle regrant keeps each member's scope, constraints, waiver and held stages. It starts from the grant the member already has, and rewrites only its level, validity, tool and the bundle tag.
 
 > **2026.12.0 (1.9.0):** a grant reads only the tools that declare the requested cert or bundle, so the approval reaches your phone quickly however many tools are installed. The first grant after an upgrade can answer that the cert catalog is refreshing; ask again. Requests and answers are logged as `zen_event`.
 

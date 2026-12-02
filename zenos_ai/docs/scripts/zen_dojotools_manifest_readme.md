@@ -1,4 +1,6 @@
-# Zen DojoTools Manifest — v6.19.2 (ZenOS-AI 2026.12.0)
+# Zen DojoTools Manifest — v6.20.0 (ZenOS-AI 2026.12.0)
+
+> **2026.12.0 (6.20.0):** new read mode `act_directory` lists the acts the house can be asked to take, and a full `cert_audit` now also saves which tools declare an act. See [`act_directory`](#act_directory).
 
 > **2026.12.0 (6.19.2):** `structure` counts the lens providers it returns; an unreadable registry gives no count and status `partial`.
 
@@ -71,6 +73,7 @@ The `mode` field routes the broker to the appropriate subsystem. Default is `cab
 | `audit_help` | Scans every discovered `zen_*` tool against the help standard (reference: `dojotools_locks.yaml`). Compliant requires **both** `mode=help` returning `{status: help, message: <non-empty string>}` (envelope-aware — unwraps `.result`; `zen_dojotools_index`'s composite help is a documented passthru exception) **and** `mode=tool_manifest` returning a complete manifest (`tool`, `version`, `display_name`, `required_labels`, `health`). `gap_detail` reports `[tool, help_ok, manifest_ok]` so you can see which half failed. Internal-only `zen_sutra_*`/`zen_stack_*`/`zen_codex_*` tools aren't agent-callable (each is fronted by a compliant `zen_dojotools_*` host), so they're skipped without live calls and reported under `exempt`/`exempt_tools`, never `gap`/`gap_tools` — a fully compliant page reports `gap: 0`. Paged via `page`/`page_size`. |
 | `label_audit` | Read-only gap scan: calls `tool_manifest` on every discovered `zen_*` tool, aggregates `missing_required_labels`/`missing_optional_labels` (`include_optional` default `true`). Reports gaps, creates nothing. Scans the full tool roster including `admintools` (see below). |
 | `cert_audit` (`my_certs` included) | Same fan-out shape as `label_audit`, for KFC certifications instead of labels — calls `tool_manifest` on every discovered tool (full roster including `admintools`) and aggregates whatever each one self-declares in its own `certs_required` field into `catalog: {cert_name: {declared_by: [tools], display_name, description, detail, max_level, gates, live_ack_required_for, grant_via}}`. `description` is the short plain line the approval prompt shows; `detail` is the long form. A short-form entry (`{cert, level, modes}`) is filled in with its gates, description and `max_level`. `exclude=` adds tools to skip, which certadmin uses so a grant doesn't recurse. This is the live replacement for a hand-maintained cert catalog file — `zen_dojotools_persona_editor`'s `cert_grant`/`cert_revoke` read this to validate a cert name isn't a flat typo before the real gate (a live household-admin ack) fires. Catalog membership is a spell-check, never the security boundary — a tool can self-declare whatever it wants here; what actually validates the claim is the live ack, unchanged. `status: issues_found` plus a populated `conflicts` array is the one real authoring bug this catches without an external file to typo-check against: the same cert name declared by two or more tools with a mismatched `max_level`. A tool declaring `certs_required` needs no separate registration step anywhere else — calculated fresh on every call, nothing to keep in sync. `my_certs` cross-references the catalog against `target=`'s actual holdings — held/level/scope per cert — read through `zen_admintools_certadmin mode=cert_list`, the same path `persona_editor` uses. `target=` optional, defaults to the default AI user. One call now answers both "what cert types exist" (`catalog`) and "what do I hold" (`my_certs`); `my_certs_note` is populated if the certadmin read fails, and the response still returns `catalog` alone in that case. |
+| `act_directory` | (6.20.0) The acts the house can be asked to take, read live from each owner tool. See [`act_directory`](#act_directory). Read, no cert. |
 | `repair` | Confirm-gated remediation — wraps `label_audit`'s scan, creates missing labels and syncs KFC-bound label description/icon/color. Scans the full tool roster including `admintools`. See [`mode=repair`](#moderepair--label-remediation) below. |
 | `all` | Full system manifest. Calls subsystems directly and aggregates. If `force_refresh: true`, runs `publish` first to refresh cached drawers. |
 | `tool_manifest` | Self-description. See below. |
@@ -95,6 +98,15 @@ The `mode` field routes the broker to the appropriate subsystem. Default is `cab
 | `force_labels` | `repair` | Rewrite only the named KFC label(s). Requires `force_ack`. |
 | `force_ack` | `repair` | Must be the exact literal string `yes I meant to do that` for `force`/`force_labels` to take effect — anything else silently downgrades to the safe skip-existing default. |
 | `caller_token` | all | Governance stub — echoed in response. |
+
+
+### act_directory
+
+`mode=act_directory` (6.20.0) answers "what can the house be asked to do on its own?" It reads each owner tool's `tool_manifest` `act {mode, args}` and its emit cert (stage `e`), and returns one list. Each entry has the act's id, its owner, a description, each argument (type, `required`, `set_by`, and the options the owner reports now, at most 50), the emit cert, whether the household agent holds it, whether the master switch (`input_boolean.zen_action_emission_enabled`) is on, the owner's readiness and a revision.
+
+- `name=` narrows it to one tool. `anchor_type=tool|label|entity|device|area_id` with `anchor_ids=` (comma separated or a JSON list, at most 20) narrows it to the owners that apply.
+- Which tools declare an act comes from the index a full `cert_audit` saves (key `acts`), so run a full audit after installing a tool that declares one. [Inspect](zen_dojotools_inspect_readme.md) shows the same index as `domain_context.act_options`.
+- **Discovery only.** No model call, no provider call, no write and no grant request. An owner that isn't exposed to the agent is neither listed nor counted. Listing an act is not permission to take it: the [act emitter](zen_dojotools_act_emitter_readme.md) still decides at emission.
 
 ---
 

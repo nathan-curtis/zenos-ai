@@ -1,4 +1,6 @@
-# Zen DojoTools SystemTools — v5.6.1
+# Zen DojoTools SystemTools — v5.6.2
+
+> **2026.12.0 (5.6.2):** an unknown-icon repair is reported as `cosmetic`, not as a missing dependency, so it can't block approval guidance. A real missing service still is a missing dependency.
 
 *`zen_dojotools_ha_log_viewer` v1.1.0 · `zen_dojotools_event_emitter` v1.0.0 (same file).*
 

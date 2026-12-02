@@ -1,4 +1,6 @@
-# Zen DojoTools Scribe — v5.22.0
+# Zen DojoTools Scribe — v5.22.2
+
+> **2026.12.0 (5.22.1, 5.22.2):** `enable` and `disable` are in the mode selector, so a strict-schema caller can choose them. `mode=help thinking_guide` carries the authoring guide: decisions, approval and reapproval, acts and `act_live`, when not to author a component, evidence and governors.
 
 > **2026.12.0 (5.17.0 to 5.22.0):** a component can carry a [decision](#decision-v5170), asked by [Oracle](zen_dojotools_oracle_readme.md#authored-hosts) and by the Scheduler before the component's summary. Enabling one records an approval and asks for its certs; editing it parks the component. A decision may declare an [act](#declared-act-v5220), and `mode=enable act_live=true` turns live acts on after a phone approval.
 

@@ -1,6 +1,8 @@
 # ZenOS-AI AutoVac
 
-**Version:** 5.27.0
+**Version:** 5.29.0
+
+> **2026.12.0 (5.28.0, 5.29.0):** a robot swap in progress locks dispatch, and a swap that stopped half way can be resumed. See [Replacing the robot](#replacing-the-robot).
 
 > **2026.12.0 (5.15.0 to 5.27.0):** decisions and hourly re-election ([Decisions](#decisions)), a hardware match and preview models ([Hardware match](#hardware-match-and-preview-models)), area cleaning by capability, wear units and one alert per crossing, purchases by the pack, delivery-checked notices, a late dock-fault look, and a background act ([Decisions](#decision-picked-clean)).
 
@@ -94,7 +96,7 @@ Schedules are discovered dynamically from `autovac_schedule` label — add or re
 | `maintenance_set` | Mark the robot out of service. `input_json`: `{reason, ordered_part, eta, note}`. Opens a Radar ticket, or amends the open one. Requires `zenos.autovac.operate`. See [Maintenance status](#maintenance-status). |
 | `maintenance_clear` | Return the robot to service by closing its open maintenance ticket. Requires `zenos.autovac.operate`. |
 | `maintenance_get` | Current maintenance status: whether an open maintenance ticket exists, and its reason, ordered part, and ETA. |
-| `swap_robot` | Replace the robot: `action=plan` (the default, read only), `commit`, `finish`, `rollback`, `status`. See [Replacing the robot](#replacing-the-robot). |
+| `swap_robot` | Replace the robot: `action=plan` (the default, read only), `commit`, `resume`, `finish`, `rollback`, `status`. See [Replacing the robot](#replacing-the-robot). |
 | `nightly_reset` | Reset daily run flags and pause state (call at midnight) |
 | `morning_reset` | Clear `is_ready` flags after morning run starts |
 | `schedule` | Day-resolved schedule summary — see [Scheduling](#scheduling) |
@@ -166,12 +168,15 @@ With a fleet registry (after a `swap_robot`), a ticket also carries an `avrobot_
 |---|---|
 | `plan` | The default, read only. `new_entity_id=vacuum.<new>` (and `old_entity_id`, by default the vacuum Autovac uses now). Shows both robots, blockers, warnings and the `autovac` label moves. |
 | `commit` | Needs `zenos.autovac.setup` and `confirm_action=true`. Turns Autovac off, files the old robot and its catalog as retired in the `autovac_fleet` drawer, moves the labels and clears the active catalog. `config={"label_map": {"<old entity>": "<new entity>"}}` pairs entities the names don't. |
+| `resume` | Needs `zenos.autovac.setup` and `confirm_action=true`. Continues a swap that stopped half way (phase `binding` or `recovery_required`) from its saved snapshot: Autovac off, the label moves and the phase. Each step is safe to repeat. |
 | `finish` | `confirm_action=true`. Restores the prior enabled value and returns a `safe_to_decommission` checklist. |
 | `rollback` | `confirm_action=true`. Labels and catalog go back on the old robot; Autovac stays off if the old robot is unavailable. |
 | `status` | The registry and any swap in progress. |
 
 Between `commit` and `finish`: give the new robot a Home Assistant area, map its segments to areas in Home Assistant, then run `mode=consumables action=provision model_preset=<key>` for its own catalog.
 
+- **A swap locks dispatch.** While a swap is under way, nothing sends the vacuum anywhere the swap has not allowed. In phase `binding` or `recovery_required`, `clean`, `run_elected` and `run_away` refuse. In `pending_verify` the automatic ones refuse, and the explicit `clean` the verification needs still works. With no swap record there is no lock, so an install that never swapped is unaffected.
+- **A journal.** The swap record lists the steps done (registry, Autovac off, labels, phase) and how many times it was resumed, so a swap that stopped can be read and continued instead of redone.
 - **One robot at a time.** Exactly one vacuum may carry the `autovac` label. With two, Autovac uses neither and reports `duplicate_autovac_label`.
 - **The `autovac_fleet` drawer** holds the robot registry and the swap record, apart from the `autovac` drawer (every write to that drawer replaces its root). History keeps the last 10 swaps, each a compact entry.
 - **An unreadable drawer is never overwritten.** When the `autovac` drawer exists but a read doesn't come back as a real drawer, the read is retried once, then every writing mode refuses with `drawer_unreadable` and an `autovac_drawer_unreadable` event records the read status and mount traversal. Read-only modes still answer.

@@ -1,6 +1,8 @@
 # ZenOS-AI Security Manager
 
-**Version:** 5.30.0
+**Version:** 5.34.0
+
+> **2026.12.0 (5.31.0 to 5.34.0): coverage, a night arm that checks first, and arming that locks the doors.** A new read, `coverage`, lists every opening the house reads and where it comes from. Readiness now also reads the garage and gate covers the cover watch watches, so an open garage door stops the house arming. The night arm asks readiness first and, when something blocks it, does not arm: it pushes what is in the way and tries again every 10 minutes for an hour. **Arming now locks the doors:** an unlocked exterior lock no longer reads as not ready; the `arm` action and the night arm lock it first, read it back, and refuse naming a lock that does not lock. See [Coverage](#coverage), [The night arm](#the-night-arm) and [Lock before arm](#lock-before-arm).
 
 > **2026.12.0 (5.30.0):** a cover question works once and only for what it asked, and a change to the settings cancels it. Each question is saved under its own tag.
 
@@ -48,6 +50,7 @@ The `read_state` response includes a `lens` field describing the handoff to the 
 | `get_policy` | Read the `_alert_policy` from the household cabinet security_manager drawer. |
 | `set_alert_policy` | Merge `policy_patch` JSON into the alert policy. Partial update — existing keys not in patch are preserved. Same `zenos.actuation.security_control` cert gate as `arm`. |
 | `readiness` | Can the house arm now, and if not, what's in the way. Read, no cert. See [Readiness](#readiness). |
+| `coverage` | (5.31.0) Every physical opening the house reads, with where it comes from. Read, no cert, changes nothing. See [Coverage](#coverage). |
 | `summary` | (5.26.0) One scored security answer, computed in code: `urgency` 0 to 10 (the pipeline scale, so an alarm going off reaches the agent's active list), `action_required` (5 or more), `reasons[]` highest first, `attention[]` with names, the panel, `people_home`, `home_mode`, `secure_stance`, `readiness`, Room Manager v3 `rooms[]` (every room not vacant), `covers_left_open[]`, `appliances_on_nobody_home[]`, `overrides[]` and `sentry_state`. The seed of the `security_manager` KFC. Read: asking needs no cert; the background summary needs `zenos.security.read`. |
 | `override_list` | The temporary overrides in force: a change the system made to the panel on its own, what it left, what it moved to, why, and minutes left. Read, no cert. |
 | `activity` | What security has done on its own, and what it declined to do, newest first. `activity_hours` (default 24, at most 168), `activity_limit` (default 50, at most 150). Read, no cert. |
@@ -68,12 +71,28 @@ The `read_state` response includes a `lens` field describing the handoff to the 
 
 ### Readiness
 
-`readiness` answers "can the house arm now?" from three things: the panel's own zones (and its own "not ready" flag), entities labeled `zen_door` (doors, windows, garage doors), and entities labeled `ext_lock` (exterior locks).
+`readiness` answers "can the house arm now?" from four things: the panel's own zones (and its own "not ready" flag), entities labeled `zen_door` (doors, windows, garage doors), the covers the cover watch reads, and entities labeled `ext_lock` (exterior locks).
 
-- **Blockers:** a panel that is pending, triggered or unreadable; the panel saying it isn't ready; an open or faulted zone that isn't bypassed; an open or unreadable labeled door or window; a jammed or unreadable exterior lock.
-- **Fixable:** an unlocked exterior lock. It doesn't block arming.
+- **Blockers:** a panel that is pending, triggered or unreadable; the panel saying it isn't ready; an open or faulted zone that isn't bypassed; an open or unreadable labeled door or window; (5.33.0) an open or unreadable cover the cover watch reads (labeled `secure_on_arm`, or `exterior` with device class `garage`, `gate` or `door`); a jammed or unreadable exterior lock.
+- **Fixable (`will_lock`):** an unlocked exterior lock. It doesn't block arming, because arming locks it (see [Lock before arm](#lock-before-arm)). `ready` is true when nothing blocks.
 - **Notes:** bypassed zones.
 - **`blind: true`:** nothing visible was checked (no panel zones and nothing labeled `zen_door`), and the summary says so instead of a bare "ready".
+
+### Coverage
+
+`coverage` (5.31.0) answers "what does the house actually read?" It needs no cert and no labels, and it changes nothing. Each opening comes back with its source (panel zone, `zen_door` sensor, `exterior` sensor, watched cover or exterior lock), its plain state, whether readiness checks it, and any duplicate. The answer also carries `counts`, `gaps` (openings readiness does not read), `candidates` (door, window and garage sensors nothing covers; interior ones are included, so label only those that guard the outside), a `statement` in words and how each state reads.
+
+Zero sensors labeled `zen_door` is not zero panel coverage: the panel reports its own zones, and the statement says how many. A labeled panel that reports no zones is said plainly. Zones of one panel are never listed as duplicates of each other, and an `exterior` motion or other non-opening sensor is not listed as an opening (5.32.1). Duplicates are found by an identical entity or by one device owning two listed entities; two devices guarding one opening can't be told apart from here. Nothing creates or applies a label: tagging a sensor `zen_door` is yours to approve, and it changes readiness on its next read.
+
+### The night arm
+
+With `night_arm_enabled` on, the Night-Late transition arms the panel. Since 5.32.0 it asks readiness first, and with `night_arm_alert_if_not_ready` on (the default) a blocker stops it: an open or faulted zone, a panel that isn't ready, a jammed or unreadable sensor or lock, or an open or unreadable garage cover. It does not arm, sends one push naming what is in the way, and writes a ledger line (`night_arm_blocked`). An unlocked exterior lock never stops it. If readiness can't be read it arms as before, and with the setting off it arms regardless.
+
+A diverted night arm tries again every 10 minutes for `night_arm_retry_minutes` (default 60, `0` turns the retry off), driven by the Sentry's sweep. One push goes out at the start and one when it arms or gives up (ledger lines `night_arm_retry_armed` and `night_arm_gave_up`). The retry stops by itself if the home mode leaves Night-Late, entertaining mode blocks it, or the panel is no longer disarmed.
+
+### Lock before arm
+
+With `lock_before_arm` on (the default), arming by hand (`arm`) or at night first locks every unlocked exterior lock, reads each back (up to 25 seconds) and refuses, naming the lock, when one does not lock. The panel is not armed in that case. Turn it off and the lock stays out of arming, as before 5.34.0. This is a change of behavior: arming now locks the doors.
 
 ### Temporary overrides
 

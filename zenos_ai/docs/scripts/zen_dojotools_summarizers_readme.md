@@ -1,4 +1,6 @@
-# Zen DojoTools Summarizers — Ninja Summarizer v5.12.0 · SuperSummary v4.10.1
+# Zen DojoTools Summarizers — Ninja Summarizer v5.13.0 · SuperSummary v4.10.1
+
+> **2026.12.0 (Ninja 5.13.0):** the Ninja and SuperSummary ask for the model-spend capability `zenos.inference.summarize` (stage `s`) right before the model call. It is logged until `seed_cert_mode` is on enforce, then refused with `inference_not_granted` and no provider is asked. The Ninja declares it in its manifest. See the [certification manual](../getting_started/security_certification_manual.md).
 
 > **2026.12.0 (Ninja 5.11.0, 5.12.0):** a direct tool act is sent by the shared [act emitter](zen_dojotools_act_emitter_readme.md), which re-checks the same gate, sends through the dispatcher, logs the same events and stamps the same cooldown. A Ninja-to-Ninja chain act and a tool on the old act whitelist keep the Ninja's own send.
 

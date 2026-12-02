@@ -1,4 +1,6 @@
-# Zen DojoTools Inspect — v5.3.1
+# Zen DojoTools Inspect — v5.4.0
+
+> **2026.12.0 (5.4.0):** `domain_context.act_options` lists the acts that apply to what you inspected, next to `lens_options`.
 **File:** `zen_dojotools_inspect_readme.md`  
 **Type:** Technical Documentation  
 
@@ -245,6 +247,8 @@ Every inspection lists the lenses that apply in `domain_context.lens_options`, b
 
 - `providers`: one entry per registered, enabled provider that consumes one of the inspection's anchors (labels, people, areas, zones; a drawer peek adds the drawer's labels), with `provider`, `returns`, `via` (up to three matching anchors), `matches` and `available`.
 - `fetched`: whether evidence was fetched on this call.
+
+Beside it, `domain_context.act_options` (5.4.0) lists the certified acts that apply to the same anchors: each act's owner, its emit cert, whether the household agent holds it and its argument names. It is read from the act index a full `cert_audit` saves, with no call to any tool. Option values for an act's arguments come from [`zen_dojotools_manifest mode=act_directory`](zen_dojotools_manifest_readme.md#act_directory).
 
 Evidence is fetched only on request: `output_fields=+lenses` fetches every listed lens, and `lenses=<provider,...>` fetches the ones you name. A drawer peek no longer fetches lenses on its own. Fetched evidence lands in `domain_context.lenses`: `evidence` is merged by `evidence_id` across anchors and providers with every anchor context kept, `providers` carries each provider's status and count only, and `unavailable` names the providers that did not answer.
 

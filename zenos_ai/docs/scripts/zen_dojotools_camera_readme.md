@@ -1,4 +1,6 @@
-# Zen DojoTools Camera — v5.5.1
+# Zen DojoTools Camera — v5.6.0
+
+> **2026.12.0 (5.6.0):** `look` and `scan` ask for the model-spend capability `zenos.inference.vision` before the model call. It is logged until `seed_cert_mode` is on enforce, then the call is refused with `inference_not_granted`. See the [certification manual](../getting_started/security_certification_manual.md).
 
 > **2026.11.1 (5.5.1):** the `camera_heartbeat` component is off on a fresh install, because it acts. Turning it on through Scribe `enable` asks for `zenos.security.camera_scan`. An upgraded install keeps whatever it stores.
 
