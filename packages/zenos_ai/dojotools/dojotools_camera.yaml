@@ -1,6 +1,8 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Camera
-# Version: 5.5.1
+# Version: 5.6.0
+# v5.6.0 (#10764): look and scan ask for the model-spend capability zenos.inference.vision before the model call (logged until the operator
+#   turns enforcement on, then refused with inference_not_granted).
 # v5.5.1: the camera_heartbeat KFC is OFF on a fresh install (it acts); turn it on
 #   through Scribe enable, which asks for zenos.security.camera_scan.
 # v5.5.0: declares its act (tool_manifest act: mode scan, arg label exterior|interior)
@@ -90,7 +92,7 @@ script:
                     summary='Analyze a camera or read its cached scene description',
                     display_name='Camera',
                     tier='dojotools',
-                    version='5.5.1',
+                    version='5.6.0',
                     health={'configured': true, 'status': 'ok', 'notes': []},
                     required_labels=['dojotools', 'zen_kfc_provider'],
                     optional_labels=['camera', 'security_camera', 'zen_image_task'],
@@ -107,6 +109,11 @@ script:
                     caller_token=caller_token | default('')
                 ) | from_json | combine({'kfc_manifest': true, 'kfc_components': ['camera_manager', 'camera_heartbeat'], 'certs_required': [
                     {'cert': 'zenos.alerts.camera_policy_edit', 'max_level': 1, 'description': "Change which camera events alert you", 'level': 1, 'modes': ['set_alert_policy'], 'bundle': ['zenos_agent_advanced']}
+                    , {'cert': 'zenos.inference.vision', 'max_level': 1, 'st_ok': 'i', 'display_name': 'Vision (model spend)', 'level': 1, 'modes': ['look', 'scan'], 'bundle': ['zenos_agent_advanced'],
+                     'description': 'Let the camera tool send a picture to the model',
+                     'detail': 'Model spend for camera look and scan. Independent of every read and act cert: holding scan or read grants no spend. Checked right before the model call, so a revoke stops queued scans too. Missing it is only logged until the operator turns the read-cert switch to enforce; then look and scan are refused with inference_not_granted and no provider is asked.',
+                     'gates': ['mode=look', 'mode=scan (including the background heartbeat act)'], 'live_ack_required_for': [],
+                     'grant_via': 'persona_editor mode=cert_req_grant cert_component=zenos.inference.vision'}
                     , {'cert': 'zenos.security.camera_scan', 'max_level': 1, 'st_ok': 'ie', 'display_name': 'Camera Scan',
                      'description': 'Scan the cameras on a schedule on its own (exterior always, interior only when away)',
                      'detail': 'The camera act: a background summary (camera_heartbeat) asks for a scan of the cameras carrying a label. Granted with the Ninja emit stage (e), it lets the scheduled heartbeat run the scans unattended. Asking for a scan in conversation does not need it.',
@@ -348,6 +355,33 @@ script:
                   the zen_image_task helper is '{{ _ai_task }}' — no valid ai_task
                   entity configured. Set this helper to a valid ai_task.* entity_id
                   (e.g. ai_task.zenos_ai_task_stage) via the HA UI or ZenOS provisioning.
+                caller_token: "{{ _caller_token }}"
+
+      # ── 0b2. Gate: the model-spend capability (#10764) ─────────────────────
+      # look and scan send a picture to the model. The household agent must hold zenos.inference.vision once the
+      # operator turns enforcement on (seed_cert_mode); until then the call goes ahead and a missing grant is logged.
+      # A refusal is typed, asks no provider and never falls back to another model path.
+      - variables:
+          _inf_gate: >-
+            {%- import 'zenos_ai/zen_identity.jinja' as ID -%}
+            {{ (ID.inference_gate('zenos.inference.vision', 'i') | from_json({})) if _tool in ['look', 'scan'] else {} }}
+      - if: "{{ _tool in ['look', 'scan'] and _inf_gate.get('would_refuse', false) }}"
+        then:
+          - action: system_log.write
+            data:
+              level: warning
+              logger: zenos.inference
+              message: "camera {{ _tool }} {{ 'refused' if _inf_gate.get('blocked', false) else 'would be refused once enforced' }}: {{ _inf_gate.get('cert') }} not granted (stage {{ _inf_gate.get('stage') }}, {{ _inf_gate.get('why') }})"
+      - if: "{{ _response is not defined and _inf_gate.get('blocked', false) }}"
+        then:
+          - variables:
+              _response:
+                status: error
+                mode: "{{ _tool }}"
+                reason: inference_not_granted
+                capability: "{{ _inf_gate.get('cert') }}"
+                fix: "{{ _inf_gate.get('fix') }}"
+                message: "No model call was made: the household agent does not hold the vision capability."
                 caller_token: "{{ _caller_token }}"
 
       # ── 0c. Resolve camera_entity from hint via index ─────────────────────

@@ -1,6 +1,11 @@
 ###############################################################################
 # DojoTools — Autovac
-# zen_dojotools_autovac (v5.27.0)
+# zen_dojotools_autovac (v5.29.0)
+# v5.29.0 (#10743): swap_robot gains action=resume and a journal. A swap that stopped half way (phase binding or recovery_required) continues from its saved
+#   snapshot: Autovac off, the label moves, the phase; each step is safe to repeat. The migration record's journal lists the steps done (registry, autovac_off, labels,
+#   phase) and a resume count. Same cert as commit (zenos.autovac.setup) and confirm_action=true.
+# v5.28.0 (#10743): a robot swap in progress locks dispatch: binding and recovery_required refuse clean, run_elected and run_away; pending_verify
+#   refuses the automatic ones and leaves the explicit clean the verification needs. No migration record, no lock.
 # v5.27.0 (#10775): the tool manifest declares its act (clean one enabled room, rooms enum read live from the config) and a narrow
 #   cert zenos.autovac.act, stage e only, so a decision or summary can start one room clean through the shared act emitter.
 # v5.26.0 (#10788): a worn part alerts once, when it crosses its threshold, and again only after it recovered (the list of parts
@@ -226,7 +231,7 @@ script:
       setup/configure/preset (room+system config) |
       queue/dequeue/skip/unskip/ready/unready/mark_cleaned (per-room state ops) | clean/run_elected (manual dispatch) | run_away (run the elected rooms now; the controller calls it five minutes after Away) | stop (cancel the run: empty the queue, send the vacuum home) | run_state (active, queued or idle) |
       pause/unpause (gate today) | consumables (ERP: status/add_to_shopping/log_replaced/log_purchased/provision) |
-      check_wear (IoT wear alert) | swap_robot (replace the robot: plan/commit/finish/rollback).
+      check_wear (IoT wear alert) | swap_robot (replace the robot: plan/commit/resume/finish/rollback).
     fields:
       mode:
         name: Mode
@@ -363,7 +368,7 @@ script:
           text:
       confirm_action:
         name: Confirm
-        description: "swap_robot commit, finish and rollback: true after reviewing action=plan."
+        description: "swap_robot commit, resume, finish and rollback: true after reviewing action=plan."
         selector:
           boolean:
       wear_entity:
@@ -565,7 +570,7 @@ script:
       - variables:
           _av_required_cert: >-
             {%- if _mode in ['configure', 'setup', 'preset', 'schedule_edit', 'schedule_add', 'schedule_remove'] -%}zenos.autovac.setup
-            {%- elif _mode == 'swap_robot' and (action | default('plan', true) | string | lower | trim) in ['commit', 'finish', 'rollback'] -%}zenos.autovac.setup
+            {%- elif _mode == 'swap_robot' and (action | default('plan', true) | string | lower | trim) in ['commit', 'resume', 'finish', 'rollback'] -%}zenos.autovac.setup
             {%- elif _mode in ['clean', 'run_elected', 'run_away', 'stop', 'queue', 'dequeue', 'clear', 'skip', 'unskip', 'ready', 'unready', 'mark_cleaned', 'pause', 'unpause', 'maintenance_set', 'maintenance_clear'] -%}zenos.autovac.operate
             {%- elif _mode == 'summary' -%}zenos.autovac.status
             {%- else -%}{%- endif -%}
@@ -602,6 +607,48 @@ script:
                         error: "{{ 'identity_policy_blocked' if _av_policy_status != 'allowed' else 'cert_insufficient' }}"
                         request_via: {tool: zen_dojotools_persona_editor, mode: cert_req_grant, cert_component: "{{ _av_required_cert }}", cert_level: 1}
                         caller_token: "{{ _caller_token }}"
+
+      # -- 0.4 Migration lock (#10743) ------------------------------------------
+      # While a robot swap is under way (autovac_fleet.migration), nothing dispatches the vacuum that the swap has not
+      # allowed: binding and recovery_required refuse every dispatching mode; pending_verify refuses the automatic ones
+      # (run_elected, run_away) and leaves the explicit mode=clean the one-room verification needs. Only an explicit
+      # migration record locks anything, so an install that never swapped (no autovac_fleet drawer) is unaffected, and an
+      # unreadable drawer does not stop a run. Every dispatch site is behind these three modes.
+      - variables:
+          _ml_dispatch: "{{ _mode in ['clean', 'run_elected', 'run_away'] }}"
+      - if: "{{ response is not defined and _ml_dispatch }}"
+        then:
+          - action: script.zen_sutra_filecabinet
+            continue_on_error: true
+            response_variable: _ml_fc
+            data:
+              mode: get
+              volume_entity_id: >-
+                {{ label_entities('Zen Household Cabinet') | select('match', 'sensor\.') | list | first | default('') }}
+              key: autovac_fleet
+          - variables:
+              _ml_mig: >-
+                {%- set val = _ml_fc.get('value', {}) if (_ml_fc is defined and _ml_fc is mapping) else {} -%}
+                {%- set f = (val | from_json({})) if val is string else val -%}
+                {%- set m = f.get('migration') if f is mapping else none -%}
+                {{ m if m is mapping else {} }}
+              _ml_phase: "{{ (_ml_mig.get('phase') or '') if _ml_mig is mapping else '' }}"
+          - variables:
+              _ml_refuse: >-
+                {%- if _ml_phase in ['binding', 'recovery_required'] -%}migration_locked
+                {%- elif _ml_phase == 'pending_verify' and _mode != 'clean' -%}migration_verifying
+                {%- endif -%}
+          - if: "{{ (_ml_refuse | trim) != '' }}"
+            then:
+              - variables:
+                  response:
+                    status: error
+                    mode: "{{ _mode }}"
+                    error: "{{ _ml_refuse | trim }}"
+                    migration_phase: "{{ _ml_phase }}"
+                    note: >-
+                      A robot swap is under way ({{ _ml_phase }}). {{ 'Nothing dispatches until it is finished or rolled back (mode=swap_robot action=status).' if (_ml_refuse | trim) == 'migration_locked' else 'Only an explicit mode=clean for the verification room is allowed until action=finish.' }}
+                    caller_token: "{{ _caller_token }}"
 
       # -- 0.5 Entity discovery via labels ------------------------------------
       - variables:
@@ -1961,7 +2008,7 @@ script:
                     'rooms': rooms | default('', true), 'vacuum_state': states(_vac_ent) if _vac_ent != '' else none} }}
 
       # ---- swap_robot: replace the household robot (#10743) ---------------------
-      # action=plan (default, read only) | commit | finish | rollback | status.
+      # action=plan (default, read only) | commit | resume | finish | rollback | status.
       # The robot registry and the migration record live in their own drawer,
       # autovac_fleet: every autovac drawer write replaces its root with exactly
       # {rooms, system}, so a key added there would be lost.
@@ -2137,32 +2184,52 @@ script:
                             'detail': ('A swap is already in progress: finish or rollback it first.' if _sw_mig is not none
                                        else ('Resolve the blockers (action=plan lists them).' if _sw_blockers | count > 0
                                        else 'Pass confirm_action=true after reviewing action=plan.'))} }}
-              - conditions: "{{ _sw_action == 'commit' }}"
+              # ---- resume (#10743) ------------------------------------------
+              # A swap that stopped half way (a restart, a label that did not move, a failed call) is in phase binding or
+              # recovery_required with its snapshot saved. resume runs the remaining steps again from that snapshot: each is
+              # safe to repeat (turning Autovac off, tagging and untagging a label). The journal in the migration record says
+              # which steps were done. It never starts a clean and never moves a label the snapshot does not list.
+              - conditions: "{{ _sw_action == 'resume' and (_sw_mig is none or _sw_mig.get('phase') not in ['binding', 'recovery_required'] or not (confirm_action | default(false, true) | bool)) }}"
                 sequence:
                   - variables:
-                      _sw_old_catalog: "{{ _av_system.get('grocy_catalog', {}) }}"
-                      _sw_prior_enabled: "{{ _av_system.get('enabled', true) }}"
-                      _sw_started: "{{ now().isoformat() }}"
+                      response: >-
+                        {{ {'mode': 'swap_robot', 'action': 'resume', 'status': 'error', 'caller_token': _caller_token,
+                            'error': 'no_migration' if _sw_mig is none else ('wrong_phase' if _sw_mig.get('phase') not in ['binding', 'recovery_required'] else 'confirm_required'),
+                            'phase': _sw_mig.get('phase') if _sw_mig else 'idle',
+                            'detail': 'resume continues a swap that stopped in binding or recovery_required: it needs that phase and confirm_action=true.'} }}
+              - conditions: "{{ _sw_action in ['commit', 'resume'] }}"
+                sequence:
+                  - variables:
+                      _sw_resume: "{{ _sw_action == 'resume' }}"
+                      _sw_snap0: "{{ _sw_mig.get('snapshot', {}) if _sw_mig else {} }}"
+                  - variables:
+                      _sw_old_catalog: "{{ _sw_snap0.get('grocy_catalog', {}) if _sw_resume else _av_system.get('grocy_catalog', {}) }}"
+                      _sw_prior_enabled: "{{ _sw_snap0.get('prior_enabled', true) if _sw_resume else _av_system.get('enabled', true) }}"
+                      _sw_started: "{{ _sw_mig.get('started_at') if _sw_resume else now().isoformat() }}"
+                      _sw_moves: "{{ _sw_snap0.get('label_moves', []) if _sw_resume else _sw_moves }}"
                   # 1. Registry + migration record first, so a failure after this
-                  #    point can always be rolled back from the snapshot.
-                  - action: script.zen_sutra_filecabinet
-                    data:
-                      mode: upsert
-                      write_mode: replace
-                      volume_entity_id: "{{ _hh_cabinet }}"
-                      key: autovac_fleet
-                      value: >-
-                        {%- set robots = _sw_fleet.get('robots', {}) -%}
-                        {%- set ok = _sw_robot_old.robot_key -%}
-                        {%- set nk = _sw_robot_new.robot_key -%}
-                        {%- set robots = robots | combine({ok: (robots.get(ok, {}) | combine(_sw_robot_old) | combine({'status': 'retiring', 'catalog': _sw_old_catalog, 'model': _sw_old_catalog.get('model'), 'retired_at': _sw_started}))}) -%}
-                        {%- set robots = robots | combine({nk: (robots.get(nk, {}) | combine(_sw_robot_new) | combine({'status': 'candidate', 'first_seen': robots.get(nk, {}).get('first_seen', _sw_started)}))}) -%}
-                        {{ _sw_fleet | combine({'schema_version': 1, 'robots': robots, 'migration': {
-                             'phase': 'binding', 'started_at': _sw_started,
-                             'old_robot_key': ok, 'new_robot_key': nk,
-                             'old_entity_id': _sw_old, 'new_entity_id': _sw_new,
-                             'snapshot': {'prior_enabled': _sw_prior_enabled, 'grocy_catalog': _sw_old_catalog, 'label_moves': _sw_moves}}}) | tojson }}
-                    response_variable: _sw_w1
+                  #    point can always be rolled back from the snapshot. (Not again on resume.)
+                  - if: "{{ not _sw_resume }}"
+                    then:
+                      - action: script.zen_sutra_filecabinet
+                        data:
+                          mode: upsert
+                          write_mode: replace
+                          volume_entity_id: "{{ _hh_cabinet }}"
+                          key: autovac_fleet
+                          value: >-
+                            {%- set robots = _sw_fleet.get('robots', {}) -%}
+                            {%- set ok = _sw_robot_old.robot_key -%}
+                            {%- set nk = _sw_robot_new.robot_key -%}
+                            {%- set robots = robots | combine({ok: (robots.get(ok, {}) | combine(_sw_robot_old) | combine({'status': 'retiring', 'catalog': _sw_old_catalog, 'model': _sw_old_catalog.get('model'), 'retired_at': _sw_started}))}) -%}
+                            {%- set robots = robots | combine({nk: (robots.get(nk, {}) | combine(_sw_robot_new) | combine({'status': 'candidate', 'first_seen': robots.get(nk, {}).get('first_seen', _sw_started)}))}) -%}
+                            {{ _sw_fleet | combine({'schema_version': 1, 'robots': robots, 'migration': {
+                                 'phase': 'binding', 'started_at': _sw_started,
+                                 'old_robot_key': ok, 'new_robot_key': nk,
+                                 'old_entity_id': _sw_old, 'new_entity_id': _sw_new,
+                                 'journal': [{'step': 'registry', 'at': _sw_started}],
+                                 'snapshot': {'prior_enabled': _sw_prior_enabled, 'grocy_catalog': _sw_old_catalog, 'label_moves': _sw_moves}}}) | tojson }}
+                        response_variable: _sw_w1
                   # 2. Autovac off and the active catalog cleared. Rooms untouched.
                   - action: script.zen_sutra_filecabinet
                     data:
@@ -2175,6 +2242,25 @@ script:
                         {%- for k, v in _av_system.items() if k != 'grocy_catalog' -%}{%- set ns.sys = ns.sys | combine({k: v}) -%}{%- endfor -%}
                         {{ {'rooms': _av_rooms, 'system': ns.sys | combine({'enabled': false})} | tojson }}
                     response_variable: _sw_w2
+                  - action: script.zen_sutra_filecabinet
+                    data:
+                      mode: get
+                      volume_entity_id: "{{ _hh_cabinet }}"
+                      key: autovac_fleet
+                    response_variable: _sw_fcj
+                  - variables:
+                      _sw_fleetj: >-
+                        {%- set val = _sw_fcj.get('value', {}) if _sw_fcj is mapping else {} -%}
+                        {{ (val | from_json(default={})) if val is string else val }}
+                  - action: script.zen_sutra_filecabinet
+                    data:
+                      mode: upsert
+                      write_mode: replace
+                      volume_entity_id: "{{ _hh_cabinet }}"
+                      key: autovac_fleet
+                      value: >-
+                        {%- set m = _sw_fleetj.get('migration', {}) -%}
+                        {{ _sw_fleetj | combine({'migration': m | combine({'journal': (m.get('journal', []) + [{'step': 'autovac_off', 'at': now().isoformat()}])})}) | tojson }}
                   # 3. Labels: tag the new entities, then untag the old ones.
                   - variables:
                       _sw_tag_pairs: "{{ _sw_moves | selectattr('new_entity', 'string') | list }}"
@@ -2230,10 +2316,12 @@ script:
                       value: >-
                         {{ _sw_fleet2 | combine({
                              'active_robot_key': _sw_robot_new.robot_key if _sw_phase == 'pending_verify' else _sw_fleet2.get('active_robot_key'),
-                             'migration': _sw_fleet2.get('migration', {}) | combine({'phase': _sw_phase, 'label_results': _sw_lbl_results})}) | tojson }}
+                             'migration': _sw_fleet2.get('migration', {}) | combine({'phase': _sw_phase, 'label_results': _sw_lbl_results,
+                               'resumed': (_sw_fleet2.get('migration', {}).get('resumed', 0) | int(0)) + (1 if _sw_resume else 0),
+                               'journal': (_sw_fleet2.get('migration', {}).get('journal', []) + [{'step': 'labels', 'ok': (_sw_lbl_results | selectattr('ok') | list | count), 'failed': (_sw_lbl_results | rejectattr('ok') | list | count), 'resume': _sw_resume, 'at': now().isoformat()}, {'step': 'phase', 'phase': _sw_phase, 'at': now().isoformat()}])})}) | tojson }}
                   - variables:
                       response: >-
-                        {{ {'mode': 'swap_robot', 'action': 'commit', 'caller_token': _caller_token,
+                        {{ {'mode': 'swap_robot', 'action': _sw_action, 'caller_token': _caller_token,
                             'status': 'ok' if _sw_phase == 'pending_verify' else 'error',
                             'phase': _sw_phase, 'old_robot': _sw_robot_old, 'new_robot': _sw_robot_new,
                             'changes': [{'resource': 'autovac.system.enabled', 'before': _sw_prior_enabled, 'after': false},
@@ -2246,7 +2334,7 @@ script:
                                 'mode=status: confirm the new robot is the one Autovac sees',
                                 'mode=swap_robot action=finish confirm_action=true'] | select | list)
                               if _sw_phase == 'pending_verify' else
-                              ['Some labels did not move (label_failures). Fix them by hand, or mode=swap_robot action=rollback confirm_action=true.']} }}
+                              ['Some labels did not move (label_failures). Fix them, then mode=swap_robot action=resume confirm_action=true, or mode=swap_robot action=rollback confirm_action=true.']} }}
               # ---- finish --------------------------------------------------
               - conditions: "{{ _sw_action == 'finish' }}"
                 sequence:
@@ -2370,7 +2458,7 @@ script:
               - variables:
                   response: >-
                     {{ {'mode': 'swap_robot', 'status': 'error', 'caller_token': _caller_token,
-                        'error': 'unknown_action', 'detail': 'action is plan, commit, finish, rollback or status.'} }}
+                        'error': 'unknown_action', 'detail': 'action is plan, commit, resume, finish, rollback or status.'} }}
 
       # ---- system configure (no room — sets water_low_action, enabled) --------
       # Two Security Manager settings are about the vacuum too (vac_arm_override_enabled,
@@ -5835,7 +5923,7 @@ script:
                 summary='Robot vacuum control and status',
                 display_name='Autovac',
                 tier='dojotools',
-                version='5.27.0',
+                version='5.29.0',
                 health=_autovac_health,
                 required_labels=['autovac'],
                 optional_labels=['autovac_battery','autovac_dnd','autovac_water_low','autovac_schedule','autovac_current_room','autovac_status','autovac_wear','autovac_calendar','autovac_error_detail'],

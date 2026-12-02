@@ -1,6 +1,21 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Security Manager
-# Version: 5.30.0
+# Version: 5.34.0
+# v5.34.0 (#10756, #10731): an unlocked exterior lock is no longer 'not ready': readiness lists it as will_lock, and arming (the arm action and the night arm) locks it first,
+#   reads it back and refuses, naming the lock, if it does not lock (lock_before_arm, default true). A night arm that was diverted tries again every 10 minutes for
+#   night_arm_retry_minutes (default 60), driven by the Sentry's sweep, with one push at the start and one when it arms or gives up.
+# v5.33.0 (#10731): readiness also checks the covers the cover watch reads (secure_on_arm, or exterior with device class garage, gate or door): an open or unreadable
+#   garage door stops the house arming and diverts the night arm, as an open zone does. coverage lists them as checked by readiness.
+# v5.32.1 (#10731): coverage: zones of one panel are not duplicates of each other; an exterior-labeled motion or other non-opening sensor is not listed as an opening; the
+#   statement counts only the exterior door and window sensors readiness does not check; candidates say interior doors are included.
+# v5.32.0 (#10731): the night arm (night_late) asks readiness first. With night_arm_alert_if_not_ready on (default), an open or faulted zone, a panel that
+#   says it is not ready, or a jammed or unreadable sensor or lock means it does not arm: a push says what is blocking it and one ledger line records it.
+#   An unlocked exterior lock is fixable and does not stop it; if readiness cannot be read, it arms as before. Set it false to arm regardless.
+# v5.31.0 (#10731, #10730): new read action coverage: every physical opening in one list with its source (panel zone, zen_door sensor, exterior sensor,
+#   watched cover, exterior lock), plain states, whether readiness checks it, duplicates, gaps and candidates, and a statement that zero zen_door sensors is
+#   not blind panel coverage. Changes nothing, creates no label.
+# v5.30.1 (#10731): the security_manager guidance no longer says an alarm in an occupied or engaged room is probably or near-certainly false. Occupancy is
+#   context: a triggered alarm keeps its urgency and is reported as unconfirmed until a camera, the panel or a person confirms it.
 # v5.30.0 (#10791): each cover question is saved under its own tag and works once. An answer
 #   for an unknown, used, expired or foreign tag, or after any auto-arm settings change,
 #   closes nothing.
@@ -324,11 +339,11 @@ script:
     fields:
       action:
         name: Action
-        description: read_state (default) | query | readiness | summary | override_list | activity | lens | arm | disarm | get_policy | set_alert_policy | auto_arm_check | auto_arm_config | override_set | override_end | override_sweep | ledger_add | help
+        description: read_state (default) | query | readiness | coverage | summary | override_list | activity | lens | arm | disarm | get_policy | set_alert_policy | auto_arm_check | auto_arm_config | override_set | override_end | override_sweep | ledger_add | help
         required: false
         selector:
           select:
-            options: [read_state, query, readiness, summary, override_list, activity, lens, arm, disarm, get_policy, set_alert_policy, auto_arm_check, auto_arm_config, override_set, override_end, override_sweep, ledger_add, help]
+            options: [read_state, query, readiness, coverage, summary, override_list, activity, lens, arm, disarm, get_policy, set_alert_policy, auto_arm_check, auto_arm_config, override_set, override_end, override_sweep, ledger_add, help]
         default: read_state
 
       auto_arm_trigger:
@@ -376,6 +391,18 @@ script:
           Night-Late auto-arm is skipped entirely while
           input_boolean.zen_entertaining is on; optional, off means
           entertaining mode has no effect on night_arm_enabled),
+          night_arm_alert_if_not_ready (bool, default true: the night arm
+          asks readiness first and, if an open or faulted zone, a panel that
+          is not ready or a jammed or unreadable sensor or lock blocks it,
+          does not arm: it pushes what is blocking it and writes one ledger
+          line; an unlocked exterior lock does not stop it; false arms
+          regardless as before),
+          lock_before_arm (bool, default true: arming, by hand or at night,
+          locks the unlocked exterior locks first and reads them back; a lock
+          that does not lock refuses the arm and is named; readiness lists
+          them as will_lock instead of not ready), night_arm_retry_minutes
+          (int, default 60, 0 off: a night arm that was diverted tries again
+          every 10 minutes for this long, then gives up with one push),
           alarm_drives_home_mode_enabled (bool, default false: reverse
           sync: panel armed_away sets zen_home_mode to Away, panel disarmed
           while home_mode was Away calls zen_home_mode_release; parity-
@@ -608,7 +635,7 @@ script:
                     summary='Alarm panel, perimeter, and auto-arm',
                     display_name='Security Manager',
                     tier='dojotools',
-                    version='5.30.0',
+                    version='5.34.0',
                     health={'configured': true, 'status': 'ok', 'notes': []},
                     required_labels=['dojotools', 'zen_kfc_provider'],
                     optional_labels=['security_manager', 'alarm', 'secure_on_arm', 'exterior', 'cover_wind', 'appliance', 'appliance_sentry'],
@@ -623,6 +650,7 @@ script:
                       'read_state': 'default: panel snapshot, zones, system health (read, no cert)',
                       'query': 'list the labeled alarm panels (read, no cert)',
                       'readiness': 'can the house arm now, and what blocks it (read, no cert)',
+                      'coverage': 'every physical opening the house reads and where it comes from: panel zones, zen_door sensors, exterior sensors, watched covers, exterior locks, with duplicates, unreadable ones, gaps and candidates (read, no cert, changes nothing)',
                       'summary': 'one scored security answer: urgency 0-10, reasons, attention, panel, stance, rooms, covers, appliances, overrides (read; the seed of the security_manager KFC, background cert zenos.security.read)',
                       'override_list': 'temporary overrides in force (read, no cert)',
                       'activity': 'what security did on its own, newest first (read, no cert)',
@@ -729,8 +757,10 @@ script:
                   SPATIAL COMPOUND INFERENCE:
                     Cross-reference the summary's people_home and rooms[] with event streams before assigning urgency.
                     Person outside + house occupied: lower urgency than person outside + house vacant.
-                    Door opened + occupant in adjacent room: likely known; door opened + vacant house: suspicious.
-                    Alarm triggered + rooms[] shows that room occupied + known time of day: likely false trigger.
+                    Door opened + occupant in adjacent room: may be someone known, but do not assume it; door opened + vacant house: suspicious.
+                    Alarm triggered + rooms[] shows that room occupied: occupancy is context, not proof of a false alarm. Keep the
+                      triggered alarm's urgency, say the room was occupied and that the cause is unconfirmed, and let the camera
+                      analysis or a person's confirmation decide. Never lower or dismiss a triggered alarm from occupancy alone.
                     Alarm triggered + zone vacant + camera_analysis confirms presence: high-confidence real event.
 
                   ROOM MANAGER v3 STATE WEIGHTING (rooms[].state from the seed; a room missing from
@@ -743,9 +773,11 @@ script:
                       don't casually wander and re-trigger sensors the way someone actively occupied
                       does; treat asleep-zone triggers with the same weight as vacant-zone triggers,
                       not as automatic "probably just the occupant."
-                    state=engaged in the triggered zone: near-certain false trigger if the
-                      engagement predates the alarm event (someone is actively using the room, e.g.
-                      media playing) — cross-check timing, not just presence.
+                    state=engaged in the triggered zone: someone is using the room, which may explain
+                      a motion trip, but it does not prove it. A triggered alarm stays a safety-class event: do not
+                      lower its urgency or call it a false trigger from engagement alone. Report it as triggered,
+                      name the engagement (and whether it predates the alarm) as context, and say it is unconfirmed
+                      until a camera, the panel or a person confirms it.
                     state=paused or automation: room control is overridden by a human or
                       agent for an unrelated reason — do not let this suppress or inflate urgency by
                       itself, it says nothing about physical presence.
@@ -1154,8 +1186,15 @@ script:
                 - variables:
                     _rd_panels: >-
                       {{ label_entities('alarm_panel') | select('match', 'alarm_control_panel\\.') | list }}
+                    # Sensors and covers labeled zen_door, plus the covers the cover watch reads (secure_on_arm, or exterior with device class
+                    # garage, gate or door): an open garage door stops the house arming (#10731).
                     _rd_perimeter: >-
-                      {{ label_entities('zen_door') | select('match', '(binary_sensor|cover)\\.') | list }}
+                      {%- set ns = namespace(l=(label_entities('zen_door') | select('match', '(binary_sensor|cover)\\.') | list)) -%}
+                      {%- set sa = label_entities('secure_on_arm') -%}
+                      {%- for eid in ((sa + label_entities('exterior')) | select('match', 'cover\\.') | unique | list) if (eid in sa or state_attr(eid, 'device_class') in ['garage', 'gate', 'door']) and eid not in ns.l -%}
+                        {%- set ns.l = ns.l + [eid] -%}
+                      {%- endfor -%}
+                      {{ ns.l }}
                     _rd_locks: >-
                       {{ label_entities('ext_lock') | select('match', 'lock\\.') | list }}
                 # The panel knows its own zones (doors, windows, motion) and whether it
@@ -1246,8 +1285,8 @@ script:
                       {%- for f in _rd_fixable -%}
                         {%- set ns.fx = ns.fx + [f.name] -%}
                       {%- endfor -%}
-                      {%- set _m = 'Ready to arm: nothing the system can see is open, faulted, jammed or unlocked.' if (ns.parts | count == 0 and ns.fx | count == 0) else (('Not ready: ' ~ (ns.parts | join('; ')) ~ '.') if ns.parts | count > 0 else 'Not ready yet.') -%}
-                      {%- set _f = (' Can be fixed by locking: ' ~ (ns.fx | join(', ')) ~ '.') if ns.fx | count > 0 else '' -%}
+                      {%- set _m = 'Ready to arm: nothing the system can see is open, faulted or jammed.' if ns.parts | count == 0 else ('Not ready: ' ~ (ns.parts | join('; ')) ~ '.') -%}
+                      {%- set _f = (' Arming locks these first: ' ~ (ns.fx | join(', ')) ~ '.') if ns.fx | count > 0 else '' -%}
                       {%- set _n = (' Note: ' ~ (_rd_notes | join('; ')) ~ '.') if _rd_notes | count > 0 else '' -%}
                       {%- set _w = ' No door or window sensors are visible to check (no panel zones read, nothing labeled zen_door), so an open door would not be noticed.' if _rd_blind else '' -%}
                       {{ _m ~ _f ~ _n ~ _w }}
@@ -1255,8 +1294,9 @@ script:
                     result:
                       status: ok
                       action: readiness
-                      ready: "{{ _rd_blockers | count == 0 and _rd_fixable | count == 0 }}"
+                      ready: "{{ _rd_blockers | count == 0 }}"
                       arm_possible_after_fixes: "{{ _rd_blockers | count == 0 }}"
+                      will_lock: "{{ _rd_fixable | map(attribute='name') | list }}"
                       blockers: "{{ _rd_blockers }}"
                       fixable: "{{ _rd_fixable }}"
                       notes: "{{ _rd_notes }}"
@@ -1266,7 +1306,166 @@ script:
                         panel_zones: "{{ _rd_zone_count }}"
                         perimeter_sensors: "{{ _rd_perimeter | count }}"
                         exterior_locks: "{{ _rd_locks | count }}"
+                      coverage_hint: >-
+                        Readiness checks {{ _rd_zone_count }} panel zones, {{ _rd_perimeter | count }} perimeter sensors and covers (labeled zen_door, plus the covers the cover watch reads) and {{ _rd_locks | count }} exterior locks.
+                        Zero sensors labeled zen_door is not missing panel coverage. action=coverage lists every opening the house reads, including ones readiness does not check (door and window sensors labeled exterior), and sensors nothing covers.
                       summary: "{{ _rd_summary | trim }}"
+
+            # ── COVERAGE (r) — one list of the physical openings the house knows about and where each
+            # comes from (#10731, #10730). Readiness checks panel zones, sensors labeled zen_door and locks
+            # labeled ext_lock; the perimeter summary also reads sensors labeled exterior; the cover watch
+            # reads covers labeled secure_on_arm or exterior with device class garage, gate or door. This puts
+            # them side by side so nobody has to guess. Read, no cert, changes nothing: it never creates a
+            # label and never changes a policy. Zero sensors labeled zen_door is NOT zero panel coverage.
+            - conditions: "{{ _action == 'coverage' }}"
+              sequence:
+                - action: script.zen_dojotools_security_manager
+                  continue_on_error: true
+                  data:
+                    action: read_state
+                  response_variable: _cv_rs_raw
+                - variables:
+                    _cv_rs: "{{ (_cv_rs_raw.get('result', {})) if _cv_rs_raw is mapping else {} }}"
+                    _cv_panels: >-
+                      {{ label_entities('alarm_panel') | select('match', 'alarm_control_panel\\.') | list }}
+                - variables:
+                    _cv_zones: "{{ _cv_rs.get('zones', []) if (_cv_rs is mapping and _cv_rs.get('zones') is iterable and _cv_rs.get('zones') is not string) else [] }}"
+                    _cv_rows: >-
+                      {%- macro cls(kind, st) -%}
+                        {%- if st in ['unavailable', 'unknown', '', 'none'] -%}unreadable
+                        {%- elif kind == 'lock' -%}{{ 'secure' if st == 'locked' else ('moving' if st in ['locking', 'unlocking'] else ('jammed' if st == 'jammed' else 'open')) }}
+                        {%- elif kind == 'cover' -%}{{ 'secure' if st == 'closed' else ('moving' if st in ['opening', 'closing'] else 'open') }}
+                        {%- else -%}{{ 'open' if st == 'on' else 'secure' }}
+                        {%- endif -%}
+                      {%- endmacro -%}
+                      {%- set ns = namespace(r=[]) -%}
+                      {%- for z in _cv_zones if z is mapping and (z.get('entity_id') or '') != '' -%}
+                        {%- set st = 'bypassed' if z.get('bypassed', false) else ('open' if z.get('open', false) else ('fault' if z.get('fault', false) else 'secure')) -%}
+                        {%- set ns.r = ns.r + [{'entity_id': z.get('entity_id'), 'name': z.get('name') or z.get('entity_id'), 'source': 'panel_zone', 'kind': (z.get('type') or 'zone') | string, 'state': st, 'raw': st}] -%}
+                      {%- endfor -%}
+                      {%- for eid in label_entities('zen_door') | select('match', '(binary_sensor|cover)\\.') | list -%}
+                        {%- set k = 'cover' if eid.startswith('cover.') else 'contact' -%}
+                        {%- set ns.r = ns.r + [{'entity_id': eid, 'name': state_attr(eid, 'friendly_name') | default(eid, true), 'source': 'tagged_contact', 'kind': k, 'state': cls(k, states(eid)), 'raw': states(eid)}] -%}
+                      {%- endfor -%}
+                      {%- for eid in label_entities('exterior') | select('match', 'binary_sensor\\.') | list -%}
+                        {%- set isopen = state_attr(eid, 'device_class') in ['door', 'window', 'garage_door', 'opening', 'lock'] -%}
+                        {%- set k = 'contact' if isopen else 'sensor' -%}
+                        {%- set st = cls('contact', states(eid)) if isopen else ('unreadable' if states(eid) in ['unavailable', 'unknown'] else ('active' if states(eid) == 'on' else 'idle')) -%}
+                        {%- set ns.r = ns.r + [{'entity_id': eid, 'name': state_attr(eid, 'friendly_name') | default(eid, true), 'source': 'exterior_contact', 'kind': k, 'state': st, 'raw': states(eid)}] -%}
+                      {%- endfor -%}
+                      {%- set sa = label_entities('secure_on_arm') -%}
+                      {%- for eid in (sa + label_entities('exterior')) | select('match', 'cover\\.') | unique | list if (eid in sa or state_attr(eid, 'device_class') in ['garage', 'gate', 'door']) -%}
+                        {%- set ns.r = ns.r + [{'entity_id': eid, 'name': state_attr(eid, 'friendly_name') | default(eid, true), 'source': 'watched_cover', 'kind': 'cover', 'state': cls('cover', states(eid)), 'raw': states(eid)}] -%}
+                      {%- endfor -%}
+                      {%- for eid in label_entities('ext_lock') | select('match', 'lock\\.') | list -%}
+                        {%- set ns.r = ns.r + [{'entity_id': eid, 'name': state_attr(eid, 'friendly_name') | default(eid, true), 'source': 'exterior_lock', 'kind': 'lock', 'state': cls('lock', states(eid)), 'raw': states(eid)}] -%}
+                      {%- endfor -%}
+                      {{ ns.r }}
+                - variables:
+                    _cv_openings: >-
+                      {%- set ns = namespace(by={}, order=[]) -%}
+                      {%- for r in _cv_rows -%}
+                        {%- set eid = r.entity_id -%}
+                        {%- if eid in ns.by -%}
+                          {%- set o = ns.by[eid] -%}
+                          {%- set ns.by = dict(ns.by, **{eid: dict(o, sources=(o.sources + [r.source]))}) -%}
+                        {%- else -%}
+                          {%- set ns.order = ns.order + [eid] -%}
+                          {%- set ns.by = dict(ns.by, **{eid: {'entity_id': eid, 'name': r.name, 'kind': r.kind, 'state': r.state, 'raw': r.raw, 'sources': [r.source], 'device_id': (device_id(eid) or '')}}) -%}
+                        {%- endif -%}
+                      {%- endfor -%}
+                      {%- set rd = ['panel_zone', 'tagged_contact', 'watched_cover', 'exterior_lock'] -%}
+                      {%- set dev = namespace(seen={}) -%}
+                      {%- for eid in ns.order -%}
+                        {%- set o = ns.by[eid] -%}
+                        {%- if o.device_id != '' and o.device_id in dev.seen and dev.seen[o.device_id] != eid and not ('panel_zone' in o.sources and 'panel_zone' in ns.by[dev.seen[o.device_id]].sources) -%}
+                          {%- set ns.by = dict(ns.by, **{eid: dict(o, same_device_as=dev.seen[o.device_id])}) -%}
+                        {%- elif o.device_id != '' -%}
+                          {%- set dev.seen = dict(dev.seen, **{o.device_id: eid}) -%}
+                        {%- endif -%}
+                      {%- endfor -%}
+                      {%- set out = namespace(l=[]) -%}
+                      {%- for eid in ns.order -%}
+                        {%- set o = ns.by[eid] -%}
+                        {%- set inrd = (o.sources | select('in', rd) | list | count) > 0 -%}
+                        {%- set out.l = out.l + [dict(o, in_readiness=inrd, duplicate=(o.sources | count > 1) or (o.same_device_as is defined))] -%}
+                      {%- endfor -%}
+                      {{ out.l }}
+                - variables:
+                    _cv_known: "{{ _cv_openings | map(attribute='entity_id') | list }}"
+                    _cv_candidates: >-
+                      {%- set ns = namespace(l=[]) -%}
+                      {%- for s in states.binary_sensor | selectattr('attributes.device_class', 'in', ['door', 'window', 'garage_door', 'opening']) if s.entity_id not in _cv_known -%}
+                        {%- if ns.l | count < 40 -%}
+                          {%- set ns.l = ns.l + [{'entity_id': s.entity_id, 'name': s.name, 'device_class': s.attributes.get('device_class'), 'area': (area_name(s.entity_id) or ''), 'state': s.state, 'to_include': 'label it zen_door to put it in readiness and the perimeter summary'}] -%}
+                        {%- endif -%}
+                      {%- endfor -%}
+                      {%- for s in states.cover | selectattr('attributes.device_class', 'in', ['garage', 'gate', 'door']) if s.entity_id not in _cv_known -%}
+                        {%- if ns.l | count < 40 -%}
+                          {%- set ns.l = ns.l + [{'entity_id': s.entity_id, 'name': s.name, 'device_class': s.attributes.get('device_class'), 'area': (area_name(s.entity_id) or ''), 'state': s.state, 'to_include': 'label it exterior (or secure_on_arm) to put it under the cover watch and readiness'}] -%}
+                        {%- endif -%}
+                      {%- endfor -%}
+                      {{ ns.l }}
+                - variables:
+                    _cv_counts: >-
+                      {%- set c = namespace(z=0, t=0, e=0, w=0, l=0) -%}
+                      {%- for r in _cv_rows -%}
+                        {%- if r.source == 'panel_zone' -%}{%- set c.z = c.z + 1 -%}
+                        {%- elif r.source == 'tagged_contact' -%}{%- set c.t = c.t + 1 -%}
+                        {%- elif r.source == 'exterior_contact' -%}{%- set c.e = c.e + 1 -%}
+                        {%- elif r.source == 'watched_cover' -%}{%- set c.w = c.w + 1 -%}
+                        {%- elif r.source == 'exterior_lock' -%}{%- set c.l = c.l + 1 -%}
+                        {%- endif -%}
+                      {%- endfor -%}
+                      {%- set x = namespace(open=0, other=0) -%}
+                      {%- for o in _cv_openings if 'exterior_contact' in o.sources and not o.in_readiness -%}
+                        {%- if o.kind == 'contact' -%}{%- set x.open = x.open + 1 -%}{%- else -%}{%- set x.other = x.other + 1 -%}{%- endif -%}
+                      {%- endfor -%}
+                      {{ {'panels': _cv_panels | count, 'panel_zones': c.z, 'tagged_contacts_zen_door': c.t, 'exterior_contacts': c.e, 'exterior_openings_not_in_readiness': x.open, 'exterior_other_sensors': x.other, 'watched_covers': c.w, 'exterior_locks': c.l} }}
+                    _cv_gaps: >-
+                      {%- set ns = namespace(l=[]) -%}
+                      {%- if _cv_panels | count == 0 -%}{%- set ns.l = ns.l + [{'kind': 'no_panel', 'detail': 'no alarm panel is labeled alarm_panel, so no panel zones are read'}] -%}{%- endif -%}
+                      {%- for o in _cv_openings -%}
+                        {%- if not o.in_readiness and o.kind in ['contact', 'cover', 'lock'] -%}
+                          {%- set ns.l = ns.l + [{'kind': 'not_in_readiness', 'entity_id': o.entity_id, 'name': o.name, 'sources': o.sources, 'detail': 'read by ' ~ (o.sources | join(', ')) ~ ' but readiness does not check it (label it zen_door to include it): an open one would not stop the house arming'}] -%}
+                        {%- endif -%}
+                        {%- if o.state == 'unreadable' -%}
+                          {%- set ns.l = ns.l + [{'kind': 'unreadable', 'entity_id': o.entity_id, 'name': o.name, 'sources': o.sources, 'detail': 'its state cannot be read (unavailable or unknown)'}] -%}
+                        {%- endif -%}
+                      {%- endfor -%}
+                      {{ ns.l }}
+                - variables:
+                    _cv_statement: >-
+                      {%- set c = _cv_counts -%}
+                      {%- set parts = [] -%}
+                      {%- if c.panels == 0 -%}{%- set parts = parts + ['No alarm panel is labeled alarm_panel, so there is no panel coverage to read.'] -%}
+                      {%- elif c.panel_zones == 0 -%}{%- set parts = parts + ['An alarm panel is labeled but reports no zones, so readiness reads no doors or windows from it.'] -%}
+                      {%- else -%}{%- set parts = parts + [c.panel_zones ~ ' panel zones are read by readiness (the panel knows its own doors, windows and motion).'] -%}{%- endif -%}
+                      {%- if c.tagged_contacts_zen_door == 0 -%}{%- set parts = parts + ['No separate sensors are labeled zen_door. That means no extra contacts on top of the panel, not a gap in the panel coverage.'] -%}
+                      {%- else -%}{%- set parts = parts + [c.tagged_contacts_zen_door ~ ' separate sensors labeled zen_door are checked by readiness as well.'] -%}{%- endif -%}
+                      {%- if c.exterior_openings_not_in_readiness > 0 -%}{%- set parts = parts + [c.exterior_openings_not_in_readiness ~ ' door or window sensors labeled exterior are read by the perimeter summary but not by readiness.'] -%}{%- endif -%}
+                      {%- if c.exterior_other_sensors > 0 -%}{%- set parts = parts + [c.exterior_other_sensors ~ ' other sensors labeled exterior (motion and the like) feed the perimeter summary; they are not openings.'] -%}{%- endif -%}
+                      {%- if c.watched_covers > 0 -%}{%- set parts = parts + [c.watched_covers ~ ' covers are under the cover watch (garage doors and gates); readiness checks them too, so one left open stops the house arming.'] -%}{%- endif -%}
+                      {%- if c.exterior_locks > 0 -%}{%- set parts = parts + [c.exterior_locks ~ ' exterior locks are checked for jammed or unreadable, and listed as fixable when unlocked.'] -%}{%- endif -%}
+                      {{ parts | join(' ') }}
+                - variables:
+                    result:
+                      status: ok
+                      action: coverage
+                      statement: "{{ _cv_statement | trim }}"
+                      counts: "{{ _cv_counts }}"
+                      openings: "{{ _cv_openings }}"
+                      gaps: "{{ _cv_gaps }}"
+                      candidates: "{{ _cv_candidates }}"
+                      zen_door_label:
+                        exists: "{{ label_id('zen_door') is not none }}"
+                        tagged: "{{ _cv_counts.tagged_contacts_zen_door }}"
+                        create: "Labeling is yours to approve: nothing here creates or applies a label. To put a sensor in readiness, tag it zen_door (Home Assistant label); adding the label changes readiness and the perimeter summary on their next run and nothing else."
+                      how_states_read: "Contacts: on is open, off is secure. Covers: closed is secure; open is open; opening and closing are moving (not secure); unavailable and unknown are unreadable and never count as secure. Locks: locked is secure; unlocked or open is open; jammed is jammed. Panel zones: a bypassed zone is listed as bypassed and readiness ignores it, with a note."
+                      candidates_note: "Candidates are every door, window and garage sensor nothing above covers, interior ones too (closets, pantries, bathrooms). Label only the ones that guard the outside."
+                      limits: "Duplicates are found by identical entity or by one device owning two listed entities. Two different devices that guard the same physical opening cannot be told apart from here; check area and name. A panel zone is read through the panel integration's own entity, so its door is not guessed from names."
+                      readiness_checks: "panel zones, sensors and covers labeled zen_door, the covers the cover watch reads (secure_on_arm, or exterior with device class garage, gate or door), locks labeled ext_lock"
+                      changes_nothing: true
 
             # ── LENS (r) — the security answer for other tools (Room Manager's
             # home overview first). One call, one place for each fact: readiness,
@@ -1883,6 +2082,14 @@ script:
                                   event:
                                     kind: priority_inject_clear
                                     provider_id: "security_override_{{ repeat.item.get('kind', '') }}"
+                    # A pending night-arm retry that is due (#10756): the same night-arm path runs again.
+                    - if: "{{ _sm_val.get('_night_retry') is mapping and (_sm_val.get('_night_retry', {}).get('next_ts', 0) | float(0)) <= (_sw_now_ts | float(0)) }}"
+                      then:
+                        - action: script.zen_dojotools_security_manager
+                          continue_on_error: true
+                          data:
+                            action: auto_arm_check
+                            auto_arm_trigger: night_late_retry
                     - variables:
                         result:
                           status: ok
@@ -3382,22 +3589,171 @@ script:
                         # pattern as everything else in this action. Never
                         # touches an already-armed panel (Away/Night/Vacation
                         # left alone), only arms from a genuine disarmed state.
-                        - conditions: "{{ _aa_trigger == 'night_late' }}"
+                        - conditions: "{{ _aa_trigger in ['night_late', 'night_late_retry'] }}"
                           sequence:
+                            # (#10731, #10756) The night arm asks readiness first and, if something blocks it (an open or faulted zone,
+                            # a panel that says it is not ready, a jammed or unreadable sensor or lock, an open garage), does not arm:
+                            # it says what is blocking it and writes a ledger line. An unlocked exterior lock is not a blocker: arming
+                            # locks it (lock_before_arm, default true), reads it back, and a lock that does not lock diverts the same
+                            # way. When it is diverted it tries again every 10 minutes for night_arm_retry_minutes (default 60, 0 is
+                            # off); the Sentry's sweep drives the retries, one push at the start and one when it gives up or succeeds.
+                            # If readiness cannot be read the night arm goes ahead as it always did.
                             - variables:
+                                _aa_hh_cab: "{{ states('sensor.zen_default_household_cabinet_resolved') }}"
+                                _aa_night_retry: "{{ _aa_trigger == 'night_late_retry' }}"
+                                _aa_night_rec: "{{ _sm_val.get('_night_retry') if _sm_val.get('_night_retry') is mapping else {} }}"
+                                _aa_night_mins: "{{ [_aa_cfg.get('night_arm_retry_minutes', 60) | int(60), 0] | max }}"
                                 _aa_night_entertaining_blocked: "{{ _aa_cfg.get('entertaining_blocks_night_arm', false) | bool(false) and states('input_boolean.zen_entertaining') == 'on' }}"
                             - variables:
-                                _aa_night_will_arm: "{{ _aa_cfg.get('night_arm_enabled', false) | bool(false) and not _aa_night_entertaining_blocked and _aa_panel_entity != '' and states(_aa_panel_entity) == 'disarmed' }}"
-                            - if: "{{ _aa_night_will_arm }}"
+                                _aa_night_stale: "{{ _aa_night_retry and ((_aa_night_rec | count) == 0 or states('sensor.zen_home_mode') != 'Night-Late' or _aa_night_entertaining_blocked or (_aa_panel_entity != '' and states(_aa_panel_entity) != 'disarmed')) }}"
+                            - variables:
+                                _aa_night_gaveup: "{{ _aa_night_retry and not _aa_night_stale and (_aa_night_rec.get('until_ts', 0) | float(0)) < now().timestamp() }}"
+                                _aa_night_will_arm: "{{ _aa_cfg.get('night_arm_enabled', false) | bool(false) and not _aa_night_entertaining_blocked and _aa_panel_entity != '' and states(_aa_panel_entity) == 'disarmed' and not _aa_night_stale and not (_aa_night_retry and (_aa_night_rec.get('until_ts', 0) | float(0)) < now().timestamp()) }}"
+                                _aa_night_diverted: false
+                                _aa_night_blockers: []
+                                _aa_night_rd: {}
+                                _aa_night_lock_failed: []
+                                _aa_night_why: ""
+                            - if: "{{ _aa_night_will_arm and (_aa_cfg.get('night_arm_alert_if_not_ready', true) | bool(true)) }}"
+                              then:
+                                - action: script.zen_dojotools_security_manager
+                                  continue_on_error: true
+                                  data:
+                                    action: readiness
+                                  response_variable: _aa_night_rd_raw
+                                - variables:
+                                    _aa_night_rd: "{{ (_aa_night_rd_raw.get('result', {})) if (_aa_night_rd_raw is defined and _aa_night_rd_raw is mapping) else {} }}"
+                                - variables:
+                                    _aa_night_blockers: "{{ _aa_night_rd.get('blockers', []) if _aa_night_rd is mapping else [] }}"
+                                - variables:
+                                    _aa_night_diverted: "{{ (_aa_night_blockers | count) > 0 }}"
+                                    _aa_night_why: "{{ _aa_night_rd.get('summary', 'Something is open, faulted or cannot be read.') if (_aa_night_blockers | count) > 0 else '' }}"
+                            # Lock first: only when nothing else blocks it, only the exterior locks that are unlocked.
+                            - variables:
+                                _aa_night_lock_first: "{{ _aa_cfg.get('lock_before_arm', true) | bool(true) }}"
+                                _aa_night_todo: >-
+                                  {{ label_entities('ext_lock') | select('match', 'lock\\.') | select('is_state', ['unlocked', 'unlocking']) | list }}
+                            - if: "{{ _aa_night_will_arm and not _aa_night_diverted and _aa_night_lock_first and (_aa_night_todo | count) > 0 }}"
+                              then:
+                                - action: lock.lock
+                                  continue_on_error: true
+                                  target:
+                                    entity_id: "{{ _aa_night_todo }}"
+                                - wait_template: "{{ _aa_night_todo | select('is_state', 'locked') | list | count == _aa_night_todo | count }}"
+                                  timeout: "00:00:25"
+                                  continue_on_timeout: true
+                            - variables:
+                                _aa_night_lock_failed: >-
+                                  {%- set ns = namespace(out=[]) -%}
+                                  {%- if _aa_night_will_arm and not _aa_night_diverted and _aa_night_lock_first -%}
+                                    {%- for eid in label_entities('ext_lock') | select('match', 'lock\\.') | list if states(eid) != 'locked' -%}
+                                      {%- set ns.out = ns.out + [{'entity_id': eid, 'name': state_attr(eid, 'friendly_name') | default(eid, true)}] -%}
+                                    {%- endfor -%}
+                                  {%- endif -%}
+                                  {{ ns.out }}
+                            - variables:
+                                _aa_night_diverted: "{{ _aa_night_diverted or (_aa_night_lock_failed | count) > 0 }}"
+                                _aa_night_why: "{{ _aa_night_why if _aa_night_why != '' else (('Could not lock ' ~ (_aa_night_lock_failed | map(attribute='name') | join(', ')) ~ '.') if (_aa_night_lock_failed | count) > 0 else '') }}"
+                            # What the household is told, once at the start, once at the end.
+                            - if: "{{ _aa_night_diverted and not _aa_night_retry }}"
+                              then:
+                                - action: script.zen_dojotools_postman
+                                  continue_on_error: true
+                                  data:
+                                    mode: resolve_and_dispatch
+                                    title: "Night arm skipped"
+                                    message: "The house did not arm for the night. {{ _aa_night_why }}{{ ' I will try again every 10 minutes for the next ' ~ _aa_night_mins ~ ' minutes.' if _aa_night_mins > 0 else '' }}"
+                                    urgency: 5
+                                    channel_hint: push
+                                    caller_token: security_manager_night
+                                - action: script.zen_dojotools_security_manager
+                                  continue_on_error: true
+                                  data:
+                                    action: ledger_add
+                                    ledger_kind: night_arm_blocked
+                                    ledger_source: night_arm
+                                    ledger_summary: "Night arm skipped: {{ _aa_night_why }}"
+                            - if: "{{ _aa_night_will_arm and not _aa_night_diverted }}"
                               then:
                                 - action: alarm_control_panel.alarm_arm_home
                                   target: { entity_id: "{{ _aa_panel_entity }}" }
+                            - if: "{{ _aa_night_will_arm and not _aa_night_diverted and _aa_night_retry }}"
+                              then:
+                                - action: script.zen_dojotools_postman
+                                  continue_on_error: true
+                                  data:
+                                    mode: resolve_and_dispatch
+                                    title: "Armed for the night"
+                                    message: "The house is armed for the night now (it was blocked earlier and cleared)."
+                                    urgency: 4
+                                    channel_hint: push
+                                    caller_token: security_manager_night
+                                - action: script.zen_dojotools_security_manager
+                                  continue_on_error: true
+                                  data:
+                                    action: ledger_add
+                                    ledger_kind: night_arm_retry_armed
+                                    ledger_source: night_arm
+                                    ledger_summary: "Night arm succeeded on retry {{ (_aa_night_rec.get('tries', 0) | int(0)) + 1 }}."
+                            - if: "{{ _aa_night_gaveup }}"
+                              then:
+                                - action: script.zen_dojotools_postman
+                                  continue_on_error: true
+                                  data:
+                                    mode: resolve_and_dispatch
+                                    title: "Night arm gave up"
+                                    message: "The house still has not armed for the night after {{ _aa_night_mins }} minutes of trying. {{ _aa_night_rec.get('why', '') }} Arm it by hand once that is fixed."
+                                    urgency: 5
+                                    channel_hint: push
+                                    caller_token: security_manager_night
+                                - action: script.zen_dojotools_security_manager
+                                  continue_on_error: true
+                                  data:
+                                    action: ledger_add
+                                    ledger_kind: night_arm_gave_up
+                                    ledger_source: night_arm
+                                    ledger_summary: "Night arm gave up after {{ _aa_night_rec.get('tries', 0) }} retries. {{ _aa_night_rec.get('why', '') }}"
+                            # The retry record in the drawer: set or advanced while it is diverted, cleared when it armed, gave up
+                            # or became pointless (someone armed it, the mode changed).
+                            - variables:
+                                _aa_night_rec_new: >-
+                                  {%- if _aa_night_will_arm and _aa_night_diverted and _aa_night_mins > 0 -%}
+                                    {{ {'until_ts': ((_aa_night_rec.get('until_ts', 0) | float(0)) if _aa_night_retry else (now().timestamp() + _aa_night_mins * 60)),
+                                        'next_ts': now().timestamp() + 600, 'tries': ((_aa_night_rec.get('tries', 0) | int(0)) + 1) if _aa_night_retry else 0,
+                                        'why': _aa_night_why} }}
+                                  {%- endif -%}
+                                _aa_night_rec_write: "{{ (_aa_night_will_arm and _aa_night_diverted and _aa_night_mins > 0) or (_aa_night_rec | count) > 0 or _aa_night_stale }}"
+                            - if: "{{ _aa_night_rec_write and ((_aa_night_rec | count) > 0 or (_aa_night_rec_new | string | trim) != '') }}"
+                              then:
+                                - variables:
+                                    _aa_night_new_val: >-
+                                      {%- set ns = namespace(d={}) -%}
+                                      {%- for k, v in _sm_val.items() if k != '_night_retry' -%}{%- set ns.d = ns.d | combine({k: v}) -%}{%- endfor -%}
+                                      {%- if (_aa_night_rec_new | string | trim) != '' -%}{%- set ns.d = ns.d | combine({'_night_retry': _aa_night_rec_new}) -%}{%- endif -%}
+                                      {{ ns.d }}
+                                - action: script.zen_sutra_filecabinet
+                                  continue_on_error: true
+                                  data:
+                                    mode: update
+                                    write_mode: replace
+                                    force_action: true
+                                    volume_entity_id: ["{{ _aa_hh_cab }}"]
+                                    key: security_manager
+                                    value: "{{ _aa_night_new_val | tojson }}"
+                                    caller_token: "{{ _token }}/security_manager_night_retry"
                             - variables:
                                 result:
                                   status: ok
                                   action: auto_arm_check
                                   result: night_late_handled
-                                  armed: "{{ _aa_night_will_arm }}"
+                                  retry: "{{ _aa_night_retry }}"
+                                  armed: "{{ _aa_night_will_arm and not _aa_night_diverted }}"
+                                  diverted_not_ready: "{{ _aa_night_diverted }}"
+                                  why: "{{ _aa_night_why }}"
+                                  blockers: "{{ _aa_night_blockers }}"
+                                  locks_failed: "{{ _aa_night_lock_failed }}"
+                                  retry_after_minutes: "{{ 10 if (_aa_night_rec_new | string | trim) != '' else 0 }}"
+                                  gave_up: "{{ _aa_night_gaveup }}"
                                   entertaining_blocked: "{{ _aa_night_entertaining_blocked }}"
 
                         # -- Away home_mode: arm Away, only if currently disarmed --
@@ -3780,43 +4136,85 @@ script:
                                           zenos.actuation.security_control cert level {{ _arm_cert_level }} is below the required minimum (1). Certify the default agent via persona_editor to enable arm/disarm.
                                         {%- endif -%}
                           default:
-                            - choose:
-                                - conditions: "{{ _arm_mode == 'away' }}"
-                                  sequence:
-                                    - action: alarm_control_panel.alarm_arm_away
-                                      target: { entity_id: "{{ _arm_panel_entity }}" }
-                                - conditions: "{{ _arm_mode == 'home' }}"
-                                  sequence:
-                                    - action: alarm_control_panel.alarm_arm_home
-                                      target: { entity_id: "{{ _arm_panel_entity }}" }
-                                - conditions: "{{ _arm_mode == 'night' }}"
-                                  sequence:
-                                    - action: alarm_control_panel.alarm_arm_night
-                                      target: { entity_id: "{{ _arm_panel_entity }}" }
-                                - conditions: "{{ _arm_mode == 'vacation' }}"
-                                  sequence:
-                                    - action: alarm_control_panel.alarm_arm_vacation
-                                      target: { entity_id: "{{ _arm_panel_entity }}" }
-                            - action: script.zen_dojotools_event_emitter
-                              continue_on_error: true
-                              data:
-                                mode: emit
-                                component: security_manager
-                                kind: panel_armed
-                                severity: info
-                                summary: "Panel armed ({{ _arm_mode }}) via zen_dojotools_security_manager."
-                                metadata:
-                                  arm_mode: "{{ _arm_mode }}"
-                                  entity_id: "{{ _arm_panel_entity }}"
-                                  caller_token: "{{ _token }}"
+                            # Lock first (#10756): the exterior locks the house arms with are secured as part of arming, then read back.
+                            # An unlocked lock is not a reason to refuse; a lock that does not lock (open, jammed, unavailable, or it just
+                            # does not answer in 25 seconds) is, and it is named. lock_before_arm (default true) turns this off.
                             - variables:
-                                result:
-                                  status: ok
-                                  action: arm
-                                  arm_mode: "{{ _arm_mode }}"
-                                  entity_id: "{{ _arm_panel_entity }}"
-                                  state: "{{ states(_arm_panel_entity) }}"
-
+                                _ar_cfg: >-
+                                  {%- set cab = states('sensor.zen_default_household_cabinet_resolved') -%}
+                                  {%- set v = state_attr(cab, 'variables') if cab not in ['', 'unknown', 'unavailable'] else none -%}
+                                  {%- set d = v.get('security_manager', {}) if v is mapping else {} -%}
+                                  {%- set val = d.get('value', d) if d is mapping else {} -%}
+                                  {%- set val = (val | from_json({})) if val is string else val -%}
+                                  {{ (val.get('_auto_arm_config', {}) if val is mapping else {}) }}
+                            - variables:
+                                _ar_lock_first: "{{ _ar_cfg.get('lock_before_arm', true) | bool(true) }}"
+                                _ar_todo: >-
+                                  {{ label_entities('ext_lock') | select('match', 'lock\\.') | select('is_state', ['unlocked', 'unlocking']) | list }}
+                            - if: "{{ _ar_lock_first and (_ar_todo | count) > 0 }}"
+                              then:
+                                - action: lock.lock
+                                  continue_on_error: true
+                                  target:
+                                    entity_id: "{{ _ar_todo }}"
+                                - wait_template: "{{ _ar_todo | select('is_state', 'locked') | list | count == _ar_todo | count }}"
+                                  timeout: "00:00:25"
+                                  continue_on_timeout: true
+                            - variables:
+                                _ar_failed: >-
+                                  {%- set ns = namespace(out=[]) -%}
+                                  {%- if _ar_lock_first -%}
+                                    {%- for eid in label_entities('ext_lock') | select('match', 'lock\\.') | list if states(eid) != 'locked' -%}
+                                      {%- set ns.out = ns.out + [{'entity_id': eid, 'name': state_attr(eid, 'friendly_name') | default(eid, true), 'state': states(eid)}] -%}
+                                    {%- endfor -%}
+                                  {%- endif -%}
+                                  {{ ns.out }}
+                            - if: "{{ (_ar_failed | count) > 0 }}"
+                              then:
+                                - variables:
+                                    result:
+                                      status: error
+                                      error: lock_failed
+                                      detail: "Not armed: {{ _ar_failed | map(attribute='name') | join(', ') }} did not lock ({{ _ar_failed | map(attribute='state') | unique | join(', ') }}). Nothing was armed."
+                                      locks: "{{ _ar_failed }}"
+                                      entity_id: "{{ _arm_panel_entity }}"
+                              else:
+                                - choose:
+                                    - conditions: "{{ _arm_mode == 'away' }}"
+                                      sequence:
+                                        - action: alarm_control_panel.alarm_arm_away
+                                          target: { entity_id: "{{ _arm_panel_entity }}" }
+                                    - conditions: "{{ _arm_mode == 'home' }}"
+                                      sequence:
+                                        - action: alarm_control_panel.alarm_arm_home
+                                          target: { entity_id: "{{ _arm_panel_entity }}" }
+                                    - conditions: "{{ _arm_mode == 'night' }}"
+                                      sequence:
+                                        - action: alarm_control_panel.alarm_arm_night
+                                          target: { entity_id: "{{ _arm_panel_entity }}" }
+                                    - conditions: "{{ _arm_mode == 'vacation' }}"
+                                      sequence:
+                                        - action: alarm_control_panel.alarm_arm_vacation
+                                          target: { entity_id: "{{ _arm_panel_entity }}" }
+                                - action: script.zen_dojotools_event_emitter
+                                  continue_on_error: true
+                                  data:
+                                    mode: emit
+                                    component: security_manager
+                                    kind: panel_armed
+                                    severity: info
+                                    summary: "Panel armed ({{ _arm_mode }}) via zen_dojotools_security_manager."
+                                    metadata:
+                                      arm_mode: "{{ _arm_mode }}"
+                                      entity_id: "{{ _arm_panel_entity }}"
+                                      caller_token: "{{ _token }}"
+                                - variables:
+                                    result:
+                                      status: ok
+                                      action: arm
+                                      arm_mode: "{{ _arm_mode }}"
+                                      entity_id: "{{ _arm_panel_entity }}"
+                                      state: "{{ states(_arm_panel_entity) }}"
             # ── DISARM (d) — security_control cert AND a fresh live ack, ALWAYS ──
             # Direct security analog of locks' exterior-unlock gate: disarming
             # reduces security, so cert alone is never enough, no matter how
@@ -3992,7 +4390,8 @@ script:
                     _sm_actions:
                       read_state: "Default. Full panel snapshot: state, zones (open/fault/bypass), system health, keypad, chime, panic buttons, cameras_by_area. Read, no cert."
                       query: "List every alarm_control_panel entity tagged label:alarm_panel with its live state. Read, no cert."
-                      readiness: "Can the house arm now? Returns ready, blockers (a pending or triggered panel, the panel saying it is not ready, an open or faulted panel zone that is not bypassed, an open or unreadable labeled door, window or garage door, a jammed or unreadable exterior lock), fixable (unlocked exterior locks), notes (bypassed zones), blind (nothing visible was checked) and a one-line summary. Reads the panel's own zones and labels alarm_panel, zen_door, ext_lock. Read, no cert."
+                      coverage: "The physical openings the house knows about, one list, each with its source (panel zone, sensor labeled zen_door, sensor labeled exterior, watched cover, exterior lock), its state read plainly (secure, open, moving, jammed, fault, bypassed, unreadable), whether readiness checks it, and duplicates. Also gaps (read by something but not by readiness; unreadable), candidate sensors nothing covers, and a plain statement that zero zen_door sensors is not zero panel coverage. Read, no cert, changes nothing, labels are yours to approve."
+                      readiness: "Can the house arm now? An unlocked exterior lock is not a blocker: arming locks it first and reads it back (will_lock lists them). Returns ready, blockers (a pending or triggered panel, the panel saying it is not ready, an open or faulted panel zone that is not bypassed, an open or unreadable labeled door, window or garage door, a jammed or unreadable exterior lock), fixable (unlocked exterior locks), notes (bypassed zones), blind (nothing visible was checked) and a one-line summary. Reads the panel's own zones and labels alarm_panel, zen_door, ext_lock. Read, no cert."
                       override_list: "The temporary overrides in force (a change the system made to the panel on its own, for example Away to Home while the vacuum runs): kind, from, to, why, since, expires_at, minutes_left, ceiling. Read, no cert. Say so when asked about security."
                       override_set: "Internal -- the automation that owns a behavior begins or extends an override (override_kind, override_from, override_to, override_reason, override_minutes, override_max_minutes, override_consent). Refused from any user or agent session."
                       override_end: "Internal -- remove an override (override_kind) and return the record so the caller can revert. Refused from any user or agent session."
@@ -4022,7 +4421,8 @@ script:
                       actions:
                         read_state: "Default. Full panel snapshot: state, zones (open/fault/bypass), system health, keypad, chime, panic buttons, cameras_by_area. Read, no cert."
                         query: "List every alarm_control_panel entity tagged label:alarm_panel with its live state. Read, no cert."
-                        readiness: "Can the house arm now? Returns ready, blockers (a pending or triggered panel, the panel saying it is not ready, an open or faulted panel zone that is not bypassed, an open or unreadable labeled door, window or garage door, a jammed or unreadable exterior lock), fixable (unlocked exterior locks), notes (bypassed zones), blind (nothing visible was checked), checked counts and a one-line summary. Reads the panel's own zones and labels alarm_panel, zen_door, ext_lock. Read, no cert."
+                        coverage: "The physical openings the house knows about, one list, each with its source (panel zone, sensor labeled zen_door, sensor labeled exterior, watched cover, exterior lock), its state read plainly (secure, open, moving, jammed, fault, bypassed, unreadable), whether readiness checks it, and duplicates. Also gaps (read by something but not by readiness; unreadable), candidate sensors nothing covers, and a plain statement that zero zen_door sensors is not zero panel coverage. Read, no cert, changes nothing, labels are yours to approve."
+                        readiness: "Can the house arm now? An unlocked exterior lock is not a blocker: arming locks it first and reads it back (will_lock lists them). Returns ready, blockers (a pending or triggered panel, the panel saying it is not ready, an open or faulted panel zone that is not bypassed, an open or unreadable labeled door, window or garage door, a jammed or unreadable exterior lock), fixable (unlocked exterior locks), notes (bypassed zones), blind (nothing visible was checked), checked counts and a one-line summary. Reads the panel's own zones and labels alarm_panel, zen_door, ext_lock. Read, no cert."
                         override_list: "The temporary overrides in force (a change the system made to the panel on its own, for example Away to Home while the vacuum runs): kind, from, to, why, since, expires_at, minutes_left, ceiling. Read, no cert. Say so when asked about security."
                         override_set: "Internal -- the automation that owns a behavior begins or extends an override. The expiry never passes the override's start plus its ceiling (default 180 min); a longer ask is clamped and counted. Refused from any user or agent session."
                         override_end: "Internal -- remove an override and return the record so the caller can revert. Refused from any user or agent session."
@@ -4041,10 +4441,10 @@ script:
                         arm_mode: "away | home | night | vacation. Required for action=arm."
                         panel: "alarm_control_panel entity_id override. Omit to auto-discover via label:alarm_panel."
                         policy_patch: "JSON string, event_type -> policy overrides. Required for set_alert_policy. Event types: alarm_triggered, alarm_pending, alarm_arm_away, alarm_arm_home, alarm_arm_night, alarm_disarm, panel_fault, smoke_co, door_open_armed, door_open_night, garage_open_armed, lock_unlocked_armed, lock_unlocked_night, lock_changed, person_detected_armed. Per-entry keys: urgency (1-10), notify (bool), channel_hint, title."
-                        auto_arm_patch: "JSON string for auto_arm_config, partial merge. See auto_arm_config field docs for the full key list (auto_arm_enabled, vac_arm_override_enabled, notify_occupied_while_away, dusk_lights_enabled, dusk_offset_min, dawn_offset_min, arrival_lights_enabled, arrival_lights_minutes, arrival_lights_dark_elevation, arrival_lights_residents, night_arm_enabled, mode_away_arm_enabled, entertaining_blocks_night_arm, alarm_drives_home_mode_enabled, disarm_occupies_arrival_area_enabled, lock_disarm_enabled, cover_watch_enabled, cover_left_open_minutes, cover_day_policy, cover_secure_close_enabled, cover_armed_policy, cover_night_close_enabled, cover_wind_close_enabled, cover_wind_policy, cover_wind_threshold, appliance_sentry_enabled, appliance_sentry_minutes)."
+                        auto_arm_patch: "JSON string for auto_arm_config, partial merge. See auto_arm_config field docs for the full key list (auto_arm_enabled, vac_arm_override_enabled, notify_occupied_while_away, dusk_lights_enabled, dusk_offset_min, dawn_offset_min, arrival_lights_enabled, arrival_lights_minutes, arrival_lights_dark_elevation, arrival_lights_residents, night_arm_enabled, night_arm_alert_if_not_ready, lock_before_arm, night_arm_retry_minutes, mode_away_arm_enabled, entertaining_blocks_night_arm, alarm_drives_home_mode_enabled, disarm_occupies_arrival_area_enabled, lock_disarm_enabled, cover_watch_enabled, cover_left_open_minutes, cover_day_policy, cover_secure_close_enabled, cover_armed_policy, cover_night_close_enabled, cover_wind_close_enabled, cover_wind_policy, cover_wind_threshold, appliance_sentry_enabled, appliance_sentry_minutes)."
                         auto_arm_trigger: "Internal -- which event fired auto_arm_check (occupancy|vac_started|vac_docked|override_expired|and the panel, lock and home-mode triggers). Set by the companion automation, not for direct agent calls."
                       cert_gates:
-                        read_tier: "read_state, query, readiness, override_list, activity, lens, get_policy -- always open, no cert."
+                        read_tier: "read_state, query, readiness, coverage, override_list, activity, lens, get_policy -- always open, no cert."
                         internal_tier: "auto_arm_check, override_set, override_end, override_sweep, ledger_add -- refused from any session that has a user; only the automations that own a behavior call them."
                         act_tier: "arm, set_alert_policy, and auto_arm_config with an auto_arm_patch -- require the zenos.actuation.security_control cert (same resolve_caller_identity chokepoint as locks' zenos.actuation.lock_control). auto_arm_config with no patch is a read and needs no cert."
                         disarm_tier: "disarm -- zenos.actuation.security_control cert PLUS a fresh live household-admin ack every single call, never reusable."
@@ -4610,7 +5010,7 @@ automation:
           {% set d = v.get('security_manager', {}) if v is mapping else {} %}
           {% set val = d.get('value', d) if d is mapping else {} %}
           {% set val = (val | from_json({})) if val is string else val %}
-          {{ (val.get('_overrides', {}) | count) > 0 if val is mapping else false }}
+          {{ ((val.get('_overrides', {}) | count) > 0 or (val.get('_night_retry') is mapping)) if val is mapping else false }}
     actions:
       - action: script.zen_dojotools_security_manager
         data:

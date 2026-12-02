@@ -3,7 +3,7 @@
 #
 # Scripts:
 #   zen_dojotools_supersummary: SuperSummary - Whole-Home Synthesizer (v4.10.1)
-#   zen_dojotools_ninja_summarizer: Ninja Summarizer - Per-Component Kata Writer (v5.12.0)
+#   zen_dojotools_ninja_summarizer: Ninja Summarizer - Per-Component Kata Writer (v5.13.0)
 #
 # supersummary 4.10.1 (#10795): logs when the model call is submitted and when it returns.
 # supersummary 4.10.0 (#10763): each active component carries its age and staleness
@@ -11,6 +11,8 @@
 #   drain router uses) and stale ones are listed (review_data.stale_components). The rollup is
 #   told a stale component is the last known state: say its age, never present it as current,
 #   never raise urgency from it alone.
+# ninja 5.13.0 (#10764): the Ninja and SuperSummary ask for the model-spend capability zenos.inference.summarize (stage s) right before the model
+#   call: logged until the operator turns enforcement on, then refused with inference_not_granted, no provider asked. Declared in the Ninja manifest.
 # ninja 5.12.0 (#10775): a direct tool act is sent by the shared act emitter (zen_sutra_act), which re-checks the same gate, sends through the
 #   dispatcher, waits for the return, logs the events and stamps the cooldown. A Ninja-to-Ninja chain act and a tool on the old act whitelist keep the
 #   Ninja's own send. The shadow parity hook of 5.11.0 is retired.
@@ -907,60 +909,91 @@ script:
               # ── 8. Run monk ───────────────────────────────────────────────────────
               # Phase evidence (#10795): a stall is placed before the model call, inside
               # it (a "submitted" line with no "returned" line) or after it.
+              # Model spend (#10764): zenos.inference.summarize at the seed stage, enforced only once the operator turns the
+              # read-cert switch to enforce; until then a missing grant is logged and the run goes ahead.
               - variables:
-                  _monk_submitted: "{{ as_timestamp(now()) | float(0) }}"
-              - action: system_log.write
-                continue_on_error: true
-                data:
-                  level: info
-                  logger: zenos.supersummary
-                  message: >-
-                    Monk submitted: {{ prompt | string | length }} chars to
-                    {{ states('input_text.zenos_ai_task_entity') }}
-              - alias: Monk Runner
-                action: ai_task.generate_data
-                continue_on_error: true
-                data:
-                  task_name: SuperSummary Monk
-                  instructions: "{{ prompt }}"
-                  entity_id: "{{ states('input_text.zenos_ai_task_entity') }}"
-                response_variable: monk_response
-
-              - action: system_log.write
-                continue_on_error: true
-                data:
-                  level: info
-                  logger: zenos.supersummary
-                  message: >-
-                    Monk returned after
-                    {{ (as_timestamp(now()) - _monk_submitted | float(0)) | round(0) | int }} s
-                    ({{ 'data' if monk_response is defined and monk_response is mapping and monk_response.get('data', none) is not none else 'no data' }})
-              # A failed model call (error, outage, empty reply) ends the run
-              # with monk_failure and leaves the last good summary in place.
-              - alias: "Surface monk failure: emit error event if ai_task did not return data"
-                if:
-                  - condition: template
-                    value_template: >-
-                      {{ monk_response is not defined
-                         or not (monk_response is mapping)
-                         or monk_response.get('data', none) is none }}
+                  _inf_gate: >-
+                    {%- import 'zenos_ai/zen_identity.jinja' as ID -%}
+                    {{ ID.inference_gate('zenos.inference.summarize', 's') | from_json({}) }}
+              - if: "{{ _inf_gate.get('would_refuse', false) }}"
+                then:
+                  - action: system_log.write
+                    data:
+                      level: warning
+                      logger: zenos.inference
+                      message: "supersummary {{ 'refused' if _inf_gate.get('blocked', false) else 'would be refused once enforced' }}: {{ _inf_gate.get('cert') }} not granted (stage {{ _inf_gate.get('stage') }}, {{ _inf_gate.get('why') }})"
+              - if: "{{ _inf_gate.get('blocked', false) }}"
                 then:
                   - event: zen_event
                     event_data:
                       event:
-                        kind: monk_failure
+                        kind: inference_refused
                         component: super_summary
-                        prompt_size_chars: "{{ prompt | string | length }}"
-                        monk_response: "{{ monk_response | default('undefined') | string | truncate(500) }}"
-                        severity: error
+                        capability: "{{ _inf_gate.get('cert') }}"
+                        severity: warn
                   - variables:
                       final_response: >-
-                        {{ {"status": "error", "error": "monk_failure",
+                        {{ {"status": "error", "error": "inference_not_granted",
+                            "capability": _inf_gate.get('cert'), "fix": _inf_gate.get('fix'),
                             "component": "super_summary",
-                            "prompt_size_chars": prompt | string | length,
-                            "monk_response_excerpt": monk_response | default({}) | string | truncate(500),
                             "caller_token": caller_token | default(""),
                             "run_started_at": started_at | default("")} }}
+              - if: "{{ final_response is not defined }}"
+                then:
+                  - variables:
+                      _monk_submitted: "{{ as_timestamp(now()) | float(0) }}"
+                  - action: system_log.write
+                    continue_on_error: true
+                    data:
+                      level: info
+                      logger: zenos.supersummary
+                      message: >-
+                        Monk submitted: {{ prompt | string | length }} chars to
+                        {{ states('input_text.zenos_ai_task_entity') }}
+                  - alias: Monk Runner
+                    action: ai_task.generate_data
+                    continue_on_error: true
+                    data:
+                      task_name: SuperSummary Monk
+                      instructions: "{{ prompt }}"
+                      entity_id: "{{ states('input_text.zenos_ai_task_entity') }}"
+                    response_variable: monk_response
+
+                  - action: system_log.write
+                    continue_on_error: true
+                    data:
+                      level: info
+                      logger: zenos.supersummary
+                      message: >-
+                        Monk returned after
+                        {{ (as_timestamp(now()) - _monk_submitted | float(0)) | round(0) | int }} s
+                        ({{ 'data' if monk_response is defined and monk_response is mapping and monk_response.get('data', none) is not none else 'no data' }})
+                  # A failed model call (error, outage, empty reply) ends the run
+                  # with monk_failure and leaves the last good summary in place.
+                  - alias: "Surface monk failure: emit error event if ai_task did not return data"
+                    if:
+                      - condition: template
+                        value_template: >-
+                          {{ monk_response is not defined
+                             or not (monk_response is mapping)
+                             or monk_response.get('data', none) is none }}
+                    then:
+                      - event: zen_event
+                        event_data:
+                          event:
+                            kind: monk_failure
+                            component: super_summary
+                            prompt_size_chars: "{{ prompt | string | length }}"
+                            monk_response: "{{ monk_response | default('undefined') | string | truncate(500) }}"
+                            severity: error
+                      - variables:
+                          final_response: >-
+                            {{ {"status": "error", "error": "monk_failure",
+                                "component": "super_summary",
+                                "prompt_size_chars": prompt | string | length,
+                                "monk_response_excerpt": monk_response | default({}) | string | truncate(500),
+                                "caller_token": caller_token | default(""),
+                                "run_started_at": started_at | default("")} }}
 
               - if: "{{ final_response is not defined }}"
                 then:
@@ -1242,7 +1275,12 @@ script:
                     'description': 'Let one background summary start another one it names',
                     'detail': 'The Ninja chain act: a component may run only the components it lists in its chain_to, each hop passes every gate on its own, a component already in the chain is refused (chain_loop) and a chain stops 3 deep (chain_depth).',
                     'gates': ['act: run kung_fu_component_id (Ninja emit, chain_to only)'],
-                    'grant_via': 'persona_editor mode=cert_req_grant cert_component=zenos.pipeline.chain cert_stages=e'}],
+                    'grant_via': 'persona_editor mode=cert_req_grant cert_component=zenos.pipeline.chain cert_stages=e'},
+                {'cert': 'zenos.inference.summarize', 'max_level': 1, 'st_ok': 's', 'display_name': 'Summarize (model spend)', 'level': 1, 'bundle': ['zenos_agent_advanced'],
+                 'description': 'Let the background summaries use the model',
+                 'detail': 'Model spend for the Ninja and SuperSummary runs. Independent of every read and seed cert. Checked right before the model call at the seed stage, so a revoke stops queued runs too. Missing it is only logged until the operator turns the read-cert switch to enforce; then a run is refused with inference_not_granted and no provider is asked.',
+                 'gates': ['the Ninja monk call (stage s)', 'the SuperSummary monk call (stage s)'], 'live_ack_required_for': [],
+                 'grant_via': 'persona_editor mode=cert_req_grant cert_component=zenos.inference.summarize cert_stages=s'}],
                   'act': {'mode': 'run', 'args': {'kung_fu_component_id': {'required': true, 'description': 'one of the components this KFC lists in chain_to'},
                                                   'chain_path': {'set_by': 'ninja'}, 'post_to_kata_cabinet': {'set_by': 'ninja'}},
                           'description': 'Run another component this one lists in its chain_to.'}} }}
@@ -1281,7 +1319,7 @@ script:
                   summary='Writes one component summary for the agent',
                   display_name='Ninja Summarizer - Per-Component Kata Writer',
                   tier='dojotools',
-                  version='5.12.0',
+                  version='5.13.0',
                   health={'configured': true, 'status': 'ok', 'notes': []},
                   required_labels=['dojotools'],
                   optional_labels=['ninja_summarizer', 'ai_summarizer'],
@@ -2568,14 +2606,46 @@ script:
         - if: "{{ final_response is not defined }}"
           then:
           # ── 7. Run monk ─────────────────────────────────────────
-          - alias: Monk Runner — Perform ai_task
-            action: ai_task.generate_data
-            continue_on_error: true
-            data:
-              task_name: "{{ kung_fu_component_id | title }} Monk"
-              instructions: "{{ prompt }}"
-              entity_id: "{{ states('input_text.zenos_ai_task_entity') }}"
-            response_variable: monk_response
+          # Model spend (#10764): the household agent must hold zenos.inference.summarize at the seed stage once the
+          # operator turns enforcement on (seed_cert_mode). Until then the run goes ahead and a missing grant is logged.
+          # Checked right before the provider call, so a revoke stops queued runs too. A refusal is typed and asks no model.
+          - variables:
+              _inf_gate: >-
+                {%- import 'zenos_ai/zen_identity.jinja' as ID -%}
+                {{ ID.inference_gate('zenos.inference.summarize', 's') | from_json({}) }}
+          - if: "{{ _inf_gate.get('would_refuse', false) }}"
+            then:
+              - action: system_log.write
+                data:
+                  level: warning
+                  logger: zenos.inference
+                  message: "ninja {{ component_slug }} {{ 'refused' if _inf_gate.get('blocked', false) else 'would be refused once enforced' }}: {{ _inf_gate.get('cert') }} not granted (stage {{ _inf_gate.get('stage') }}, {{ _inf_gate.get('why') }})"
+          - if: "{{ _inf_gate.get('blocked', false) }}"
+            then:
+              - event: zen_event
+                event_data:
+                  event:
+                    kind: inference_refused
+                    component: "{{ component_slug }}"
+                    capability: "{{ _inf_gate.get('cert') }}"
+                    severity: warn
+              - variables:
+                  final_response: >-
+                    {{ {"status": "error", "error": "inference_not_granted",
+                        "capability": _inf_gate.get('cert'), "fix": _inf_gate.get('fix'),
+                        "component": component_slug,
+                        "caller_token": caller_token | default(""),
+                        "run_started_at": started_at | default("")} }}
+          - if: "{{ final_response is not defined }}"
+            then:
+            - alias: Monk Runner — Perform ai_task
+              action: ai_task.generate_data
+              continue_on_error: true
+              data:
+                task_name: "{{ kung_fu_component_id | title }} Monk"
+                instructions: "{{ prompt }}"
+                entity_id: "{{ states('input_text.zenos_ai_task_entity') }}"
+              response_variable: monk_response
 
           - alias: Surface monk failure — emit error event if ai_task did not return data
             if:
