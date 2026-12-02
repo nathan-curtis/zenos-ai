@@ -1,4 +1,6 @@
-# Zen DojoTool Dispatcher — v5.6.9
+# Zen DojoTool Dispatcher — v5.6.13
+
+> **2026.12.0 (5.6.13):** the lens bus carries tool anchors (anchor type `tool`), and the registry keeps a provider's `anchor_match`.
 
 > **2026.12.0 (5.6.x):** the [drain router](#zen_scheduler_drain_router) works out each component's staleness from its own schedule, recovers the `system` tier too, and sends a routine `summary_request`, never a force. It writes one log line per recovery saying why. Flynn's health resummarize sends `summary_request` too. Reload automations.
 

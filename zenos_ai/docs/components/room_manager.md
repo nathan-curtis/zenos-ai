@@ -1,6 +1,8 @@
 # ZenOS-AI Room Manager (RoomReg)
 
-**Version:** 5.30.1
+**Version:** 5.31.0
+
+> **2026.12.0 (5.30.2, 5.31.0):** a rise in urgency alone refreshes the summary. `mode=state_sensor_areas` lists the area each room-state sensor has and, with `confirm_action=true`, fills a missing one (never changing a sensor already in another area), so area-based questions find the room. Run it after adding a room: a template blueprint can't name an area, so the area lives in the registry.
 
 > **2026.12.0 (5.24.0 to 5.30.1):** four more decision questions and scheduled support. Plain occupancy is settled by the room's sensors without a model, and answers about an unchanged room are reused for 3 minutes. `mode=summary` is much faster: it no longer gathers what only `home_overview` reports (weather, power and water, schedule, presence, vacuum, inventory, lenses, notices). With decision mode on, the summary is checked hourly and on room changes, runs only when enough has changed since the last one, and is never older than 4 hours. With To Do missing, the task and schedule parts say so.
 

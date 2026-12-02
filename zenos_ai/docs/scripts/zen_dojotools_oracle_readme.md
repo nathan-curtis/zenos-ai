@@ -1,10 +1,12 @@
-# Zen DojoTools Oracle — v0.10.0
+# Zen DojoTools Oracle — v0.17.1
+
+> **2026.12.0 (0.11.0 to 0.17.1):** a component you author with Scribe can carry a decision and becomes a host ([authored hosts](#authored-hosts)). `mode=compose` checks, costs and, at level 3, runs a plan of decisions in Index's own grammar ([compose](#compose)). A decision can hand its pick to the [act emitter](zen_dojotools_act_emitter_readme.md) ([decision-picked acts](#decision-picked-acts)): a preview unless you turn live acts on. The lens also answers to the tool that owns a component.
 
 > **2026.12.0 (0.5.1 to 0.10.0):** certs and settings are read again right before the model call (`config_changed`). `mode=scheduled` is `decide` for unattended runs. A template can give several questions their own outcomes, and can let Oracle reuse an answer while the evidence is unchanged. Every call writes one log line. With decision mode on, a label lookup lists the questions you can ask.
 
 > **2026.12.0 (0.5.0):** stricter contracts. A badly formed setting, question, policy or scope is refused before the host binds (`invalid_config`, `invalid_template`). What the host echoes back must be what was asked (`bind_mismatch`). Answers must match the declared questions exactly, with probabilities in range. A pinned evaluator is used or nothing is. Results say how the evaluator was chosen (`selection_basis`: `pinned` or `ha_preferred`).
 
-> **2026.12.0 (0.1.0 to 0.4.0), prototype, off by default:** Oracle is the decision service (KF6.5). It asks a small, typed question through Home Assistant's `ai_task.evaluate` and returns a typed answer. It judges and never acts. Nothing turns it on but the operator's switch, and with the switch on, an agent can ask it and the Scheduler asks it before some background summaries ([the summary gate](#the-summary-gate)). Seven components are hosts, with 31 templates ([the hosts](#the-hosts)). 0.3.0: a template names its own outcomes, and a `choice` question can be the outcome. 0.4.0: `subject=` for templates about one item, and `observed`, the raw state a judgment is about.
+> **2026.12.0 (0.1.0 to 0.4.0), prototype, off by default:** Oracle is the decision service (KF6.5). It asks a small, typed question through Home Assistant's `ai_task.evaluate` and returns a typed answer. It judges and never acts. Nothing turns it on but the operator's switch, and with the switch on, an agent can ask it and the Scheduler asks it before some background summaries ([the summary gate](#the-summary-gate)). Eight components are hosts, with 35 templates ([the hosts](#the-hosts)), and any component you author with a decision is one too. 0.3.0: a template names its own outcomes, and a `choice` question can be the outcome. 0.4.0: `subject=` for templates about one item, and `observed`, the raw state a judgment is about.
 
 **File:** `packages/zenos_ai/dojotools/dojotools_oracle.yaml`
 **Script:** `zen_dojotools_oracle` (parallel, max 10)
@@ -19,7 +21,7 @@ A background summary is expensive: the Ninja runs the component's seed and then 
 
 - **The host** (a component's tool, for example Room Manager) owns the question. It declares its decision templates: the questions, the policy thresholds and what a full summary would refresh. It also binds its own evidence.
 - **Oracle** checks the gates, checks the size, calls `ai_task.evaluate` once, validates every answer and applies the host's policy. It returns a typed decision.
-- **The consumer** (an agent, or the Scheduler) decides what to do with it. A decision never authorizes an action, and Oracle never requests or forces a summary itself.
+- **The consumer** (an agent, or the Scheduler) decides what to do with it. A decision never authorizes an action, and Oracle never requests or forces a summary itself. The one exception is a pick handed to the act emitter, which has its own gates and previews by default ([decision-picked acts](#decision-picked-acts)).
 
 Evaluation is cheap. On the reference install one question over about 500 to 700 tokens of evidence took about 0.7 s. Most of a decision's time is the host's own seed, which a full summary would run anyway.
 
@@ -34,7 +36,7 @@ Every gate must pass, or nothing is sent to a model. A missing setting takes its
 | Gate | What it checks | Who controls it |
 |---|---|---|
 | Decision switch | `input_boolean.zen_decision_enabled` is on | The operator only (below) |
-| `zenos.decision.use` | The agent may use decisions: level 1 for `decide` and `scheduled`, level 2 for `ask` | Cert grant |
+| `zenos.decision.use` | The agent may use decisions: level 1 for `decide` and `scheduled`, level 2 for `ask`, level 3 for running a `compose` plan | Cert grant |
 | `zenos.decision.component.<host>` | The agent may use this host's templates (`decide` and `scheduled`) | Cert grant |
 | Readiness | An evaluation-capable `ai_task` entity is available | Install configuration |
 | The host's seed cert | The agent may read the evidence (`decide` and `scheduled`; the host checks it when it binds) | Cert grant |
@@ -57,7 +59,8 @@ Every gate must pass, or nothing is sent to a model. A missing setting takes its
 | `templates` | Every host's decision templates (`host=` filters). Zero inference, schedules nothing. |
 | `decide` | `host=<key> decision_template=<id> [area=<area>] [subject=<item>]`: one judgment over the host's evidence. |
 | `scheduled` | `decide` for an unattended run: same fields and outcomes, with the [scheduler-stage gates](#gates). The host must support it. |
-| `by_anchor` | Lens provider: for the given labels, the questions every registered component offers and how to ask each. A listing only: no cert, no model call. `not_configured` while decision mode is off. |
+| `compose` | `plan={...}`: check and cost a plan of decisions and Index selectors, with no model call. `execute=true` runs it (decision switch and `zenos.decision.use` level 3). See [compose](#compose). |
+| `by_anchor` | Lens provider: for the given labels or tools, the questions every registered component offers and how to ask each. A listing only: no cert, no model call. `not_configured` while decision mode is off. |
 | `register`, `unregister` | Add or remove Oracle in the lens registry. With decision mode on, boot registers it by itself. |
 | `ask` | `questions={...} evidence={...} [task_name=...]`: the agent's own questions over evidence it supplies. Advisory only. |
 
@@ -148,12 +151,45 @@ evidence: {washer: done, minutes_since_done: 95, load: towels, outdoor_temp_f: 8
 | `needs_input`, `unsupported_scope` | A required `subject=` is missing, or one was given to a template that takes none (both before the bind); or the host refused the binding (an area it doesn't know, a closed ticket) |
 | `invalid_questions` | An `ask` with a bad structure; nothing was sent |
 | `config_changed` | The decision settings changed while the call ran; nothing was sent |
+| `parked`, `not_approved`, `reapproval_needed` | An authored host that isn't enabled, was never approved, or was approved for an older definition or another agent. See [authored hosts](#authored-hosts) |
 | `unsupported_stage` | The host doesn't support `scheduled` |
 | `evaluation_context_overflow` | Over `max_evaluation_tokens`; nothing was sent |
 | `evaluator_unavailable` | `reason: pinned_unavailable` (the pinned evaluator is missing, unavailable or can't evaluate) `selection_unresolved` (nothing is pinned and Home Assistant's default can't answer) or `pin_required` (`scheduled` with nothing pinned) |
 | `evaluator_error` | No answers (a provider error or refusal), or answers that failed validation |
 
 Every answer comes in the standard DojoTool envelope.
+
+---
+
+## Authored hosts
+
+A component you author with [Scribe](zen_dojotools_scribe_readme.md#decision-v5170) can carry a decision. Oracle treats it as a host:
+
+- `mode=templates` lists it (marked authored, with whether it is enabled), and `decide` binds the component's own seed as the evidence. An unattended run needs its read cert at stage `c`.
+- **Parked until enabled.** A published component with a decision is saved off. Asking it answers `parked`.
+- **Approval is part of enabling.** Enabling records the agent and a revision of the decision and the seed. A decision whose revision changed, or an unattended run by another agent, answers `reapproval_needed`; one never approved answers `not_approved`. Editing the decision turns the component off and revokes its cert.
+- **One cert per host.** With decision mode on, the tool manifest declares `zenos.decision.component.<key>` for each authored host, so it can be requested and granted. The Scheduler's [decision gate](zen_dojotools_scheduler_readme.md#the-decision-gate) asks an authored component before its summary, because it is saved scheduled by default.
+
+---
+
+## Compose
+
+`mode=compose` takes a plan in [Index](zen_dojotools_index_readme.md)'s own grammar and checks it with no model call: a composite is `{operator: AND|OR|XOR|NOT, index_1, index_2}` (`NOT` is `index_1` without whatever is in `index_2`), an Index leaf is `{label | domain | entity_ids | filter_json}`, and a decision leaf is `{decision: {host, template, area, subject}, expect: [outcomes], scope: <any node>, limit: n}`: the items of its scope whose outcome matches.
+
+- **Limits:** depth 3, 8 model calls, 15 nodes, 60 seconds. A request may lower them with `limits`, never raise them.
+- **The check** refuses unknown hosts, templates, areas, subjects and outcomes, and reports the worst-case calls and seconds.
+- **`execute=true`** runs the checked plan. It needs decision mode on and `zenos.decision.use` at level 3. Index selectors read entities and ask no model. Each decision runs one `decide` per item, up to its limit, so every host and seed cert still applies. Set and flag algebra keeps unknown apart from no: an item the plan couldn't judge is never counted as a no, and an entity with no area is never asked by area (`reason: no_area`). A house-wide decision can gate a set with `AND` or be removed with `NOT`. No new model call starts after 50 seconds, and the answer carries receipts and usage.
+- **Not built:** short-circuiting, conditionals, parent evaluation, a shared budget and unattended compose.
+
+---
+
+## Decision-picked acts
+
+An authored decision may declare an `act`: a tool, its arguments and, for a choice, the argument the pick fills. Oracle hands the pick to the [act emitter](zen_dojotools_act_emitter_readme.md) and adds an `act` block to the answer (`status`, `tool`, `pick`, `layer`, `reason`, `would_send_args`, `sent`). A refusal never changes the decision.
+
+- A go/no-go template acts on its yes outcome with the declared arguments. A choice template acts on the option chosen.
+- **`decide` always previews.** Only a `scheduled` run, on a component with live acts turned on, can send.
+- The emitter does the rest: kill switch, the tool's own emit cert at stage `e`, the declared act and arguments, the approval and a pick under 10 minutes old. See [the act emitter](zen_dojotools_act_emitter_readme.md).
 
 ---
 
@@ -230,11 +266,12 @@ Every host's rules come first: a case the rules can settle (no prior summary, no
 
 | Host (`host=`) | Tool | Templates | Docs |
 |---|---|---|---|
-| `room_manager` | Room Manager 5.30.1 | `resummary_warranted`, `room_occupancy`, `room_status`, `hold_review`, `disturbance`, `guest_ready`, `event_disposition` | [Decisions](../components/room_manager.md#decisions-kf65) |
+| `room_manager` | Room Manager 5.31.0 | `resummary_warranted`, `room_occupancy`, `room_status`, `hold_review`, `disturbance`, `guest_ready`, `event_disposition` | [Decisions](../components/room_manager.md#decisions-kf65) |
 | `weather` | Weather 1.4.0 | `forecast_changed`, `hazard_relevance`, `forecast_recheck`, `outdoor_window` (choice), `outdoor_task_reschedule` | [Decisions](zen_dojotools_weather_readme.md#decisions-kf65) |
 | `spamaster` | SpaMaster 5.11.1 | `summary_refresh`, `chemistry_attention`, `maintenance_advance`, `sensor_trust`, `soak_ready` | [Decisions](../components/spamaster.md#decisions-kf65) |
 | `servicedesk` | Service Desk 0.10.0 (Zammad) | `triage_needed`, `stalled_resurface`, `ready_to_close`, `human_decision`, `duplicate_check` | [Decisions](../plugins/zammad.md#decisions-kf65) |
 | `taskmaster` | Taskmaster 1.2.1 | `overdue_relevance`, `interrupt_now` (choice), `task_grouping`, `reminder_moment`, `schedule_conflict` | [Decisions](../kung_fu/taskmaster.md#decisions-kf65) |
+| `autovac` | Autovac 5.27.0 | `autovac_summary_refresh`, `room_candidate`, `route_disruption`, `window_fit` | [Decisions](../components/autovac.md#decisions) |
 | `water`, `electrical` | Plant 5.17.0 | `water_summary_refresh`, `water_attention`, `electrical_summary_refresh`, `load_attention` | [Decisions](../components/plant_manager.md#decisions-kf65) |
 
 ---

@@ -103,11 +103,13 @@ A component Kata can say that something needs action: `action_required`, an `urg
 2. **Emission switch.** `input_boolean.zen_action_emission_enabled` must be on. It is off on a fresh install, and it is operator-only: no agent can write it.
 3. **The emit cert.** The target tool names the cert a background act needs: the one in its `certs_required` whose `st_ok` allows the Ninja emit stage `e`. The agent the run acts as must hold that cert with stage `e`, which a person approved on a phone (Chapter 19). The act must also be one the tool declares (`act: {mode, args, description}` in its `tool_manifest`), with arguments that fit the declaration; otherwise it is refused as `no_act_declared` or `act_args_invalid`. A life-safety urgency skips this layer, as Postman's own gate does; the first two still apply.
 
+Since 2026.12.0 these layers run in the shared [act emitter](../scripts/zen_dojotools_act_emitter_readme.md), which the Ninja asks to send a direct tool act. An approved decision can send through the same rail: see [decision-picked acts](../scripts/zen_dojotools_oracle_readme.md#decision-picked-acts).
+
 A refused act is written onto the component's Kata as `act_blocked`, naming what to grant, so the refusal is visible where the decision was made.
 
 **Summaries can start other summaries.** The Ninja declares its own act, `run`, behind `zenos.pipeline.chain`. A component may start only the components it lists in `chain_to`, each hop passes every gate on its own, a component already on the chain is refused (`chain_loop`), and a chain stops three deep (`chain_depth`).
 
-> **Not yet built.** Through 2026.11.0 the old act whitelist is a bridge: an act whose cert the agent holds for interactive use only still goes through when its tool is on the list, stamped legacy, with a notice saying which stage to grant. The bridge and the list go in 2026.12.
+> **Not yet built.** Through 2026.11.0 the old act whitelist is a bridge: an act whose cert the agent holds for interactive use only still goes through when its tool is on the list, stamped legacy, with a notice saying which stage to grant. The bridge and the list go in 2027.
 
 **Ask a human.** Anything that needs attention but has no automatable action goes to `zen_dojotools_urgency_handler`, which opens or updates a task (Chapter 22). Before escalating, the summarizer checks `zen_dojotools_alertmanager mode=check_ack` for the component. If a household member has acknowledged the condition, the escalation is suppressed until the acknowledgement expires or is revoked (Chapter 15).
 

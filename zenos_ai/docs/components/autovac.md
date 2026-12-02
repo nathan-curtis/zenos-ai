@@ -1,6 +1,8 @@
 # ZenOS-AI AutoVac
 
-**Version:** 5.14.9
+**Version:** 5.27.0
+
+> **2026.12.0 (5.15.0 to 5.27.0):** decisions and hourly re-election ([Decisions](#decisions)), a hardware match and preview models ([Hardware match](#hardware-match-and-preview-models)), area cleaning by capability, wear units and one alert per crossing, purchases by the pack, delivery-checked notices, a late dock-fault look, and a background act ([Decisions](#decision-picked-clean)).
 
 > **5.14.9:** room cleaning works again for Xiaomi vacuums (not yet tested on one). The check that a vacuum belongs to the Xiaomi integration could never pass.
 **Script:** `zen_dojotools_autovac`
@@ -24,7 +26,7 @@ Key capabilities:
 * Full consumables ERP: robot provisioning, stock status, reorder, replacement logging
 * Wear sensor monitoring — alerts when parts are worn, triggers shopping and maintenance chores
 * DnD, water-low, and battery guards
-* Dual integration support: Roborock native (`vacuum.clean_area`) and legacy Xiaomi MiHome (`xiaomi_miio.vacuum_clean_segment`) — auto-detected at runtime
+* Area cleaning by capability: any vacuum that reports the `CLEAN_AREA` feature (Roborock, and Dreame, Ecovacs or Matter vacuums that report it) uses `vacuum.clean_area` with Home Assistant area names; legacy Xiaomi MiHome (`xiaomi_miio.vacuum_clean_segment`) is detected at runtime. The Roborock and Xiaomi paths are unchanged.
 
 Zero hardcoded entity IDs. All entity discovery is label-based.
 
@@ -44,6 +46,7 @@ Apply these labels in HA to wire up the integration:
 | `autovac_wear` | Optional | Roborock wear sensors | Wear % sensors — wired to consumables catalog at provision time |
 | `autovac_calendar` | Optional | `calendar.*` | Calendar entities — events with "AUTOVAC HOLD" in summary/description block runs; others surfaced as soft warnings in briefing |
 | `autovac_current_room` | Optional | `sensor.*` | Live current-room sensor. The controller tracks the rooms of a run from it, found by this label (5.14.5), so a robot swap or a renamed sensor keeps working |
+| `autovac_dock_signal` | Optional | `sensor.*`, `binary_sensor.*` | The dock's fault signals: its error enum, and its problem-class binary sensors (water tank empty and the like). Put it on the dock error enum and the dock's problem sensors so a fault that shows up after the dock event is caught (5.22.1) |
 | `autovac_status` | Optional | `sensor.*` | The robot's status sensor. While it reads as servicing (a mop wash), a dock doesn't end the run (5.14.6) |
 | `autovac_room_schedule` | Optional | Schedule entities | Room-scoped schedule — mapped to a room via matching `area_id` |
 | `autovac_blackout` | Optional | Schedule entities | While `on`: blocks the room matching its `area_id`, or all rooms if the entity has no area |
@@ -81,6 +84,8 @@ Schedules are discovered dynamically from `autovac_schedule` label — add or re
 | `run_away` | Run what the next election would run, now, because the house is empty. The controller calls it five minutes after the home mode turns Away when `run_on_away` is on. See [Run on Away](#run-on-away). Requires `zenos.autovac.operate`. |
 | `stop` | Cancel the run: empties the force-queue, marks the run cancelled and sends the vacuum home. See [Stopping a run](#stopping-a-run). Requires `zenos.autovac.operate`. |
 | `run_state` | What the vacuum is doing: `active` (cleaning, returning or paused), `queued` (rooms waiting) or `idle`. Read, no cert. |
+| `decision` | The decision templates and the latest [re-election](#decisions) answer (`last_reelection`). Read, no cert. |
+| `reelect` | Look again at which rooms could be cleaned now (decision mode on; at most every 5 minutes). Advice only: never starts or queues a run. See [Decisions](#decisions). |
 | `consumables` | ERP loop — stock, reorder, provision, replace, purchase |
 | `check_wear` | Check one or all wear sensors; alerts and queues shopping if worn and out of stock |
 | `analyze` | Post-dock map analysis — updates room last_cleaned, broadcasts completion event |
@@ -113,10 +118,33 @@ Schedules are discovered dynamically from `autovac_schedule` label — add or re
 
 `mode=summary` is a read-only seed for the `autovac` Kung Fu component, built on the Print Shop pattern ([the reference pattern](../developer_standards.md#a-complete-tool-and-component-the-reference-pattern)).
 
-- **Cert:** `zenos.autovac.status`, level 1, stages `isl` (interactive, background summary, live drawer), in the `zenos_agent_advanced` bundle. Without it the component drops out of the agent's prompt.
+- **Cert:** `zenos.autovac.status`, level 1, stages `islc` (interactive, background summary, live drawer, scheduler), in the `zenos_agent_advanced` bundle (stage `c`, the scheduler, since 5.18.0). Without it the component drops out of the agent's prompt.
 - **What it returns:** `urgency` 0 to 5, `action_required` (urgency 3 or more), `reasons`, `vacuum_state`, `battery_pct`, `can_run_now`, `blockers`, `elected_rooms`, `due_rooms`, `overdue_rooms`, `next_schedule`, `dnd`, `paused_today`, `out_of_service`, and `watch_entities` (real entity IDs, from labels).
 - **Scoring:** a vacuum error 4; low water that stops mop rooms (`water_low_action=stop`) 3; the vacuum unavailable, an open out-of-service ticket, or a room overdue by twice its interval, 2 each; low water that only warns, or a low battery, 1. `suggested_act_event` is always null: the controller already alerts on a vacuum error, and the pre-run briefing covers low water.
 - **The component** seeds from `mode=summary`, names the cert in `meta.requires`, and subscribes to `force_summary`. The controller sends a `summary_request` for it when the vacuum docks or errors; the component's 120-minute emission cooldown keeps that from repeating.
+
+---
+
+## Decisions
+
+Autovac is a host for [Oracle](../scripts/zen_dojotools_oracle_readme.md) (host `autovac`, cert `zenos.decision.component.autovac`, read cert `zenos.autovac.status`). Every answer is advice. Nothing here starts, stops or queues a run.
+
+| Template | Asks (and what's settled without a model) | Outcomes | Input |
+|---|---|---|---|
+| `autovac_summary_refresh` | Does the vacuum picture differ enough from the last vacuum summary that a fresh one is warranted? | `keep` / `refresh` (refreshes the `autovac` kata) | none |
+| `room_candidate` | Is now a good time to clean one room? A room that is disabled, skipped, not confirmed ready or not due, or a vacuum that can't run, is `not_eligible`, and a room that isn't vacant is `wait`, both without a model. | `clean_now` / `wait` / `not_eligible` | `area=` required |
+| `route_disruption` | Would sending the vacuum from its dock to one room disturb anyone on the way or there? Every room vacant is `clear`; anyone asleep, engaged or holding the room is `wait`; an unknown path, state or a change of floor is `insufficient_evidence`. | `clear` / `wait` | `area=` required |
+| `window_fit` | Can one room be reached and cleaned before the next scheduled run or blackout? Needs the room's minutes. Clear fits and misses are settled without a model; a tight fit is asked. The window is the next scheduled run or blackout, with 2 minutes allowed per room passed; a floor change or unknown path is `insufficient_evidence`. | `fits` / `does_not_fit` | `area=` required |
+
+**Room minutes.** A room may carry `minutes` (`configure`, 1 to 240, 0 clears it), or learn it from a single-room run. A figure you set is never overwritten.
+
+**Re-election** (`mode=reelect`, with decision mode on) asks the room templates unattended and keeps the latest answer in the scratch drawer (`_autovac_candidates`), shown by `mode=decision` as `last_reelection`. The controller runs it hourly at 7 past, and when the home mode or day part changes or someone arrives or leaves. The answer also carries `groups`: good rooms on one floor that fit one run together (2 minutes between rooms; a room with no minutes stands alone). Reload automations and then scripts after an upgrade, because the controller gained triggers.
+
+**Certs:** `zenos.decision.use`, `zenos.decision.component.autovac`, `zenos.autovac.status`, plus the operator's decision switch. With decision mode off, nothing here changes.
+
+### Decision-picked clean
+
+Autovac declares one act: `clean` for one enabled room (the rooms are read live from the configuration), behind the narrow cert `zenos.autovac.act`, stage `e` only, in no bundle. An approved authored decision, or a summary, can use it through the [act emitter](../scripts/zen_dojotools_act_emitter_readme.md). The clean never forces past do-not-disturb, and the room must be vacant. Live acts stay off until the operator turns them on per component, so by default a pick is a preview.
 
 ---
 
@@ -348,6 +376,16 @@ config: '{
 
 If `spare_storage_location` is omitted, all parts default to the dock location. This causes Plant `mode=managed` to show wrong storage and can produce false chore bleed from co-located machines.
 
+### Purchases by the pack
+
+`log_purchased` takes `packs=` (retail packs, converted by the part's pack size) or `amount=` (pieces), not both. It answers `ok` only when inventory recorded the purchase. A catalog provisioned before 5.16.0 stores a pack size of 1 for old presets.
+
+### Hardware match and preview models
+
+`provision` with no preset, or a preview, shows a `hardware` block: the model code the vacuum's device reports and which models list it. It is a suggestion only. `matches` carry the model, whether the preset is `shipped` or `preview_only`, and a `state`; `ambiguous` is true when a code is shared by several models, `reported_as` lists the other models it is reported for, and `confirmation_required` is true whenever there is a match. A person confirms the model and dock, then chooses with `model_preset`. Nothing is provisioned or bought from a match.
+
+Models whose parts catalog is unverified research live in `.autovac_presets_staged` (Roborock, Dreame and Ecovacs). `provision` with one of those keys returns `result: preview`, the parts and where each claim came from, and writes nothing: no products, stock, chores or reorders. Shipped presets provision as before. The code-to-model index is `.autovac_hw_codes.yaml`.
+
 ### Model Presets
 
 | Key | Model |
@@ -372,6 +410,12 @@ Presets define the parts catalog: SKUs, wear sensor keys, wear thresholds, stora
 **Scan-all path** (no `wear_entity` provided): checks every cataloged part with a mapped wear sensor. Called post-dock by automation via the `vacuum.docked` label trigger (HA 2025.12+).
 
 **Single-entity path**: checks one specific wear sensor by entity_id.
+
+**Units (5.25.0).** Each wear sensor is read in its own unit (`s`, `min`, `h`, `d` or `%`). A unit that doesn't fit the part is skipped and reported under `skipped`, an unknown reading stays unknown, and a duration below zero is overdue.
+
+**Once per crossing (5.26.0).** A worn part alerts once, when it crosses its threshold, and again only after it recovered. Purchase hints name the catalog's own brand.
+
+**Dock faults (5.22.1).** A fault that appears after the dock event, such as a water tank reporting empty a few seconds later, is caught by a second look a minute after docking (`check_wear dock_only=true`, which scans only the `autovac_dock_signal` signals).
 
 When a part is worn (`wear_pct <= threshold`):
 - If spare stock > 0: sends Postman push — "X is worn, spare on hand, run `action=log_replaced`"
@@ -417,6 +461,8 @@ It:
 Legacy `cancel` ack (old "Stop it!" button) maps to `pause_day` for backward compatibility.
 
 ### Notices
+
+Since 5.15.0 the Starting and Finished notices check what Postman answered. An error is retried once after 20 seconds, a run is marked notified only when Starting went out (so a resume tries again), and anything undelivered is logged (`zenos.autovac`).
 
 Two settings in the system config, set with `mode=configure config={"briefing_push":true}` or `{"run_notices":true}`:
 

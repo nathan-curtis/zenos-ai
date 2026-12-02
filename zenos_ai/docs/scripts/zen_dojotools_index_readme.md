@@ -1,4 +1,6 @@
-# Zen DojoTools Index — 5.3.1
+# Zen DojoTools Index — 5.4.3
+
+> **2026.12.0 (Inspect 5.3.2, Index pack 5.4.3):** a ZenOS tool script points to its own `mode=help` and `tool_manifest` (`domain_context.tool_hints`; no call is made). Inspect builds a `tool` anchor for it, and a lens that answers only for registered components is listed only where an anchor names one.
 **File:** `zen_dojotools_zen_index_readme.md`  
 **Type:** Technical Documentation  
 

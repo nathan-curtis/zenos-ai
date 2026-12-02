@@ -1,4 +1,6 @@
-# Zen DojoTools Manifest — v6.19.1 (ZenOS-AI 2026.12.0)
+# Zen DojoTools Manifest — v6.19.2 (ZenOS-AI 2026.12.0)
+
+> **2026.12.0 (6.19.2):** `structure` counts the lens providers it returns; an unreadable registry gives no count and status `partial`.
 
 > **2026.12.0 (6.19.0, 6.19.1):** `cert_audit` takes `scan_tools=` to read only the named tools, and a full audit saves which tools declare each cert and bundle. `bootstrap_kfc` keeps a component's declared `staleness_minutes` on its mounted drawer.
 

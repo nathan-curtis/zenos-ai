@@ -1,4 +1,6 @@
-# Zen DojoTools Summarizers — Ninja Summarizer v5.10.0 · SuperSummary v4.10.1
+# Zen DojoTools Summarizers — Ninja Summarizer v5.12.0 · SuperSummary v4.10.1
+
+> **2026.12.0 (Ninja 5.11.0, 5.12.0):** a direct tool act is sent by the shared [act emitter](zen_dojotools_act_emitter_readme.md), which re-checks the same gate, sends through the dispatcher, logs the same events and stamps the same cooldown. A Ninja-to-Ninja chain act and a tool on the old act whitelist keep the Ninja's own send.
 
 > **2026.12.0 (Ninja 5.10.0):** when a component's seed carries `drift_signature`, the Ninja saves it with the summary it writes. Later drift is measured against that saved picture.
 

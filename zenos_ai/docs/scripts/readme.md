@@ -59,7 +59,7 @@ Read this diagram left to right by zone: authoring fills Dojo, triggers start wo
 
 ---
 
-## 0. Zen DojoTools Scribe — v5.16.1
+## 0. Zen DojoTools Scribe — v5.22.0
 **File:** [`zen_dojotools_scribe_readme.md`](zen_dojotools_scribe_readme.md)
 
 Guided authoring and lifecycle management for KF6 artifacts. Full lifecycle: `new_thought` → `patch` → `formalize_scroll` → `publish_kfc`. MCP-exposed — Friday can run the full authoring loop without operator intervention. `zen_dojotools_kungfu_writer` is retired; Scribe is the replacement.
@@ -101,7 +101,7 @@ Identity resolver for household members and AI constructs. MCP-exposed. Resolves
 
 ---
 
-## 6. Zen DojoTools Scheduler — v5.9.0
+## 6. Zen DojoTools Scheduler — v5.9.1
 **File:** [`zen_dojotools_scheduler_readme.md`](zen_dojotools_scheduler_readme.md)
 
 Trigger orchestrator (the Abbot). Admits components by their Dojo drawer subscriptions and hands them to the `zen_abbot_launch` launcher; requests (`summary_request`, `supersummary_request`), maintenance forces (`summary_force`, `ninja_force`, `supersummary_force`), heartbeat drawer. The same file holds the Housekeeping and Safety Admit automations. Hardware triggers strip to `zen_dojotools_scheduler_custom.yaml`.
@@ -115,7 +115,7 @@ Guide: fire a component summarizer run from a real-world trigger and act on the 
 
 ---
 
-## 7. Zen DojoTools Summarizers — Ninja v5.10.0 · SuperSummary v4.10.1
+## 7. Zen DojoTools Summarizers — Ninja v5.12.0 · SuperSummary v4.10.1
 **File:** [`zen_dojotools_summarizers_readme.md`](zen_dojotools_summarizers_readme.md)
 
 The KF6 action pipeline — Ninja Summarizer (per-component kata writer) and SuperSummary (whole-home synthesizer). Both MCP-exposed. Pipeline tier split: `direct` (keeper), `ambient` (Trapper Keeper pre-digest + breadcrumb), `system` (background). Trapper Keeper pre-digests ambient-tier katas into a navigation index. SuperSummary run governor (default 300 s gap); a component at its drift threshold asks for the rollup with `supersummary_request`. Context size guard (>200K abort, 28K max_context_tokens). Three kill switches — default off; enable only after pointing at a local inference model. Both act as the household's responsible agent (2026.11.0): seeds are modes the tool declares, and acts need the emit cert held with the Ninja emit stage.
@@ -199,7 +199,7 @@ Authoritative, health-aware read/write controller for all Cabinet Volumes. Suppo
 
 ---
 
-## 17. Zen DojoTools Manifest — v6.19.1
+## 17. Zen DojoTools Manifest — v6.19.2
 **File:** [`zen_dojotools_manifest_readme.md`](zen_dojotools_manifest_readme.md)
 
 System manifest broker. Entity namespace scanning (`zen_dojotools_*`, `zen_stack_*`, `zen_sutra_*`). Modes: `cabinets` (zero-persistence cabinet health scanner), `tools`, `identity`, `labels`, `automations`, `audit`, `audit_help`, `health`, `health_refresh`, `autotag`, `publish`, `mcp_sync`, `bootstrap_stacks`, `bootstrap_kfc`, `domains`, `all`. `bootstrap_stacks` auto-registers Lens Bus providers including `script.zen_dojotools_library`. `bootstrap_kfc` auto-registers KF6 self-declaring tools — see [Building a KFC — KF6](../kung_fu/building_a_kfc.md#kf6-two-ways-in-one-contract). Domain routing table maps domains to authoritative scripts (now built dynamically from `label_entities('zen_domain_*')`, not hardcoded). UMP `tool_manifest` contract supported.
@@ -213,7 +213,7 @@ Entity-and-label correlation engine. Full topology seed chain per operand (`enti
 
 ---
 
-## 19. Zen DojoTools Inspect — v5.3.0
+## 19. Zen DojoTools Inspect — v5.3.2
 **File:** [`zen_dojotools_inspect_readme.md`](zen_dojotools_inspect_readme.md)
 
 Deep-inspection tool for entities. Names in HA's parts (`entity_name`, `device_name`, `area_name`; `friendly_name` is legacy). Labels as `{slug: description}` dict, sanitized attributes, statistics eligibility, optional device forensics, and HA registry modes (`area_info`, `floor_info`, `device_info`, `area/floor/label/zone/person/device_list`, `integration_entities`).
@@ -241,7 +241,7 @@ Unified household communications layer. Supersedes `zen_dojotools_notification_r
 
 ---
 
-## 22b. Zen DojoTool Dispatcher — v5.6.12
+## 22b. Zen DojoTool Dispatcher — v5.6.13
 **File:** [`zen_dojotools_dispatcher_readme.md`](zen_dojotools_dispatcher_readme.md)
 
 Event-driven inter-tool communication layer — fires `zen_event(kind: dojotool_call)`, routes through a single registered `choose` arm per tool, fires correlated `dojotool_return`. Unregistered tools get a structured `unknown_tool` fault instead of a hard crash. Single-automation architecture since v5.2.0 (2026.6.0) — the old two-tier dispatcher/tool-router split and its `dojotool_route` event are gone. v5.3.0 (2026.7.1) removed the dead `zen_dojotools_notification_router` compat arm (no backing script existed) and added `zen_stack_battery`. The drain router (5.6, 2026.12.0) recovers stale components with a `summary_request`, staleness worked out from each component's own schedule.
@@ -324,10 +324,17 @@ Flynn's own admin door for the identity wiring the Sentinel does at boot, before
 
 ---
 
-## 34. Zen DojoTools Oracle — v0.10.0 (2026.12.0, prototype, off by default)
+## 34. Zen DojoTools Oracle — v0.17.1 (2026.12.0, prototype, off by default)
 **File:** [`zen_dojotools_oracle_readme.md`](zen_dojotools_oracle_readme.md)
 
 The decision service (KF6.5). A host component's declared template asks a small, typed question through Home Assistant's `ai_task.evaluate` (`noul`, `choice`, `score`) and gets a typed decision back, for example whether a fresh summary is warranted. It judges and never acts. `ask` takes the agent's own questions, advisory only. Gated by the operator's `input_boolean.zen_decision_enabled`, `zenos.decision.use` and `zenos.decision.component.<host>`. Seven hosts (Room Manager, Weather, SpaMaster, Service Desk, Taskmaster, Plant water and electrical); a template names its own outcomes, and `subject=` asks about one item.
+
+---
+
+## 35. Zen DojoTools Act Emitter — v1.0.0 (2026.12.0, internal)
+**File:** [`zen_dojotools_act_emitter_readme.md`](zen_dojotools_act_emitter_readme.md)
+
+The one place a background act is gated and sent: the Ninja's act rail as its own script (`zen_sutra_act`, not MCP-exposed). Kill switch, the tool's declared emit cert at stage `e`, the declared act and arguments, and a preview mode for decision-picked acts.
 
 ---
 

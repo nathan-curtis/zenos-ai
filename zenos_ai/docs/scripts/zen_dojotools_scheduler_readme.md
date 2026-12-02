@@ -1,4 +1,6 @@
-# Zen DojoTools Scheduler — v5.9.0
+# Zen DojoTools Scheduler — v5.9.1
+
+> **2026.12.0 (5.9.1):** a room-change check stands down only for a later room change, not for a sensor that dropped and returned.
 
 > **2026.12.0 (5.8.0 to 5.9.0):** with decision mode on, a component can be asked whether a summary is worth running, and a room changing state can start the room summary. See [the decision gate](#the-decision-gate). With decision mode off, nothing changes.
 
