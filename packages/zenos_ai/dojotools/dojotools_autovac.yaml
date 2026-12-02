@@ -1,6 +1,13 @@
 ###############################################################################
 # DojoTools — Autovac
-# zen_dojotools_autovac (v5.32.2)
+# zen_dojotools_autovac (v5.33.0)
+# v5.33.0 (#10788): the staged model catalog is accepted and provisions like a shipped preset. Every model in
+#   .autovac_presets_staged is provisionable: parts are matched to the bot model, and provision seeds the installed
+#   set that ships with the vacuum (bot and dock bins), with no spares. A part marked unknown or family_claim_only is
+#   recorded operator_accepted and reorders (a staged min_stock of 0 becomes 1); an unknown pack size is 1 (a pack is a
+#   convenience, never a stop: log_purchased packs= uses 1 when the size is not given). A dock_bins part is stored
+#   as a dock part. With no model_preset, a vacuum whose device model matches exactly one catalog model provisions that
+#   one. config={"preview":true} still shows the parts and writes nothing. Only an incompatible part does not reorder.
 # v5.32.2 (#10816): a hold calendar that cannot be read blocks an unattended run instead of passing it. The
 #   briefing and the scheduled run treat an autovac_calendar that is unavailable, or whose read failed, as a
 #   hold they cannot rule out: the briefing is skipped with reason calendar_unreadable (and a push notice), the
@@ -868,8 +875,8 @@ script:
                     'status': 'mode=consumables action=status — stock levels for all parts. Returns consumables[] (part/name/amount/status ok|low|out) + shopping_actions[] listing what needs ordering.',
                     'add_to_shopping': 'mode=consumables action=add_to_shopping — auto-queue all low/out parts to Grocy shopping list in one call.',
                     'log_replaced': 'mode=consumables action=log_replaced part=<key> — record installing a spare. Consumes one from stock and executes the linked maintenance chore.',
-                    'log_purchased': 'mode=consumables action=log_purchased part=<key> amount=<pieces> OR packs=<retail packs> — record buying spares at the storage location. packs uses the part pack size and is refused when that size is unknown. Reports error unless inventory recorded the purchase.',
-                    'preview_models': 'action=provision with a key from .autovac_presets_staged (unverified research) returns result=preview and writes nothing. Shipped presets provision as before.',
+                    'log_purchased': 'mode=consumables action=log_purchased part=<key> amount=<pieces> OR packs=<retail packs> — record buying spares at the storage location. packs uses the part pack size (1 when the catalog gives none). Reports error unless inventory recorded the purchase.',
+                    'preview_models': 'action=provision with config={"preview":true} shows the parts for a model and writes nothing. Without preview it provisions the model catalog (shipped presets and the staged model catalog): the installed set that ships with the vacuum, with no spares. With no model_preset, a vacuum whose device model matches exactly one catalog model provisions that one.',
                     'part_keys': 'main_brush, side_brushes, hepa_filter, dust_bags, washable_pad, disposable_pads',
                     'wear_alerts': 'IoT wear loop fires automatically after each dock. If a part crosses its wear threshold: stock is checked, item is added to shopping list if out, Postman push sent. Recover: mode=consumables action=status to confirm, then action=log_replaced part=<key> after physically installing the spare. If result=not_found on check_wear — re-run action=provision to rebuild the wear_entity map.'
                   },
@@ -3046,6 +3053,9 @@ script:
               # A shipped preset with the same key wins.
               - variables:
                   _staged_lib: !include_dir_named .autovac_presets_staged
+              # The accepted catalog is the shipped presets and the staged models, looked up one model at a
+              # time (a shipped preset with the same key wins). They are never merged into one value: the
+              # whole catalog is far past the 262,144 character limit of a template result.
               # Hardware match (#10788): the model code the vacuum's device reports, looked up in the
               # research crosswalk (every code, exact or not, so a code shared by several models stays
               # ambiguous) and in the codes the shipped and staged models list. A suggestion only:
@@ -3064,10 +3074,10 @@ script:
                         {%- set k = c.get('model_key') -%}
                         {%- set v = _preset_lib.get(k) or _staged_lib.get(k) or {} -%}
                         {%- set ns.keys = ns.keys + [k] -%}
-                        {%- set ns.m = ns.m + [{'model_preset': k, 'state': c.get('state'), 'source': 'shipped' if k in _preset_lib else ('preview_only' if k in _staged_lib else 'not_staged'),
+                        {%- set ns.m = ns.m + [{'model_preset': k, 'state': c.get('state'), 'source': 'shipped' if k in _preset_lib else ('catalog' if k in _staged_lib else 'not_in_catalog'),
                               'model': ((v.get('brand', '') ~ ' ' ~ v.get('series', '') ~ ' ' ~ (v.get('trim') or '')) | trim)}] -%}
                       {%- endfor -%}
-                      {%- for lib, src in [(_preset_lib, 'shipped'), (_staged_lib, 'preview_only')] -%}
+                      {%- for lib, src in [(_preset_lib, 'shipped'), (_staged_lib, 'catalog')] -%}
                         {%- for k, v in lib.items() -%}
                           {%- if _hw_model in ((v.get('hardware_model_codes') or []) | map('lower') | list) and k not in ns.keys -%}
                             {%- set ns.keys = ns.keys + [k] -%}
@@ -3082,19 +3092,34 @@ script:
                         'confirmation_required': (ns.m | count) > 0 or (rep | count) > 0,
                         'note': 'Suggestion only. A code can be shared by several models and docks: confirm the model and dock, then choose with model_preset. Nothing is provisioned or bought from a match.'} }}
               - variables:
+                  _prov_auto: >-
+                    {{ _model_preset_key == '' and (_hw.get('matches') or []) | count == 1 and not (_hw.get('ambiguous', false) | bool(false)) }}
+              - variables:
+                  _model_preset_key: >-
+                    {{ (_hw.matches[0].model_preset if _prov_auto | bool(false) else _model_preset_key) | string | trim }}
+              - variables:
                   _prov_staged: >-
-                    {{ _model_preset_key not in _preset_lib and _model_preset_key in _staged_lib }}
+                    {{ (_prov_cfg.get('preview', false) | bool(false)) and (_model_preset_key in _preset_lib or _model_preset_key in _staged_lib) }}
               - if: "{{ _prov_staged | bool(false) }}"
                 then:
                   - variables:
                       response: >-
-                        {%- set m = _staged_lib[_model_preset_key] -%}
+                        {%- set m = _preset_lib.get(_model_preset_key) or _staged_lib.get(_model_preset_key) or {} -%}
                         {%- set ns = namespace(parts=[]) -%}
                         {%- for k, v in (m.get('parts') or {}).items() -%}
                           {%- set ev = (v.get('evidence') or [{}]) | first -%}
+                          {%- set st = v.get('compatibility_state', 'exact_confirmed') -%}
+                          {%- set accepted = st in ['unknown', 'family_claim_only'] -%}
+                          {%- set pk = v.get('purchase_pack_quantity') | float(0) -%}
+                          {%- set mn = v.get('min_stock') | int(0) -%}
                           {%- set ns.parts = ns.parts + [{'key': k, 'name': v.get('name_suffix'),
-                            'compatibility_state': v.get('compatibility_state', 'unknown'),
-                            'purchase_pack_quantity': v.get('purchase_pack_quantity'),
+                            'where': 'bot' if v.get('location_category', 'bot') == 'bot' else 'dock bins',
+                            'compatibility_state': 'operator_accepted' if accepted else st,
+                            'research_state': st,
+                            'purchase_pack_quantity': pk if pk > 0 else 1,
+                            'pack_size_source': 'catalog' if pk > 0 else 'default 1',
+                            'min_stock': (mn if mn > 0 else 1) if accepted else mn,
+                            'installed_set': 1,
                             'manufacturer_part_number': v.get('manufacturer_part_number'),
                             'claim': ev.get('scope_claim'), 'source': ev.get('url'), 'checked': ev.get('checked_at')}] -%}
                         {%- endfor -%}
@@ -3105,7 +3130,7 @@ script:
                           'model': ((m.get('brand', '') ~ ' ' ~ m.get('series', '') ~ ' ' ~ (m.get('trim') or '')) | trim),
                           'catalog_status': m.get('catalog_status', 'staged'),
                           'parts': ns.parts,
-                          'note': 'Preview only: nothing was written. This model is unverified research, with possibly missing parts. No products, stock, chores or reorders are created from it.'
+                          'note': 'Preview: nothing was written. The values shown are what provisioning would record (an unknown pack size is 1; unknown and family_claim_only parts are accepted and reorder). Provision without preview=true to create the products, chores and the installed set that ships with the vacuum.'
                         } }}
 
               # The active catalog belongs to a different robot: provisioning here would
@@ -3145,7 +3170,7 @@ script:
                 else:
 
                   - variables:
-                      _prov_preset:     "{{ _preset_lib.get(_model_preset_key, {}) }}"
+                      _prov_preset:     "{{ _preset_lib.get(_model_preset_key) or _staged_lib.get(_model_preset_key) or {} }}"
                       _prov_has_preset: "{{ _prov_preset | length > 0 }}"
                   # The dock's Grocy location hangs off the vacuum's HA area, so a vacuum
                   # with no area is refused here, before anything is written.
@@ -3158,9 +3183,9 @@ script:
                             {{ {
                               'mode': 'consumables', 'action': 'provision',
                               'result': 'error', 'caller_token': _caller_token,
-                              'message': 'model_preset is required. Pass model_preset=<key> with config.',
+                              'message': 'model_preset is required (no single catalog model matches this vacuum). Pass model_preset=<key> with config.',
                               'available_presets': _preset_lib.keys() | list,
-                              'preview_only_presets': _staged_lib.keys() | sort,
+                              'catalog_presets': _staged_lib.keys() | sort,
                               'hardware': _hw,
                               'hint': 'Example: model_preset=roborock_s7_maxv_ultra'
                             } if not _prov_has_preset else {
@@ -3170,7 +3195,25 @@ script:
                             } }}
                     else:
                       - variables:
-                          _prov_parts_def: "{{ _prov_preset.get('parts', {}) }}"
+                          _prov_parts_def: >-
+                            {%- set ns = namespace(d={}) -%}
+                            {%- for k, v in (_prov_preset.get('parts') or {}).items() -%}
+                              {%- set st = v.get('compatibility_state', 'exact_confirmed') -%}
+                              {%- set accepted = st in ['unknown', 'family_claim_only'] -%}
+                              {%- set cat0 = v.get('category', v.get('location_category', 'bot')) -%}
+                              {%- set pk = v.get('purchase_pack_quantity') | float(0) -%}
+                              {%- set mn = v.get('min_stock') | int(0) -%}
+                              {%- set ns.d = dict(ns.d, **{k: dict(v,
+                                  category=('dock' if cat0 in ['dock', 'dock_bins'] else 'bot'),
+                                  location_category=('bot' if v.get('location_category', 'bot') == 'bot' else 'dock_bins'),
+                                  purchase_pack_quantity=(pk if pk > 0 else 1),
+                                  min_stock=((mn if mn > 0 else 1) if accepted else mn),
+                                  compatibility_state=('operator_accepted' if accepted else st),
+                                  source_compatibility_state=st,
+                                  stock_unit=(v.get('stock_unit') or 'each'),
+                                  replacement_consumes_quantity=(v.get('replacement_consumes_quantity') or 1))}) -%}
+                            {%- endfor -%}
+                            {{ ns.d }}
                       # Derive model from preset brand/series/trim if not supplied in config
                       - variables:
                           _prov_model: >-
@@ -3398,7 +3441,7 @@ script:
                               {#- A part only reorders when its fit is exact_confirmed (v1 presets
                                   carry no compatibility_state and keep reordering). Otherwise Grocy
                                   gets min_stock 0, so nothing lands on a shopping list. -#}
-                              {%- set _reorder = pd.get('compatibility_state', 'exact_confirmed') == 'exact_confirmed' -%}
+                              {%- set _reorder = pd.get('compatibility_state', 'exact_confirmed') != 'incompatible' -%}
                               {%- set _csfx = pd.get('chore_name_suffix', '') | default('', true) | string -%}
                               {%- set ns.parts = ns.parts + [{
                                 'key':                pk,
@@ -3478,7 +3521,7 @@ script:
                                 'wear_kind':             pd.get('wear_kind', 'percent'),
                                 'wear_entity':           we,
                                 'compatibility_state':   pd.get('compatibility_state', 'exact_confirmed'),
-                                'reorder_enabled':       pd.get('compatibility_state', 'exact_confirmed') == 'exact_confirmed',
+                                'reorder_enabled':       pd.get('compatibility_state', 'exact_confirmed') != 'incompatible',
                                 'purchase_pack_quantity': pd.get('purchase_pack_quantity'),
                                 'replacement_consumes_quantity': pd.get('replacement_consumes_quantity', 1)
                               }}) -%}
@@ -3774,12 +3817,11 @@ script:
                   - variables:
                       _lp_part: "{{ _cons_catalog[_cons_part] }}"
                   - variables:
-                      _lp_pack: "{{ _lp_part.get('purchase_pack_quantity') | float(0) }}"
+                      _lp_pack: "{{ (_lp_part.get('purchase_pack_quantity') | float(0)) if (_lp_part.get('purchase_pack_quantity') | float(0)) > 0 else 1 }}"
                       _lp_refusal: >-
                         {%- if not (_cons_packs_given | bool(false)) -%}
                         {%- elif _cons_amount_given | bool(false) -%}Give amount (pieces) or packs (retail packs), not both.
                         {%- elif _cons_packs | float(0) < 1 or (_cons_packs | float(0)) % 1 != 0 -%}packs must be a whole number of 1 or more.
-                        {%- elif _lp_part.get('purchase_pack_quantity') | float(0) <= 0 -%}Pack size is not known for this part. Log the pieces with amount=.
                         {%- endif -%}
                   - if: "{{ _lp_refusal | default('', true) | string | trim != '' }}"
                     then:
@@ -5954,7 +5996,7 @@ script:
                 summary='Robot vacuum control and status',
                 display_name='Autovac',
                 tier='dojotools',
-                version='5.32.2',
+                version='5.33.0',
                 health=_autovac_health,
                 required_labels=['autovac'],
                 optional_labels=['autovac_battery','autovac_dnd','autovac_water_low','autovac_schedule','autovac_current_room','autovac_status','autovac_wear','autovac_calendar','autovac_error_detail'],

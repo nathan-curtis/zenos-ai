@@ -243,7 +243,7 @@ What the house does while the Boss is out. Each one is off until you turn it on,
 ## Added
 
 - **Security Manager 5.10.0 to 5.34.0:** `coverage` (every opening the house reads and where it comes from), a night arm that asks readiness first and tries again, arming that locks the doors, readiness, temporary overrides, the activity ledger, `lens`, the Zen Security Sentry, vacuum sync, the occupied-while-away notice, dusk and dawn lighting, arrival lights, exterior covers, the appliance sentry, a camera look when a watched cover opens, the weather close on any `cover_close_signal`, and `summary` behind `zenos.security.read`. See [Security Manager](../components/security_manager.md#coverage).
-- **Autovac 5.8.0 to 5.32.0:**
+- **Autovac 5.8.0 to 5.33.0:**
   - its own scored component, behind `zenos.autovac.status`;
   - `swap_robot`: replace your robot vacuum, and Autovac moves to the new one and keeps the old one's maintenance records. A swap locks dispatch while it runs, and one that stopped half way can be resumed;
   - the Roborock Qrevo Edge 3 Pro parts catalog; a part not confirmed for the exact model is tracked but never reordered;
@@ -254,7 +254,7 @@ What the house does while the Boss is out. Each one is off until you turn it on,
   - the vacuum's security settings;
   - [decisions](../components/autovac.md#decisions): which room is worth cleaning now, whether the route would disturb anyone, whether a room fits before the next scheduled run, hourly re-election and groups of rooms that fit one run, all advice;
   - area cleaning for any vacuum that reports it can clean by area, not only Roborock;
-  - a [hardware match](../components/autovac.md#hardware-match-and-preview-models) that suggests the model from the code your vacuum reports, and 99 preview-only models you can look at but not provision;
+  - a [hardware match](../components/autovac.md#hardware-match-and-the-model-catalog) that suggests the model from the code your vacuum reports, and a catalog of 99 more Roborock, Dreame and Ecovacs models that provision like the shipped presets, with the installed parts seeded and nothing bought;
   - purchases by the pack, wear units, one alert per crossing and a late dock-fault look;
   - [opportunistic dispatch](../components/autovac.md#opportunistic-dispatch), off by default and per room: after a re-election, a room you opted in is cleaned when the candidate, the route and the window all agree. It goes through the act emitter, and `preview` shows what it would do;
   - `allow_occupied`, for a room you are happy to clean while it is in use.

@@ -1,6 +1,8 @@
 # ZenOS-AI AutoVac
 
-**Version:** 5.32.2
+**Version:** 5.33.0
+
+> **2026.12.0 (5.33.0):** the staged model catalog provisions like a shipped preset. See [Hardware match and the model catalog](#hardware-match-and-the-model-catalog).
 
 > **2026.12.0 (5.32.2):** an unreadable hold calendar blocks unattended runs, and a hold calendar now works at all. See [Hold calendars](#hold-calendars).
 
@@ -8,7 +10,7 @@
 
 > **2026.12.0 (5.28.0, 5.29.0):** a robot swap in progress locks dispatch, and a swap that stopped half way can be resumed. See [Replacing the robot](#replacing-the-robot).
 
-> **2026.12.0 (5.15.0 to 5.27.0):** decisions and hourly re-election ([Decisions](#decisions)), a hardware match and preview models ([Hardware match](#hardware-match-and-preview-models)), area cleaning by capability, wear units and one alert per crossing, purchases by the pack, delivery-checked notices, a late dock-fault look, and a background act ([Decisions](#decision-picked-clean)).
+> **2026.12.0 (5.15.0 to 5.27.0):** decisions and hourly re-election ([Decisions](#decisions)), a hardware match and a catalog of 99 more models ([Hardware match](#hardware-match-and-the-model-catalog)), area cleaning by capability, wear units and one alert per crossing, purchases by the pack, delivery-checked notices, a late dock-fault look, and a background act ([Decisions](#decision-picked-clean)).
 
 > **5.14.9:** room cleaning works again for Xiaomi vacuums (not yet tested on one). The check that a vacuum belongs to the Xiaomi integration could never pass.
 **Script:** `zen_dojotools_autovac`
@@ -408,13 +410,21 @@ If `spare_storage_location` is omitted, all parts default to the dock location. 
 
 ### Purchases by the pack
 
-`log_purchased` takes `packs=` (retail packs, converted by the part's pack size) or `amount=` (pieces), not both. It answers `ok` only when inventory recorded the purchase. A catalog provisioned before 5.16.0 stores a pack size of 1 for old presets.
+`log_purchased` takes `packs=` (retail packs, converted by the part's pack size) or `amount=` (pieces), not both. It answers `ok` only when inventory recorded the purchase. A catalog provisioned before 5.16.0 stores a pack size of 1 for old presets, and an unknown pack size is 1.
 
-### Hardware match and preview models
+### Hardware match and the model catalog
 
-`provision` with no preset, or a preview, shows a `hardware` block: the model code the vacuum's device reports and which models list it. It is a suggestion only. `matches` carry the model, whether the preset is `shipped` or `preview_only`, and a `state`; `ambiguous` is true when a code is shared by several models, `reported_as` lists the other models it is reported for, and `confirmation_required` is true whenever there is a match. A person confirms the model and dock, then chooses with `model_preset`. Nothing is provisioned or bought from a match.
+`provision` with no preset, or a preview, shows a `hardware` block: the model code the vacuum's device reports and which models list it. It is a suggestion only. `matches` carry the model, whether the preset is `shipped` or in the staged `catalog`, and a `state`; `ambiguous` is true when a code is shared by several models, `reported_as` lists the other models it is reported for, and `confirmation_required` is true whenever there is a match. A person confirms the model and dock, then chooses with `model_preset`. Nothing is provisioned or bought from a match.
 
-Models whose parts catalog is unverified research live in `.autovac_presets_staged` (Roborock, Dreame and Ecovacs). `provision` with one of those keys returns `result: preview`, the parts and where each claim came from, and writes nothing: no products, stock, chores or reorders. Shipped presets provision as before. The code-to-model index is `.autovac_hw_codes.yaml`.
+The model catalog is the shipped presets plus the staged models in `.autovac_presets_staged` (Roborock, Dreame and Ecovacs). Every model in it provisions (5.33.0). Parts are matched to the bot model, and `provision` seeds the installed set that ships with the vacuum, bot and dock bins, with no spares.
+
+- **Fit states.** A part the research marks unknown or family-claim-only is recorded `operator_accepted` (the research state is kept) and reorders. A staged `min_stock` of 0 becomes 1. Only an `incompatible` part doesn't reorder. This also applies to the shipped Edge 3 Pro if you provision it again.
+- **Packs are a convenience, never a stop.** An unknown pack size is 1, and `log_purchased packs=` uses 1 when the catalog gives none.
+- **Dock parts.** A `dock_bins` part is stored as a dock part, and spared in the dock spare location.
+- **Choosing the model.** With no `model_preset`, a vacuum whose device model matches exactly one catalog model provisions that one. Several matches, or none, ask for `model_preset`.
+- **Preview.** `config={"preview":true}` shows the parts and writes nothing. It shows exactly what provisioning would record: the effective pack size and where it came from (`catalog` or `default 1`), `min_stock`, the fit state with the research state beside it as `research_state`, where the part lives, and the installed set. An unknown key answers with `catalog_presets`.
+
+The code-to-model index is `.autovac_hw_codes.yaml`.
 
 ### Model Presets
 
