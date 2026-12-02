@@ -1,6 +1,11 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Calendar
-# Version: 5.4.1
+# Version: 5.5.0
+# v5.5.0 (#10816): a calendar that cannot be read is reported as unreadable, never as empty. A read of
+#   several calendars carries on past one that errors; each result says status ok or unreadable (with the
+#   reason), and the answer says status partial (or error calendar_unreadable when none could be read).
+#   Create, update and delete on a calendar that is unavailable answer calendar_unavailable before any call,
+#   so nothing is half written. Reads of calendars that work answer exactly as before.
 # v5.4.1: create and update make one write. A successful MS365 create no
 #   longer also runs the generic create, and a successful MS365 update no
 #   longer also deletes and recreates. The delete+recreate update runs
@@ -249,6 +254,21 @@ script:
               final_response: >-
                 {{ ((_cal_dl_cd_raw | from_json) if _cal_dl_cd_raw is string else _cal_dl_cd_raw) | combine({'tool': 'zen_dojotools_calendar', 'caller_token': caller_token}) }}
 
+    # A calendar that is unavailable (its integration is down or setup was cancelled) cannot take a write: say so
+    # before any call, so no write is half done and the caller is not taken down.
+    - variables:
+        _cal_wr_target: >-
+          {{ calendar_entity_resolved if calendar_entity_exists else (label_target_entities[0] if label_target_entities | length > 0 else '') }}
+    - if: "{{ final_response is not defined and action_type in ['create', 'update', 'delete'] and _cal_wr_target != '' and states(_cal_wr_target) in ['unavailable', 'unknown'] }}"
+      then:
+      - variables:
+          final_response:
+            status: error
+            error: calendar_unavailable
+            calendar_entity: "{{ _cal_wr_target }}"
+            message: "{{ _cal_wr_target }} is not available right now (its integration may be down or its setup cancelled). Nothing was written."
+            caller_token: "{{ caller_token | default('') }}"
+
     - if: "{{ final_response is not defined }}"
       then:
       - choose:
@@ -391,16 +411,24 @@ script:
           - repeat:
               for_each: '{{ target_calendars }}'
               sequence:
-              - data:
-                  start_date_time: '{{ start }}'
-                  end_date_time: '{{ end }}'
-                response_variable: read_events
-                action: calendar.get_events
-                target:
-                  entity_id: '{{ repeat.item }}'
+              # The response variable is cleared first: after a failed call a value left from the previous
+              # calendar must never be read as this one's answer.
               - variables:
-                  events: '{{ read_events[repeat.item][''events''] if read_events[repeat.item]
-                    is defined else [] }}'
+                  read_events: ''
+                  _cal_read_unavail: "{{ states(repeat.item) in ['unavailable', 'unknown'] }}"
+              - if: "{{ not _cal_read_unavail }}"
+                then:
+                - data:
+                    start_date_time: '{{ start }}'
+                    end_date_time: '{{ end }}'
+                  response_variable: read_events
+                  action: calendar.get_events
+                  continue_on_error: true
+                  target:
+                    entity_id: '{{ repeat.item }}'
+              - variables:
+                  _cal_read_ok: "{{ not _cal_read_unavail and read_events is mapping and repeat.item in read_events }}"
+                  events: '{{ read_events[repeat.item][''events''] if (read_events is mapping and repeat.item in read_events) else [] }}'
               - variables:
                   event_items: >-
                     {%- set ns = namespace(items=[]) -%}
@@ -417,13 +445,17 @@ script:
                   one_result: "{{ {'calendar_entity': repeat.item, 'friendly_name': state_attr(repeat.item,
                     'friendly_name') | default(''), 'entity_name': (entity_name(repeat.item) if entity_name is defined else none), 'device_name': (device_name(repeat.item) if device_id(repeat.item) else none), 'event_count': events | length, 'events':
                     event_items | from_json if event_items is string else event_items}
-                    }}"
+                    | combine({} if _cal_read_ok else {'status': 'unreadable', 'reason': ('unavailable' if _cal_read_unavail else 'read_failed'), 'events': []}) }}"
               - variables:
                   all_event_results: '{{ all_event_results + [one_result] }}'
           - variables:
-              final_response: "{{ {'status': 'success', 'message': 'Aggregated events from
-                ' ~ (target_calendars | length) ~ ' calendars.', 'total_event_count':
+              _cal_unreadable: "{{ all_event_results | selectattr('status', 'defined') | selectattr('status', 'eq', 'unreadable') | list }}"
+          - variables:
+              final_response: "{{ {'status': ('error' if _cal_unreadable | length == all_event_results | length else ('partial' if _cal_unreadable | length > 0 else 'success')), 'message': 'Aggregated events from
+                ' ~ ((all_event_results | length) - (_cal_unreadable | length)) ~ ' of ' ~ (target_calendars | length) ~ ' calendars.' ~ (' Unreadable: ' ~ (_cal_unreadable | map(attribute='calendar_entity') | join(', ')) ~ '. Those are not empty, they could not be read.' if _cal_unreadable | length > 0 else ''), 'total_event_count':
                 all_event_results | sum(attribute='event_count'), 'results': all_event_results,
+                'unreadable_calendars': _cal_unreadable | map(attribute='calendar_entity') | list,
+                'error': ('calendar_unreadable' if _cal_unreadable | length == all_event_results | length else none),
                 'note': \"Use 'inspect' to locate event_id(s). Providers may return timestamps
                 in UTC or offset; normalize externally during UAT.\", 'caller_token': caller_token
                 | default('')} }}"
