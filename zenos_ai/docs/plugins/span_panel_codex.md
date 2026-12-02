@@ -2,7 +2,7 @@
 
 **Integration:** [`SpanPanel/span`](https://github.com/SpanPanel/span) (HACS custom component)
 **Consumes into:** `zen_dojotools_plant` (Plant Manager) — label-first discovery, no new code required
-**Status:** This is the household's actual installed main panel — highest-priority Plant Codex
+**Status:** Tested on the reference architecture: the highest-priority Plant Codex
 
 ---
 
@@ -64,7 +64,7 @@ SPAN qualifies. Room Manager's generic per-room `trouble_active` attribute (see 
 
 | SPAN sensor | Gap |
 |---|---|
-| `Battery Power`, `PV Power`, BESS sensors (`Battery Level`, `Stored Energy`, `Nameplate Capacity`) | Plant Manager has no solar/battery slots at all today. If this household has PV or a BESS commissioned on the panel, this is real future scope — not something to force onto an existing `zen_plant_*` label. Worth a ticket if/when PV or battery hardware exists here. |
+| `Battery Power`, `PV Power`, BESS sensors (`Battery Level`, `Stored Energy`, `Nameplate Capacity`) | Plant has solar and battery slots (`zen_plant_pv_power`, `zen_plant_battery_power`, `zen_plant_battery_soc`, `zen_plant_grid_power`, `zen_plant_off_grid`), read by the [electrical codex](plant_electrical_codex.md) into `mode=electric`'s nested `solar` key. If PV or a BESS is commissioned on the panel, label those sensors with them: see [EG4 Web Monitor](eg4_web_monitor_codex.md) for the slot family. |
 | `Binding Constraint`, `Import Limit`/`Export Limit`, `PCS Active` *(new, integration update — see below)* | Same PCS/BESS gap as the row above — these are Power Conversion System / inverter-side signals (grid-import limiting, active-constraint reporting) surfaced now that the integration exposes more of what the panel reports. No Plant Manager slot exists for PCS state today; same "worth a ticket if PV/battery hardware exists here" as `Battery Power`/`PV Power` above. Query-only via `zen_dojotools_inspect` for now. `Import Limit`/`Export Limit` carry `device_class: current`, which used to trip `label_suggest`'s generic current-branch matching and suggest `sub_panel` — a real per-circuit-current label — for what's actually a DSM amperage-cap setpoint, not a circuit reading; fixed, `label_suggest` now routes both to `no_slot` with an explicit reason instead. |
 | EVSE sensors (`Charger Status`, `Advertised Current`, `Lock State`) | No `zen_plant_ev_charger` slot exists. If a SPAN Drive or other EVSE is commissioned, these are currently query-only via `zen_dojotools_inspect`, not surfaced through Plant Manager. |
 | `Main Meter Consumed/Produced/Net Energy` (Wh, cumulative grid import/export, not periodic) | Doesn't cleanly fit `billing_daily`/`billing_weekly`/`billing_monthly` — those slots expect periodic-reset accumulators, and SPAN's meter energy sensors are lifetime-cumulative. If daily/monthly billing tracking is wanted, wrap these with HA's built-in `utility_meter` helper (creates a daily/monthly-reset derived sensor from any cumulative source) and label *that* derived sensor `zen_plant_billing_daily`/`_monthly`, not the raw SPAN sensor directly. |

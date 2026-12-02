@@ -4,8 +4,8 @@
 **Script:** `zen_dojotools_plant`
 
 > **Wiring a whole-panel/circuit-level energy monitor?** See the Plant
-> Codex series: [SPAN Panel](../plugins/span_panel_codex.md) (this
-> household's actual installed panel) and
+> Codex series: [SPAN Panel](../plugins/span_panel_codex.md) (tested on
+> the reference architecture) and
 > [Emporia Vue](../plugins/emporia_vue_codex.md) (clamp-style add-on).
 > Both are pure label-wiring guides — no new tool code required.
 >
@@ -66,6 +66,8 @@ All sections return `available: false` when entities are missing or unavailable.
 ---
 
 ## The Plant codexes
+
+Full reference: [the water codex](../plugins/plant_water_codex.md) and [the electrical codex](../plugins/plant_electrical_codex.md).
 
 Two read-only scripts carry Plant's water and electrical reads (2026.12.0). Neither is exposed to MCP: Plant dispatches to them when they're installed, and without one, its modes answer `not_configured` and the rest of Plant is unchanged. Neither actuates: nothing in them opens or closes a valve, opens a breaker or sheds a load. Both find everything by label (and, for circuits, by device), with no hardcoded entities.
 

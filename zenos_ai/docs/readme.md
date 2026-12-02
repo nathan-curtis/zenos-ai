@@ -97,6 +97,8 @@ Reference docs for every major ZenOS-AI tool. Each covers modes, discovery, para
 * [`components/room_manager_v3_reflex.md`](components/room_manager_v3_reflex.md) — Room Manager v3 & REFLEX: per-room state cascade, wasp-hold, entertaining/guest hold, asleep window, REFLEX event bus
 * [`plugins/emporia_vue_codex.md`](plugins/emporia_vue_codex.md) — Plant Codex: Emporia Vue circuit-level energy monitoring
 * [`plugins/eg4_web_monitor_codex.md`](plugins/eg4_web_monitor_codex.md) — Plant Codex: EG4 Web Monitor solar/battery monitoring
+* [`plugins/plant_water_codex.md`](plugins/plant_water_codex.md) — Plant Codex: water (leaks, shutoffs, flow, softener, sump), the `water` component
+* [`plugins/plant_electrical_codex.md`](plugins/plant_electrical_codex.md) — Plant Codex: electrical (panel, circuits, load), the `electrical` component
 * [`plugins/span_panel_codex.md`](plugins/span_panel_codex.md) — Plant Codex: SPAN Panel circuit-level energy monitoring
 * [`components/plant_manager.md`](components/plant_manager.md) — Plant Manager: electric, water, gas, HVAC, mechanical, circuits, managed, validate, label_suggest (SPAN/Emporia circuit labeling)
 * [`components/media_manager.md`](components/media_manager.md) — Media Manager (NyxMau5): whole-home discovery, source management, intent routing
