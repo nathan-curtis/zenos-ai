@@ -1,6 +1,9 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Ectoplasm
-# Version: 6.8.1
+# Version: 6.8.2
+# v6.8.2: repair_remove checks the real repair list. An id is matched exactly, or as the id this tool creates (zenos_<id>, listed by Spook as user_zenos_<id>, which the service takes without the user_ prefix).
+#   An unknown id is not_found (it used to say success for an id that did not exist). A repair Spook raised itself (no user_ prefix) cannot be removed by Spook's repairs.remove, which only reaches repairs
+#   created through repairs.create: it answers not_removable and says to fix the cause or ignore it in the UI. The result is read back (removed true, or error not_removed).
 # v6.8.1: the input_number_create preview reports mode: input_number_create again. A second
 #   mode key in the same result (the helper's display mode) overwrote it, so the preview
 #   said mode: slider. The display mode is now display_mode.
@@ -933,7 +936,7 @@ script:
                     summary='Repairs, areas, floors, and entity lifecycle (Spook)',
                     display_name='Ectoplasm',
                     tier='dojotools',
-                    version='6.8.1',
+                    version='6.8.2',
                     health={'configured': true, 'status': 'ok', 'notes': []},
                     required_labels=['dojotools'],
                     optional_labels=[],
@@ -1602,6 +1605,9 @@ script:
                                 caller_token: "{{ caller_token }}"
 
               # ── REPAIR_REMOVE ──────────────────────────────────────────────────
+              # The exact issue_id is used when a repair with that id exists (so an issue Spook raised, such as
+              # script_unknown_state_references_..., can be cleared). Otherwise the old behavior: the id is slugified and
+              # prefixed with zenos_ (the repairs this tool creates). The answer is read back, never assumed.
               - conditions: "{{ _action == 'repair_remove' }}"
                 sequence:
                   - choose:
@@ -1614,7 +1620,60 @@ script:
                                 message: "repair_remove requires issue_id."
                                 caller_token: "{{ caller_token }}"
                     default:
+                      - action: repairs.list
+                        continue_on_error: true
+                        data:
+                          include_ignored: true
+                        response_variable: _rm_list
+                      - variables:
+                          _rm_checked: "{{ _rm_list is defined and _rm_list is mapping and _rm_list.get('issues') is sequence }}"
+                          _rm_issues: "{{ (_rm_list.get('issues') if (_rm_list is defined and _rm_list is mapping and _rm_list.get('issues') is sequence) else []) }}"
+                      - variables:
+                          _rm_ids: "{{ _rm_issues | map(attribute='issue_id') | map('string') | list }}"
+                      - variables:
+                          _rm_exact: "{{ _raw_issue_id != '' and _raw_issue_id in _rm_ids }}"
+                      - variables:
+                          # The id as the list shows it. A repair created through repairs.create is listed as user_<id> and the
+                          # service takes <id> without that prefix; a repair Spook raised itself has no such prefix.
+                          _rm_id: >-
+                            {%- if _rm_exact -%}{{ _raw_issue_id }}
+                            {%- elif ('user_' ~ _raw_issue_id) in _rm_ids -%}{{ 'user_' ~ _raw_issue_id }}
+                            {%- elif ('user_' ~ _issue_id) in _rm_ids -%}{{ 'user_' ~ _issue_id }}
+                            {%- else -%}{{ _issue_id }}{%- endif -%}
+                      - variables:
+                          _rm_found: "{{ (_rm_id in _rm_ids) if _rm_checked else true }}"
+                          _rm_send_id: "{{ _rm_id[5:] if _rm_id.startswith('user_') else _rm_id }}"
+                          _rm_reachable: "{{ (not _rm_checked) or _rm_id.startswith('user_') or not (_rm_id in _rm_ids) }}"
+                          _rm_domain_of: >-
+                            {%- set m = _rm_issues | selectattr('issue_id', 'eq', _rm_id) | list -%}
+                            {{ m[0].get('domain', _issue_domain) if m | count > 0 else _issue_domain }}
                       - choose:
+                          - conditions: "{{ not _rm_found }}"
+                            sequence:
+                              - variables:
+                                  _final:
+                                    status: error
+                                    mode: repair_remove
+                                    error: not_found
+                                    issue_id: "{{ _raw_issue_id }}"
+                                    message: >-
+                                      No repair issue with the id '{{ _raw_issue_id }}' (or '{{ _issue_id }}'). Nothing was removed.
+                                      Copy the issue_id from mode=repair_list.
+                                    caller_token: "{{ caller_token }}"
+                          - conditions: "{{ not _rm_reachable }}"
+                            sequence:
+                              - variables:
+                                  _final:
+                                    status: error
+                                    mode: repair_remove
+                                    error: not_removable
+                                    issue_id: "{{ _rm_id }}"
+                                    domain: "{{ _rm_domain_of }}"
+                                    message: >-
+                                      '{{ _rm_id }}' was raised by Spook's own check, and Spook's repairs.remove only reaches repairs created through repairs.create
+                                      (listed as user_...). It comes back while the cause is still there. Fix the cause, or ignore it in the Home Assistant UI
+                                      (an ignore is kept). Nothing was removed.
+                                    caller_token: "{{ caller_token }}"
                           - conditions: "{{ not _confirm }}"
                             sequence:
                               - variables:
@@ -1622,31 +1681,46 @@ script:
                                     status: start
                                     mode: repair_remove
                                     preview:
-                                      issue_id: "{{ _issue_id }}"
-                                      domain: "{{ _issue_domain }}"
+                                      issue_id: "{{ _rm_id }}"
+                                      domain: "{{ _rm_domain_of }}"
+                                      exact_match: "{{ _rm_exact }}"
                                     message: >-
-                                      Would remove repair issue '{{ _issue_id }}' (domain: {{ _issue_domain }}).
+                                      Would remove repair issue '{{ _rm_id }}' (domain: {{ _rm_domain_of }}).
                                       Set confirm_action: true to execute.
                                     caller_token: "{{ caller_token }}"
                         default:
                           - action: repairs.remove
                             data:
-                              issue_id: "{{ _issue_id }}"
+                              issue_id: "{{ _rm_send_id }}"
+                          - action: repairs.list
+                            continue_on_error: true
+                            data:
+                              include_ignored: true
+                            response_variable: _rm_after
+                          - variables:
+                              _rm_gone: >-
+                                {%- if _rm_checked and _rm_after is defined and _rm_after is mapping and _rm_after.get('issues') is sequence -%}
+                                  {{ _rm_id not in (_rm_after.get('issues') | map(attribute='issue_id') | map('string') | list) }}
+                                {%- else -%}{{ true }}{%- endif -%}
                           - event: zen_event
                             event_data:
                               event:
                                 kind: ectoplasm_repair_remove
-                                issue_id: "{{ _issue_id }}"
-                                domain: "{{ _issue_domain }}"
+                                issue_id: "{{ _rm_id }}"
+                                domain: "{{ _rm_domain_of }}"
+                                removed: "{{ _rm_gone }}"
                                 severity: info
-                                summary: "Repair issue removed: {{ _issue_id }}"
+                                summary: "Repair issue remove asked: {{ _rm_id }} ({{ 'gone' if _rm_gone else 'still listed' }})"
                           - variables:
                               _final:
-                                status: success
+                                status: "{{ 'success' if _rm_gone else 'error' }}"
                                 mode: repair_remove
-                                issue_id: "{{ _issue_id }}"
-                                domain: "{{ _issue_domain }}"
-                                message: "Repair issue '{{ _issue_id }}' removed."
+                                issue_id: "{{ _rm_id }}"
+                                domain: "{{ _rm_domain_of }}"
+                                removed: "{{ _rm_gone }}"
+                                error: "{{ '' if _rm_gone else 'not_removed' }}"
+                                message: >-
+                                  {{ ("Repair issue '" ~ _rm_id ~ "' removed.") if _rm_gone else ("Spook accepted the call but the issue '" ~ _rm_id ~ "' is still listed. It may be raised again by its own check, or live under a domain this service does not reach.") }}
                                 caller_token: "{{ caller_token }}"
 
               # ── REPAIR_IGNORE_ALL ──────────────────────────────────────────────

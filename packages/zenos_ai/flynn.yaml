@@ -1,5 +1,11 @@
 ###############################################################################
-# FLYNN: UNIFIED ENGINE (v5.4.11)
+# FLYNN: UNIFIED ENGINE (v5.5.0)
+# v5.5.0 (#10787): optional automatic Cortex upgrades. input_boolean.zen_cortex_auto_upgrade (operator only: zen_system and zen_never_expose, keeps its setting across restarts, off on a new install).
+#   The Stepgate's maintenance lane (ahead of the all-green exit; never in warmup or the ha_start pass) asks the Prompt Loader (mode=versions, read only) how the installed Cortex compares with the bundled
+#   one. Behind and the switch off (or unreadable): one Spook repair, zenos_cortex_upgrade, with the versions and how to upgrade. Behind and the switch on: one press of mode=load cortex_version=latest,
+#   claimed first in the scratch cabinet and at most one an hour; the repair clears only when a later read shows the installed Cortex current and consistent with os_release. Current or newer: the repair
+#   is cleared; a newer one is never downgraded. missing, unreadable or inconsistent metadata is left alone (a diagnostic, never proof of older). flynn_bootstrap_content no longer presses the prompt
+#   again when a Cortex is already installed (it used to on every re-entry).
 # v5.4.11: an all-green install exited the Stepgate Sentinel before it ran flynn_assign_labels, so
 #   a default helper label added in a release never reached it (zen_never_expose). On ha_start
 #   the all-green exit now runs flynn_assign_labels first (idempotent, once per boot).
@@ -185,6 +191,13 @@ input_boolean:
   zen_flynn_override:
     name: "ZenOS: Flynn Override"
     icon: mdi:wrench-outline
+
+  # Operator-only switch (#10787): lets Flynn press the newer bundled Cortex on its own when the installed one is
+  # older. No `initial`: it keeps the operator's setting across restarts, and a new install starts off. Flynn labels it
+  # zen_system and zen_never_expose, so no agent tool can expose or change it.
+  zen_cortex_auto_upgrade:
+    name: "ZenOS: Automatic Cortex Upgrades"
+    icon: mdi:brain
 
   zenos_sim_mode_override:
     name: "ZenOS: SP1 sim_mode Override (allow simulated identity)"
@@ -635,6 +648,82 @@ automation:
               entity_id: "{{ _kfc_auto }}"
             data:
               skip_condition: true
+      # Cortex currency (#10787). Ahead of the early exit so an all-green install is checked too; never in warmup or the
+      # ha_start pass. The Prompt Loader's mode=versions is read only. Only 'behind' is older: missing, unreadable and
+      # inconsistent metadata are left alone. The switch is read as on or nothing else (missing = off). One press at most
+      # an hour, claimed in the scratch cabinet before it is sent; success is the next read showing it current.
+      - if: "{{ not _early_in_warmup and trigger.id != 'ha_start' }}"
+        then:
+          - action: script.zen_admintools_prompt_loader
+            continue_on_error: true
+            response_variable: _cx_raw
+            data:
+              mode: versions
+          - variables:
+              _cx: >-
+                {%- set r = _cx_raw if (_cx_raw is defined and _cx_raw is mapping) else {} -%}
+                {%- set r = r.get('result') if r.get('result') is mapping else r -%}
+                {{ r if (r.get('mode') == 'versions' and r.get('status') == 'ok') else {} }}
+              _cx_auto: "{{ is_state('input_boolean.zen_cortex_auto_upgrade', 'on') }}"
+              _cx_last: >-
+                {%- set d = (state_attr('sensor.zenos_scratchpad_cabinet', 'variables') or {}).get('_cortex_auto_upgrade', {}) -%}
+                {%- set v = d.get('value', d) if d is mapping else {} -%}
+                {%- set v = (v | from_json({})) if v is string else v -%}
+                {{ v if v is mapping else {} }}
+          - variables:
+              _cx_state: "{{ _cx.get('state', '') if _cx | count > 0 else '' }}"
+              _cx_throttled: "{{ (now().timestamp() - (_cx_last.get('at_ts', 0) | float(0))) < 3600 }}"
+              _cx_text: >-
+                Cortex {{ _cx.get('installed') }} is installed and {{ _cx.get('latest') }} ({{ _cx.get('latest_codename') }}) is bundled. Nothing was changed.
+                To upgrade, run the Prompt Loader as the operator (zen_admintools_prompt_loader mode=load cortex_version=latest), or turn on
+                "ZenOS: Automatic Cortex Upgrades" and Flynn will do it. Your current Cortex keeps working until then.
+                {{ ('An automatic upgrade was tried at ' ~ _cx_last.get('at', '') ~ ' and the installed Cortex did not reach the bundled one; it will be tried again after an hour.') if (_cx_auto and _cx_last | count > 0) else '' }}
+          - choose:
+              # Behind, the switch on, not tried in the last hour: one press, claimed first.
+              - conditions: "{{ _cx_state == 'behind' and _cx_auto and not _cx_throttled }}"
+                sequence:
+                  - action: script.zen_sutra_filecabinet
+                    continue_on_error: true
+                    data:
+                      action_type: upsert
+                      mode: replace
+                      force_action: true
+                      volume_entity_id: ["sensor.zenos_scratchpad_cabinet"]
+                      path: _cortex_auto_upgrade
+                      value: "{{ {'at_ts': now().timestamp(), 'at': now().isoformat(), 'from': _cx.get('installed'), 'to': _cx.get('latest'), 'status': 'started'} }}"
+                  - event: zen_event
+                    event_data:
+                      event:
+                        kind: cortex_auto_upgrade_started
+                        from: "{{ _cx.get('installed') }}"
+                        to: "{{ _cx.get('latest') }}"
+                        severity: info
+                  - action: script.turn_on
+                    continue_on_error: true
+                    target:
+                      entity_id: script.zen_admintools_prompt_loader
+                    data:
+                      variables:
+                        mode: load
+                        cortex_version: latest
+              # Behind and no press now (switch off, or one was tried within the hour): the repair, one id, kept up to date.
+              - conditions: "{{ _cx_state == 'behind' }}"
+                sequence:
+                  - action: repairs.create
+                    continue_on_error: true
+                    data:
+                      issue_id: zenos_cortex_upgrade
+                      title: "ZenOS: a newer Cortex is available"
+                      description: "{{ _cx_text | trim }}"
+                      severity: warning
+                      persistent: true
+              # Current or newer: clear only this repair. Never a downgrade.
+              - conditions: "{{ _cx_state in ['current', 'ahead'] }}"
+                sequence:
+                  - action: repairs.remove
+                    continue_on_error: true
+                    data:
+                      issue_id: zenos_cortex_upgrade
       # Early exit: skip when all gates truly green AND oobe done AND no init cabs
       # AND bootstrap has genuinely completed at least once. Optional slots stay
       # ok in cabinet_health even with init-state cabs — we check cabinet_states
@@ -1418,6 +1507,9 @@ script:
             # reach it (operator only).
             - entity: input_boolean.zen_decision_enabled
               labels: [zen_system, zen_never_expose]
+            # Automatic Cortex upgrades (#10787): operator only, same handling.
+            - entity: input_boolean.zen_cortex_auto_upgrade
+              labels: [zen_system, zen_never_expose]
           # Hoisted from Step 5 below (unchanged content), same reason.
           default_helper_labels:
             - label: zen_home_mode
@@ -2160,10 +2252,24 @@ script:
             data:
               mode: reset
 
-      # Trigger prompt loader to stamp purpose/directives/cortex
+      # Trigger prompt loader to stamp purpose/directives/cortex, but not over a Cortex that is already installed (#10787):
+      # an older, newer or hand-picked one is the operator's to change (Prompt Loader mode=load, or the automatic switch).
+      # Only a missing or unreadable Cortex (a fresh install, or the cabinet not readable yet) is pressed, as before.
       - action: script.zen_admintools_prompt_loader
+        continue_on_error: true
+        response_variable: _b3_cx_raw
         data:
-          mode: load
+          mode: versions
+      - variables:
+          _b3_cx_state: >-
+            {%- set r = _b3_cx_raw if (_b3_cx_raw is defined and _b3_cx_raw is mapping) else {} -%}
+            {%- set r = r.get('result') if r.get('result') is mapping else r -%}
+            {{ r.get('state', '') if (r.get('mode') == 'versions' and r.get('status') == 'ok') else '' }}
+      - if: "{{ _b3_cx_state not in ['current', 'behind', 'ahead', 'inconsistent'] }}"
+        then:
+          - action: script.zen_admintools_prompt_loader
+            data:
+              mode: load
 
       # Wire household membership — fills HoH and prime slots, links partners, builds manifest.
       # force_action (#10626): on a fresh install the household and family are

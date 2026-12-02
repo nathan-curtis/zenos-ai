@@ -1,6 +1,11 @@
 ###############################################################################
 # ZenOS-AI DojoTools: History
-# Version: 5.2.0
+# Version: 5.3.1
+# v5.3.1 (#10819): the help says mode=history needs Home Assistant 2026.12.0 or later (still beta when this was written).
+# v5.3.0 (#10819): new mode=history: the state intervals of up to 10 entities over up to 24 hours from HA 2026.12's recorder.get_history, additive (mode=read statistics and
+#   action_type behave as before). Checked before any call (concrete ids, start with an offset, end after start, window), capability-probed (supported, unsupported, unknown, never a
+#   substitute for statistics), truncation and no-row cases reported plainly, over-large answers refused instead of cut. The manifest lists the real modes and the capability and the
+#   unreachable duplicate manifest that advertised create, update and delete is gone. statistic_ids is required for read only.
 # v5.2.0: onboarding gate (zen_os_1 entry_gate). An agent without
 #   zenos.agent.basic gets help and tool_manifest; anything else answers
 #   onboarding_required with next_step zen_flynn_oobe.
@@ -32,23 +37,44 @@ script:
     # --- tool_manifest early exit ---
     - if: "{{ (action_type | default('') | lower) == 'tool_manifest' or (mode | default('') | lower) == 'tool_manifest' }}"
       then:
+      # The one new path (mode=history) needs HA 2026.12's recorder.get_history. The manifest says whether it is there: supported,
+      # unsupported (a successful check that finds no such action) or unknown (the check itself failed). It is never a health problem.
+      - action: script.zen_sutra_ha_api
+        continue_on_error: true
+        response_variable: _hm_svc_raw
+        data:
+          mode: services
+          has_service: recorder.get_history
+      - variables:
+          _hm_svc: "{{ (_hm_svc_raw.get('result') if (_hm_svc_raw is defined and _hm_svc_raw is mapping and _hm_svc_raw.get('result') is mapping) else (_hm_svc_raw if (_hm_svc_raw is defined and _hm_svc_raw is mapping) else {})) }}"
+      - variables:
+          _hm_cap: >-
+            {%- if _hm_svc.get('api_ok', false) is sameas true and _hm_svc.get('found', false) is sameas true -%}supported
+            {%- elif _hm_svc.get('api_ok', false) is sameas true -%}unsupported
+            {%- else -%}unknown{%- endif -%}
       - variables:
           history_result: >-
             {%- import 'zenos_ai/zenos_manifest.jinja' as MF -%}
-            {{- MF.tool_manifest(
+            {%- set _tm = MF.tool_manifest(
               tool='zen_dojotools_history',
               summary='Entity history and statistics from the recorder',
               display_name='History — Recorder Statistics',
               tier='dojotools',
-              version='5.2.0',
+              version='5.3.1',
               health={'configured': true, 'status': 'ok', 'notes': []},
               required_labels=['dojotools'],
               optional_labels=['history', 'energy'],
+              consumes=['statistic_ids', 'entity_id', 'start_time', 'end_time'],
+              returns=['statistics', 'state_history', 'status'],
+              modes={'read': 'Long-term statistics for sensors (recorder.get_statistics), time-bucketed',
+                     'history': 'State intervals for up to 10 entities over up to 24 hours (recorder.get_history, needs HA 2026.12)',
+                     'help': 'This reference', 'tool_manifest': 'Tool identity and capabilities'},
               mcp_exposed=true,
               stripe=3,
               impact='soft',
               caller_token=caller_token | default('')
-            ) | from_json -}}
+            ) | from_json -%}
+            {{- _tm | combine({'capabilities': {'recorder_get_history': _hm_cap | trim}}) -}}
 
     # mode is the primary selector project-wide; action_type is a deprecated
     # alias. Normalize once here so every downstream action_type check below
@@ -57,8 +83,8 @@ script:
         action_type: "{{ mode | default(action_type | default('help'), true) }}"
 
     - variables:
-        error_msgs: "{%- set ns = namespace(msgs=[]) -%}\n{%- if statistic_ids is not defined or statistic_ids
-          is none or statistic_ids == '' or statistic_ids == [] -%}\n  {%- set ns.msgs = ns.msgs + [\"Missing
+        error_msgs: "{%- set ns = namespace(msgs=[]) -%}\n{%- if action_type == 'read' and (statistic_ids is not defined or statistic_ids
+          is none or statistic_ids == '' or statistic_ids == []) -%}\n  {%- set ns.msgs = ns.msgs + [\"Missing
           required field: statistic_ids\"] -%}\n{%- endif -%}\n{%- if action_type ==
           'read' and (types is not defined or types is none or types == '' or types
           == []) -%}\n  {%- set ns.msgs = ns.msgs + [\"Missing required field: types\"] -%}\n{%-
@@ -80,11 +106,15 @@ script:
             [period=5minute|hour|day|week|month] [types=[mean|sum|min|max|state|change]]
             [units={"Wh":"kWh"}] -- structured interface for querying long-term
             statistics from Home Assistant's Recorder database (time-bucketed,
-            not raw event logs). mode=tool_manifest -- this tool's manifest
+            not raw event logs). mode=history entity_id=[X,...] start_time=ISO8601-with-offset
+            [end_time=ISO8601-with-offset] [allow_truncation=true] -- the state intervals of up
+            to 10 entities over up to 24 hours (needs Home Assistant 2026.12.0 or later, still in beta at the time of writing; recorder.get_history); mode=tool_manifest
+            says whether it is available (capabilities.recorder_get_history: supported,
+            unsupported or unknown). mode=tool_manifest -- this tool's manifest
             declaration. mode=help -- this reference.
           help: true
           action: read
-          version: 5.1.1
+          version: 5.3.1
           description: '`Zen DojoTools History` provides a structured interface for
             querying long-term statistics from Home Assistant''s Recorder database.
             It supports time-bucketed statistical queries, not raw event logs.
@@ -111,8 +141,20 @@ script:
           - Set `period` to group values into 5min, hourly, daily, weekly, or monthly
             bins. USE the largest period available for your data unless asked to prevent
             overflow conditions. Input tokens are not unlimited
-          - This tool does **not** return raw states or events — use the `logbook` or
-            `history` integration for that.
+          - mode=read does **not** return raw states or events. mode=history does return
+            state intervals ({start, end, state}) from the recorder, without attributes (not
+            logbook events, not context, not attribute-only history). Consecutive identical
+            states are merged, a state already in force at the start is clamped to the start
+            (a boundary, not proof of a change then), unknown and unavailable are returned as
+            they are, and the last interval ends at the end you asked for or now, never in the
+            future. No rows means no recorded evidence for that entity in the window. It does not
+            mean nothing happened or that the value was stable. A deleted or renamed entity can
+            still have history. When the recorder cuts a series (1000 rows an entity) with
+            allow_truncation=true you get the earliest rows, the entity ids in truncated, and
+            complete=false, so do not compute a duration or a risk from a truncated series.
+            Without allow_truncation an over-long series is an error. mode=history never
+            falls back to statistics (they mean different things). It needs Home Assistant 2026.12.0 or later, which is still
+            in beta at the time of writing; on an older Home Assistant it says it is unsupported and mode=read keeps working.
           - Ensure the target sensor has statistics enabled in Recorder settings.
           - If data is missing, verify `unit_of_measurement`, `state_class`, and enable
             statistics recording.
@@ -120,7 +162,8 @@ script:
             for in grouping.
           fields_reference:
             required_fields:
-            - statistic_ids
+            - statistic_ids (mode=read)
+            - entity_id and start_time (mode=history)
             optional_fields:
             - start_time
             - end_time
@@ -223,6 +266,159 @@ script:
               history_result: '{{ help_text }}'
         - conditions:
           - condition: template
+            value_template: "{{ action_type == 'history' }}"
+            alias: HISTORY
+          sequence:
+          # State intervals from recorder.get_history (HA 2026.12), additive to the statistics path. Everything is checked before any call:
+          # a list of concrete entity ids (at most 10), a start with an offset, an end that is not before it, a window of at most 24 hours.
+          - variables:
+              _hi_ids_raw: "{{ entity_id | default([], true) }}"
+              _hi_now: "{{ utcnow().isoformat() }}"
+          - variables:
+              _hi_ids: >-
+                {%- set raw = _hi_ids_raw -%}
+                {%- set raw = (raw | from_json([])) if (raw is string and (raw | trim)[:1] == '[') else raw -%}
+                {%- set raw = (raw | regex_findall('[A-Za-z0-9_]+[.][A-Za-z0-9_]+')) if raw is string else raw -%}
+                {%- set ns = namespace(l=[]) -%}
+                {%- for e in (raw if (raw is sequence and raw is not string) else []) -%}
+                  {%- set x = e | string | trim | lower -%}
+                  {%- if x != '' and x not in ns.l -%}{%- set ns.l = ns.l + [x] -%}{%- endif -%}
+                {%- endfor -%}
+                {{ ns.l }}
+              _hi_start_s: "{{ start_time | default('', true) | string | trim }}"
+              _hi_end_s: "{{ end_time | default('', true) | string | trim }}"
+              _hi_mixed: >-
+                {%- set ns = namespace(l=[]) -%}
+                {%- if statistic_ids is defined and statistic_ids not in [none, '', []] -%}{%- set ns.l = ns.l + ['statistic_ids'] -%}{%- endif -%}
+                {%- if types is defined and types not in [none, '', []] -%}{%- set ns.l = ns.l + ['types'] -%}{%- endif -%}
+                {%- if units is defined and units not in [none, '', {}] -%}{%- set ns.l = ns.l + ['units'] -%}{%- endif -%}
+                {{ ns.l }}
+          - variables:
+              _hi_start_ok: "{{ _hi_start_s != '' and (_hi_start_s | regex_search('(Z|z|[+-][0-9]{2}:?[0-9]{2})$')) and (as_timestamp(_hi_start_s, none) is not none) }}"
+              _hi_end_ok: "{{ _hi_end_s == '' or ((_hi_end_s | regex_search('(Z|z|[+-][0-9]{2}:?[0-9]{2})$')) and (as_timestamp(_hi_end_s, none) is not none)) }}"
+          - variables:
+              _hi_start_ts: "{{ as_timestamp(_hi_start_s, 0) if _hi_start_ok else 0 }}"
+              _hi_now_ts: "{{ as_timestamp(_hi_now) }}"
+          - variables:
+              _hi_end_defaulted: "{{ _hi_end_s == '' }}"
+              _hi_end_ts_asked: "{{ _hi_now_ts if _hi_end_s == '' else (as_timestamp(_hi_end_s, 0) if _hi_end_ok else 0) }}"
+          - variables:
+              _hi_end_clamped: "{{ (_hi_end_ts_asked | float(0)) > (_hi_now_ts | float(0)) }}"
+              _hi_end_ts: "{{ [(_hi_end_ts_asked | float(0)), (_hi_now_ts | float(0))] | min }}"
+              _hi_bad_ids: "{{ _hi_ids | reject('match', '^[a-z0-9_]+[.][a-z0-9_]+$') | list }}"
+          - variables:
+              _hi_errors: >-
+                {%- set ns = namespace(l=[]) -%}
+                {%- if _hi_mixed | count > 0 -%}{%- set ns.l = ns.l + ['mode=history takes entity_id, start_time, end_time and allow_truncation; ' ~ (_hi_mixed | join(', ')) ~ ' belongs to mode=read (statistics)'] -%}{%- endif -%}
+                {%- if _hi_ids | count == 0 -%}{%- set ns.l = ns.l + ['entity_id is required: a list of concrete entity ids'] -%}{%- endif -%}
+                {%- if _hi_ids | count > 10 -%}{%- set ns.l = ns.l + ['at most 10 entities a request (' ~ (_hi_ids | count) ~ ' given); split it'] -%}{%- endif -%}
+                {%- if _hi_bad_ids | count > 0 -%}{%- set ns.l = ns.l + ['not entity ids: ' ~ (_hi_bad_ids | join(', '))] -%}{%- endif -%}
+                {%- if not _hi_start_ok -%}{%- set ns.l = ns.l + ['start_time is required, ISO 8601 with a UTC offset (for example 2026-12-01T00:00:00-06:00 or ...Z)'] -%}
+                {%- elif (_hi_start_ts | float(0)) > (_hi_now_ts | float(0)) -%}{%- set ns.l = ns.l + ['start_time is in the future'] -%}{%- endif -%}
+                {%- if not _hi_end_ok -%}{%- set ns.l = ns.l + ['end_time must be ISO 8601 with a UTC offset'] -%}
+                {%- elif _hi_start_ok and (_hi_end_ts | float(0)) <= (_hi_start_ts | float(0)) -%}{%- set ns.l = ns.l + ['end_time is not after start_time'] -%}
+                {%- elif _hi_start_ok and ((_hi_end_ts | float(0)) - (_hi_start_ts | float(0))) > 86400 -%}{%- set ns.l = ns.l + ['the window is longer than 24 hours; ask for 24 hours or less at a time'] -%}{%- endif -%}
+                {{ ns.l }}
+          - choose:
+            - conditions: "{{ _hi_errors | count > 0 }}"
+              sequence:
+              - variables:
+                  history_result:
+                    status: error
+                    mode: history
+                    reason: invalid_request
+                    errors: "{{ _hi_errors }}"
+                    limits: {max_entities: 10, max_window_hours: 24}
+                    caller_token: "{{ caller_token }}"
+            default:
+            - action: script.zen_sutra_ha_api
+              continue_on_error: true
+              response_variable: _hi_svc_raw
+              data:
+                mode: services
+                has_service: recorder.get_history
+            - variables:
+                _hi_svc: "{{ (_hi_svc_raw.get('result') if (_hi_svc_raw is defined and _hi_svc_raw is mapping and _hi_svc_raw.get('result') is mapping) else (_hi_svc_raw if (_hi_svc_raw is defined and _hi_svc_raw is mapping) else {})) }}"
+            - variables:
+                _hi_cap: >-
+                  {%- if _hi_svc.get('api_ok', false) is sameas true and _hi_svc.get('found', false) is sameas true -%}supported
+                  {%- elif _hi_svc.get('api_ok', false) is sameas true -%}unsupported
+                  {%- else -%}unknown{%- endif -%}
+            - choose:
+              - conditions: "{{ (_hi_cap | trim) != 'supported' }}"
+                sequence:
+                - variables:
+                    history_result:
+                      status: error
+                      mode: history
+                      reason: "{{ 'unsupported' if (_hi_cap | trim) == 'unsupported' else 'capability_unknown' }}"
+                      detail: "{{ 'recorder.get_history is not available on this Home Assistant (it needs 2026.12). Statistics (mode=read) still work; they are not a substitute for state history.' if (_hi_cap | trim) == 'unsupported' else 'Could not check whether recorder.get_history exists, so nothing was asked. This is not an empty history.' }}"
+                      caller_token: "{{ caller_token }}"
+              default:
+              - action: recorder.get_history
+                continue_on_error: true
+                response_variable: _hi_raw
+                data:
+                  entity_id: "{{ _hi_ids }}"
+                  start_time: "{{ _hi_start_s }}"
+                  end_time: "{{ _hi_end_s if (_hi_end_s != '' and not _hi_end_clamped) else _hi_now }}"
+                  allow_truncation: "{{ allow_truncation | default(false, true) | bool(false) }}"
+              - variables:
+                  _hi_ok: "{{ _hi_raw is defined and _hi_raw is mapping and _hi_raw.get('history') is mapping }}"
+              - variables:
+                  _hi_hist: "{{ _hi_raw.get('history') if _hi_ok else {} }}"
+                  _hi_trunc: "{{ (_hi_raw.get('truncated') if (_hi_ok and _hi_raw.get('truncated') is sequence and _hi_raw.get('truncated') is not string) else []) | list }}"
+                  _hi_size: "{{ (_hi_raw.get('history') | tojson | length) if _hi_ok else 0 }}"
+              - choose:
+                - conditions: "{{ not _hi_ok }}"
+                  sequence:
+                  - variables:
+                      history_result:
+                        status: error
+                        mode: history
+                        reason: history_call_failed
+                        detail: "recorder.get_history did not answer (the recorder may be off, the action may have gone, or too many rows came back without allow_truncation=true). Nothing was guessed."
+                        caller_token: "{{ caller_token }}"
+                - conditions: "{{ (_hi_size | int(0)) > 80000 }}"
+                  sequence:
+                  - variables:
+                      history_result:
+                        status: error
+                        mode: history
+                        reason: response_too_large
+                        detail: "The answer is {{ _hi_size }} characters, over the 80000 this tool returns. Nothing was dropped to fit; ask for fewer entities or a shorter window."
+                        caller_token: "{{ caller_token }}"
+                default:
+                - variables:
+                    history_result:
+                      status: ok
+                      mode: history
+                      source: recorder.get_history
+                      query:
+                        entity_ids: "{{ _hi_ids }}"
+                        start_time: "{{ _hi_start_s }}"
+                        end_time: "{{ _hi_end_s if (_hi_end_s != '' and not _hi_end_clamped) else _hi_now }}"
+                        end_defaulted_to_now: "{{ _hi_end_defaulted or _hi_end_clamped }}"
+                        allow_truncation: "{{ allow_truncation | default(false, true) | bool(false) }}"
+                      history: "{{ _hi_hist }}"
+                      truncated: "{{ _hi_trunc }}"
+                      complete: "{{ _hi_trunc | count == 0 }}"
+                      coverage: >-
+                        {%- set ns = namespace(l=[]) -%}
+                        {%- for e in _hi_ids -%}
+                          {%- set rows = _hi_hist.get(e, []) if _hi_hist is mapping else [] -%}
+                          {%- set ns.l = ns.l + [{'entity_id': e, 'intervals': rows | count, 'first_start': (rows[0].get('start') if rows | count > 0 else none), 'last_end': (rows[-1].get('end') if rows | count > 0 else none), 'truncated': e in _hi_trunc}] -%}
+                        {%- endfor -%}
+                        {{ ns.l }}
+                      entities_without_rows: >-
+                        {%- set ns = namespace(l=[]) -%}
+                        {%- for e in _hi_ids if (_hi_hist.get(e, []) if _hi_hist is mapping else []) | count == 0 -%}{%- set ns.l = ns.l + [e] -%}{%- endfor -%}
+                        {{ ns.l }}
+                      no_rows_reason: unknown
+                      note: "State intervals only (no attributes). A state already in force at the start is clamped to the start: that is a boundary, not a change. No rows is no recorded evidence, not a quiet house. A truncated entity has only its earliest rows: do not total durations from it."
+                      caller_token: "{{ caller_token }}"
+        - conditions:
+          - condition: template
             value_template: '{{ action_type == ''read'' }}'
             alias: READ
           sequence:
@@ -270,38 +466,6 @@ script:
                 caller_token: '{{ caller_token }}'
         - conditions:
           - condition: template
-            value_template: "{{ action_type == 'tool_manifest' }}"
-            alias: TOOL MANIFEST
-          sequence:
-          - variables:
-              history_result: >-
-                {%- import 'zenos_ai/zenos_manifest.jinja' as MF -%}
-                {{- MF.tool_manifest(
-                  tool='zen_dojotools_history',
-                  summary='Entity history and statistics from the recorder',
-                  display_name='History',
-                  tier='dojotools',
-                  version='5.2.0',
-                  health={'configured': true, 'status': 'ok', 'notes': []},
-                  required_labels=['dojotools'],
-                  optional_labels=['history'],
-                  consumes=['action_type', 'statistic_ids', 'start_time', 'end_time'],
-                  returns=['statistics', 'history_records', 'status'],
-                  failure_policy='soft',
-                  modes={
-                    'read': 'Query recorder statistics for one or more entities',
-                    'create': 'Insert a statistic record',
-                    'update': 'Update a statistic record',
-                    'delete': 'Delete statistic records',
-                    'tool_manifest': 'Return tool identity'
-                  },
-                  icon='mdi:chart-timeline',
-                  color='indigo',
-
-                  caller_token=caller_token | default('')
-                ) | from_json -}}
-        - conditions:
-          - condition: template
             value_template: '{{ action_type == ''help'' }}'
             alias: HELP
           sequence:
@@ -330,6 +494,7 @@ script:
           select:
             options:
             - read
+            - history
             - create
             - update
             - delete
@@ -342,13 +507,25 @@ script:
         selector:
           text:
       statistic_ids:
-        description: List of sensor/statistic IDs to query
+        description: "mode=read: list of sensor/statistic IDs to query (required for read, not used by history)"
         selector:
           entity:
             multiple: true
-        required: true
+        required: false
+      entity_id:
+        description: "mode=history: concrete entity ids (at most 10); a deleted or renamed entity can still have history"
+        selector:
+          entity:
+            multiple: true
+        required: false
+      allow_truncation:
+        description: "mode=history: when the recorder would cut a series (1000 rows an entity), return the earliest rows with the cut entities listed in truncated instead of failing"
+        default: false
+        selector:
+          boolean:
+        required: false
       start_time:
-        description: ISO 8601 UTC timestamp
+        description: "ISO 8601 timestamp (mode=history: with a UTC offset, required)"
         selector:
           datetime:
       end_time:
