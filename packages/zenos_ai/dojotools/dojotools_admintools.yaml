@@ -1,6 +1,11 @@
 ###############################################################################
 # ZenOS-AI DojoTools: AdminTools
-# Version: 5.18.0
+# Version: 5.19.0
+# v5.19.0 (#10787): cabinetadmin 4.10.0: reset_all restarts Home Assistant when it finishes (restart_ha, true by default
+#   for scope all, false for scope core; restart_ha=false keeps it running). A wipe that leaves HA running leaves the
+#   running system out of step with its emptied cabinets, so the restart is part of the reset. The live approval names
+#   it, the plan (dry_run) says will_restart, and the restart goes ahead only after the config check passes (a failed
+#   check is reported and HA is left running).
 # v5.18.0 (#10787): prompt_loader mode=versions, read only: the latest bundled Cortex version and codename, the supported slots, and how the installed Cortex (the system cabinet's cortex key) compares: current, behind,
 #   ahead, missing, unreadable or inconsistent with os_release. It is the one place the latest number lives for Flynn; mode=load uses the same value. Writes nothing.
 # v5.17.0 (#10825): prompt_loader 49.0: cortex 49 (True North) is cortex 48 plus one directive item, COGNITIVE ROUTING (Index to discover, specialists for facts, Ninja/Kata for context, Oracle for bounded
@@ -1013,6 +1018,13 @@ script:
         default: false
         selector:
           boolean:
+      restart_ha:
+        name: Restart Home Assistant (reset_all only)
+        description: "reset_all: restart Home Assistant when the wipe finishes, after a config check. Default true for scope all (a true cold boot), false for scope core. restart_ha false leaves it running."
+        required: false
+        default: true
+        selector:
+          boolean:
       schema_version:
         name: Schema Version (flip_schema_version only)
         description: >-
@@ -1044,7 +1056,7 @@ script:
                 summary='Admin: provision, recover, or diagnose a cabinet sensor',
                 display_name='CabinetAdmin -- Cabinet Lifecycle Manager',
                 tier='admintools',
-                version='4.9.0',
+                version='4.10.0',
                 health={'configured': true, 'status': 'ok', 'notes': []},
                 required_labels=['admintools'],
                 optional_labels=['cabinet'],
@@ -1135,8 +1147,10 @@ script:
                 full_system_reset: >-
                   reset_all wipes every cabinet (vault and expansions included) and
                   every zen_ label, then Flynn rebuilds from scratch: a true fresh
-                  start. scope: core wipes the ring-0 cabinets only. Run dry_run:
-                  true first. confirm: true required. No undo.
+                  start, then restarts Home Assistant (restart_ha, default true for
+                  scope all) so it comes up cold. scope: core wipes the ring-0
+                  cabinets only. Run dry_run: true first. confirm: true required.
+                  No undo.
               retired:
                 expand_drawer: >-
                   Retired in AdminTools 5.4.21. Use zen_dojotools_filecabinet
@@ -1185,7 +1199,9 @@ script:
                   zen_cabinet-labelled cabinet) and every zen_ label; scope core
                   wipes the ring-0 cabinets only. dry_run: true lists the plan and
                   writes nothing. Needs the cabinet lifecycle cert, the label
-                  delete cert (level 2, scope all) and a live ack. No undo.
+                  delete cert (level 2, scope all) and a live ack. No undo. Restarts
+                  Home Assistant when done (restart_ha, true for scope all, false
+                  for core), after a config check.
                 repair_volumeinfo: >-
                   Fix a cabinet whose VolumeInfo is stored as a JSON string instead
                   of a mapping. Parses the string, adds the validation key, and
@@ -1222,6 +1238,7 @@ script:
                   call. Set cab_type accordingly.
                 hammer_ok: Required for hammer mode. Explicit safety gate.
                 confirm: Required for reset_all. Explicit safety gate.
+                restart_ha: "reset_all: restart Home Assistant when the wipe finishes (default true for scope all, false for scope core). false leaves it running."
 
         # ── Cert-gate -- cabinet_lifecycle_control. Covers every
         # moderate-to-nuclear write op
@@ -1848,6 +1865,7 @@ script:
                     {{- (_core + _slots + (label_entities('zen_cabinet') | list)) | unique | list -}}
                   {%- endif -%}
             - variables:
+                _ra_restart: "{{- ((restart_ha if (restart_ha is defined and restart_ha is not none) else true) | bool(true)) if _ra_scope == 'all' else ((restart_ha if (restart_ha is defined and restart_ha is not none) else false) | bool(false)) -}}"
                 _ra_labels: "{{- (labels() | select('match', '^zen_') | list) if _ra_scope == 'all' else [] -}}"
                 # Only a cabinet that holds something is wiped; an empty one is
                 # reported as skipped.
@@ -1875,7 +1893,8 @@ script:
                     skipped_empty: "{{ _ra_skipped }}"
                     labels: "{{ _ra_labels }}"
                     label_count: "{{ _ra_labels | count }}"
-                    message: "Plan only; nothing written. Run with confirm: true (and no dry_run) to wipe."
+                    will_restart: "{{ _ra_restart }}"
+                    message: "Plan only; nothing written. Run with confirm: true (and no dry_run) to wipe{{ ' and restart Home Assistant' if _ra_restart else '' }}."
                     caller_token: "{{- caller_token -}}"
             - if: "{{ not _ra_dry and not (confirm | default(false) | bool) }}"
               then:
@@ -1928,9 +1947,9 @@ script:
                   mode: request_live_ack
                   ack_message: >-
                     {{ ('reset_all request: wipes EVERY cabinet (' ~ (_ra_targets | count) ~ ', vault and expansions included) and deletes every zen_ label ('
-                        ~ (_ra_labels | count) ~ '). Flynn rebuilds from scratch. No undo.')
+                        ~ (_ra_labels | count) ~ '). Flynn rebuilds from scratch. No undo.' ~ (' Home Assistant then RESTARTS.' if _ra_restart else ''))
                        if _ra_scope == 'all' else
-                       ('reset_all request (core): wipes the ' ~ (_ra_targets | count) ~ ' ring-0 cabinets; vault, expansions and labels are kept. Flynn rebuilds. No undo.') }}
+                       ('reset_all request (core): wipes the ' ~ (_ra_targets | count) ~ ' ring-0 cabinets; vault, expansions and labels are kept. Flynn rebuilds. No undo.' ~ (' Home Assistant then RESTARTS.' if _ra_restart else '')) }}
                     Approve this reset_all? (Asked on every call.)
                   caller_token: "{{ caller_token }}"
               - variables:
@@ -1990,21 +2009,40 @@ script:
               # and blocks Gate 2.1's auto-init. Flynn's Gate 3 seeds the templates
               # itself, so a wiped system takes the same path as a fresh install.
               - event: zen_resolver_refresh
+              # Step 4: restart, so the running system comes up from its emptied cabinets (a true cold boot).
+              # Only after the config check passes: a restart that would not come back is worse than none.
+              - if: "{{ _ra_restart | bool(false) }}"
+                then:
+                - action: script.zen_sutra_ha_api
+                  continue_on_error: true
+                  response_variable: _ra_cc
+                  data:
+                    action_type: check_config
+              - variables:
+                  _ra_restart_go: "{{ (_ra_restart | bool(false)) and _ra_cc is defined and _ra_cc is mapping and _ra_cc.get('result') == 'go' }}"
               - variables:
                   result:
                     status: "{{ 'partial' if _ra_failed | count > 0 else 'success' }}"
                     op: reset_all
                     scope: "{{ _ra_scope }}"
+                    restarting: "{{ _ra_restart_go }}"
                     message: >-
                       reset_all ({{ _ra_scope }}) complete. {{ (_ra_targets | count) - (_ra_failed | count) }} of
                       {{ _ra_targets | count }} cabinet(s) wiped{{ (', ' ~ (_ra_labels | count) ~ ' zen_ label(s) deleted') if _ra_scope == 'all' else '' }}.
-                      zen_resolver_refresh fired. Flynn rebuilds on its next sentinel cycle; a
-                      restart gives a true cold boot.
+                      zen_resolver_refresh fired.
+                      {% if _ra_restart_go %}Home Assistant is restarting now for a true cold boot; Flynn rebuilds the cabinets and labels on its first cycles after it is back (the agent answers onboarding_required until it is set up again).
+                      {%- elif _ra_restart | bool(false) %}The config check did not pass, so Home Assistant was NOT restarted. Fix the config and restart it before relying on the new state.
+                      {%- else %}Home Assistant was left running (restart_ha false): restart it for a true cold boot; Flynn rebuilds on its next sentinel cycle.{% endif %}
                     wiped_count: "{{- (_ra_targets | count) - (_ra_failed | count) -}}"
                     failed: "{{ _ra_failed }}"
                     skipped_empty: "{{ _ra_skipped }}"
                     labels_deleted: "{{ _ra_labels | count }}"
                     caller_token: "{{- caller_token -}}"
+              - if: "{{ _ra_restart_go | bool(false) }}"
+                then:
+                - action: homeassistant.restart
+                  continue_on_error: true
+                  data: {}
 
           # Generic completion event for restore/repair_volumeinfo/reset
           # (legacy) -- none of these fire one of their own, unlike
