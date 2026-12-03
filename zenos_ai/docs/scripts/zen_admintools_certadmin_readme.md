@@ -1,4 +1,6 @@
-# Zen AdminTools CertAdmin — v1.9.1
+# Zen AdminTools CertAdmin — v1.9.2
+
+> **2026.12.0 (1.9.2):** the new stock bundle `zenos_agent_background` (the model-spend and decision certs) is granted with stages `isc` by default, so one phone approval covers summaries, interactive use and scheduled decisions. Each member still takes only the stages its tool allows, and a level already held is never lowered. The level is `cert_level` (default 2), capped at each member's maximum: `zenos.decision.use` goes to 3, so pass `cert_level=1` to keep it at 1.
 
 > **2026.12.0 (1.9.1):** a bundle regrant keeps each member's scope, constraints, waiver and held stages. It starts from the grant the member already has, and rewrites only its level, validity, tool and the bundle tag.
 

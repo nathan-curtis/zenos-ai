@@ -272,6 +272,7 @@ What the house does while the Boss is out. Each one is off until you turn it on,
 - **Timekeeper 1.6.1:** native satellite timer lists (`name=timer_list.<entity>`) on Home Assistant 2026.12 or later. Helper timers are unchanged.
 - **Permission report (Identity 5.16.0):** `mode=permission_report` is an operator-only, read-only report of cabinet permissions, each agent's grants, what audit mode would refuse, and what tools declare against what is held. It needs the new `zenos.identity.permission_report` cert (in no default grant) and a live approval every time. See [Identity](../scripts/zen_dojotools_identity_readme.md#permission_report--the-operators-permission-report).
 - **Discoverable acts (Manifest 6.20.0, Inspect 5.4.0):** `act_directory` lists every act the house can be asked to take, with live options for its arguments, and Inspect shows the ones that apply to what you inspect. Listing an act is not permission to take it.
+- **A background services bundle:** `zenos_agent_background` grants the model-spend and decision certs together (twelve certs, stages `isc`, so one approval covers summaries, interactive use and scheduled decisions), and the three spend certs are also part of the parity bundle. The grant level is capped per cert, and `zenos.decision.use` goes to 3, so pass `cert_level=1` to keep it at 1. See [the certification manual](../getting_started/security_certification_manual.md).
 - **Model-spend certs:** `zenos.inference.summarize` (the Ninja and SuperSummary), `zenos.inference.vision` (camera look and scan) and `zenos.inference.generate` (ZenZork's narrator). They are logged until `seed_cert_mode` is on enforce, then a call without the grant is refused. See [the certification manual](../getting_started/security_certification_manual.md).
 - **Room Manager `state_sensor_areas`:** fills the area of each room-state sensor so area questions find the room. Run it after adding a room.
 - **Climate 2.3.0 to 2.5.1:** a scored summary and the `climate` component, and the envelope offer. Room Manager's `hvac_coverage` says which rooms each air handler serves. See [Climate](../scripts/zen_dojotools_climate_readme.md).
@@ -336,6 +337,7 @@ Oracle is off until you turn on decision mode, which no agent can reach. After t
     - `zenos.security.read` (the security summary now seeds from Security Manager's own `summary`);
     - `zenos.autovac.status`, `zenos.weather.read`, `zenos.climate.read` and `zenos.spa.read`;
     - `zenos.water.read` and `zenos.electrical.read`, for the Plant summaries;
+    - `zenos.inference.summarize`, `zenos.inference.vision` and `zenos.inference.generate`, so your summaries, camera looks and narrator keep running once the model-spend gate is enforced;
     - with the Zammad plugin, `zenos.service.read`;
     - with the Twenty plugin, `zenos.rolodex.read`, and with Paperless, `zenos.library.read`. These two are in no standard bundle, because guest stays and file names can be personal, so only parity or a single grant gives them.
   - An existing grant doesn't gain new members by itself.

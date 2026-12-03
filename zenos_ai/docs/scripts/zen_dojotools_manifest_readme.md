@@ -1,4 +1,6 @@
-# Zen DojoTools Manifest — v6.20.5 (ZenOS-AI 2026.12.0)
+# Zen DojoTools Manifest — v6.20.6 (ZenOS-AI 2026.12.0)
+
+> **2026.12.0 (6.20.6):** `cert_audit`'s derived `zenos_agent_parity` bundle now includes the three model-spend certs. The stock bundle `zenos_agent_background` is tagged on the certs themselves, so `cert_audit` needs no change for it.
 
 > **2026.12.0 (6.20.5):** `bootstrap_kfc` creates the `zen_kfc_provider` label when it doesn't exist, with no cert. A reset or a new install has none, and `bootstrap_kfc` only tagged providers when the label was already there, so it tagged nothing and answered `label_missing`.
 
