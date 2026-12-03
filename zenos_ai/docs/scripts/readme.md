@@ -178,7 +178,7 @@ HA lifecycle management: config check, safe restart, update install/skip. Log vi
 
 ---
 
-## 14. Zen DojoTools Office — Teams v1.3.2 · Mail v5.3.2
+## 14. Zen DojoTools Office — Teams v1.3.2 · Mail v5.3.3
 **File:** [`zen_dojotools_office_readme.md`](zen_dojotools_office_readme.md)
 
 Microsoft 365 Teams (`zen_dojotools_teams`) and Mail (`zen_dojotools_mail`) via the MS365 integration. Sending (Teams `send`, Mail `create`) is cert-gated on `zenos.comms.pii_disclosure`; Teams presence `set` requires `zenos.comms.teams_control` as of 2026.10.0. Calendar and To Do moved to their own tools (27, 31).

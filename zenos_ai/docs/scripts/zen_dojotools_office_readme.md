@@ -1,4 +1,6 @@
-# Zen DojoTools Office — Teams v1.3.2 · Mail v5.3.2
+# Zen DojoTools Office — Teams v1.3.2 · Mail v5.3.3
+
+> **2026.12.0 (Mail 5.3.3):** `list` and `read` answer `status: mail_unavailable` when the inbox can't be read, instead of an empty success or `not_found`. The reason is `no_mailbox` (no sensor carries both the `default` and `e_mail` labels) or `mailbox_unavailable` (the inbox sensor is unavailable or unknown), and the message says it is not an empty inbox. A readable inbox answers as before, and a healthy empty inbox is still a success with a count of 0.
 
 > **2026.12.0 (5.3.2):** Teams `send` and status set answer `teams_unavailable`, with nothing sent or changed, when the chat or status entity is unavailable.
 
