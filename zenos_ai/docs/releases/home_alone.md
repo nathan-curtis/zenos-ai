@@ -417,7 +417,7 @@ Oracle is off until you turn on decision mode, which no agent can reach. After t
 - **Ectoplasm's `repair_remove` said success for a repair that wasn't there.** It now reads the repair list, answers `not_found` for an unknown id, and reads the result back.
 - **A bundle regrant keeps each member's scope.** It rewrote every member from scratch, dropping a scoped grant's constraints and held stages.
 - **An unknown-icon repair no longer blocks approval guidance.** The health report counted it as a missing dependency; it is cosmetic. Postman's icon was one, and is now a valid name.
-- **A missing notify service no longer ends a Postman call.** On a fresh install the default `notify.admin_devices` doesn't exist, and the error stopped the whole call: no wait for the tap, no spoken message, no log. Each push now runs on its own.
+- **A missing notify service no longer ends a Postman call.** On a fresh install the default `notify.admin_devices` doesn't exist, and the error stopped the whole call: no wait for the tap, no spoken message, no log. Each push now runs on its own. The warning now names the service and how to set it up, and a call that wanted a tap answers `no_channel` at once instead of waiting.
 - **Security's panel, perimeter and camera components read your house.** They named one house's entities and hours. They now read by label.
 - **Cancel on the vacuum notice stops the vacuum.** It sent the vacuum home and left Away armed while it was still moving. It now stops the run through Autovac and keeps the panel at Home until the vacuum docks.
 - **`auto_arm_config` reads with no patch,** where it answered `missing_auto_arm_patch`. A patch of only numbers or booleans is accepted.

@@ -1,4 +1,6 @@
-# Zen DojoTools Postman — v5.6.1
+# Zen DojoTools Postman — v5.6.2
+
+> **2026.12.0 (5.6.2):** a push to a notify service that doesn't exist is answered, not thrown. `push_send` first asks whether the exact service is there. If it isn't, it writes one warning that names the service and how to set it up, and answers `missing_service`, with no raw "Service not found" error in the log. The delivery check doesn't count it as a push that went out, so a call that wanted a tap answers `no_channel` at once instead of waiting. If the check itself can't answer, the push is sent as before.
 
 > **2026.12.0 (5.6.1):** the script's icon is `mdi:email-outline` (the old name isn't in the icon set, which raised an unknown-icon repair).
 
@@ -155,6 +157,8 @@ Channels are defined per-tier in the user's `postman_profile.urgency_tiers`. The
 ### `push`
 
 Dispatches to `notify.<slug>` where slug is derived from the user's `push_targets` list (default: `Admin Devices`). Push bypasses `notification_router` to preserve native dict types required for action buttons and image data.
+
+**A fresh install has no phone yet.** Set one up with the Home Assistant companion app (it adds a `notify.mobile_app_<phone>` service), then add a notify group named `admin_devices` that contains it, or name other targets in your `postman_profile` `push_targets`. Until then every push answers `missing_service` with one plain warning, and the console override still lets live approvals pass without a phone. See [install](../getting_started/install.md).
 
 **Push target name → notify slug mapping:**
 
