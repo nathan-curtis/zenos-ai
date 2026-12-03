@@ -1,4 +1,6 @@
-# Zen DojoTools Scheduler — v5.9.1
+# Zen DojoTools Scheduler — v5.9.2
+
+> **2026.12.0 (5.9.2):** the previous-runs read no longer logs a template error on a cabinet that isn't built yet. A new Kata cabinet has no variables, and each pass during a cold boot tripped on it; it now reads an empty history.
 
 > **2026.12.0 (5.9.1):** a room-change check stands down only for a later room change, not for a sensor that dropped and returned.
 

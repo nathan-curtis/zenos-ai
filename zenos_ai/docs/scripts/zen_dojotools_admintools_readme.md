@@ -1,6 +1,6 @@
 # Zen DojoTools AdminTools
 
-**Script versions** (per-script `tool_manifest`, canonical): `reset_template` 5.2.0 · `reset_labels` 1.1.0 · `cabinetadmin` 4.9.0 · `cabinetadmin_factory` 1.1.0 · `prompt_loader` 49.0 (5.18.0) · `run_repair` 5.2.0.
+**Script versions** (per-script `tool_manifest`, canonical): `reset_template` 5.2.0 · `reset_labels` 1.1.0 · `cabinetadmin` 4.10.0 · `cabinetadmin_factory` 1.1.0 · `prompt_loader` 49.0 (5.18.0) · `run_repair` 5.2.0.
 
 *Ring-2 administrative tools: component registration, cabinet repair, template management, and prompt configuration*
 
@@ -24,7 +24,7 @@ For KFC component registration (writing Dojo drawers), use `zen_dojotools_scribe
 |---|---|---|---|
 | `zen_admintools_reset_template` | 5.2.0 | **No** | Press zen_template and kfc_template into cabinets |
 | `zen_admintools_reset_labels` | 1.1.0 | No | Nuclear: delete all zen_ labels and assignments, trigger Flynn rebuild. Label delete cert and a live ack on every call |
-| `zen_admintools_cabinetadmin` | 4.9.0 | No | Inspect, restore, reset, hammer, init, repair_volumeinfo, or reset_all (every cabinet and label, or the Ring-0 cabinets) |
+| `zen_admintools_cabinetadmin` | 4.10.0 | No | Inspect, restore, reset, hammer, init, repair_volumeinfo, or reset_all (every cabinet and label, or the Ring-0 cabinets) |
 | `zen_admintools_cabinetadmin_factory` | 1.x | No | Factory-stamp or repair a cabinet's VolumeInfo drawer |
 | `zen_admintools_kfc_migration_press` | 1.1.0 | No | One-time migration: seed scheduling fields into KFC drawers |
 | `zen_admintools_prompt_loader` | 49.0 | No (never exposed) | Load versioned Cortex, Directives, and Purpose (v49 = True North (default/latest), v48 = True North, v46 = Open Door; v45 retired). Also manages `zen_summarizer_act_whitelist`, `zen_summarizer_seed_whitelist`, and `fc_mount_callout_whitelist` via `mode=whitelist`, the FileCabinet lock via `mode=fc_acl_mode`, and the read-cert switch via `mode=seed_cert_mode` (both console only). Declares `never_expose`: it is never exposed to the agent. |
@@ -83,6 +83,12 @@ Flynn re-engages automatically: `zen_label_health` flips to `critical` → Stepg
 ### Full Nuclear Reset
 
 To completely rebuild from scratch (cabinets + labels), one call is enough: `zen_admintools_cabinetadmin` with `mode: reset_all` (default `scope: all`) wipes every cabinet and every `zen_` label, and Flynn rebuilds the install as a fresh one. Run it with `dry_run: true` first. See [reset_all](#reset_all-scope-and-dry-run) below.
+
+**After `reset_all` (scope all):**
+
+1. The wipe finishes, then Home Assistant **restarts by itself** (see below). The call's answer may never arrive, because the restart cuts the connection. The wipe has already completed.
+2. After the restart, Flynn rebuilds. It waits out its five-minute warm-up window, so expect the cabinets about five and a half minutes after boot, then the labels, the component providers and the Cortex.
+3. Then run setup and onboarding as on a fresh install. Throw the console override and re-request certs, as the wipe cleared them.
 
 ---
 
@@ -184,6 +190,8 @@ Either way it needs `confirm: true` and a live household-admin yes on every call
 `dry_run: true` answers `status: dry_run` with `targets`, `target_count`, `skipped_empty`, `labels` and `label_count`, and writes nothing. Run it first.
 
 A clear the cabinet writer refuses is not hidden: the answer is `status: partial` with a `failed` list of `{cabinet, answer}`.
+
+**It restarts Home Assistant (4.10.0).** When the wipe finishes, `restart_ha` (default `true` for `scope: all`, `false` for `scope: core`) restarts Home Assistant, because a wipe that leaves it running leaves the running system out of step with its emptied cabinets. `restart_ha: false` keeps it running. The live approval names the restart, `dry_run` answers `will_restart`, and the restart goes ahead only after the config check passes; a failed check is reported and Home Assistant is left running.
 
 The wipe also clears the console override and every cert, which live in those cabinets: throw the override from the console and re-request certs afterwards. Flynn sets the system cabinet up again as on a fresh install, so the FileCabinet lock arms and then locks once the ACL migration runs.
 
@@ -417,6 +425,7 @@ Run when a cabinet fails identity's ACL schema check (identity answers `acl_sche
 
 | Version | Change |
 |---------|--------|
+| v5.19.0 | cabinetadmin 4.10.0: `reset_all` restarts Home Assistant when it finishes (`restart_ha`, `will_restart`). See [reset_all](#reset_all-scope-and-dry-run). |
 | v5.18.0 | prompt_loader `mode=versions`, read only: the latest bundled Cortex version and codename, the supported slots, and how the installed Cortex compares (`current`, `behind`, `ahead`, `missing`, `unreadable` or `inconsistent`). Flynn's [automatic Cortex upgrades](zen_flynn_readme.md#cortex-currency) use it. |
 | v5.17.0 | prompt_loader 49.0: cortex 49 (True North) is cortex 48 plus one directive, COGNITIVE ROUTING: Index to discover, specialists for facts, the Ninja and Kata for context, Oracle for bounded judgments, `compose` before inventing, a direct request to the owning tool, a recurring need proposed as a parked Scribe component and enabled only when asked and approved, missing evidence reported and never invented. Slots 46, 48 and 49 (45 retired). |
 | v5.16.0 | prompt_loader 48.0: cortex 48 (True North). ROUTING is the first directive (RULE ZERO is gone): the specialist first, help for a capability you don't recognize, a miss on the native side doesn't mean the thing doesn't exist, a denial ends the action on every route, and a clean return from a tool is not proof the action happened. The cortex carries only what she steers by. `latest` = 48; slot 44 retired (slots 45, 46, 48). |

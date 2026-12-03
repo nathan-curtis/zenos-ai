@@ -1,4 +1,6 @@
-# Zen DojoTools Manifest — v6.20.4 (ZenOS-AI 2026.12.0)
+# Zen DojoTools Manifest — v6.20.5 (ZenOS-AI 2026.12.0)
+
+> **2026.12.0 (6.20.5):** `bootstrap_kfc` creates the `zen_kfc_provider` label when it doesn't exist, with no cert. A reset or a new install has none, and `bootstrap_kfc` only tagged providers when the label was already there, so it tagged nothing and answered `label_missing`.
 
 > **2026.12.0 (6.20.1 to 6.20.4):** `bootstrap_kfc` stores a component's `disposition_policy` (see [the Dispatcher](zen_dojotools_dispatcher_readme.md#disposition-policy)). `act_directory` no longer over-advertises: a shared implementation label (`dojotools`, `zen_kfc_provider`, `tools`, `zen`) never makes an act apply, and an area or device anchor matches no act.
 

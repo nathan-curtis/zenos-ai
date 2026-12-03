@@ -313,6 +313,8 @@ Every host's rules come first: a case the rules can settle (no prior summary, no
 
 ## Known limits
 
+- **No component is labelled `zen_kfc_provider`.** `ports` and `templates` say so instead of listing nothing, and name the fix: run `zen_dojotools_manifest mode=bootstrap_kfc`. A reset or new install does this on its own now, so you only see it if the label was removed by hand.
+
 - **A provider's error text stays in Home Assistant's log.** A script can't capture an action's exception, so a provider failure (a wrong model name, for example) answers `evaluator_error` with "no answers", and the reason is only in the log.
 - **A host's seed sets the time.** A bind runs the host's own gathering first; the evaluation itself usually takes under a second.
 - **New fields reach MCP clients only after a restart, then a client reconnect.** That applies to `ask`'s fields after an upgrade.

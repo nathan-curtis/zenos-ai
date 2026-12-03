@@ -341,7 +341,7 @@ Oracle is off until you turn on decision mode, which no agent can reach. After t
   - An existing grant doesn't gain new members by itself.
   - With `seed_cert_mode` on enforce, a summary whose cert is missing stops. In audit, the default on an upgrade, it logs `seed_cert_audit` and keeps running.
 - **Restart Home Assistant after upgrading.**
-  - If you reload instead: custom templates first (the summarizers and the recovery router import a new macro, and cabinet mounts need the new cabinet templates), then template entities (the pressure sensor and Flynn health's `decision_mode`), then automations, wait, then scripts, last and on their own (a script reload stops automation runs in flight). Autovac's controller and the new watchers need the automations before the scripts, and background summaries start once scripts are reloaded (the Scheduler starts its work through a new script, `zen_abbot_launch`).
+  - If you reload instead: custom templates first (the summarizers and the recovery router import a new macro, and cabinet mounts need the new cabinet templates), then template entities (the pressure sensor, Flynn health's `decision_mode` and the cabinet resolvers), then automations, wait, then scripts, last and on their own (a script reload stops automation runs in flight). Autovac's controller and the new watchers need the automations before the scripts, and background summaries start once scripts are reloaded (the Scheduler starts its work through a new script, `zen_abbot_launch`).
   - Then run `zen_dojotools_systemtools mode=zen_resolver_refresh`. Room timers expire through Home Assistant's `timer.finished` trigger on their labels, and a TV sleep timer gets its new `tv_sleep_timer` label at the next resync; until then it doesn't start. A restart does this for you.
 - **Load the new prompt once:** run `zen_admintools_prompt_loader mode=load` after updating to move Friday to Cortex 49 'True North'. An install keeps the prompt it last loaded until you do, or until you turn on the optional automatic Cortex upgrades.
 - **Four new automations:** the Zen Security Sentry, the Zen Climate Envelope Watcher, Zen DojoTools Housekeeping and Zen Safety Admit.
@@ -366,6 +366,7 @@ Oracle is off until you turn on decision mode, which no agent can reach. After t
 
 ## Changed
 
+- **`reset_all` restarts Home Assistant when it finishes** (`restart_ha`, on by default for `scope: all`). The approval names the restart and the dry run says `will_restart`. `restart_ha: false` keeps it running. See [AdminTools](../scripts/zen_dojotools_admintools_readme.md#full-nuclear-reset).
 - **Arming locks the doors.** `arm` and the night arm lock every unlocked exterior lock first, read each back and refuse, naming the lock, when one does not lock. An unlocked exterior lock no longer reads as not ready. Turn it off with `lock_before_arm: false`.
 - **An open garage door stops the house arming.** Readiness reads the covers the cover watch watches. The night arm asks readiness first: when something blocks it, it doesn't arm, tells you what, and tries again every 10 minutes for an hour (`night_arm_alert_if_not_ready`, `night_arm_retry_minutes`). Set `night_arm_alert_if_not_ready: false` to arm regardless, as before.
 - **With the cover watch on, a cover left open while the house is secure is closed unless someone says No.**
@@ -407,6 +408,9 @@ Oracle is off until you turn on decision mode, which no agent can reach. After t
 
 ## Fixed
 
+- **A reset or new install registers its components on its own.** `reset_all` deletes every `zen_` label, and Flynn recreated all but `zen_kfc_provider`, so Oracle's decision hosts, Scribe and the summary pipeline found no providers. Flynn now creates it, `bootstrap_kfc` creates it when it's missing, and an Oracle `ports` or `templates` call says what to do when none is labelled.
+- **The cabinet resolvers recover after a cold boot.** The Dojo, Kata, System and Vault resolvers read only labels, which Home Assistant doesn't re-evaluate when a label is assigned later, so after a reset and restart they stayed unavailable and held up Flynn's bootstrap and onboarding. They now re-render once a minute.
+- **The Scheduler no longer logs a template error on a cabinet that isn't built yet.**
 - **A calendar that can't be read is no longer shown as empty.** Calendar, Spa Manager, Room Manager's calendar slice, Taskmaster's almanac, Twenty and Teams now say it is unreadable, with a reason, and carry on with the rest. A write to an unavailable calendar writes nothing.
 - **Autovac's `AUTOVAC HOLD` calendar events now block a run.** The hold calendars were never read correctly, so a real hold event was missed. A hold calendar that can't be read blocks unattended runs and sends a notice; a manual run is unchanged.
 - **Twenty's `timeline` always showed no stays or appointments.** It read each calendar's answer in a form that never held events.
