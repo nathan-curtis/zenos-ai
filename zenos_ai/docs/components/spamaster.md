@@ -127,13 +127,13 @@ Verifies all readings are live. If no cabinet config exists, discover runs inlin
 | Mode | Description |
 |------|-------------|
 | `status` | Live snapshot: temperature, jets, lights, audio, cover, chemistry. Self-bootstraps via inline discovery if not configured. |
-| `summary` | (5.7.0) One scored, read-only answer, from the same entities and chemistry profile as `status`: `urgency` 0 to 5, `action_required` (3 or more), `reasons[]` highest first (`too_hot` 5 and `freeze_risk` 5 below 40F; `spa_offline` 3; `chlorine_low` 3; `not_heating` 3 (more than 5F below target, heater not running); `cover_open_nobody_home` 3; `below_range`, `chlorine_high`, `ph_out_of_range`, `orp_low` and `cartridge_due` (under 72 hours) 2; `salt_out_of_range`, `cover_open` and `chemistry_unreadable` 1), `attention[]` with what it read, and the readings and targets. A reading that is not a number is skipped. The seed of the `spamaster` KFC (ambient tier); asking needs no cert, the background summary needs `zenos.spa.read`. Since 5.10.4 it also returns `operator_notes`, the open items on the `hot_tub`-labeled To Do list (completed means resolved; past due is marked stale). A note stating a chemistry sensor fault sets `chemistry.trust`, adds the reason `chemistry_sensor_flagged_by_household` and an attention line, so the readings aren't treated as confirmed. A note that a sensor was replaced or fixed isn't a fault; a past-due open note still counts (5.10.5). |
+| `summary` | (5.7.0) One scored, read-only answer, from the same entities and chemistry profile as `status`: `urgency` 0 to 5, `action_required` (3 or more), `reasons[]` highest first (`too_hot` 5 and `freeze_risk` 5 below 40F; `spa_offline` 3; `chlorine_low` 3; `not_heating` 3 (more than 5F below target, heater not running); `cover_open_nobody_home` 3; `below_range`, `chlorine_high`, `ph_out_of_range`, `orp_low`, `monitor_sensor_due` and `monitor_sensor_invalid` 2 (a red `tds_out_of_range` is 2, a yellow one is 1); `monitor_sensor_expired` 3; `monitor_sensor_unavailable`, `cover_open` and `chemistry_unreadable` 1; `diag_*` findings at their own severity; and the generator findings (`generator_cartridge_due`, `generator_error`, `salt_strip_test_overdue`, `panel_level_differs`). Each out-of-range chemistry reason becomes `<metric>_blip` (1) when the 24 hour mean is in range and not moving away, and `chlorine_falling` (1) warns early), `attention[]` with what it read, and the readings and targets. A reading that is not a number is skipped. The seed of the `spamaster` KFC (ambient tier); asking needs no cert, the background summary needs `zenos.spa.read`. Since 5.10.4 it also returns `operator_notes`, the open items on the `hot_tub`-labeled To Do list (completed means resolved; past due is marked stale). A note stating a chemistry sensor fault sets `chemistry.trust`, adds the reason `chemistry_sensor_flagged_by_household` and an attention line, so the readings aren't treated as confirmed. A note that a sensor was replaced or fixed isn't a fault; a past-due open note still counts (5.10.5). |
 | `kfc_manifest` | (5.7.0) The `spamaster` KFC definition, consumed by `zen_dojotools_manifest mode=bootstrap_kfc`. |
 | `scene` | Concierge: survey capabilities, define/apply/delete named moods (see Scenes below). |
 | `discover` | Scan device entity map, identify 8 role assignments, report missing. Does not write. |
 | `setup` | Create labels, tag entities, seed spa_config. Safe to re-run. `config_json` is validated before any label, tag or cabinet write; `preview=true` shows the diff and writes nothing; it applies only with `confirm=true`, then reads the config back (`readback.verified`). See [Commissioning](#commissioning-setup-config_json). |
-| `lights` | `light_state` (on/off), `color`, `zone`, `brightness` (0–100). |
-| `jets` | `jets_state` (on/off), `zone` (all/left/right/waterfall), `speed` (low/high for variable-speed pumps). |
+| `lights` | `light_state` (on/off), `light_color`, `light_zone`, `light_brightness` (0–100), `cycle_speed` (with `light_color=Cycle`). |
+| `jets` | `jets_state` (on/off), `jets_zone` (all/left/right/waterfall), `jets_speed` (low/high for variable-speed pumps). |
 | `audio` | `audio_state` (on/off), `audio_volume` (0–100), `audio_source`. Also: `treble`, `bass`, `balance`, `subwoofer` (0–100 each, device-dependent). |
 | `temperature` | `target_temperature` in °F (80–104). |
 | `cover` | `cover_action`: `open` | `close`. |
@@ -179,9 +179,10 @@ New `zenos.actuation.spa_control` certification, cert-only tier (no live-ack req
 | Field | Values |
 |-------|--------|
 | `light_state` | `on` / `off` |
-| `color` | `Violet` \| `Blue` \| `Cyan` \| `Green` \| `White` \| `Yellow` \| `Red` \| `Cycle` |
-| `zone` | `all` \| `underwater` \| `exterior` \| `waterfall` \| `topside` |
-| `brightness` | 0–100 |
+| `light_color` | `Violet` \| `Blue` \| `Cyan` \| `Green` \| `White` \| `Yellow` \| `Red` \| `Cycle` |
+| `light_zone` | `all` (default) \| `underwater` \| `exterior` \| `waterfall` \| `topside` |
+| `light_brightness` | 0–100 (mapped to the controller's 0–5 intensity scale) |
+| `cycle_speed` | `Off` \| `Slow` \| `Normal` \| `Fast`, when `light_color=Cycle` |
 
 ZenLux owns light scenes. Use `mode=scene` to combine lighting with jets, audio, and cover in a named mood.
 
@@ -189,26 +190,35 @@ ZenLux owns light scenes. Use `mode=scene` to combine lighting with jets, audio,
 
 ## Scenes
 
-Named moods combine lights + jets + audio + cover + temperature.
+Named moods combine a lighting scene with jets, audio and the cover. A mood stores the scene entity, `jets_zone` and `jets_speed`, `audio_source` and `audio_volume`, and `open_cover`, and an optional note.
 
 SpaMaster orchestrates — ZenLux fires the light scene, Media Manager handles audio.
 
+| Field | Use |
+|-------|-----|
+| `mood` | The mood's name. Omit it to survey. |
+| `save_scene` | `true` defines (and stores) the mood. Needs `mood` and `scene_entity`. |
+| `delete_scene` | `true` removes the stored mood. Needs `mood`. |
+| `scene_entity` | The Home Assistant `scene.*` that holds the lighting. It must exist. |
+| `jets_zone`, `jets_speed` | Defaults `all` and `high`. |
+| `audio_source`, `audio_volume` | A source the audio entity doesn't offer is not stored. |
+| `open_cover` | Open the cover when the mood is applied. |
+| `scene_note` | A note stored with the mood, such as a chemistry reminder. |
+
 ```
-mode=scene  action=define  mood_name=romantic  scene_entity=scene.hot_tub_warm_glow
+mode=scene  mood=romantic  save_scene=true  scene_entity=scene.hot_tub_warm_glow
   jets_zone=all  jets_speed=low  audio_source=Spotify  audio_volume=35  open_cover=true
 ```
 
 ```
-mode=scene  action=apply  mood_name=romantic
+mode=scene  mood=romantic
 ```
 
 ```
-mode=scene  action=survey
+mode=scene
 ```
 
-`survey` returns discovered HA scenes in the hot tub area (from ZenLux) and stored mood definitions from cabinet.
-
-Actions: `survey` | `define` | `apply` | `delete`
+With no `mood`, `mode=scene` surveys: the discovered scenes in the hot tub area (from ZenLux), the audio sources, and the stored moods from the cabinet. With a `mood` and no flag it applies the stored mood.
 
 Moods stored in cabinet key `spa_scenes`.
 
@@ -316,7 +326,7 @@ Required fields:
 What it does:
 1. Evaluates current chemistry against profile targets
 2. Calculates the MPS oxidizer dose (if mps_mode active)
-3. Optionally: `boost_chlorine=true`, `close_cover=true`, `set_hold_temp=<°F>`
+3. Optionally: `boost_chlorine=true`, `close_cover=true`, `set_hold_temp=<°F>`, `log_notes=<text>` for the calendar entry, and `add_supplies=true` to add the chemistry needed to the supplies list
 4. Creates HA calendar entry with soak summary
 5. Creates its chores through Taskmaster `task_create backend=todo ensure=true` (cert gate, bounded writer, no duplicate). It stops at the first busy or unconfirmed write and reports `chores{created, existing, failed, not_attempted, stopped_at}`; `status` is `partial` if any failed. A chore carries no dose text.
 
@@ -382,8 +392,8 @@ SpaMaster is a host for [Oracle](../scripts/zen_dojotools_oracle_readme.md), the
 |---|---|---|---|
 | `summary_refresh` | Does the spa differ enough from the last spa summary that a fresh one is warranted? | `keep` / `refresh` (refreshes the `spamaster` kata) | none |
 | `chemistry_attention` | Does the spa's chemistry warrant attention? The rules come first, without a model: an offline spa or a missing chlorine or pH reading is insufficient_evidence, and a reading the rules score out of range is always attention. Only blips and drifts are judged. Advice only: it never certifies the water safe and never doses. | `attention` / `nominal` | none |
-| `maintenance_advance` | Should the sanitizer cartridge replacement be brought forward? Due by the rule (under 72 hours) is advance, more than 720 hours left is hold and no reading is insufficient_evidence, all without a model. | `advance` / `hold` | none |
-| `sensor_trust` | Do the chemistry readings look trustworthy against their own day? subject= may name one metric (chlorine, ph, orp, salt). Offline or no 24 hour history is insufficient_evidence, without a model. | `suspect` / `trusted` | `subject=` optional |
+| `maintenance_advance` | Should the IQ monitoring sensor's replacement be brought forward? Due or expired by the rule (at most the warning estimate, 1440 hours by default, or 0 hours) is advance, more than the warning estimate left is hold, and a missing or invalid reading is insufficient_evidence, all without a model. This is the monitoring sensor's life, not the salt generator's cartridge. | `advance` / `hold` | none |
+| `sensor_trust` | Do the chemistry readings look trustworthy against their own day? `subject=` may name one metric (chlorine, ph, orp, salt). Recent or unknown MPS exposure is `suspect` without a model, since the IQ readings aren't trusted then. Offline or no 24 hour history is insufficient_evidence. | `suspect` / `trusted` | `subject=` optional |
 | `soak_ready` | Is the spa ready for a soak? Offline or missing chlorine or pH is insufficient_evidence, a hard problem (chemistry out of range, too hot, freeze risk, not heating, below range) is not_ready and nothing flagged is ready, all without a model; only minor flags are judged. Advice only: it never certifies the water safe. | `ready` / `not_ready` | none |
 
 Every template's model question is one `noul` at 0.6 and 0.35 unless the table says it's a choice (the chosen option wins at 0.5 or more). Anything in between, or a missing reading, is `insufficient_evidence`, never a confident answer. Each answer is advice: nothing is changed by a decision.

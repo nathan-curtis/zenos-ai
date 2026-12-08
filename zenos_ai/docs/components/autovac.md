@@ -59,6 +59,8 @@ Apply these labels in HA to wire up the integration:
 |-------|----------|-------------|---------|
 | `autovac` | Yes | `vacuum.*` | The robot vacuum |
 | `autovac` | Optional | `camera.*` | Cleaning map camera (enables post-dock analysis) |
+| `autovac_battery` | Optional | `sensor.*` | Battery-level sensor, for integrations that split the battery off the vacuum entity (the core Roborock integration does). Falls back to the vacuum's own `battery_level` attribute. |
+| `autovac_duration` | Optional | `sensor.*` | The run-duration sensor (seconds, minutes or hours). It must be on the active vacuum's own device, and exactly one is allowed. Without it, the older `autovac` label plus a `last_clean_dur` suffix still works. |
 | `autovac_dnd` | Optional | `binary_sensor.*` | DnD (do-not-disturb) sensor — blocks runs when `on` |
 | `autovac_water_low` | Optional | `binary_sensor.*` | Water tank low sensor |
 | `autovac_schedule` | Yes | Schedule entities | One per run slot (morning/evening, weekday/weekend) |
@@ -107,7 +109,8 @@ Schedules are discovered dynamically from `autovac_schedule` label — add or re
 | `reelect` | Look again at which rooms could be cleaned now (decision mode on; at most every 5 minutes). Advice only: never starts or queues a run. See [Decisions](#decisions). |
 | `consumables` | ERP loop — stock, reorder, provision, replace, purchase |
 | `check_wear` | Check one or all wear sensors; alerts and queues shopping if worn and out of stock |
-| `analyze` | Post-dock map analysis — updates room last_cleaned, broadcasts completion event |
+| `analyze` | Post-dock map analysis — credits rooms (see [Post-Dock Analysis](#post-dock-analysis)), writes the run receipt to `status.last_run`, broadcasts the completion event |
+| `display_bind` | (5.34.0 to 5.36.0) Builds one of AutoVac's Display readouts for Display: `next_run` (house scope), `run_readiness` (one exact area) and the read-only `setup_status`, `system_config` and `room_config`. It checks the template, the scope and `zenos.autovac.status`. See [Display](../scripts/zen_dojotools_display_readme.md). |
 | `briefing` | Pre-run announcement ~30 min before a schedule fires. Checks `autovac_calendar` label — "AUTOVAC HOLD" events in the 4-hour run window block the run; other events appended as soft warnings in the message. |
 | `handle_ack` | Process Postman push notification ack — go now, skip this run, or pause all day |
 | `maintenance_set` | Mark the robot out of service. `input_json`: `{reason, ordered_part, eta, note}`. Opens a Radar ticket, or amends the open one. Requires `zenos.autovac.operate`. See [Maintenance status](#maintenance-status). |
@@ -318,6 +321,8 @@ Called by a schedule automation. Guards:
 - No rooms elected → skip
 - Already run for this schedule slot today → skip (dedup by schedule entity_id)
 
+After a dispatch, a 90 second start watchdog checks the run began. On a Roborock mop pre-wash it doesn't clear a valid run: when the robot's own status sensor entered a mop-service state after the dispatch (a wash already running before it doesn't count), the wait extends to five minutes in all. The run is cleared and the push sent only if the current run is still exactly the run the check began for, so a cancel, a newer run or a fault wins, and the push says which phase timed out.
+
 ```yaml
 zen_dojotools_autovac:
   mode: run
@@ -481,10 +486,12 @@ If a `chore_id` is set in the catalog for the part, the linked maintenance chore
 `mode=analyze` runs after the vacuum docks. Called by automation with `trigger_id=docked` or `trigger_id=error`.
 
 What it does:
-1. If a camera entity is labeled `autovac`: calls the camera tool to analyze the cleaning map (coverage, obstacles, completion assessment)
-2. Updates `last_cleaned` for all rooms that ran
-3. Clears `current_run` from the cabinet
-4. Fires `zen_event kind: autovac_run_complete` with status, rooms_cleaned, area m², duration, and camera analysis
+1. If a camera entity is labeled `autovac`: calls the camera tool to analyze the cleaning map (coverage, obstacles, completion assessment). A camera FAIL credits no room.
+2. Credits rooms and updates `last_cleaned` for the credited ones only. A run that ends in a vacuum error credits none. For a run AutoVac didn't dispatch, a room the robot only crossed is not credited: the room tracker records seconds per room, and a room counts only when the stay was at least `system.transit_dwell_seconds` (default 90). A shorter stay is listed in `status.last_run.rooms_transit` (with the dwell and the threshold) and the room stays due. Rooms AutoVac sent itself (`current_run.rooms`) are credited as before, and a session with no dwell data keeps the old behavior.
+3. Writes the run's receipt to `status.last_run` and clears `current_run` from the cabinet. The receipt is bounded: `run_started_at`, `finished_at`, `outcome` (`docked` or `error`), `source`, `rooms_requested`, `rooms_observed`, `rooms_credited`, `rooms_verified_completed` (null means unknown) and the verification. `last_finish_at` is set whether or not any room was credited.
+4. Fires `zen_event kind: autovac_run_complete` with status, `rooms_cleaned` (credited rooms only), `rooms_requested`, area m², duration, `last_clean_duration_s` with its `last_clean_duration_source`, and the camera analysis.
+
+The run-duration sensor is found by role: the `autovac_duration` label on an entity of the active vacuum's own device (exactly one; two is ambiguous and resolves to nothing), otherwise the older `autovac` label plus a `last_clean_dur` suffix. The learner accepts seconds, minutes and hours, rejects an unavailable or non-numeric reading, and uses only a reading updated since the current run started. `window_fit` budgets the whole run: cleaning minutes plus 2 per room passed, a 4 minute mop pre-wash for a room that needs the mop, and 4 minutes back to the dock (an assumption, flagged in the evidence), with a 1.5 margin for a low-confidence shared figure. A multi-room run teaches each credited room a shared figure (total minutes split evenly, source `learned_shared`) that never replaces one a person set or a single-room run learned.
 
 ---
 
