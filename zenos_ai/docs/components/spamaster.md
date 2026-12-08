@@ -299,7 +299,18 @@ Every band is attributed. The reference carries these two sources, by title, par
 - Watkins FreshWater IQ Dealer Service Guide, PN 63581 Rev B, July 2024, printed p89 (TDS, chlorine, pH, alkalinity, hardness, phosphate).
 - Watkins owner manual, PN 305324 Rev A, Jan 2024, p7 (NaCl, monitoring sensor replacement).
 
-ORP is a local heuristic, not a manufacturer value. For the manufacturer's own guidance, contact Watkins customer service or an authorized dealer. As printed in the owner manual (Rev A, Jan 2024): US 1-800-999-4688 ext 8432; international +1 760-598-6464 ext 8432; customerservice@watkinsmfg.com; Monday to Friday 8-5 Pacific. These are as printed, not verified live.
+ORP is a local heuristic, not a manufacturer value. For the manufacturer's own guidance, contact Watkins customer service or an authorized dealer. As printed in the owner manual (Rev A, Jan 2024): US 1-800-999-4688 ext 8432; international +1 760-598-6464 ext 8432; customerservice@watkinsmfg.com; Monday to Friday 8-5 Pacific. These are as printed, not verified live. The owner manual is the [FreshWater Smart Monitoring System Owner's Manual](https://www.calderaspas.com/wp-content/uploads/2024/02/FreshWater-Smart-Monitoring-Owners-Manual.pdf) (Part #305324, Rev. A, 1/24); the manufacturer's literature library and your authorized dealer are the other places to look. The manual says to consult your authorized dealer first, and warranty details are in the Start-up Kit Quick Start Guide (PN 63693).
+
+### The panel's five meters
+
+The spa's touch panel shows the system as five status meters (owner manual, printed page 3): **Chlorine, pH, Salt, Sensor and Cartridge**. Each is a pressable button. Chlorine, pH, Salt and Sensor open a detail recommendation screen; Cartridge opens the salt system control, not a recommendation. A meter turns yellow or red when its value leaves the green band, and the spa home screen shows one indicator, red taking priority over yellow. A notification is cleared when its detail screen is viewed and isn't reposted for 24 hours; if the value is still yellow or red after that, it shows again.
+
+- **Sensor** tracks the monitoring sensor's life. It drops slowly toward yellow; at yellow about two months remain, and the system stops taking readings once it is red. This is what SpaMaster reports as the monitoring sensor's state, and its default warning of 1440 hours is that two months.
+- **Salt** has low red, low yellow and green bands.
+- **Chlorine** recommendations adjust the salt system's output level: high red decrease by 2, high yellow decrease by 1, green no action, low yellow increase by 1, low red increase by 1 and boost.
+- **Start-up.** After the controller and sensor are installed, it can take 24 hours before the system is fully functional. Meanwhile chlorine and pH aren't shown and the panel says "24 hour initialization period"; salt values are shown. That is the `init24h` quality below.
+
+The manual's safety page says not to use the system with FreshWater Mineral Spa Sanitizer or other silver nitrate products, ozone, bromine or MPS, and that it isn't compatible with bromine or BaquaSpa (biguanide). Don't use calcium hypochlorite or trichlor tablets, or splash-free or scented liquid chlorine or bleach. Chlorine should stay at 1 to 5 ppm. It recommends supplemental 5-way strips for alkalinity and calcium hardness.
 
 ### Reading quality
 
