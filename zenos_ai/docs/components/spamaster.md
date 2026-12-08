@@ -62,7 +62,27 @@ Presets are in `dojotools/.spa_presets/`. Load via `mode=setup model_preset=<nam
 | `hot_spring_highlife_envoy_nxt_2024` | Hot Spring Spas | Highlife / Envoy NXT | 383 gal | FreshWater ACE |
 | `watkins_iq_dealer_mps` | — | MPS / fairy dust protocol | — | FreshWater IQ (MPS mode) |
 
-To add a new model: create `dojotools/.spa_presets/<model_name>.yaml` following the existing format, then reference it in `mode=setup model_preset=<model_name>`.
+To commission a model that has no preset, use `mode=setup config_json=...` (see [Commissioning](#commissioning-setup-config_json)). It is merged recursively over the presets and what is stored, so a nested value never drops its siblings, and sections you don't name stay as they are. An agent can research a model and propose the JSON; a certified operator applies it (`zenos.actuation.spa_control`, no new cert).
+
+| Section | Shape |
+|---------|-------|
+| `model` | `manufacturer`, `brand`, `series`, `trim`, `year`, `volume_gal` (or `volume_l`), `capacity`, `salt_system` and so on. The volume must be a number above 0; liters are derived from gallons. |
+| `jets` | Free-form pump and seat names. |
+| `temp` | `min_f`, `max_f`, `default_hold`, with `min_f` below `max_f`. |
+| `chem` | Per profile: `tds_min`, `tds_max`, `tds_target`, `nacl_min`, `nacl_max`, `nacl_target`, `chlorine_min`, `chlorine_max`, `ph_min`, `ph_max`, `alk_min`, `alk_max`, `hard_min`, `hard_max`, `orp_min`, `monitor_sensor_hours_warn`. Numbers, 0 or more, a minimum not above its maximum, pH 14 or less. Owner values only: the manufacturer reference is not stored here. |
+| `parts` | OEM parts the household replaces, by key: `name_suffix`, `sku`, `category`, `min_stock`, `chore_period_days`, `chore_name_suffix`, `chore_note`, `wear_sensor_key`, `wear_threshold`, `compatible_models`, `quantity`, `uom`, `source`. |
+| `chem_supplies` | The same shape as `parts`, for consumables (`unit`, `doses_per_container`). |
+| other | `chem_profile_active`, `mps_strength_pct` (0 to 100). |
+
+**A part number is never invented.** `sku` is text or null. An OEM part number, a range or a model's compatibility is never made up: leave it null and say so in `source`.
+
+```
+mode=setup  preview=true  config_json={"model": {"manufacturer": "Example Mfg", "series": "Example", "volume_gal": 400},
+  "parts": {"monitor_sensor": {"name_suffix": "IQ monitoring sensor", "sku": null, "category": "salt_system",
+  "min_stock": 1, "chore_period_days": 60, "chore_name_suffix": "Replace IQ monitoring sensor", "source": "owner manual"}}}
+```
+
+Re-call with `confirm=true` to apply. `mode=consumables action=provision` then builds the catalog from the preset's parts and chem supplies with your custom `parts` and `chem_supplies` merged over them by key; stock, mappings and the rest of the config are untouched.
 
 ---
 
@@ -204,6 +224,7 @@ SpaMaster orchestrates — ZenLux fires the light scene, Media Manager handles a
 | `audio_source`, `audio_volume` | A source the audio entity doesn't offer is not stored. |
 | `open_cover` | Open the cover when the mood is applied. |
 | `scene_note` | A note stored with the mood, such as a chemistry reminder. |
+| `soak_persons`, `soak_duration_hours` | Optional. Bathers and hours for the post-soak MPS dose calculation when the mood is applied. |
 
 ```
 mode=scene  mood=romantic  save_scene=true  scene_entity=scene.hot_tub_warm_glow
@@ -270,6 +291,38 @@ A band is `green`, `low_yellow`, `low_red`, `high_yellow`, `high_red`, or just `
 | Chloramine warning | 0.4 ppm combined | |
 
 An existing cabinet keeps working: in `mps_mode`, stored `salt_min`, `salt_max` and `salt_target` are read as the owner's TDS setpoint; in any other profile they are read as NaCl. New `tds_*` and `nacl_*` keys win over the legacy ones, and adopting them is optional. `iq_hours_warn` is replaced by `monitor_sensor_hours_warn`; the old stored value is ignored.
+
+### Sources
+
+Every band is attributed. The reference carries these two sources, by title, part number, revision, date and page:
+
+- Watkins FreshWater IQ Dealer Service Guide, PN 63581 Rev B, July 2024, printed p89 (TDS, chlorine, pH, alkalinity, hardness, phosphate).
+- Watkins owner manual, PN 305324 Rev A, Jan 2024, p7 (NaCl, monitoring sensor replacement).
+
+ORP is a local heuristic, not a manufacturer value. For the manufacturer's own guidance, contact Watkins customer service or an authorized dealer. As printed in the owner manual (Rev A, Jan 2024): US 1-800-999-4688 ext 8432; international +1 760-598-6464 ext 8432; customerservice@watkinsmfg.com; Monday to Friday 8-5 Pacific. These are as printed, not verified live.
+
+### Reading quality
+
+Each sensor reading carries a quality, and only `ok` is trusted:
+
+| Quality | Meaning |
+|---------|---------|
+| `ok` | A number from an available sensor, with no reason to doubt it. |
+| `unknown` | Not a number. |
+| `offline` | The entity is unavailable. |
+| `interference` | `hours_since_mps` was given, or MPS exposure is unknown in the `mps_mode` profile. Elapsed time alone never restores trust; a strip reading of the same analyte does. |
+| `expired`, `init24h`, `stale` | Named in the reference but not modelled: the sensor data here has no source for them. `init24h` is the 24 hour start-up after a sensor change. |
+
+A reading that isn't trusted is still judged, and says so.
+
+### Manual tests
+
+The IQ sensors do not measure total alkalinity, calcium hardness or phosphate. Test them with strips or a kit: alkalinity and hardness every two weeks, phosphate every two weeks (`phosphate_test_interval_days`, per the setup profile), and salt with a NaCl strip (the generator findings warn when the last salt test is more than `manual_test_interval_days` old, 14 by default).
+
+- A **strip reading wins over the sensor** for the same analyte, and a strip never stands in for a different one. When the IQ sensor is offline or unreadable, a strip of the same analyte is the evidence.
+- **No strip NaCl:** salt is `unknown` and no amount is given; there is no TDS-to-NaCl estimate.
+- **No alkalinity or hardness strip:** the answer says the IQ sensor does not measure it, and a pH amount is withheld without a measured total alkalinity.
+- **An old strip:** a strip reading is a value you pass in the call (`salt_ppm`, `free_chlorine_ppm`, `ph`, `alkalinity_ppm`, `hardness_ppm`); SpaMaster doesn't store it or age it, so pass a fresh one. The one aged test is the salt strip, through the generator's days-since-last-test finding. A reading under recent or unknown MPS exposure is not trusted until a strip of the same analyte confirms it.
 
 ### Dose plans
 
