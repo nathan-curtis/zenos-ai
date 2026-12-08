@@ -1,6 +1,8 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Infrastructure Console
-# Version: 1.8.1
+# Version: 1.10.0
+# v1.10.0 (#10872): the Z-Wave ticket sync (caller_id=sync_tickets) is an effect and now runs only from a call no user started (the internal scheduler); a call a user or agent started gets the same read plus a typed ticket_sync denied and no ticket writes. Auto-resolve closes a ticket only on verified recovery: the device was in the scan, at least one diagnostic sensor was readable, and it raised no flag, so an unavailable Z-Wave integration or an empty scan never closes tickets. No new cert.
+# v1.9.0 (#10857): the container-control codex no longer configures itself. A read or an action used to write the Portainer URL (through zen_admintools_portainer_acl, confirm true) when the codex was unconfigured and a portainer_url was passed; that first-use write is gone. Unconfigured still answers not_configured, now says a passed portainer_url was ignored, and points to the admin path (zen_admintools_portainer_acl config_set, Developer Tools). Configured reads, the container certificate, its scope and acks are unchanged.
 # v1.8.1 (#10786): optional-plugin calls are guarded with if/then instead of enabled:, so the tool loads on HA 2026.10.4.
 # v1.8.0: HA naming (2026.11): name outputs carry entity_name and device_name
 #   next to the legacy friendly_name (kept while HA still sets it), and
@@ -119,13 +121,10 @@ script:
           text:
       portainer_url:
         description: >-
-          Container-control codex only, one-time bootstrap. If the codex is
-          unconfigured and this is provided, it self-provisions the connection
-          URL (via zen_admintools_portainer_acl, called internally: still
-          never MCP-exposed) and continues with the requested action in the
-          same call. Only sets the URL: the controllable-containers allow-list
-          stays empty until an admin explicitly grants it. Idempotent: once
-          set, omit this on future calls.
+          Deprecated and ignored. This tool never writes configuration: a read or an
+          action cannot set the Portainer URL. An unconfigured codex answers
+          not_configured (and says the URL was ignored); an admin sets it with
+          zen_admintools_portainer_acl config_set (Developer Tools > Actions only).
         selector:
           text:
       caller_token:
@@ -232,7 +231,7 @@ script:
                   summary='IT ops: servers, containers, monitors, Z-Wave health',
                   display_name='IT Console',
                   tier='dojotools',
-                  version='1.8.1',
+                  version='1.10.0',
                   health={'configured': true, 'status': 'ok', 'notes': []},
                   required_labels=['dojotools'],
                   optional_labels=['infra', 'proxmox', 'portainer', 'kuma'],
@@ -547,7 +546,23 @@ script:
                       Devices with no diagnostic sensors enabled are invisible
                       here -- run zwave_diag_audit first, zwave_diag_enable
                       (zenos.infra.zwave_control cert) if gaps are found.
-              - if: "{{ (caller_id | default('') | string | trim | lower) == 'sync_tickets' }}"
+              # Ticket sync is an EFFECT (it files, notes and closes Radar tickets),
+              # and caller_id is only a selector a caller types, not an identity.
+              # So the effect runs only for a call no user started (the scheduler,
+              # an automation: an internal HA context); a call a user or agent
+              # started still gets the whole read above plus a typed denied
+              # ticket_sync and no ticket writes (#10872).
+              - if: >-
+                  {{ (caller_id | default('') | string | trim | lower) == 'sync_tickets'
+                     and ((context.user_id if context is defined else '') | default('', true) | string | trim) != '' }}
+                then:
+                  - variables:
+                      result: >-
+                        {{ result | combine({'ticket_sync': {'status': 'denied', 'code': 'internal_only',
+                           'message': 'Ticket sync files, notes and closes Radar tickets, so it runs only from the internal scheduler, not from a call a person or agent started. The correlation above is the same read and nothing was written.'}}) }}
+              - if: >-
+                  {{ (caller_id | default('') | string | trim | lower) == 'sync_tickets'
+                     and ((context.user_id if context is defined else '') | default('', true) | string | trim) == '' }}
                 then:
                   # Radar/Zammad ticket lifecycle, reusing the exact tag-dedup
                   # shape already proven in dojotools_dispatcher.yaml's
@@ -668,6 +683,27 @@ script:
                         # auto-resolve an out-of-scope device's ticket just because
                         # this particular call didn't look at it.
                         _zw2_current_tags: "{{ _zw2_anomalies_full | map(attribute='device') | map('lower') | map('regex_replace', '[^a-z0-9]+', '_') | map('regex_replace', '^', 'zwave_issue_') | list }}"
+                        # A ticket closes only on VERIFIED recovery: its device was in this
+                        # scan, at least one of its diagnostic sensors had a readable
+                        # state (not unavailable or unknown), and it raised no flag. An
+                        # unavailable Z-Wave integration, an empty scan or an unscanned
+                        # device reads as 0 above and flags nothing, which must never be
+                        # taken for "recovered" (#10872).
+                        _zw2_verified_tags: >-
+                          {%- set ns = namespace(out=[]) -%}
+                          {%- for did in _zw2_device_ids -%}
+                            {%- set dname = device_name(did) | default(did, true) -%}
+                            {%- set dents = _zw2_entities | select('in', device_entities(did)) | list -%}
+                            {%- set diag = dents | select('match', '.*(commands_dropped_(rx|tx)|timed_out_responses|round_trip_time|node_status)(_\d+)?$') | list -%}
+                            {%- set rd = namespace(n=0) -%}
+                            {%- for e in diag -%}
+                              {%- if states(e) not in ['unavailable', 'unknown', '', 'None'] -%}{%- set rd.n = rd.n + 1 -%}{%- endif -%}
+                            {%- endfor -%}
+                            {%- if rd.n > 0 -%}
+                              {%- set ns.out = ns.out + ['zwave_issue_' ~ (dname | lower | regex_replace('[^a-z0-9]+', '_'))] -%}
+                            {%- endif -%}
+                          {%- endfor -%}
+                          {{ ns.out }}
                     - if:
                         - condition: template
                           value_template: "{{ states('script.zen_dojotools_servicedesk') in ['on', 'off'] }}"
@@ -689,7 +725,7 @@ script:
                               _zw2_ticket_tags: "{{ repeat.item.get('tags', []) }}"
                               _zw2_device_tag: >-
                                 {{ (_zw2_ticket_tags | reject('equalto', 'zwave_issue') | list | first) | default('', true) }}
-                          - if: "{{ _zw2_device_tag != '' and _zw2_device_tag not in _zw2_current_tags }}"
+                          - if: "{{ _zw2_device_tag != '' and _zw2_device_tag not in _zw2_current_tags and _zw2_device_tag in _zw2_verified_tags }}"
                             then:
                               - if:
                                   - condition: template
@@ -737,50 +773,10 @@ script:
                 {{ r if r is mapping else {} }}
               _pc_cfg: "{{ _pc_ic.get('portainer', {}) if _pc_ic is mapping else {} }}"
               _pc_url: "{{ (_pc_cfg.get('url', '') | string | trim) if _pc_cfg is mapping else '' }}"
-          # One-time idempotent self-provisioning: only fires when unconfigured AND a
-          # bootstrap URL was supplied. Sets the URL only — controllable_containers
-          # stays empty (no auto-granted access), an admin still has to run config_set
-          # separately (controllable_containers=[...]) for anything to actually become
-          # controllable. This is an internal script-to-script call, not MCP exposure
-          # of the admin tool.
-          - if: "{{ _pc_url == '' and _portainer_url_bootstrap != '' }}"
-            then:
-              - action: script.zen_admintools_portainer_acl
-                response_variable: _pc_bootstrap_raw
-                continue_on_error: true
-                data:
-                  mode: config_set
-                  url: "{{ _portainer_url_bootstrap }}"
-                  controllable_containers: "[]"
-                  confirm: true
-              - variables:
-                  _pc_bootstrap_raw: "{{ _pc_bootstrap_raw.get('result', _pc_bootstrap_raw) if _pc_bootstrap_raw is mapping else _pc_bootstrap_raw }}"
-              - action: script.zen_dojotools_event_emitter
-                continue_on_error: true
-                data:
-                  component: portainer
-                  severity: info
-                  kind: config_bootstrap
-                  summary: "Container-control codex self-provisioned url on first use (allow-list left empty)."
-                  metadata:
-                    caller_id: "{{ _caller_id }}"
-                    mode: "{{ _mode }}"
-                    write_status: "{{ _pc_bootstrap_raw.get('status', 'error') if _pc_bootstrap_raw is mapping else 'error' }}"
-                    caller_token: "{{ _caller_token }}"
-              - action: script.zen_sutra_filecabinet
-                response_variable: _pc_cfg_raw2
-                continue_on_error: true
-                data:
-                  action_type: get
-                  volume_entity_id: "{{ _hh }}"
-                  path: integrations_config
-              - variables:
-                  _pc_ic: >-
-                    {%- set r = _pc_cfg_raw2.get('value', {}) if _pc_cfg_raw2 is mapping and _pc_cfg_raw2.get('status') == 'success' else {} -%}
-                    {{ r if r is mapping else {} }}
-                  _pc_cfg: "{{ _pc_ic.get('portainer', {}) if _pc_ic is mapping else {} }}"
-                  _pc_url: "{{ (_pc_cfg.get('url', '') | string | trim) if _pc_cfg is mapping else '' }}"
-
+          # #10857: a read or an action NEVER writes configuration. First-use setup is an
+          # admin act (zen_admintools_portainer_acl config_set, Developer Tools, or Flynn's
+          # commissioning); an unconfigured codex answers not_configured below, and a
+          # portainer_url passed on this call is ignored and said so.
           - if: "{{ _pc_url == '' }}"
             then:
               - variables:
@@ -788,8 +784,9 @@ script:
                     status: not_configured
                     tool: zen_dojotools_infra
                     mode: "{{ _mode }}"
-                    message: "Container-control codex is not configured. Ask an admin to run zen_admintools_portainer_acl (Developer Tools > Actions only — never MCP-exposed), or pass portainer_url to self-provision on first use."
-                    setup_hint: 'Direct: config_set url="https://portainer.<your-domain>:9443/" controllable_containers=''["wud"]'' confirm=true — or, behind a reverse-proxy CNAME (no port needed): url="https://<your-configured-hostname>/". Or pass portainer_url on this call to self-provision automatically.'
+                    message: "Container-control codex is not configured. Ask an admin to run zen_admintools_portainer_acl (Developer Tools > Actions only, never MCP-exposed).{{ ' The portainer_url you passed was ignored: this tool never writes configuration.' if _portainer_url_bootstrap != '' else '' }}"
+                    portainer_url_ignored: "{{ _portainer_url_bootstrap != '' }}"
+                    setup_hint: 'Direct: config_set url="https://portainer.<your-domain>:9443/" controllable_containers=''["wud"]'' confirm=true — or, behind a reverse-proxy CNAME (no port needed): url="https://<your-configured-hostname>/".'
                     caller_token: "{{ _caller_token }}"
 
           - if: "{{ result is not defined }}"

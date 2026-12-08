@@ -30,6 +30,13 @@ Rolodex is the contact and company CRM surface for ZenOS-AI, backed by the Twent
 - HA person entity linking for live presence enrichment
 - Schema-level Grocy↔CRM binding (`vendor_link`) via `crm_company_id` userfield on Grocy shopping lists and shopping locations
 
+A Grocy list or location can point to a specific Rolodex company through
+`vendor_link`. Read the existing list and check its `crm_company_id` before
+changing the relationship. A list link is a supplier reference. Kitchen's
+retailer store is configured independently. Product-to-retailer associations
+are tracked in Radar #10995, and optional retailer store metadata is tracked
+in #10994.
+
 The plugin follows the same two-layer pattern as Grocy and Mealie:
 
 | Layer | Role |
@@ -206,7 +213,7 @@ Tags are comma-separated label slugs, e.g. `plumber,vendor,active`.
 |------|-------------|
 | `configure` | Set Twenty URL + CRM routing labels in cabinet. With no `config_json`, inspects current config. |
 | `provision_schema` | Idempotent deploy of the ZenOS CRM schema to Twenty. Creates whatever is missing: `haLabels` on People and Companies, `haPersonId` and `guestPrefs` (JSON string) on People, and four custom objects with their fields for the property-operations modes above: `stay`, `reservation`, `appointment` and `serviceRequest`. The response lists each field under `created` (made this run), `skipped` (already present) or `failed`; a re-run on a complete schema returns an empty `created`. A built-in People or Companies object it cannot find is reported in `failed`. Stamps `crm_schema` to the household cabinet only when nothing failed. Safe to re-run. |
-| `vendor_link` | Link a CRM company UUID to a Grocy `shopping_list` or `shopping_location` via `crm_company_id` userfield. Makes the vendor chain schema-level and permanent. Requires `item_id`, `grocy_entity` (`shopping_lists` or `shopping_locations`), `grocy_id`. |
+| `vendor_link` | Link a CRM company UUID to a Grocy `shopping_list` or `shopping_location` via `crm_company_id` userfield. Makes the vendor chain schema-level and permanent. Requires `item_id`, `grocy_entity` (`shopping_lists` or `shopping_locations`), `grocy_id`. | The Grocy side is written by Inventory `link_field_set`, so it needs `zenos.knowledge.inventory_asset_edit` level 1 until Rolodex has its own write cert.
 | `stacks_by_anchor` | Lens bus provider entry point — returns bounded CRM evidence for a company or person anchor. Consumed by the ZenOS lens dispatch layer. `content_redacted: true` always. |
 
 ---

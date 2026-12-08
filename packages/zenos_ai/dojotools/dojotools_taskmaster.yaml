@@ -1,6 +1,8 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Taskmaster
-# Version: 1.3.1
+# Version: 1.3.3
+# v1.3.3 (#10926): catch_up reads each due-date write's answer, stops at the first one that is not a success (the rest are not_attempted, nothing retried), and reports status error with the ToDo error, what failed and what was done, instead of success and applied: true regardless. task_create and task_complete on the To Do tier pass the ToDo answer through (typed error, message, correlation, applied / uncertain / not attempted, next step) instead of a bare status; an unreadable list on the ensure pre-read is read_unconfirmed and nothing is written; a missing To Do answer is todo_call_failed.
+# v1.3.2 (hot_tub_manager retirement): the building-super view reads the spamaster component where it read the retired hot_tub_manager.
 # v1.3.1 (#10816): almanac reads only the calendars that are available, so one down calendar no longer costs the
 #   rest, and says which calendars it could not read (unreadable_calendars). Their events are unknown, not none.
 # v1.3.0 (#10784): task_create takes ensure=true: on the To Do tier it reads the list first and, when an open item with the same title is already there, returns it (existing: true) and creates nothing.
@@ -130,7 +132,7 @@ script:
                 summary='Tasks and the day ahead; ask it any when question',
                 display_name='Taskmaster',
                 tier='dojotools',
-                version='1.3.1',
+                version='1.3.3',
                 health={'configured': true, 'status': 'ok', 'notes': []},
                 required_labels=['dojotools', 'zen_kfc_provider'],
                 optional_labels=['taskmaster', 'todo', 'radar', 'inventory', 'crm'],
@@ -566,7 +568,7 @@ script:
             intent: "What's been sitting too long — briefing's own scoring, filtered to urgency >= 2 and sorted highest-first, with the due-today/normal noise stripped out. Radar tickets triaged rank=backlog (radar_rank_backlog tag via zen_dojotools_servicedesk triage_set) are suppressed regardless of priority_id, since triage rank is a more deliberate signal than raw priority. No new scoring logic otherwise, just a lens on data briefing already computes."
             needs: []
           facilities_brief:
-            intent: "Building-super / housekeeping-lead view — the report they'd hand the GM. Reads live kata entries directly for physical-plant components (electrical, water, hot_tub_manager, garage_freezer_thermal_model, dishwasher_manager, laundry_manager), surfacing only urgency>=2 (a clean building produces an empty mechanical list). Plus open Radar ticket count and the house-wide housekeeping chore backlog (chores_due). overall_status is red/yellow/green; gm_summary is one deterministic sentence, not LLM-generated."
+            intent: "Building-super / housekeeping-lead view — the report they'd hand the GM. Reads live kata entries directly for physical-plant components (electrical, water, spamaster, garage_freezer_thermal_model, dishwasher_manager, laundry_manager), surfacing only urgency>=2 (a clean building produces an empty mechanical list). Plus open Radar ticket count and the house-wide housekeeping chore backlog (chores_due). overall_status is red/yellow/green; gm_summary is one deterministic sentence, not LLM-generated."
             needs: []
           catch_up:
             intent: "Bulk 'skip to today' for stale recurring To Do items (dailies — meds, chores, the agent's own schedule) — the app has no server-side skip-occurrence action (confirmed: todoTask.recurrence exists on the Graph object but is read-only metadata, no endpoint acts on it, and the ms365_todo HA integration doesn't even surface it), so this rolls due_date forward to today via the same ms365_todo.update_todo path zen_dojotools_todo already uses for a normal edit. Scans every todo list tagged 'taskmaster' or 'schedule', finds items with status=needs_action and due < today. Pass items to restrict to specific titles (substring match, case-insensitive); omit for a full stale sweep. Nothing is marked complete and no recurrence pattern is touched — only due_date moves."
@@ -1287,6 +1289,25 @@ script:
                           {%- if (i.get('summary', '') | string | lower | trim) == want -%}{%- set ns.f = true -%}{%- endif -%}
                         {%- endfor -%}
                         {{ ns.f }}
+                      # #10926: an unreadable list is not an empty list. Without a readable answer
+                      # the item is not known to be absent, so nothing is written.
+                      _tm_read_ok: >-
+                        {%- set r = _tm_todo_open if (_tm_todo_open is defined and _tm_todo_open is mapping) else {} -%}
+                        {%- set r = r.get('result') if r.get('result') is mapping else r -%}
+                        {{ r.get('status', '') == 'success' and r.get('items') is sequence and r.get('items') is not string }}
+                  - if: "{{ not _tm_read_ok }}"
+                    then:
+                      - variables:
+                          final_response:
+                            status: error
+                            mode: task_create
+                            backend: todo
+                            error: read_unconfirmed
+                            message: The list could not be read, so it is not known whether the task is already there. Nothing was written.
+                            next_step: Read the list, then create the task if it is absent.
+                            list_name: "{{ _list_name }}"
+                            item: "{{ _item }}"
+                            caller_token: "{{ caller_token }}"
               - if: "{{ _tm_exists }}"
                 then:
                   - variables:
@@ -1310,15 +1331,28 @@ script:
                       description: "{{ _note }}"
                   - variables:
                       _tm_todo: "{{ _tm_todo.get('result', _tm_todo) if _tm_todo is mapping else _tm_todo }}"
+                  # #10926: the ToDo answer is passed through (error, message, correlation, what was
+                  # done / uncertain / not attempted, next step) instead of reduced to a status.
                   - variables:
-                      final_response:
-                        status: "{{ 'success' if _tm_todo is mapping and _tm_todo.get('status', '') == 'success' else 'error' }}"
-                        mode: task_create
-                        backend: todo
-                        existing: false
-                        list_name: "{{ _list_name }}"
-                        item: "{{ _item }}"
-                        caller_token: "{{ caller_token }}"
+                      _tm_todo_pass: >-
+                        {%- set t = _tm_todo if _tm_todo is mapping else {} -%}
+                        {%- set ns = namespace(out={}) -%}
+                        {%- for k in ['error', 'message', 'next_step', 'correlation', 'applied', 'uncertain', 'unconfirmed', 'not_attempted', 'rejected', 'can_request', 'request_via'] -%}
+                          {%- if k in t -%}{%- set ns.out = ns.out | combine({k: t[k]}) -%}{%- endif -%}
+                        {%- endfor -%}
+                        {%- if t | length == 0 -%}{%- set ns.out = {'error': 'todo_call_failed', 'message': 'The To Do tool did not answer, so whether the task was created is not known. Read the list before trying again.'} -%}{%- endif -%}
+                        {{ ns.out }}
+                  - variables:
+                      final_response: >-
+                        {{ {
+                          'status': 'success' if _tm_todo is mapping and _tm_todo.get('status', '') == 'success' else 'error',
+                          'mode': 'task_create',
+                          'backend': 'todo',
+                          'existing': false,
+                          'list_name': _list_name,
+                          'item': _item,
+                          'caller_token': caller_token
+                        } | combine({} if (_tm_todo is mapping and _tm_todo.get('status', '') == 'success') else _tm_todo_pass) }}
 
         # ── task_list ─────────────────────────────────────────────────────────
         - conditions:
@@ -1620,13 +1654,25 @@ script:
                   status: completed
               - variables:
                   _tm_complete: "{{ _tm_complete.get('result', _tm_complete) if _tm_complete is mapping else _tm_complete }}"
+              # #10926: same passthrough as task_create; the ToDo answer is not reduced to a status.
               - variables:
-                  final_response:
-                    status: "{{ 'success' if _tm_complete is mapping and _tm_complete.get('status','') == 'success' else 'error' }}"
-                    mode: task_complete
-                    backend: todo
-                    item: "{{ _item }}"
-                    caller_token: "{{ caller_token }}"
+                  _tm_complete_pass: >-
+                    {%- set t = _tm_complete if _tm_complete is mapping else {} -%}
+                    {%- set ns = namespace(out={}) -%}
+                    {%- for k in ['error', 'message', 'next_step', 'correlation', 'applied', 'uncertain', 'unconfirmed', 'not_attempted', 'rejected', 'matches', 'can_request', 'request_via'] -%}
+                      {%- if k in t -%}{%- set ns.out = ns.out | combine({k: t[k]}) -%}{%- endif -%}
+                    {%- endfor -%}
+                    {%- if t | length == 0 -%}{%- set ns.out = {'error': 'todo_call_failed', 'message': 'The To Do tool did not answer, so whether the task was completed is not known. Read the list before trying again.'} -%}{%- endif -%}
+                    {{ ns.out }}
+              - variables:
+                  final_response: >-
+                    {{ {
+                      'status': 'success' if _tm_complete is mapping and _tm_complete.get('status','') == 'success' else 'error',
+                      'mode': 'task_complete',
+                      'backend': 'todo',
+                      'item': _item,
+                      'caller_token': caller_token
+                    } | combine({} if (_tm_complete is mapping and _tm_complete.get('status','') == 'success') else _tm_complete_pass) }}
 
         # ── briefing ──────────────────────────────────────────────────────────
         - conditions:
@@ -2005,31 +2051,68 @@ script:
           # due_date change (multi-item in one call is status-only, per its
           # own "Multiple complex updates not supported" guard) — so this has
           # to be one call per item, not one call per list.
+          # #10926: each write's answer is read. The first one that is not a success stops the
+          # run (a busy or unconfirmed list is not hammered), the rest are reported not attempted,
+          # and the ToDo error is passed through. Nothing is retried.
+          - variables:
+              _cu_halt: ''
+              _cu_done: []
+              _cu_failed: []
+              _cu_skipped: []
           - if: "{{ not _cu_dry_run and (_cu_candidates | length > 0) }}"
             then:
             - repeat:
                 for_each: "{{ _cu_candidates }}"
                 sequence:
-                - action: script.zen_dojotools_todo
-                  response_variable: _cu_write_one
-                  continue_on_error: true
-                  data:
-                    action_type: update
-                    list_name: "{{ repeat.item.list }}"
-                    items: ["{{ repeat.item.item }}"]
-                    due_date: "{{ _cu_today }}"
+                - if: "{{ _cu_halt != '' }}"
+                  then:
+                  - variables:
+                      _cu_skipped: "{{ _cu_skipped + [repeat.item] }}"
+                  else:
+                  - action: script.zen_dojotools_todo
+                    response_variable: _cu_write_one
+                    continue_on_error: true
+                    data:
+                      mode: update
+                      list_name: "{{ repeat.item.list }}"
+                      items: ["{{ repeat.item.item }}"]
+                      due_date: "{{ _cu_today }}"
+                  - variables:
+                      _cu_w: >-
+                        {%- set o = _cu_write_one if (_cu_write_one is defined and _cu_write_one is mapping) else {} -%}
+                        {{ o.get('result') if o.get('result') is mapping else o }}
+                  - if: "{{ _cu_w is mapping and _cu_w.get('status', '') == 'success' }}"
+                    then:
+                    - variables:
+                        _cu_done: "{{ _cu_done + [repeat.item | combine({'new_due': _cu_today})] }}"
+                    else:
+                    - variables:
+                        _cu_halt: "{{ _cu_w.get('error', 'todo_call_failed') if (_cu_w is mapping and _cu_w | length > 0) else 'todo_call_failed' }}"
+                        _cu_failed: >-
+                          {{ _cu_failed + [ repeat.item | combine({
+                            'error': (_cu_w.get('error', 'todo_call_failed') if (_cu_w is mapping and _cu_w | length > 0) else 'todo_call_failed'),
+                            'message': (_cu_w.get('message', 'The To Do tool did not answer, so whether the date changed is not known. Read the list before trying again.') if (_cu_w is mapping and _cu_w | length > 0) else 'The To Do tool did not answer, so whether the date changed is not known. Read the list before trying again.'),
+                            'correlation': (_cu_w.get('correlation', '') if _cu_w is mapping else '')
+                          }) ] }}
           - variables:
-              final_response:
-                status: success
-                mode: catch_up
-                dry_run: "{{ _cu_dry_run }}"
-                todo_unavailable: "{{ not (states.todo | rejectattr('state', 'eq', 'unavailable') | list | count > 0) }}"
-                today: "{{ _cu_today }}"
-                matched_count: "{{ _cu_candidates | length }}"
-                applied: "{{ not _cu_dry_run }}"
-                results: >-
-                  {{ _cu_candidates | map('combine', {'new_due': _cu_today}) | list }}
-                caller_token: "{{ caller_token }}"
+              final_response: >-
+                {{ {
+                  'status': 'error' if _cu_halt != '' else 'success',
+                  'mode': 'catch_up',
+                  'dry_run': _cu_dry_run,
+                  'todo_unavailable': not (states.todo | rejectattr('state', 'eq', 'unavailable') | list | count > 0),
+                  'today': _cu_today,
+                  'matched_count': _cu_candidates | length,
+                  'applied': (not _cu_dry_run) and _cu_halt == '',
+                  'results': (_cu_candidates | map('combine', {'new_due': _cu_today}) | list) if _cu_dry_run else _cu_done,
+                  'caller_token': caller_token
+                } | combine({} if _cu_halt == '' else {
+                  'error': _cu_halt,
+                  'applied_count': _cu_done | length,
+                  'failed': _cu_failed,
+                  'not_attempted': _cu_skipped,
+                  'next_step': 'Read the list to see what changed; do not repeat the write blindly. Items already done are in results.'
+                }) }}
 
         # ── almanac: the "when" root ─────────────────────────────────────────
         # One condensed answer to "what is relevant now": where the day is
@@ -2428,7 +2511,7 @@ script:
             value_template: "{{ mode_norm == 'facilities_brief' }}"
           sequence:
           - variables:
-              _fb_components: [electrical, water, hot_tub_manager, garage_freezer_thermal_model, dishwasher_manager, laundry_manager]
+              _fb_components: [electrical, water, spamaster, garage_freezer_thermal_model, dishwasher_manager, laundry_manager]
               _fb_mechanical_accum: []
           - repeat:
               for_each: "{{ _fb_components }}"

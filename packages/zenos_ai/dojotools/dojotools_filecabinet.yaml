@@ -1,7 +1,9 @@
 ###############################################################################
 # ZenOS-AI: FileCabinet DojoTool + FileCabinet Sutra
 # File: dojotools_filecabinet.yaml
-# Version: 6.43.3
+# v6.45.0 (#10871): wiki mutations are authorized before any route runs: create, update, upsert, relabel and a copy or move into the wiki need zenos.knowledge.stacks_edit level 1 (the cert Library already needs for document writes on any stack); delete and a move out of the wiki need level 2. Reads, searches, a copy out of the wiki and the cabinet stack are unchanged; calls no user started pass. Declared in the tool manifest (certs_required).
+# Version: 6.45.0
+# v6.44.0 (#10849): clone and transfer_guid are administrative, not agent actions: the public tool refuses clone with code admin_only (ordinary cabinet access does not grant it), before anything is read or written; a call no user started passes. Clone is no longer advertised in the tool's actions or examples. A transfer_guid clone now verifies that EVERY drawer key reached the destination (it was a count that continued on timeout) and only then removes the source drawers; otherwise the source is kept and the answer says skipped_unverified. Drawer copy and move are unchanged.
 # v6.43.3 (#10794): both FileCabinet scripts run up to 40 at once; the default of 10 dropped
 #   calls in bursts. The warning past 40 stays: it means something is looping.
 # v6.43.2 (#10793): move and copy confirm every drawer of a tree by value, meta and ACL, not by
@@ -4211,16 +4213,16 @@ script:
                   set_timestamp: true
                   volume_entity: "{{ _dest_cab }}"
           - wait_template: >-
-              {{ (state_attr(_dest_cab, 'variables') or {}) | length >= _drawers_to_clone | length }}
+              {%- set _dk = ((state_attr(_dest_cab, 'variables') or {}).keys() | list) -%}{{ (_drawers_to_clone | select('in', _dk) | list | length) == (_drawers_to_clone | length) }}
             timeout: "00:00:05"
             continue_on_timeout: true
           - variables:
               _clone_verified: >-
-                {{ (state_attr(_dest_cab, 'variables') or {}) | length >= _drawers_to_clone | length }}
+                {%- set _dk = ((state_attr(_dest_cab, 'variables') or {}).keys() | list) -%}{{ (_drawers_to_clone | select('in', _dk) | list | length) == (_drawers_to_clone | length) }}
           - choose:
             - conditions:
               - condition: template
-                value_template: "{{ _transfer_guid }}"
+                value_template: "{{ _transfer_guid and _clone_verified }}"
               sequence:
               - repeat:
                   for_each: "{{ _drawers_to_clone }}"
@@ -4253,6 +4255,8 @@ script:
                 source_guid: "{{ _clone_src_vi.get('id', '') if _clone_src_vi is mapping else '' }}"
                 verification:
                   confirmed: "{{ _clone_verified }}"
+                  method: every drawer key present in the destination
+                source_cleanup: "{{ 'done' if (_transfer_guid and _clone_verified) else ('skipped_unverified' if _transfer_guid else 'not_requested') }}"
                 trace:
                   caller_token: "{{ _caller_token }}"
     - choose:
@@ -5960,6 +5964,25 @@ script:
           level: warning
           logger: zen_entry_gate
           message: "{{ _fc_gate.get('log') or 'onboarding gate refused a call (gate result unreadable)' }}"
+    # #10849: clone (and transfer_guid, which moves a cabinet's identity) is an
+    # ADMINISTRATIVE operation, not an agent one: ordinary cabinet access does not
+    # grant it. A call a user or agent started is refused before anything is read or
+    # written; a call no user started (Flynn's own path, boot) is internal and passes.
+    # Drawer copy and move are unchanged.
+    - if: >-
+        {{ result is not defined and _action_type == 'clone'
+           and ((context.user_id if context is defined else '') | default('', true) | string | trim) != '' }}
+      then:
+      - variables:
+          result:
+            status: error
+            code: admin_only
+            action: clone
+            message: >-
+              clone (and transfer_guid) is an administrative operation: it copies a whole cabinet and can move its
+              identity. It is not available through this tool, with or without access to the cabinet. Use copy or move
+              for drawers; a whole-cabinet clone is run by the administrative path.
+            caller_token: "{{ _caller_token }}"
     - if: "{{ result is not defined and _fc_init_write_blocked }}"
       then:
       - variables:
@@ -5973,6 +5996,51 @@ script:
               Run zen_admintools_cabinetadmin mode=init to provision this
               cabinet before writing to it.
             caller_token: "{{ _caller_token }}"
+
+    # ── Wiki mutation authorization (#10871). The wiki stack is reached through
+    # this public tool and every create, update, upsert, delete, move or copy that
+    # touches a wiki page used to run with no check. Decided once here, after the
+    # onboarding and init guards and before any route (including the cross-stack
+    # branches) reads or writes anything: a wiki write (create, update, upsert,
+    # relabel, or a copy or move INTO the wiki) needs zenos.knowledge.stacks_edit
+    # level 1, the cert Library already requires for document writes on any stack;
+    # a delete, or a move out of the wiki (it removes the source page), needs level
+    # 2, the same destructive tier stacks_configure uses. Reads, searches, a copy
+    # OUT of the wiki and everything on the cabinet stack are unchanged (the cabinet
+    # side of a cross-stack write keeps its own cabinet access rules). Calls no user
+    # started (boot, Flynn, automations) pass. ──
+    - variables:
+        _fc_wiki_need: >-
+          {%- if result is defined -%}0
+          {%- elif _stack == 'wiki' and _action_type in ['delete', 'move'] -%}2
+          {%- elif (_stack == 'wiki' and _action_type in ['create', 'update', 'upsert', 'relabel'])
+                   or (_dest_stack == 'wiki' and _action_type in ['copy', 'move']) -%}1
+          {%- else -%}0{%- endif -%}
+    - if: "{{ (_fc_wiki_need | int(0)) > 0 }}"
+      then:
+        - action: script.zen_dojotools_identity
+          continue_on_error: true
+          response_variable: _fc_wk_raw
+          data:
+            mode: resolve_caller_identity
+            required_cert: zenos.knowledge.stacks_edit
+            required_cert_level: "{{ _fc_wiki_need | int(1) }}"
+            caller_token: "{{ _caller_token }}"
+        - variables:
+            _fc_wk_grant: >-
+              {%- from 'zenos_ai/zen_os_1.jinja' import resolve_identity_fields -%}
+              {{ resolve_identity_fields(_fc_wk_raw | default({})) | from_json({}) }}
+        - if: >-
+            {{ _fc_wk_grant.get('authorized') != true or _fc_wk_grant.get('policy_status') != 'allowed'
+               or _fc_wk_grant.get('cert_level', 0) | int(0) < (_fc_wiki_need | int(1)) }}
+          then:
+            - variables:
+                result: >-
+                  {%- from 'zenos_ai/zen_os_1.jinja' import cert_denial -%}
+                  {{ cert_denial(_fc_wk_grant.policy_status, _fc_wk_grant.authorized, _fc_wk_grant.cert_level,
+                     'zenos.knowledge.stacks_edit', _fc_wiki_need | int(1), _action_type, _fc_wk_grant.block_reason)
+                     | from_json | combine({'tool': 'zen_dojotools_filecabinet', 'action': _action_type,
+                                            'stack': _stack, 'caller_token': _caller_token}) }}
 
     # Single exit: every step below runs only while result is not defined;
     # the one stop at the bottom returns it.
@@ -6001,7 +6069,7 @@ script:
                 summary='Read and write cabinet drawers and the wiki',
                 display_name='FileCabinet — Knowledge Stack Surface',
                 tier='dojotools',
-                version='6.43.3',
+                version='6.45.0',
                 health={'configured': true, 'status': 'ok', 'notes': []},
                 required_labels=['dojotools'],
                 optional_labels=['cabinet', 'wiki_js', 'knowledge', 'documents'],
@@ -6027,7 +6095,17 @@ script:
                 mcp_exposed=true,
 
                 caller_token=_caller_token
-              ) | from_json -}}
+              ) | from_json | combine({'certs_required': [
+                {'cert': 'zenos.knowledge.stacks_edit', 'display_name': 'Stacks Edit', 'level': 1, 'max_level': 2, 'st_ok': 'i',
+                 'description': 'Edit your scanned documents and the wiki pages in your knowledge stacks; level 2 also deletes wiki pages.',
+                 'detail': 'In FileCabinet the cert gates the wiki stack only: create, update, upsert, relabel, and a copy or move into the wiki need level 1; delete and a move out of the wiki need level 2. Reads, searches and the cabinet stack are unchanged.',
+                 'modes': ['create', 'update', 'upsert', 'relabel', 'copy', 'move'], 'gates': ['stack=wiki writes, destination_stack=wiki copies and moves'],
+                 'grant_via': 'persona_editor mode=cert_req_grant cert_component=zenos.knowledge.stacks_edit cert_level=1 cert_stages=i'},
+                {'cert': 'zenos.knowledge.stacks_edit', 'display_name': 'Stacks Edit', 'level': 2, 'max_level': 2, 'st_ok': 'i',
+                 'description': 'Delete wiki pages, or move a page out of the wiki.',
+                 'modes': ['delete', 'move'], 'gates': ['stack=wiki delete and move'],
+                 'grant_via': 'persona_editor mode=cert_req_grant cert_component=zenos.knowledge.stacks_edit cert_level=2 cert_stages=i'}
+              ]}) -}}
         - if: "{{ _fc_bare }}"
           then:
             - variables:
@@ -6067,9 +6145,10 @@ script:
                     },
                     "cabinet": {
                       "description": "FileCabinet key-value store. HA Labels as tags, mount traversal, GC metadata envelope. Path slugified to drawer key.",
-                      "actions": ["get", "create", "update", "upsert", "delete", "list", "move", "copy", "relabel", "search", "stacks_by_anchor", "clone", "set_mount", "remove_mount", "mount_cabinet", "dismount_cabinet", "set_cabinet_ro", "expand_drawer", "collapse_drawer", "expansion_sitrep", "manifest", "register", "unregister", "inspect", "health", "audit"],
+                      "actions": ["get", "create", "update", "upsert", "delete", "list", "move", "copy", "relabel", "search", "stacks_by_anchor", "set_mount", "remove_mount", "mount_cabinet", "dismount_cabinet", "set_cabinet_ro", "expand_drawer", "collapse_drawer", "expansion_sitrep", "manifest", "register", "unregister", "inspect", "health", "audit"],
                       "not_supported": ["render"],
-                      "infra_native": ["clone", "set_mount", "remove_mount", "mount_cabinet", "dismount_cabinet", "set_cabinet_ro", "expand_drawer", "collapse_drawer"],
+                      "admin_only": ["clone"],
+                      "infra_native": ["set_mount", "remove_mount", "mount_cabinet", "dismount_cabinet", "set_cabinet_ro", "expand_drawer", "collapse_drawer"],
                       "infra_delegated": ["manifest"]
                     },
                     "all": {
@@ -6158,7 +6237,7 @@ script:
                     "Example 6 — Relabel a cabinet drawer (full replace)": {"mode": "relabel", "stack": "cabinet", "volume_entity_id": "sensor.zenos_dojo_cabinet", "path": "projects/status", "tags": "project,archived"},
                     "Example 7 — Aggregate list across both stacks": {"mode": "list", "stack": "all", "volume_entity_id": "sensor.zenos_dojo_cabinet", "path_prefix": "notes"},
                     "Example 8 — Mount a cabinet": {"mode": "mount_cabinet", "stack": "cabinet", "volume_entity_id": "sensor.zenos_expansion_cabinet_1"},
-                    "Example 9 — Clone a cabinet to expansion slot": {"mode": "clone", "stack": "cabinet", "volume_entity_id": "sensor.zenos_dojo_cabinet", "destination_cabinet": "sensor.zenos_expansion_cabinet_1"},
+                    "Example 9 — Clone (administrative, not available here)": {"note": "clone and transfer_guid are administrative: this tool refuses them with code admin_only. Use copy or move for drawers."},
                     "Example 10 — Wiki full-text search": {"mode": "search", "stack": "wiki", "query": "meeting notes june"},
                     "Example 11 — Nested drawer write (Cabception)": {"mode": "upsert", "stack": "cabinet", "volume_entity_id": "sensor.zenos_dojo_cabinet", "path": "projects/alpha/status", "title": "Alpha Status", "value": {"state": "active"}},
                     "Example 12 — Get parent node (shows subdrawers)": {"mode": "get", "stack": "cabinet", "volume_entity_id": "sensor.zenos_dojo_cabinet", "path": "projects/alpha"},

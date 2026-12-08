@@ -1,6 +1,8 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Labels
-# Version: 5.12.0
+# Version: 5.14.0
+# v5.14.0 (#10852): zen_plant_auto_shutoff can only be tagged onto a switch or a valve: any other target (a sensor, a light, a script) is refused with plant_shutoff_bad_target before any change, for every caller; the leak responder already closed only switch and valve entities.
+# v5.13.0 (#10847, #10852): tagging, untagging, creating, updating or deleting the zen_plant_auto_shutoff label (the set of devices the leak responder may shut off) needs zenos.plant.auto_shutoff_config_edit level 1; other labels stay open and calls no user started pass. Install that really runs (confirm true) needs label_lifecycle_control level 2 and a fresh live ack, like reset (the preview stays open; a call no user started, such as Flynn and boot, passes). Level 1 label_lifecycle_control is no longer in the zenos_agent_steward bundle; grants already held stay until reviewed, nothing is revoked.
 # v5.12.0 (#10749): area_assign places devices too: target_devices, and an entity HA will not place (no name of its own, e.g. a vacuum) moves through its device. The answer is the area each entity and device reads back; an unknown device is an error.
 # v5.11.1: the Security Auto-Arm Watcher is also re-armed for appliance and
 #   appliance_sentry (the appliance sentry, Security Manager 5.24.0).
@@ -29,7 +31,7 @@
 #   ungated by design (every tool's setup flow tags), and the code never
 #   checked it.
 # v5.7.0: label_lifecycle_control split by level: create/update level 1,
-#   delete/reset level 2. Level 1 is in the zenos_agent_steward bundle.
+#   delete/reset level 2. Level 1 was in the zenos_agent_steward bundle until 5.13.0.
 # v5.6.0: label create/delete/update/reset gated by label_lifecycle_control
 #   (label-only cert). area_assign/area_remove stay on registry_lifecycle_control,
 #   matching ectoplasm's gate on the same Spook capability.
@@ -138,7 +140,14 @@ script:
     # the real action logic on every authorized call). tag/untag/read/
     # install/tool_manifest stay ungated -- routine, load-bearing,
     # constantly used internally by every other tool's setup flow. ──
-    - if: "{{ response is not defined and action in ['create', 'delete', 'update', 'area_assign', 'area_remove', 'reset'] }}"
+    # #10847: install that really runs (confirm true) deletes every zen_ label
+    # and recreates them, so it is gated like reset: label_lifecycle_control
+    # level 2 and a fresh live ack. The preview (no confirm) stays open, and a
+    # call no user started (context.user_id empty: Flynn, boot) passes.
+    - if: >-
+        {{ response is not defined and (action in ['create', 'delete', 'update', 'area_assign', 'area_remove', 'reset']
+           or (action == 'install' and (confirm | default(false) | bool)
+               and ((context.user_id if context is defined else '') | default('', true) | string | trim) != '')) }}
       then:
       - action: script.zen_dojotools_identity
         response_variable: _lbl_id_raw
@@ -148,7 +157,7 @@ script:
           required_cert: "{{ 'zenos.registry.lifecycle_control' if action in ['area_assign', 'area_remove'] else 'zenos.registry.label_lifecycle_control' }}"
           # create/update are level 1; delete and reset are level 2, so a
           # level-1 grant cannot remove labels or clear assignments.
-          required_cert_level: "{{ (2 if action in ['delete', 'reset'] else 1) }}"
+          required_cert_level: "{{ (2 if action in ['delete', 'reset', 'install'] else 1) }}"
           caller_token: "{{ caller_token }}"
       - variables:
           _lbl_id_fields: >-
@@ -164,11 +173,11 @@ script:
           - variables:
               _lbl_cd_raw: >-
                 {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
-                {{ OS.cert_denial(_lbl_cert_policy, _lbl_cert_authorized, _lbl_cert_level, ('zenos.registry.lifecycle_control' if action in ['area_assign', 'area_remove'] else 'zenos.registry.label_lifecycle_control'), (2 if action in ['delete', 'reset'] else 1), action, _lbl_cert_block_reason) -}}
+                {{ OS.cert_denial(_lbl_cert_policy, _lbl_cert_authorized, _lbl_cert_level, ('zenos.registry.lifecycle_control' if action in ['area_assign', 'area_remove'] else 'zenos.registry.label_lifecycle_control'), (2 if action in ['delete', 'reset', 'install'] else 1), action, _lbl_cert_block_reason) -}}
           - variables:
               response: >-
                 {{ ((_lbl_cd_raw | from_json) if _lbl_cd_raw is string else _lbl_cd_raw) | combine({'tool': 'zen_dojotools_labels', 'caller_token': caller_token}) }}
-      - if: "{{ response is not defined and action == 'reset' }}"
+      - if: "{{ response is not defined and action in ['reset', 'install'] }}"
         then:
         - action: script.zen_dojotools_identity
           response_variable: _lbl_reset_ack_raw
@@ -176,12 +185,20 @@ script:
           data:
             mode: request_live_ack
             ack_message: >-
+              {% if action == 'install' -%}
+              install request: DELETES every zen_ label and recreates the
+              canonical 16. Every assignment is lost, so every tool that relies
+              on label-based entity resolution will see empty results until
+              Flynn re-assigns. Approve this install? (No standing override
+              exists for this action -- it asks every time by design.)
+              {%- else -%}
               reset request: untags ALL entities from ALL zen_ labels
               house-wide. Labels survive, only assignments are wiped, but
               every tool that relies on label-based entity resolution will
               see empty results until Flynn re-assigns. Approve this
               reset? (No standing override exists for this action -- it
               asks every time by design.)
+              {%- endif %}
             caller_token: "{{ caller_token }}"
         - variables:
             _lbl_reset_ack_approved: "{{ _lbl_reset_ack_raw.get('approved', false) if _lbl_reset_ack_raw is mapping else false }}"
@@ -191,9 +208,9 @@ script:
           - variables:
               response:
                 status: denied
-                action: reset
+                action: "{{ action }}"
                 reason: "{{ _lbl_reset_ack_reason }}"
-                message: "reset requires a fresh live household-admin ack every time -- not granted."
+                message: "{{ action }} requires a fresh live household-admin ack every time -- not granted."
                 caller_token: "{{ caller_token }}"
 
     # ── Cabinet labels — zenos.system.cabinet_admin level 2 (one above the
@@ -249,6 +266,76 @@ script:
                 {{ ((_lbl_cab_cd_raw | from_json) if _lbl_cab_cd_raw is string else _lbl_cab_cd_raw)
                    | combine({'tool': 'zen_dojotools_labels', 'cabinet_targets': _lbl_cab_targets, 'cabinet_labels': _lbl_cab_labels, 'caller_token': caller_token}) }}
 
+    # ── Plant shutoff label (#10852) — zenos.plant.auto_shutoff_config_edit
+    # level 1. The zen_plant_auto_shutoff label IS the set of devices the leak
+    # responder may close (its real responder reads the label), so tagging or
+    # untagging it, or creating, updating or deleting the label, changes what the
+    # house shuts off on its own and needs the same cert Plant asks to enable the
+    # shutoff. Ordinary labels stay open. Calls no user started (the deterministic
+    # leak response, Flynn, boot) do not come through here, and reset and install
+    # keep their own level 2 gate. ──
+    - variables:
+        _lbl_plant_hit: >-
+          {%- set _ll = label_list | default([], true) -%}
+          {%- set _ll = (_ll | from_json([]) if (_ll is string and (_ll | trim)[:1] == '[') else ([_ll] if _ll is string else _ll)) -%}
+          {{ 'zen_plant_auto_shutoff' in ((_ll if _ll is sequence and _ll is not string else []) | map('string') | map('slugify') | list) }}
+    - if: >-
+        {{ response is not defined and _lbl_caller_uid != '' and _lbl_plant_hit
+           and action in ['tag', 'untag', 'create', 'update', 'delete'] }}
+      then:
+      - action: script.zen_dojotools_identity
+        response_variable: _lbl_pl_id_raw
+        continue_on_error: true
+        data:
+          mode: resolve_caller_identity
+          required_cert: zenos.plant.auto_shutoff_config_edit
+          required_cert_level: 1
+          caller_token: "{{ caller_token }}"
+      - variables:
+          _lbl_pl_fields: >-
+            {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+            {%- set _raw = OS.resolve_identity_fields(_lbl_pl_id_raw) -%}
+            {{- (_raw | from_json) if _raw is string else _raw -}}
+      - if: "{{ _lbl_pl_fields.policy_status != 'allowed' or not _lbl_pl_fields.authorized }}"
+        then:
+          - variables:
+              response:
+                status: error
+                tool: zen_dojotools_labels
+                action: "{{ action }}"
+                reason: plant_shutoff_cert_required
+                message: >-
+                  zen_plant_auto_shutoff decides which devices the leak responder may shut off, so changing it needs
+                  cert zenos.plant.auto_shutoff_config_edit at level 1. Nothing was changed. Request it:
+                  persona_editor mode=cert_req_grant cert_component=zenos.plant.auto_shutoff_config_edit.
+                caller_token: "{{ caller_token }}"
+
+    # ── Plant shutoff target domain (#10852). Only a switch or a valve can be a
+    # shutoff target: the label is the set of devices the leak responder may
+    # close, so tagging anything else (a sensor, a light, a script) is refused
+    # before any change, for every caller, whatever cert it holds. ──
+    - variables:
+        _lbl_pl_bad: >-
+          {%- set _te = target_entities | default([], true) -%}
+          {%- set _te = (_te | from_json([]) if (_te is string and (_te | trim)[:1] == '[') else ([_te] if _te is string else _te)) -%}
+          {{- ((_te if _te is sequence and _te is not string else []) | map('string') | map('trim')
+              | reject('match', '^(switch|valve)\.[a-z0-9_]+$') | list) -}}
+    - if: >-
+        {{ response is not defined and _lbl_plant_hit and action == 'tag'
+           and (_lbl_pl_bad | count > 0) }}
+      then:
+        - variables:
+            response:
+              status: error
+              tool: zen_dojotools_labels
+              action: "{{ action }}"
+              reason: plant_shutoff_bad_target
+              refused_entities: "{{ _lbl_pl_bad }}"
+              message: >-
+                zen_plant_auto_shutoff can only be applied to a switch or a valve (the leak responder closes only those).
+                Nothing was changed. Refused: {{ _lbl_pl_bad | join(', ') }}.
+              caller_token: "{{ caller_token }}"
+
     # --- tool_manifest ---
     - choose:
       - conditions:
@@ -263,7 +350,7 @@ script:
                 summary='Add, remove, and manage labels on entities and areas',
                 display_name='Labels — HA Label CRUD',
                 tier='dojotools',
-                version='5.12.0',
+                version='5.14.0',
                 health={'configured': true, 'status': 'ok', 'notes': []},
                 required_labels=['dojotools'],
                 optional_labels=['labels'],
@@ -279,10 +366,11 @@ script:
 
                 caller_token=caller_token | default('')
               ) | from_json | combine({'certs_required': [
-                {'cert': 'zenos.registry.label_lifecycle_control', 'max_level': 2, 'description': "Create and edit labels; level 2 also deletes", 'level': 1, 'modes': ['create', 'update'], 'bundle': ['zenos_agent_steward']},
-                {'cert': 'zenos.registry.label_lifecycle_control', 'max_level': 2, 'description': "Create and edit labels; level 2 also deletes", 'level': 2, 'modes': ['delete', 'reset']},
+                {'cert': 'zenos.registry.label_lifecycle_control', 'max_level': 2, 'description': "Create and edit labels; level 2 also deletes", 'level': 1, 'modes': ['create', 'update']},
+                {'cert': 'zenos.registry.label_lifecycle_control', 'max_level': 2, 'description': "Create and edit labels; level 2 also deletes", 'level': 2, 'modes': ['delete', 'reset', 'install']},
                 {'cert': 'zenos.registry.lifecycle_control', 'max_level': 2, 'description': "Hide, rename and organize devices; level 2 also disables or removes", 'level': 1, 'modes': ['area_assign', 'area_remove']},
-                {'cert': 'zenos.system.cabinet_admin', 'max_level': 2, 'description': "Make protected system changes (asks you each time); level 2 also changes cabinet labels", 'level': 2, 'modes': ['tag', 'untag', 'create', 'update', 'delete'], 'scope': 'cabinet entities and cabinet labels (zen_cabinet, zen_*_cabinet)'}
+                {'cert': 'zenos.system.cabinet_admin', 'max_level': 2, 'description': "Make protected system changes (asks you each time); level 2 also changes cabinet labels", 'level': 2, 'modes': ['tag', 'untag', 'create', 'update', 'delete'], 'scope': 'cabinet entities and cabinet labels (zen_cabinet, zen_*_cabinet)'},
+                {'cert': 'zenos.plant.auto_shutoff_config_edit', 'max_level': 1, 'description': "Change which devices the leak responder may shut off", 'level': 1, 'modes': ['tag', 'untag', 'create', 'update', 'delete'], 'scope': 'the zen_plant_auto_shutoff label only'}
               ]}) -}}
 
     # --- help ---
@@ -321,7 +409,7 @@ script:
                   asking. confirm=true is required for every write/destructive
                   action — a real safety gate, not a formality.
                 certs:
-                  zenos.registry.label_lifecycle_control: "level 1 for create/update; level 2 for delete/reset. Label-only cert."
+                  zenos.registry.label_lifecycle_control: "level 1 for create/update; level 2 for delete/reset and a confirmed install (which also asks a live human). Label-only cert, not part of any default bundle."
                   zenos.registry.lifecycle_control: "level 1, required for area_assign/area_remove (same gate as ectoplasm)."
                 examples:
                   - "mode=untag label_list=[old] target_entities=[entity.id]"

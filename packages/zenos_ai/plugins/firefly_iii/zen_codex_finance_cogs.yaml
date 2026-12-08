@@ -1,6 +1,10 @@
 ###############################################################################
 # ZenOS-AI Finance Codex: COGS (Cost of Goods Sold) Tracking
-# Version: 1.2.1
+# Version: 1.5.0
+# v1.5.0 (#10855): cogs_reconcile and its repair read Grocy only through Inventory: the cogs_tracked products come from catalog_find_by_tag and each product consume history from the new stock_log_list, not from the Grocy sutra. Same totals, one read per product instead of paging every product.
+# v1.4.0 (#10846): cogs_post is fail-closed. It needs a real stock entry id (the product-and-time fallback is no longer posted), and a duplicate lookup that cannot answer posts NOTHING (retry_safe) instead of posting blind. Found still skips as a duplicate; not found posts as before. Stock is never affected.
+# v1.3.1 (#10846): cogs_post looks for a transaction already tagged with the stock entry idempotency key before posting and answers skipped (duplicate) instead of posting twice; a search that cannot run leaves posting unchanged.
+# v1.3.0 (#10846): cogs_configure with an account needs cert zenos.finance.cogs_control level 1 (listing accounts stays open; a call no user started passes). Automatic COGS posting is unchanged.
 # v1.2.1 (#10786): optional-plugin calls are guarded with if/then instead of enabled:, so the tool loads on HA 2026.10.4.
 #
 # Scripts:
@@ -42,7 +46,7 @@ script:
   zen_codex_finance_cogs:
     alias: Zen Codex Finance — COGS
     description: >-
-      Cost of Goods Sold tracking codex (v1.2.1). Grocy stock consumption to 
+      Cost of Goods Sold tracking codex (v1.4.0). Grocy stock consumption to 
       Firefly expense transaction, for products explicitly tagged
       ha_labels=cogs_tracked. Not MCP-exposed: call via zen_dojotools_finance.
       Modes: tool_manifest, health, help, cogs_configure, cogs_post,
@@ -109,7 +113,7 @@ script:
     # ── Input normalization ────────────────────────────────────────────────
     - variables:
         tool_name:    zen_codex_finance_cogs
-        tool_version: 1.2.1
+        tool_version: 1.5.0
         _mode:            "{{ mode | default('help') | string | trim | lower }}"
         _confirm:         "{{ confirm | default(false) | bool }}"
         _caller_token:    "{{ caller_token | default('') | string | trim }}"
@@ -230,6 +234,35 @@ script:
                 Firefly auto-matches on post, no ID lookup needed). default_category
                 can be any name — Firefly creates it if it doesn't exist yet.
               available_accounts: "{{ _cc_accounts }}"
+      # #10846: choosing where COGS postings go needs cert zenos.finance.cogs_control
+      # level 1. A call no user started (context.user_id empty) is internal and passes.
+      - if: >-
+          {{ final_response is not defined
+             and ((context.user_id if context is defined else '') | default('', true) | string | trim) != '' }}
+        then:
+        - action: script.zen_dojotools_identity
+          response_variable: _cc_id_raw
+          continue_on_error: true
+          data:
+            mode: resolve_caller_identity
+            required_cert: zenos.finance.cogs_control
+            required_cert_level: 1
+            caller_token: '{{ caller_token | default("") }}'
+        - variables:
+            _cc_id_fields: >-
+              {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+              {%- set _raw = OS.resolve_identity_fields(_cc_id_raw) -%}
+              {{- (_raw | from_json) if _raw is string else _raw -}}
+        - if: '{{ _cc_id_fields.policy_status != "allowed" or not _cc_id_fields.authorized }}'
+          then:
+          - variables:
+              final_response:
+                status: error
+                tool: '{{ tool_name }}'
+                version: '{{ tool_version }}'
+                message: >-
+                  cogs_configure needs cert zenos.finance.cogs_control at level 1 to change where COGS postings go.
+                  Nothing was changed. Request it: persona_editor mode=cert_req_grant cert_component=zenos.finance.cogs_control.
       - if: "{{ final_response is not defined }}"
         then:
         # Account name supplied — write the config drawer.
@@ -316,7 +349,65 @@ script:
             _cp_total: "{{ (_cp_amount * _cp_unit_price) | round(2) }}"
             _cp_idem_key: "grocy_stock_entry:{{ _cp_stock_entry if _cp_stock_entry != '' else _cp_product_id ~ '-' ~ _now }}"
             _cp_desc: "COGS: {{ _cp_product_name if _cp_product_name != '' else ('product ' ~ _cp_product_id) }}"
-        - if: "{{ not _confirm }}"
+            _cp_dup_state: unchecked
+        # #10846: a COGS posting is attributed to ONE real consumption and posts once.
+        # (1) The key must be a real stock entry id (digits). The product-and-time
+        # fallback names no consumption, so a retry could not be recognised: nothing is
+        # posted and the answer says why. (2) The duplicate lookup is FAIL-CLOSED: found
+        # means skip, not found means post, and a lookup that could not answer (an error,
+        # an unreadable reply) means NOTHING is posted: a blind second write is worse
+        # than a late one, and the answer is retry_safe because nothing was written.
+        # Stock is never affected: Grocy has already consumed it.
+        - if: "{{ not (_cp_stock_entry is match('^[0-9]+$')) }}"
+          then:
+          - variables:
+              final_response:
+                status: skipped
+                tool: '{{ tool_name }}'
+                version: '{{ tool_version }}'
+                reason: "no real stock entry id came with this consume, so the posting cannot be attributed to one consumption or recognised on a retry; nothing was posted (stock was still consumed normally). Fix the cost basis with stock_entry_update, then post."
+                retry_safe: true
+        - if: "{{ final_response is not defined }}"
+          then:
+          - action: script.zen_root_firefly
+            continue_on_error: true
+            response_variable: _cp_dup_raw
+            data:
+              action_type: get
+              endpoint: >-
+                search/transactions?query={{ ('tag_is:"' ~ _cp_idem_key ~ '"') | urlencode }}&limit=1
+          - variables:
+              _cp_dup_state: >-
+                {%- set r = _cp_dup_raw if (_cp_dup_raw is defined and _cp_dup_raw is mapping) else {} -%}
+                {%- set res = r.get('result') if r.get('result') is mapping else {} -%}
+                {%- set c = res.get('content') if res is mapping else none -%}
+                {%- set d = c.get('data') if (c is mapping and 'data' in c) else none -%}
+                {%- if r.get('status', '') != 'success' or d is none or d is string or d is not sequence -%}unknown
+                {%- elif (d | length) > 0 -%}found
+                {%- else -%}none
+                {%- endif -%}
+        - if: "{{ final_response is not defined and _cp_dup_state == 'found' }}"
+          then:
+          - variables:
+              final_response:
+                status: skipped
+                tool: '{{ tool_name }}'
+                version: '{{ tool_version }}'
+                duplicate: true
+                idempotency_key: "{{ _cp_idem_key }}"
+                reason: "this stock entry was already posted to COGS ({{ _cp_idem_key }}); nothing was posted again."
+        - if: "{{ final_response is not defined and _cp_dup_state != 'none' }}"
+          then:
+          - variables:
+              final_response:
+                status: skipped
+                tool: '{{ tool_name }}'
+                version: '{{ tool_version }}'
+                dedupe_unavailable: true
+                idempotency_key: "{{ _cp_idem_key }}"
+                retry_safe: true
+                reason: "the duplicate check for this stock entry could not be completed, so nothing was posted: a blind second COGS posting is worse than a late one. Stock was still consumed normally. Nothing was written; retry when Firefly answers."
+        - if: "{{ final_response is not defined and not _confirm }}"
           then:
           - variables:
               final_response:
@@ -458,43 +549,21 @@ script:
           _cr_offset: 0
           _cr_page_done: false
           _cr_tracked_ids: []
-      - repeat:
-          until: "{{ _cr_page_done or _cr_offset >= 100000 }}"
-          sequence:
-          - if:
-              - condition: template
-                value_template: "{{ states('script.zen_sutra_grocy') in ['on', 'off'] }}"
-            then:
-              - action: script.zen_sutra_grocy
-                continue_on_error: true
-                response_variable: _cr_prod_raw
-                data:
-                  action_type: read
-                  endpoint: "/objects/products?limit=500&offset={{ _cr_offset }}"
-          - variables:
-              _cr_page: >-
-                {{ _cr_prod_raw['result']['content']
-                   if _cr_prod_raw is mapping and 'result' in _cr_prod_raw
-                      and _cr_prod_raw['result']['content'] is sequence
-                   else [] }}
-          - variables:
-              _cr_page_matches: >-
-                {%- set ns = namespace(r=[]) -%}
-                {%- for p in _cr_page if p is mapping -%}
-                  {%- set _uf = p.get('userfields', {}) if p.get('userfields') is mapping else {} -%}
-                  {%- set _hl = (_uf.get('ha_labels', '') | default('', true)) | string | regex_findall('[^,]+') | map('trim') | list -%}
-                  {%- if 'cogs_tracked' in _hl -%}
-                    {%- set ns.r = ns.r + [p.id | int] -%}
-                  {%- endif -%}
-                {%- endfor -%}
-                {{ ns.r }}
-          - variables:
-              _cr_tracked_ids: >-
-                {%- set _prev = _cr_tracked_ids if _cr_tracked_ids is sequence and _cr_tracked_ids is not string else [] -%}
-                {%- set _cur = _cr_page_matches if _cr_page_matches is sequence else [] -%}
-                {{ (_prev | list) + (_cur | list) }}
-              _cr_page_done: "{{ (_cr_page | length) < 500 }}"
-              _cr_offset: "{{ (_cr_offset | int) + 500 }}"
+      - if:
+          - condition: template
+            value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
+        then:
+          - action: script.zen_dojotools_inventory
+            continue_on_error: true
+            response_variable: _cr_prod_raw
+            data:
+              mode: catalog_find_by_tag
+              ha_labels: cogs_tracked
+      - variables:
+          _cr_tracked_ids: >-
+            {%- set ns = namespace(r=[]) -%}
+            {%- for p in (_cr_prod_raw.get('products', []) if _cr_prod_raw is mapping else []) if p is mapping and p.get('id') is not none -%}{%- set ns.r = ns.r + [p.get('id') | int] -%}{%- endfor -%}
+            {{ ns.r }}
       - variables:
           _cr_grocy_total: 0
       - repeat:
@@ -504,17 +573,19 @@ script:
               _cr_pid: "{{ _cr_tracked_ids[repeat.index - 1] }}"
           - if:
               - condition: template
-                value_template: "{{ states('script.zen_sutra_grocy') in ['on', 'off'] }}"
+                value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
             then:
-              - action: script.zen_sutra_grocy
+              - action: script.zen_dojotools_inventory
                 continue_on_error: true
                 response_variable: _cr_log_raw
                 data:
-                  action_type: read
-                  endpoint: "/objects/stock_log?query[]=product_id={{ _cr_pid }}&limit=500"
+                  mode: stock_log_list
+                  product_id: "{{ _cr_pid }}"
+                  transaction_type: consume
+                  per_page: 500
           - variables:
               _cr_log_entries: >-
-                {{ (_cr_log_raw.get('result', {}).get('content') or []) if _cr_log_raw is mapping else [] }}
+                {{ _cr_log_raw.get('stock_log', []) if _cr_log_raw is mapping else [] }}
               _cr_pid_total: >-
                 {%- set ns = namespace(sum=0.0) -%}
                 {%- for e in _cr_log_entries if e is mapping -%}
@@ -658,43 +729,21 @@ script:
             _crep_offset: 0
             _crep_page_done: false
             _crep_tracked_ids: []
-        - repeat:
-            until: "{{ _crep_page_done or _crep_offset >= 100000 }}"
-            sequence:
-            - if:
-                - condition: template
-                  value_template: "{{ states('script.zen_sutra_grocy') in ['on', 'off'] }}"
-              then:
-                - action: script.zen_sutra_grocy
-                  continue_on_error: true
-                  response_variable: _crep_prod_raw
-                  data:
-                    action_type: read
-                    endpoint: "/objects/products?limit=500&offset={{ _crep_offset }}"
-            - variables:
-                _crep_page: >-
-                  {{ _crep_prod_raw['result']['content']
-                     if _crep_prod_raw is mapping and 'result' in _crep_prod_raw
-                        and _crep_prod_raw['result']['content'] is sequence
-                     else [] }}
-            - variables:
-                _crep_page_matches: >-
-                  {%- set ns = namespace(r=[]) -%}
-                  {%- for p in _crep_page if p is mapping -%}
-                    {%- set _uf = p.get('userfields', {}) if p.get('userfields') is mapping else {} -%}
-                    {%- set _hl = (_uf.get('ha_labels', '') | default('', true)) | string | regex_findall('[^,]+') | map('trim') | list -%}
-                    {%- if 'cogs_tracked' in _hl -%}
-                      {%- set ns.r = ns.r + [p.id | int] -%}
-                    {%- endif -%}
-                  {%- endfor -%}
-                  {{ ns.r }}
-            - variables:
-                _crep_tracked_ids: >-
-                  {%- set _prev = _crep_tracked_ids if _crep_tracked_ids is sequence and _crep_tracked_ids is not string else [] -%}
-                  {%- set _cur = _crep_page_matches if _crep_page_matches is sequence else [] -%}
-                  {{ (_prev | list) + (_cur | list) }}
-                _crep_page_done: "{{ (_crep_page | length) < 500 }}"
-                _crep_offset: "{{ (_crep_offset | int) + 500 }}"
+        - if:
+            - condition: template
+              value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
+          then:
+            - action: script.zen_dojotools_inventory
+              continue_on_error: true
+              response_variable: _crep_prod_raw
+              data:
+                mode: catalog_find_by_tag
+                ha_labels: cogs_tracked
+        - variables:
+            _crep_tracked_ids: >-
+              {%- set ns = namespace(r=[]) -%}
+              {%- for p in (_crep_prod_raw.get('products', []) if _crep_prod_raw is mapping else []) if p is mapping and p.get('id') is not none -%}{%- set ns.r = ns.r + [p.get('id') | int] -%}{%- endfor -%}
+              {{ ns.r }}
         - variables:
             _crep_grocy_total: 0
         - repeat:
@@ -704,17 +753,19 @@ script:
                 _crep_pid: "{{ _crep_tracked_ids[repeat.index - 1] }}"
             - if:
                 - condition: template
-                  value_template: "{{ states('script.zen_sutra_grocy') in ['on', 'off'] }}"
+                  value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
               then:
-                - action: script.zen_sutra_grocy
+                - action: script.zen_dojotools_inventory
                   continue_on_error: true
                   response_variable: _crep_log_raw
                   data:
-                    action_type: read
-                    endpoint: "/objects/stock_log?query[]=product_id={{ _crep_pid }}&limit=500"
+                    mode: stock_log_list
+                    product_id: "{{ _crep_pid }}"
+                    transaction_type: consume
+                    per_page: 500
             - variables:
                 _crep_log_entries: >-
-                  {{ (_crep_log_raw.get('result', {}).get('content') or []) if _crep_log_raw is mapping else [] }}
+                  {{ _crep_log_raw.get('stock_log', []) if _crep_log_raw is mapping else [] }}
                 _crep_pid_total: >-
                   {%- set ns = namespace(sum=0.0) -%}
                   {%- for e in _crep_log_entries if e is mapping -%}

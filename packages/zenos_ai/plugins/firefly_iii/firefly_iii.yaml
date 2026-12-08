@@ -1,6 +1,9 @@
 ###############################################################################
 # ZenOS-AI Plugin: Firefly III — Finance
-# Version: 2.9.1
+# Version: 2.10.2
+# v2.10.2 (#10846): transfer and transaction_update read the transaction back from Firefly and answer transaction_id, verified and a plain verification line; a failed read-back is reported as unverified and never retried.
+# v2.10.1 (#10846): transaction_update with only a category that does not resolve says so (it said nothing to change).
+# v2.10.0 (#10846): transaction_add, transaction_update and transfer that really write (confirm=true, no dry_run) need cert zenos.finance.transaction_write level 1 (previews stay open; a call no user started passes). transaction_update and transfer now preview first (confirm_required) and refuse before any write when there is nothing to change, a category or account does not resolve, the two accounts are the same, or the amount is not positive. cogs_configure with an account needs zenos.finance.cogs_control level 1. Automatic COGS posting from a stock consume is not gated.
 # v2.9.1: a non-JSON reply (an HTML gateway error) is a structured error,
 #   not a script failure; transaction search by tags= keeps the tags (the
 #   query was built inside a loop and lost).
@@ -1008,7 +1011,7 @@ script:
                 summary='Money: accounts, bills, budgets, and asset value',
                 display_name='Finance',
                 tier='dojotools',
-                version='2.9.0',
+                version='2.10.2',
                 health={'configured': true, 'status': 'ok', 'notes': []},
                 required_labels=['firefly'],
                 optional_labels=['finance', 'banking'],
@@ -1027,6 +1030,14 @@ script:
                 caller_token=caller_token | default('')
             ) | from_json | combine({'certs_required': [
                 {'cert': 'zenos.finance.account_control', 'max_level': 2, 'description': "Delete finance accounts", 'level': 2, 'modes': ['account_delete']},
+                {'cert': 'zenos.finance.transaction_write', 'max_level': 1, 'display_name': 'Finance Writes',
+                 'description': "Add, change and transfer money transactions (previews stay open)",
+                 'detail': 'transaction_add, transaction_update and transfer with confirm=true write to Firefly III and need this cert. Previews (no confirm, or dry_run) write nothing and stay open. A call no user started (boot, schedules) passes. Never part of a default grant.',
+                 'level': 1, 'modes': ['transaction_add', 'transaction_update', 'transfer']},
+                {'cert': 'zenos.finance.cogs_control', 'max_level': 1, 'display_name': 'COGS Setup',
+                 'description': "Choose where cost of goods postings go",
+                 'detail': 'cogs_configure with an account writes the COGS routing (which account and category later postings use) and needs this cert. Listing the accounts stays open. Automatic COGS posting from a stock consume is not gated. Never part of a default grant.',
+                 'level': 1, 'modes': ['cogs_configure']},
                 {'cert': 'zenos.finance.read', 'max_level': 1, 'st_ok': 'is', 'display_name': 'Finance Read',
                  'description': "Read your budget, bills and net worth for the background summary",
                  'detail': 'The finance summary seeds through run:budget_summary, bills_list, net_worth_snapshot and finance_rollup. Granted with the Ninja seed stage (s), the background summary may read them; without it the summary stops and its last kata leaves the prompt. Asking in conversation does not need it.',
@@ -1035,7 +1046,7 @@ script:
             ]}) }}
     - variables:
         tool_name: Zen DojoTools Finance
-        tool_version: 2.9.1
+        tool_version: 2.10.2
         mode_norm: '{{ mode | default("help") | string | trim | lower }}'
         case_norm: '{{ case | default("") | string | trim | lower }}'
         item_norm: '{{ item | default("") | string | trim }}'
@@ -2130,6 +2141,45 @@ script:
                     end: '{{ end_norm }}'
 
     # ── case: transaction_add ────────────────────────────────────────────────
+    # ── Finance write gate (#10846) ───────────────────────────────────────────
+    # A transaction that really writes (transaction_add, transaction_update,
+    # transfer with confirm=true and no dry_run) needs cert
+    # zenos.finance.transaction_write level 1. Previews stay open and write
+    # nothing. A call no user started (context.user_id empty) is internal and
+    # passes, the same rule the entry gate uses. confirm is never a gate.
+    - if: >-
+        {{ final_response is not defined and mode_norm == 'run'
+           and case_norm in ['transaction_add', 'transaction_update', 'transfer']
+           and (confirm | default(false) | bool) and not (dry_run | default(false) | bool)
+           and ((context.user_id if context is defined else '') | default('', true) | string | trim) != '' }}
+      then:
+      - action: script.zen_dojotools_identity
+        response_variable: _fw_id_raw
+        continue_on_error: true
+        data:
+          mode: resolve_caller_identity
+          required_cert: zenos.finance.transaction_write
+          required_cert_level: 1
+          caller_token: '{{ caller_token | default("") }}'
+      - variables:
+          _fw_id_fields: >-
+            {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+            {%- set _raw = OS.resolve_identity_fields(_fw_id_raw) -%}
+            {{- (_raw | from_json) if _raw is string else _raw -}}
+          _fw_denied: '{{ _fw_id_fields.policy_status != "allowed" or not _fw_id_fields.authorized }}'
+      - if: '{{ _fw_denied }}'
+        then:
+        - variables:
+            final_response:
+              status: error
+              tool: '{{ tool_name }}'
+              version: '{{ tool_version }}'
+              case: '{{ case_norm }}'
+              result: null
+              error: >-
+                {{ case_norm }} writes money and needs cert zenos.finance.transaction_write at level 1. Nothing was written.
+                Preview it first (leave confirm off). Request the cert: persona_editor mode=cert_req_grant cert_component=zenos.finance.transaction_write.
+
     - choose:
       - conditions:
         - condition: template
@@ -2400,27 +2450,107 @@ script:
                 {%- if description is defined and description | default('') | trim != '' -%}{%- set txn = txn | combine({'description': description | trim}) -%}{%- endif -%}
                 {%- if amount is defined and amount | default(0) | float(0) > 0 -%}{%- set txn = txn | combine({'amount': amount | float(0) | string}) -%}{%- endif -%}
                 {%- if date is defined and date | default('') | trim != '' -%}{%- set txn = txn | combine({'date': date | trim}) -%}{%- endif -%}
-                {%- if _tu_cat_id is not none -%}{%- set txn = txn | combine({'category_id': _tu_cat_id | string}) -%}{%- endif -%}
+                {%- if (_tu_cat_id | string | trim) not in ['', 'none', 'None'] -%}{%- set txn = txn | combine({'category_id': _tu_cat_id | string}) -%}{%- endif -%}
                 {%- set tag_list = (tags | trim).split(',') | map('trim') | select | list if (tags is defined and tags | default('') | trim != '') else [] -%}
                 {%- if label_norm != '' -%}{%- set tag_list = tag_list + ['label:' ~ label_norm] -%}{%- endif -%}
                 {%- if tag_list | length > 0 -%}{%- set txn = txn | combine({'tags': tag_list}) -%}{%- endif -%}
                 {{ {'transactions': [txn]} | tojson }}
-          - action: script.zen_root_firefly
-            response_variable: _tu_resp
-            continue_on_error: true
-            data:
-              action_type: put
-              endpoint: 'transactions/{{ item_id_norm }}'
-              payload: '{{ _tu_payload }}'
+          # #10846: nothing to change, or a category that did not resolve, is an
+          # error before any write (it used to be dropped silently).
           - variables:
-              final_response:
-                status: '{{ _tu_resp["status"] | default("error") if _tu_resp is mapping else "error" }}'
-                tool: '{{ tool_name }}'
-                version: '{{ tool_version }}'
-                case: transaction_update
-                result:
-                  transaction_id: '{{ item_id_norm }}'
-                  updated: '{{ _tu_resp["status"] | default("error") == "success" if _tu_resp is mapping else false }}'
+              _tu_txn_count: '{{ (_tu_payload if _tu_payload is mapping else (_tu_payload | from_json({}))).get("transactions", [{}])[0] | length }}'
+              _tu_cat_missing: '{{ cat_norm != "" and (_tu_cat_id is none or (_tu_cat_id | string | trim) in ["", "none", "None"]) }}'
+              _tu_confirm: '{{ confirm | default(false) | bool and not (dry_run | default(false) | bool) }}'
+          - if: '{{ final_response is not defined and (_tu_txn_count | int(0)) == 0 and not _tu_cat_missing }}'
+            then:
+            - variables:
+                final_response:
+                  status: error
+                  tool: '{{ tool_name }}'
+                  version: '{{ tool_version }}'
+                  case: transaction_update
+                  result: null
+                  error: Nothing to change. Pass description, amount, date, category or tags. Nothing was written.
+          - if: '{{ final_response is not defined and _tu_cat_missing }}'
+            then:
+            - variables:
+                final_response:
+                  status: error
+                  tool: '{{ tool_name }}'
+                  version: '{{ tool_version }}'
+                  case: transaction_update
+                  result: null
+                  error: 'Category "{{ cat_norm }}" did not match an existing category, so the update was not sent. Nothing was written.'
+          # Preview: the exact change, no write, until confirm=true.
+          - if: '{{ final_response is not defined and not _tu_confirm }}'
+            then:
+            - variables:
+                final_response:
+                  status: '{{ "dry_run" if (dry_run | default(false) | bool) else "confirm_required" }}'
+                  tool: '{{ tool_name }}'
+                  version: '{{ tool_version }}'
+                  case: transaction_update
+                  result:
+                    transaction_id: '{{ item_id_norm }}'
+                    updated: false
+                    would_change: '{{ (_tu_payload if _tu_payload is mapping else (_tu_payload | from_json({}))).get("transactions", [{}])[0] }}'
+                  message: Preview only, nothing written. Set confirm=true to apply this change.
+          - if: '{{ final_response is not defined }}'
+            then:
+            - action: script.zen_root_firefly
+              response_variable: _tu_resp
+              continue_on_error: true
+              data:
+                action_type: put
+                endpoint: 'transactions/{{ item_id_norm }}'
+                payload: '{{ _tu_payload }}'
+            # #10846: read the transaction back from Firefly and say whether what
+            # was asked for is really there. A failed read-back is reported as
+            # unverified, never retried (a retry could double-apply).
+            - variables:
+                _tu_put_ok: '{{ _tu_resp is mapping and (_tu_resp["status"] | default("error")) == "success" }}'
+            - if: '{{ _tu_put_ok }}'
+              then:
+              - action: script.zen_root_firefly
+                response_variable: _tu_rb
+                continue_on_error: true
+                data:
+                  action_type: get
+                  endpoint: 'transactions/{{ item_id_norm }}'
+            - variables:
+                _tu_pl: '{{ (_tu_payload if _tu_payload is mapping else (_tu_payload | from_json({}))).get("transactions", [{}])[0] }}'
+                _tu_rb_txn: >-
+                  {%- set c = (_tu_rb['result'].get('content', {}) if (_tu_rb is defined and _tu_rb is mapping and _tu_rb.get('result') is mapping) else {}) -%}
+                  {%- set d = (c.get('data', c) if c is mapping else {}) -%}
+                  {%- set a = (d.get('attributes', {}) if d is mapping else {}) -%}
+                  {%- set t = (a.get('transactions', []) if a is mapping else []) -%}
+                  {{ (t[0] if (t is sequence and t is not string and t | length > 0) else {}) | tojson }}
+            - variables:
+                _tu_rb_t: '{{ _tu_rb_txn if _tu_rb_txn is mapping else (_tu_rb_txn | from_json({})) }}'
+            - variables:
+                _tu_verified: >-
+                  {%- if not _tu_put_ok or _tu_rb_t | length == 0 -%}false
+                  {%- else -%}
+                    {%- set ns = namespace(ok=true) -%}
+                    {%- if 'description' in _tu_pl and (_tu_rb_t.get('description', '') | string) != (_tu_pl.get('description', '') | string) -%}{%- set ns.ok = false -%}{%- endif -%}
+                    {%- if 'amount' in _tu_pl and ((_tu_rb_t.get('amount', 0) | float(0)) - (_tu_pl.get('amount', 0) | float(0))) | abs > 0.005 -%}{%- set ns.ok = false -%}{%- endif -%}
+                    {%- if 'date' in _tu_pl and (_tu_rb_t.get('date', '') | string)[:10] != (_tu_pl.get('date', '') | string)[:10] -%}{%- set ns.ok = false -%}{%- endif -%}
+                    {{ ns.ok }}
+                  {%- endif -%}
+            - variables:
+                final_response:
+                  status: '{{ "success" if _tu_put_ok else "error" }}'
+                  tool: '{{ tool_name }}'
+                  version: '{{ tool_version }}'
+                  case: transaction_update
+                  result:
+                    transaction_id: '{{ item_id_norm }}'
+                    updated: '{{ _tu_put_ok }}'
+                    verified: '{{ _tu_verified }}'
+                    verification: >-
+                      {{ 'Read back from Firefly: the requested fields match.' if _tu_verified
+                         else ('The update was sent but the read-back did not match or could not be read. Check the transaction before sending it again; it was not retried.' if _tu_put_ok
+                               else 'Firefly did not accept the update; nothing was changed.') }}
 
     # ── case: transfer ───────────────────────────────────────────────────────
     - choose:
@@ -2476,25 +2606,105 @@ script:
               {%- if label_norm != '' -%}{%- set tag_list = tag_list + ['label:' ~ label_norm] -%}{%- endif -%}
               {%- if tag_list | length > 0 -%}{%- set txn = txn | combine({'tags': tag_list}) -%}{%- endif -%}
               {{ {'transactions': [txn]} | tojson }}
-        - action: script.zen_root_firefly
-          response_variable: _tr_resp
-          continue_on_error: true
-          data:
-            action_type: post
-            endpoint: transactions
-            payload: '{{ _tr_payload }}'
+        # #10846: validate before any write. Both accounts must resolve to one
+        # account each, they must differ, and the amount must be positive.
         - variables:
-            final_response:
-              status: '{{ _tr_resp["status"] | default("error") if _tr_resp is mapping else "error" }}'
-              tool: '{{ tool_name }}'
-              version: '{{ tool_version }}'
-              case: transfer
-              result:
-                source_account: '{{ src_acct_norm }}'
-                dest_account: '{{ dst_acct_norm }}'
-                amount: '{{ amount_norm }}'
-                source_id: '{{ _tr_src_id }}'
-                dest_id: '{{ _tr_dst_id }}'
+            _tr_src_ok: '{{ _tr_src_id is not none and (_tr_src_id | string | trim) not in ["", "none", "None"] }}'
+            _tr_dst_ok: '{{ _tr_dst_id is not none and (_tr_dst_id | string | trim) not in ["", "none", "None"] }}'
+            _tr_confirm: '{{ confirm | default(false) | bool and not (dry_run | default(false) | bool) }}'
+            _tr_problem: >-
+              {%- if (amount_norm | float(0)) <= 0 -%}amount must be greater than zero
+              {%- elif not _tr_src_ok -%}source_account "{{ src_acct_norm }}" did not match an existing account
+              {%- elif not _tr_dst_ok -%}dest_account "{{ dst_acct_norm }}" did not match an existing account
+              {%- elif (_tr_src_id | string) == (_tr_dst_id | string) -%}source and destination are the same account
+              {%- endif -%}
+        - if: '{{ (_tr_problem | trim) != "" }}'
+          then:
+          - variables:
+              final_response:
+                status: error
+                tool: '{{ tool_name }}'
+                version: '{{ tool_version }}'
+                case: transfer
+                result: null
+                error: 'Transfer not sent: {{ _tr_problem | trim }}. Nothing was written.'
+        # Preview: the exact transfer, no write, until confirm=true.
+        - if: '{{ final_response is not defined and not _tr_confirm }}'
+          then:
+          - variables:
+              final_response:
+                status: '{{ "dry_run" if (dry_run | default(false) | bool) else "confirm_required" }}'
+                tool: '{{ tool_name }}'
+                version: '{{ tool_version }}'
+                case: transfer
+                result:
+                  source_account: '{{ src_acct_norm }}'
+                  dest_account: '{{ dst_acct_norm }}'
+                  amount: '{{ amount_norm }}'
+                  date: '{{ date_norm }}'
+                  source_id: '{{ _tr_src_id }}'
+                  dest_id: '{{ _tr_dst_id }}'
+                message: Preview only, nothing written. Set confirm=true to send this transfer.
+        - if: '{{ final_response is not defined }}'
+          then:
+          - action: script.zen_root_firefly
+            response_variable: _tr_resp
+            continue_on_error: true
+            data:
+              action_type: post
+              endpoint: transactions
+              payload: '{{ _tr_payload }}'
+          # #10846: return the new transaction id and read it back from Firefly.
+          # A failed read-back is reported as unverified and never retried (a
+          # retry could send the money twice).
+          - variables:
+              _tr_post_ok: '{{ _tr_resp is mapping and (_tr_resp["status"] | default("error")) == "success" }}'
+              _tr_new_id: >-
+                {%- set c = (_tr_resp['result'].get('content', {}) if (_tr_resp is mapping and _tr_resp.get('result') is mapping) else {}) -%}
+                {%- set d = (c.get('data', c) if c is mapping else {}) -%}
+                {{- (d.get('id', '') if d is mapping else '') | string -}}
+          - if: '{{ _tr_post_ok and (_tr_new_id | string | trim) not in ["", "none", "None"] }}'
+            then:
+            - action: script.zen_root_firefly
+              response_variable: _tr_rb
+              continue_on_error: true
+              data:
+                action_type: get
+                endpoint: 'transactions/{{ _tr_new_id }}'
+          - variables:
+              _tr_rb_txn: >-
+                {%- set c = (_tr_rb['result'].get('content', {}) if (_tr_rb is defined and _tr_rb is mapping and _tr_rb.get('result') is mapping) else {}) -%}
+                {%- set d = (c.get('data', c) if c is mapping else {}) -%}
+                {%- set a = (d.get('attributes', {}) if d is mapping else {}) -%}
+                {%- set t = (a.get('transactions', []) if a is mapping else []) -%}
+                {{ (t[0] if (t is sequence and t is not string and t | length > 0) else {}) | tojson }}
+          - variables:
+              _tr_rb_t: '{{ _tr_rb_txn if _tr_rb_txn is mapping else (_tr_rb_txn | from_json({})) }}'
+          - variables:
+              _tr_verified: >-
+                {{ _tr_post_ok and (_tr_rb_t | length) > 0
+                   and (_tr_rb_t.get('type', '') | string) == 'transfer'
+                   and (((_tr_rb_t.get('amount', 0) | float(0)) - (amount_norm | float(0))) | abs) < 0.005
+                   and (_tr_rb_t.get('source_id', '') | string) == (_tr_src_id | string)
+                   and (_tr_rb_t.get('destination_id', '') | string) == (_tr_dst_id | string) }}
+          - variables:
+              final_response:
+                status: '{{ "success" if _tr_post_ok else "error" }}'
+                tool: '{{ tool_name }}'
+                version: '{{ tool_version }}'
+                case: transfer
+                result:
+                  transaction_id: '{{ _tr_new_id }}'
+                  verified: '{{ _tr_verified }}'
+                  verification: >-
+                    {{ 'Read back from Firefly: a transfer of this amount between these two accounts exists.' if _tr_verified
+                       else ('The transfer was sent but the read-back did not match or could not be read. Check Firefly before sending it again; it was not retried.' if _tr_post_ok
+                             else 'Firefly did not accept the transfer; nothing was sent.') }}
+                  source_account: '{{ src_acct_norm }}'
+                  dest_account: '{{ dst_acct_norm }}'
+                  amount: '{{ amount_norm }}'
+                  source_id: '{{ _tr_src_id }}'
+                  dest_id: '{{ _tr_dst_id }}'
 
     # ── case: spend_summary (compound briefing) ───────────────────────────────
     - choose:

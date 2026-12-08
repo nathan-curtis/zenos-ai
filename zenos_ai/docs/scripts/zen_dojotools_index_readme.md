@@ -1,5 +1,7 @@
 # Zen DojoTools Index — 5.5.1
 
+> **2026.12.0 (Index 5.3.1 to 5.3.3):** `mode=display_templates` lists the household Display templates registered KFC providers declare, through [Manifest `display_templates`](zen_dojotools_manifest_readme.md). `host=` is an exact KFC component key and `offset=next_offset` continues a long list. Discovery only: nothing is bound or written. The answer is in Index's own envelope; if the Manifest does not answer, Index returns `manifest_unavailable`.
+
 > **2026.12.0 (Index cluster 5.5.0, Inspect 5.4.0):** an inspection also lists the certified acts that apply to its anchors (`domain_context.act_options`), read from the saved act index. See [Inspect](zen_dojotools_inspect_readme.md) and [Manifest `act_directory`](zen_dojotools_manifest_readme.md#act_directory).
 
 > **2026.12.0 (Inspect 5.3.2, Index pack 5.4.3):** a ZenOS tool script points to its own `mode=help` and `tool_manifest` (`domain_context.tool_hints`; no call is made). Inspect builds a `tool` anchor for it, and a lens that answers only for registered components is listed only where an anchor names one.

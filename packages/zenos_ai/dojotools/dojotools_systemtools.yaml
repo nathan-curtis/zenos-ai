@@ -1,6 +1,10 @@
 ###############################################################################
 # ZenOS-AI DojoTools: SystemTools Package
-# Version: 5.6.2
+# Version: 5.8.2
+# v5.8.2 (#10853): event_emitter reserves the exact kind room_state_changed: the room-state blueprint fires it after a real transition and the Room Manager relay and the scheduler act on it, so an agent must not forge a room transition through the public emitter. The blueprint fires the event directly (not through this tool), so the trusted path is unchanged; summary, ninja forces and free-form logging kinds stay open.
+# v5.8.1 (#10845, #10841): the log timestamp pattern accepts a line with no timezone offset (H's log has none), so coverage and match ranges are no longer empty there.
+# v5.8.0 (#10841): zen_health_report carries log_findings: advisory findings for known recurring log noise (cabinet attributes over the recorder limit, an unconfigured Grocy or Twenty plugin polling a placeholder, oversize service-call events), each with a count over the current log file, first and last time, a plain explanation and the exact fix text, from ONE bounded log scan and a table of fixed signatures. Read only, recomputed every report, never changes the overall verdict, and absent from the limited pre-onboarding report.
+# v5.7.0 (#10845): ha_log_viewer answers what it found, not only text: match_state (matched, no_matches, source_error, ok), returned_count (line_count is now 0 for an empty result, it said 1), match_count (null when the output was cut or hit the 200k shell cap, which now also sets truncated), match_range of the matched lines, and for search a coverage block (the oldest and newest timestamped lines of the current log file, plus a note that rotated logs are not searched, so no matches is not proof). A grep error is status error with the message in result, no longer mixed into the lines. Every older field is kept.
 # v5.6.2 (#10810): the health report no longer reads an unknown-icon repair as a missing dependency; it is classified cosmetic, so it cannot block
 #   approval guidance. A real missing service still is a missing dependency.
 # v5.6.1: scheduler_anchors set checks only the two pairs the anchor is part of, and
@@ -323,6 +327,7 @@ input_datetime:
 
 script:
 
+  # HA API Sutra v1.4.0: read-only UIX loaded-component probe.
   zen_sutra_ha_api:
     alias: Zen DojoTools HA API
     description: >-
@@ -345,6 +350,7 @@ script:
             - supervisor_logs
             - events
             - services
+            - uix_status
             - config
             - health
             - supervisor
@@ -360,6 +366,7 @@ script:
             - supervisor_logs
             - events
             - services
+            - uix_status
             - config
             - health
             - supervisor
@@ -420,11 +427,11 @@ script:
             {%- import 'zenos_ai/zenos_manifest.jinja' as MF -%}
             {{- MF.tool_manifest(
               tool='zen_sutra_ha_api',
-              summary='Internal: Home Assistant system API',
+              summary='Internal Home Assistant system API, including a read-only UIX loaded-component probe',
               display_name='HA API Sutra (Internal)',
               tier='sutra',
-              version='1.3.0',
-              health={'configured': true, 'status': 'ok', 'notes': []},
+              version='1.4.0',
+              health={'configured': true, 'status': 'ok', 'notes': ['uix_status reports loaded, absent or unknown from GET /api/components']},
               required_labels=['dojotools'],
               optional_labels=['system', 'api'],
               failure_policy='hard',
@@ -444,6 +451,7 @@ script:
           - variables:
               response:
                 status: info
+                version: '1.4.0'
                 message: Zen DojoTools HA API — System Endpoints
                 actions:
                   check_config: POST /api/config/core/check_config — go/nogo YAML validation
@@ -451,6 +459,7 @@ script:
                   supervisor_logs: GET /api/hassio/logs
                   events: GET /api/events
                   services: GET /api/services
+                  uix_status: GET /api/components, reports loaded, absent or unknown and the check timestamp
                   config: GET /api/config
                   health: GET /api/system_health/info
                   supervisor: GET /api/hassio/info
@@ -496,6 +505,29 @@ script:
                   else 'Config check FAILED — do not restart. Errors: '
                     ~ (check_response.get('errors', 'unknown error') | string) }}"
                 caller_token: '{{ caller_token }}'
+
+        - conditions:
+          - condition: template
+            value_template: "{{ op == 'uix_status' }}"
+          sequence:
+          - action: rest_command.ha_api_get
+            continue_on_error: true
+            data:
+              path: components
+            response_variable: _uix_http
+          - variables:
+              response:
+                status: success
+                uix_status: >-
+                  {% set raw = _uix_http.get('content') if _uix_http is mapping and _uix_http.get('status') == 200 else none %}
+                  {% set items = raw | from_json(none) if raw is string else raw %}
+                  {% if items is sequence and items is not string and items is not mapping
+                        and items | reject('string') | list | length == 0 %}
+                    {{ 'loaded' if 'uix' in items else 'absent' }}
+                  {% else %}
+                    unknown
+                  {% endif %}
+                uix_checked_at: "{{ now().isoformat() }}"
 
         - conditions:
           - condition: template
@@ -2436,7 +2468,7 @@ script:
                     {'action': 'tell_a_person', 'detail': 'Fix the system side first: ' ~ (ns.system | map(attribute='detail') | first) ~ ' Do not request certs until it is fixed.'}
                     if ns.system | count > 0 else
                     ({'action': 'request', 'tool': 'zen_dojotools_persona_editor', 'mode': 'cert_req_grant',
-                      'detail': ('Request each cert at the stage shown (cert_component, cert_level, cert_stages). Several read certs (stage s) are covered by one approval of the zenos_agent_parity bundle.' if ns.agent | count > 1 else
+                      'detail': ('Request each cert at the stage shown (cert_component, cert_level, cert_stages). Several read certs (stage s) are covered by one approval of the zenos_agent_onboarding bundle.' if ns.agent | count > 1 else
                                  'Request ' ~ (ns.agent | first).cert ~ ' at level ' ~ (ns.agent | first).level ~ ' with stage ' ~ (ns.agent | first).stage ~ '.'),
                       'cert_component': (ns.agent | first).cert, 'cert_level': (ns.agent | first).level, 'cert_stages': (ns.agent | first).stage}
                      if ns.agent | count > 0 else
@@ -2463,6 +2495,113 @@ script:
               {%- set _d = response.get('diagnosis', '') | string -%}
               {{ response | combine({'certs': c,
                                      'diagnosis': ((_line ~ ' | ' ~ _d) if (_line != '' and _d != '') else (_line or _d))}) }}
+        # ── Known log noise (#10841): advisory findings read from the HA log.
+        # ONE bounded scan (the log viewer's search) for a small table of fixed
+        # signatures; each finding is advisory (it never changes the overall
+        # verdict), is counted over the window the log file holds, carries a plain
+        # explanation and the exact fix text, and is recomputed on every report
+        # (nothing is stored, a finding clears when the pattern stops appearing).
+        # Read only: the report never edits a file. No raw log line and no entity
+        # id leaves this block, only the rule id, counts and times. Adding a
+        # pattern is adding a row to _lf_rules.
+        - variables:
+            _lf_rules:
+              - id: recorder_cabinet_attributes
+                all: ['State attributes for sensor.', 'cabinet', 'exceed maximum size']
+                explanation: "Home Assistant's recorder refuses to store the cabinet sensors' attributes (they are larger than its 16384 byte limit) and logs a warning for each one."
+                fix: "Add sensor.*cabinet* to the recorder: exclude: entity_globs list in configuration.yaml, then restart Home Assistant (install.md, getting started, has the block)."
+              - id: grocy_placeholder
+                all: ['grocy-not-configured.invalid']
+                explanation: "The Grocy plugin is installed but not configured, so its sensor keeps polling a placeholder address and logging an error."
+                fix: "Add the Grocy integration and point the plugin at it, or remove the Grocy plugin package file."
+              - id: twenty_placeholder
+                all: ['unknown/rest']
+                any: ['twenty']
+                explanation: "The Twenty (CRM) plugin is installed but not configured, so its internal script keeps calling a placeholder endpoint and logging an error."
+                fix: "Add the Twenty integration, or remove the Twenty plugin package file."
+              - id: recorder_event_oversize
+                all: ['Event data for call_service exceed maximum size']
+                explanation: "Some service-call events are larger than the recorder's size limit, so their history is not stored. Harmless, history only."
+                fix: "No action needed. Optional: exclude the noisy script from the recorder."
+            _lf_ignore: ['Already running']
+        - if: "{{ _persistent_log_enabled == true }}"
+          then:
+          - action: shell_command.zen_log_search
+            data:
+              pattern: 'grocy-not-configured\.invalid|unknown/rest|State attributes for sensor\.[a-z0-9_]*cabinet|Event data for call_service exceed maximum size'
+            response_variable: _lf_raw
+            continue_on_error: true
+          - action: shell_command.zen_log_summary
+            data:
+              count: 3
+              start: 1
+            response_variable: _lf_head
+            continue_on_error: true
+          - action: shell_command.zen_log_tail
+            data:
+              lines: 20
+            response_variable: _lf_tail
+            continue_on_error: true
+        - variables:
+            _lf_out: "{{ ((_lf_raw.stdout | default('')) | string)[:200000] if (_lf_raw is defined and _lf_raw is mapping) else '' }}"
+            _lf_err: "{{ ((_lf_raw.stderr | default('')) | string | trim) if (_lf_raw is defined and _lf_raw is mapping) else '' }}"
+            _lf_capped: "{{ (_lf_raw is defined and _lf_raw is mapping and ((_lf_raw.stdout | default('')) | length) >= 190000) }}"
+            _lf_ts_re: '(?m)^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[+-]\d{2}:\d{2})?)'
+        - variables:
+            _lf_head_ts: "{{ ((_lf_head.stdout | default('')) | regex_findall(_lf_ts_re)) if (_lf_head is defined and _lf_head is mapping) else [] }}"
+            _lf_tail_ts: "{{ ((_lf_tail.stdout | default('')) | regex_findall(_lf_ts_re)) if (_lf_tail is defined and _lf_tail is mapping) else [] }}"
+            _lf_found: >-
+              {%- set ns = namespace(r={}) -%}
+              {%- for rule in _lf_rules -%}{%- set ns.r = ns.r | combine({rule.id: {'count': 0, 'first': none, 'last': none}}) -%}{%- endfor -%}
+              {%- for line in (_lf_out.splitlines() if _lf_out != '' else []) -%}
+                {%- set low = line | lower -%}
+                {%- if not (_lf_ignore | select('in', line) | list | count > 0) -%}
+                  {%- set _ts = (line | regex_findall('^\d+:(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})') | first | default(none)) -%}
+                  {%- for rule in _lf_rules -%}
+                    {%- if (rule.all | select('in', line) | list | count) == (rule.all | count)
+                          and ((rule.any | default([])) | count == 0 or ((rule.any | default([])) | select('in', low) | list | count) > 0) -%}
+                      {%- set cur = ns.r[rule.id] -%}
+                      {%- set ns.r = ns.r | combine({rule.id: {'count': cur['count'] + 1, 'first': (cur['first'] or _ts), 'last': (_ts or cur['last'])}}) -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ ns.r | tojson }}
+        - variables:
+            _lf_found_m: "{{ _lf_found if _lf_found is mapping else (_lf_found | from_json({})) }}"
+        - variables:
+            _lf_findings: >-
+              {%- set ns = namespace(l=[]) -%}
+              {%- for rule in _lf_rules -%}
+                {%- set f = _lf_found_m.get(rule.id, {'count': 0}) -%}
+                {%- if f['count'] > 0 -%}
+                  {%- set ns.l = ns.l + [{'id': rule.id, 'severity': 'advisory', 'count': f['count'], 'count_is_at_least': _lf_capped,
+                                          'first_seen': f['first'], 'last_seen': (none if _lf_capped else f['last']), 'explanation': rule.explanation, 'fix': rule.fix}] -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ ns.l | tojson }}
+        - variables:
+            _lf_findings_m: "{{ _lf_findings if _lf_findings is sequence and _lf_findings is not string else (_lf_findings | from_json([])) }}"
+            _lf_status: >-
+              {%- if _persistent_log_enabled != true -%}source_unavailable
+              {%- elif _lf_out == '' and _lf_err != '' -%}source_error
+              {%- elif _lf_findings_m | count > 0 -%}findings
+              {%- else -%}clean
+              {%- endif -%}
+        - variables:
+            response: >-
+              {{ response | combine({'log_findings': {
+                   'status': _lf_status,
+                   'source': 'home-assistant.log (current file only)',
+                   'truncated': _lf_capped,
+                   'scanned_through': ((_lf_out | regex_findall('(?m)^\d+:(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})') | last | default(none)) if _lf_out != '' else none),
+                   'cut_note': ('The scan hit the size cap, so counts are at least this many and last_seen is unknown; scanned_through is how far it read.' if _lf_capped else none),
+                   'coverage': {'available_from': (_lf_head_ts | first | default(none)), 'available_to': (_lf_tail_ts | last | default(none))},
+                   'findings': _lf_findings_m,
+                   'advisory_only': true,
+                   'prompt': ('Tell the user about these advisories in plain words and offer to help with each fix. They do not change the overall verdict.' if _lf_findings_m | count > 0
+                              else ('The log could not be read, so no log findings were checked.' if _lf_status in ['source_unavailable', 'source_error'] else 'No known log noise in the current log file.')),
+                   'note': 'Counts are for the current log file only. A finding clears when its pattern stops appearing; this report never edits a file.'}}) }}
         # Before onboarding: an agent call without zenos.agent.basic gets only
         # what gets a cert approved (the agent and approval cabinets, Flynn's
         # readiness, the internal API, and known issues on the approval path:
@@ -4051,7 +4190,7 @@ script:
                 summary='Read and search the Home Assistant log',
                 display_name='HA Log Viewer - Core Log Inspector',
                 tier='dojotools',
-                version='1.2.0',
+                version='1.3.0',
                 health={'configured': true, 'status': 'ok', 'notes': []},
                 required_labels=['dojotools'],
                 optional_labels=[],
@@ -4195,22 +4334,69 @@ script:
             stdout: '{{ raw.stdout | default('''') }}'
             stderr: '{{ raw.stderr | default('''') }}'
             combined: "{{ (stdout ~ '\n' ~ stderr) | trim }}"
+        # #10845: coverage of the searchable source. The current log file is the
+        # only source, so its oldest and newest timestamped lines say what a
+        # search could have seen. Cheap (3 head lines, 20 tail lines), search only,
+        # and a failure here never fails the search.
+        - if: "{{ m == 'search' }}"
+          then:
+          - action: shell_command.zen_log_summary
+            data:
+              count: 3
+              start: 1
+            response_variable: _cov_head
+            continue_on_error: true
+          - action: shell_command.zen_log_tail
+            data:
+              lines: 20
+            response_variable: _cov_tail
+            continue_on_error: true
         - variables:
             safe: "{% set txt = combined | string %}\n{% if txt | length > limit %}\n  {{
-              txt[:limit] ~ '\\n... [truncated for safety]' }}\n{% else %}\n  {{ txt }}\n{%
+              txt[:limit] ~ '\n... [truncated for safety]' }}\n{% else %}\n  {{ txt }}\n{%
               endif %}\n"
             truncated: '{{ (combined | length) > limit }}'
-            count: "{{ safe.split('\n') | length }}"
+            _out_text: "{{ (stdout | string)[:limit] | trim }}"
+            _stderr_text: "{{ (stderr | string) | trim }}"
+            _shell_capped: "{{ (stdout | length) >= 190000 }}"
+            _ts_re: '(?m)^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[+-]\d{2}:\d{2})?)'
+            _ts_re_hit: '(?m)^\d+:(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[+-]\d{2}:\d{2})?)'
+        - variables:
+            returned_count: "{{ (_out_text.splitlines() | length) if _out_text != '' else 0 }}"
+            match_state: >-
+              {%- if _out_text == '' and _stderr_text != '' -%}source_error
+              {%- elif m == 'search' and _out_text == '' -%}no_matches
+              {%- elif m == 'search' -%}matched
+              {%- else -%}ok
+              {%- endif -%}
+            _head_ts: "{{ ((_cov_head.stdout | default('')) | regex_findall(_ts_re)) if (_cov_head is defined and _cov_head is mapping) else [] }}"
+            _tail_ts: "{{ ((_cov_tail.stdout | default('')) | regex_findall(_ts_re)) if (_cov_tail is defined and _cov_tail is mapping) else [] }}"
+            _hit_ts: "{{ (_out_text | regex_findall(_ts_re_hit)) if m == 'search' else [] }}"
         - variables:
             response:
-              status: success
+              status: "{{ 'error' if match_state == 'source_error' else 'success' }}"
               mode: '{{ m }}'
               pattern: '{{ p }}'
               lines_requested: '{{ n }}'
-              truncated: '{{ truncated }}'
-              line_count: '{{ count }}'
-              message: HA logs returned ({{ m }} mode)
-              result: '{{ safe }}'
+              truncated: '{{ truncated or _shell_capped }}'
+              line_count: '{{ returned_count }}'
+              returned_count: '{{ returned_count }}'
+              match_state: '{{ match_state }}'
+              match_count: "{{ (returned_count if not (truncated or _shell_capped) else none) if (m == 'search' and match_state != 'source_error') else none }}"
+              match_range: "{{ {'first': (_hit_ts | first | default(none)), 'last': (_hit_ts | last | default(none))} if m == 'search' else none }}"
+              coverage: >-
+                {{ {'source': 'home-assistant.log (current file only)',
+                    'available_from': (_head_ts | first | default(none)),
+                    'available_to': (_tail_ts | last | default(none)),
+                    'note': 'Rotated or older logs are not searched, so no matches is not proof that an event never happened outside this range.'}
+                   if m == 'search' else none }}
+              message: >-
+                {%- if match_state == 'source_error' -%}The log source reported an error; nothing was read. See result.
+                {%- elif match_state == 'no_matches' -%}No matching lines in the current log file. This is not proof the event never happened: check coverage for the range the file holds.
+                {%- elif _shell_capped or truncated -%}HA logs returned ({{ m }} mode), but the output was cut at the size cap, so more may exist (match_count is unknown).
+                {%- else -%}HA logs returned ({{ m }} mode)
+                {%- endif -%}
+              result: "{{ _stderr_text if match_state == 'source_error' else safe }}"
               caller_token: '{{ caller_token }}'
     - stop: done
       response_variable: response
@@ -4402,7 +4588,7 @@ script:
     # free-form logging kinds stay open.
     - variables:
         _ee_reserved_prefixes: ['deferred_', 'dojotool_', 'postman_', 'priority_inject_', 'gc_', 'cabinet_', 'identity_', 'alert_', 'label_', 'warmup_', 'image_', 'autovac_']
-        _ee_reserved_kinds: ['kata_emit', 'room_control_request']
+        _ee_reserved_kinds: ['kata_emit', 'room_control_request', 'room_state_changed']
         _ee_kind: "{{ kind | default('', true) | string | trim | lower }}"
     - variables:
         _ee_blocked: >-

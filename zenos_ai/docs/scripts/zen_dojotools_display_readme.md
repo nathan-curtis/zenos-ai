@@ -1,4 +1,6 @@
-# Zen DojoTools Display — v0.7.1 (beta)
+# Zen DojoTools Display — v0.12.2 (beta)
+
+> **2026.12.0 (0.12.2):** when a readout cannot be built, `readout_bind_failed` carries the owner's reason in `outcome`: `needs_input`, `unknown_target`, `unsupported_scope`, `cert_scope_denied`, `identity_policy_blocked`, `cert_insufficient`, or `no_rooms` (the house overview has no registered rooms to show); anything else is `unavailable`.
 
 **File:** `packages/zenos_ai/dojotools/dojotools_display.yaml`
 **Script:** `zen_dojotools_display`
@@ -10,27 +12,91 @@
 
 ## Overview
 
-Casts a Lovelace dashboard/view to any display in the house — Cast, Fire TV/Android TV (Silk),
-or LG webOS — auto-routed per target. Descoped from a much larger internal spec per the
-operator's call: dashboard access authorization is HA's own problem (if a user has the dash
-they're allowed), so this tool's only job is (1) delivery routing and (2) letting the agent set
-what's on the display. No interaction layer, no signed intents. Info boards, not control
-surfaces.
+Display publishes structured briefings, alerts, progress, and component readouts to the shared
+ZenOS panel. It can also cast a Lovelace view to Google Cast, Fire TV or Android TV, and LG webOS.
+For a phone or tablet already running HA Companion, Postman can open the same panel using
+dashboard_path_override.
 
-Devices already running HA Companion (phones, tablets, sideloaded Fire tablets) don't need this
-tool at all — they route through `zen_dojotools_postman`'s `dashboard_path_override` field
-instead, which is simpler and more reliable than reinventing per-platform casting once a native
-app exists. This tool exists specifically for TVs/displays that can't run Companion.
+The shared YAML dashboard exposes the `panel` view. Native cards display the session with optional UIX styling. The projection sensor reports whether UIX loaded on the server.
 
-**This is a brand-new tool this cycle, not a port of something that already existed.** Supported
-cast channels for now: Google Cast, Fire TV/Android TV (via ADB into Silk), and LG webOS. If
-your household has a display surface that isn't one of these three, let us know — additional
-channels are realistic to add if there's real demand, and Friday's Party's own thread is the
-place to ask.
-
-**Coming soon:** a real YAML-mode dashboard for the shared display view every cast target renders, so it ships and updates like everything else in this system.
+For a browser-only rehearsal, use `preview` with a `presentation` JSON string, then use `preview_clear`. Both require Display Control level 1 and preserve a real active presentation. A presentation can include the title, Markdown, alert, progress, up to eight `items` with `label`, `value`, and optional `detail`, plus `source` and `freshness`. The same payload works with `show` and `update`.
 
 ---
+
+## Open a readout on a phone
+
+1. Use Display mode=templates to find the readout, then use mode=preview with the readout subject.
+2. After preview succeeds, use Postman mode=resolve_and_dispatch for the requested person.
+   Set open_dashboard=true and dashboard_path_override to the panel_path in the preview receipt.
+   Use a regular notification without response buttons.
+3. Tapping that notification opens the shared panel in HA Companion. Without the path override,
+   Postman uses the recipient's normal Assist dashboard. The phone chooses the destination;
+   the readout's area or display_areas chooses what appears on the panel.
+
+## Component readout discovery and binding
+
+Display follows Oracle's KFC provider lifecycle.
+
+1. The component owner advertises KFC support in its tool manifest and marks its Display contribution with `display: true`. Its `kfc_manifest` returns a component keyed by `kata_key` with a `display` block alongside any `decision` block. The Display block declares `requires` and `templates`. Each template declares an ID, version, purpose, typed scope and fields, return type, and audience.
+2. Manifest's existing `bootstrap_kfc` discovers and labels the provider `zen_kfc_provider`, then registers the component's Dojo cabinet mount. The mount references the owner's live `kfc_manifest` for that component. A new provider needs bootstrap registration. A template added to an already registered provider becomes discoverable after scripts reload.
+3. Display `mode=templates`, Index `mode=display_templates`, and Manifest `mode=display_templates` share one directory. Broad discovery scans the labeled provider set and pages visible rows using `next_offset`. `host=<kata_key>` resolves through the existing mount and reads just that owner's declaration. The directory checks registration, enabled state, exposure, read cert, and household audience. It returns metadata without binding readout data, projecting anything, or contacting a receiver.
+4. For publication, Display uses the same directory to resolve one `host` / `display_template` pair. It calls the resolved owner's `display_bind` mode with the typed area and initiating caller context. The owner checks read permission and returns the versioned readout internally. Display checks the binding and payload, then applies its existing Display Control and receiver checks. The MCP caller gets a receipt. The native panel and optional Foundry consume the shared projection.
+
+AutoVac also publishes a house-scoped next_run readout. Preview with host=autovac and
+display_template=next_run and omit area. It shows the next schedule, current elected room
+count and names, readiness, and water warning. The current election can change before the run.
+
+Room Manager publishes room_overview for a registered Home Assistant area. Discover it with
+mode=templates host=room_manager. Preview with host=room_manager, display_template=room_overview,
+and area=<exact area ID>. The readout shows control mode, lighting, and climate, and omits occupancy
+and identity details.
+
+For a house-wide readout, use host=room_manager and display_template=home_overview with no
+area. It leads with the same v3 room states used by the Room State dashboard, including
+Vacant, Occupied, Engaged, Asleep, and Hold. The overview shows up to seven rooms and includes
+a vacant room when one is available. Rows can report the active timer at capture and lights
+reporting on. The summary counts room states and active ZenOS notices. Identity, detailed
+hold reasons, notice text, and security topology are omitted. House and room read scopes
+are checked before rendering.
+
+For one panel comparing multiple rooms, use host=room_manager and display_template=rooms_overview.
+Supply display_areas as a JSON array of one to eight distinct registered HA area IDs, in the
+order you want them shown. Omit area. In the compatibility readout_ref JSON, use an areas
+array instead. Room Manager checks the caller's access to every area before fetching room
+status. If any area is unknown or denied, Display leaves the existing presentation in place.
+
+For commissioning and configuration review, discover the owner's templates and preview one of
+these read-only screens. Room Manager reuses its coverage map for the room and shows aggregate
+results. AutoVac reads its existing wiring and settings. Open the respective owner help for the
+setup or configure operation when you want to make a change.
+
+| Host | Template | Subject | Screen |
+|---|---|---|---|
+| room_manager | room_setup_status | Exact registered area | Room-state sensor, covered signal classes, gaps, setup candidates, and Room State, Reflex and WASP enablement |
+| autovac | setup_status | House | Robot and configuration availability, room and schedule counts, mapping and sensor wiring |
+| autovac | system_config | House | Enabled and paused state, battery limit, low-water and dispatch policies, briefings and run notices |
+| autovac | room_config | Exact configured area | Cleaning cadence, readiness and mop rules, occupancy policy, opportunistic cleaning, duration and target |
+
+AutoVac publishes `run_readiness` for an exact Home Assistant area. Here is the no-cast commissioning flow on H:
+
+~~~yaml
+# Display template discovery
+mode: templates
+host: autovac
+~~~
+
+~~~yaml
+# Display no-cast preview on the shared panel
+mode: preview
+host: autovac
+display_template: run_readiness
+area: dining_room
+~~~
+
+Open `/zenos-ai-display/panel` to see the result and use `preview_clear` to return the panel
+to standby. For a configured receiver, select the destination separately and use
+`dashboard_path=zenos-ai-display` and `view_path=panel`. `dry_run=true` with `show` or
+`update` leaves the projection and receiver untouched. Native projection is household-visible.
 
 ## Delivery Flow
 
@@ -48,7 +114,7 @@ flowchart TD
   WebosGo["media_player.turn_on + 3s delay + webostv.command system.launcher/open"]
   Drawer["Write session drawer: display_session_<slug> AND display_session_current"]
   Sensor["sensor.zen_display_surface_state (single shared template sensor)"]
-  View["room-state/display (single shared Lovelace view)"]
+  View["panel (single shared Lovelace view)"]
 
   Discover --> Cast
   Discover --> Adb
@@ -131,6 +197,8 @@ sensor; per-target `status` still tracks each independently underneath.
 
 | Mode | Cert? | Description |
 |---|---|---|
+| `templates` | Owner read cert filters the listing | Discover registered readout declarations. Optional host and offset. |
+| `preview / preview_clear` | `zenos.actuation.display_control` | Write or clear a shared-panel preview without dispatch. |
 | `discover` | No | List castable targets by family (`entity_id`/`room`/`label=` scoping — label=zen_display_target narrows to household-designated displays). |
 | `show` | `zenos.actuation.display_control` | Dispatch a new session. `dashboard_path`+`view_path` required. `base_url` is optional (see Base URL Resolution below). Content fields optional. |
 | `update` | `zenos.actuation.display_control` | Patch an active session's content. Requires an existing session (`no_active_session` error otherwise). Skips wake+delay on adb/webos (target's presumably already up). |

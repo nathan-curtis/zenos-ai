@@ -1,6 +1,22 @@
 ###############################################################################
 # DojoTools — Zen Display Surface
-# zen_dojotools_display (v0.7.2, beta in 2026.10.0; finishes in 2026.12.0)
+# zen_dojotools_display (v0.12.6, beta)
+# v0.12.6 (#10991): select AutoVac next-run and room-readiness compositions on the canonical panel.
+# v0.12.5 (#10991): select the canonical Room Manager room and home compositions.
+# v0.12.4 (#10991): render registered SpaMaster readouts on the canonical panel with native fallback.
+# v0.12.3 (#10959): carry the verified owner template for specialist Foundry selection.
+# v0.12.2 (#10942): a bind that fails because the owner has no rooms reports outcome no_rooms, not unavailable.
+# v0.12.1 (#10942): expose the shared panel route for Companion delivery through Postman.
+# v0.12.0 (#10942): resolve explicit multi-area readout subjects.
+# v0.11.0 (#10942): validate owner-declared area and house readout scopes.
+# v0.10.1 (#10942): document component discovery, binding, and no-cast verification.
+# v0.10.0 (#10942): use Oracle-style host discovery and typed component binding inputs.
+# v0.9.1 (#10942): resolve readout binders through the live KFC catalog.
+# v0.9.0 (#10942): discover and resolve component readouts for the shared panel.
+# v0.8.2: describe shared-panel readouts and distinguish preview from dry run.
+# v0.8.1: expose validated structured readouts alongside native Markdown.
+# v0.8.0: native dashboard, structured readouts, no-cast preview, verified dismissal,
+# and server-side UIX status.
 # v0.7.2: HA naming (2026.11): name outputs carry entity_name and device_name
 #   next to the legacy friendly_name (kept while HA still sets it), and
 #   composed names are built from those parts, so they survive HA dropping
@@ -157,10 +173,9 @@
 #     stays — status/dismiss still need per-target correctness). One
 #     plain template sensor (not a blueprint — no point templating
 #     something with exactly one instance) reads only that fixed key.
-#     The Lovelace view side (one shared view in the existing room-state
-#     dashboard) is still being built.
+#     The shared Lovelace panel reads the projection using native cards.
 #
-# Still not yet built: the one shared Lovelace view itself, Lens Bus
+# Separate follow-up work: Lens Bus
 # registration (register/unregister/stacks_by_anchor, same shape as
 # zen_dojotools_locks), and room→display resolution off RM v3 beyond
 # plain area lookup.
@@ -170,24 +185,28 @@ script:
   zen_dojotools_display:
     alias: "Zen DojoTools Display"
     description: >-
-      Cast a Lovelace dashboard/view to any display in the house: Cast,
-      Fire TV/Android TV, or LG webOS, auto-routed per target. CALL
-      mode=help FIRST: full field reference, session/ack gating, and
-      when to use Postman instead (phones/tablets already running HA
-      Companion) all live there, not here.
+      Show briefings, alerts, or progress on the shared ZenOS panel.
+      Find readouts with templates. Preview writes to the panel without casting.
+      For a phone or tablet, preview first, then send a Postman notification
+      with open_dashboard=true and dashboard_path_override=panel_path from
+      the preview receipt. Show casts to receivers. Dry_run writes nothing.
+      Display Control gates publication. Use Identity for approvals and check help for details.
     icon: mdi:cast
     mode: queued
     max: 5
     fields:
       mode:
         name: Mode
-        description: "discover | show | update | dismiss | status | register | unregister | stacks_by_anchor | expire_sessions | help | tool_manifest"
+        description: "discover | templates | preview | preview_clear | show | update | dismiss | status | register | unregister | stacks_by_anchor | expire_sessions | help | tool_manifest"
         required: true
         default: discover
         selector:
           select:
             options:
               - discover
+              - preview
+              - preview_clear
+              - templates
               - show
               - update
               - dismiss
@@ -410,6 +429,41 @@ script:
         required: false
         selector:
           text:
+      host:
+        description: "KFC component key. With templates, narrow the listing. With preview, show, or update, supply display_template and any required subject."
+        selector:
+          text:
+      display_template:
+        description: "Owner-declared Display template ID. Use with host and the subject declared by the template."
+        selector:
+          text:
+      area:
+        description: "Exact HA area ID for an area readout. Omit for house readouts. Use entity_id, room, or label separately for the receiver."
+        selector:
+          text:
+      display_areas:
+        description: 'For multi-area readouts, a JSON array of one to eight distinct HA area IDs. Use instead of area.'
+        selector:
+          text:
+      offset:
+        description: "Templates only. Continue from next_offset."
+        selector:
+          number:
+            min: 0
+            max: 100000
+            step: 1
+      readout_ref:
+        name: Component readout reference
+        description: 'Compatibility JSON for preview, show, or update. Use either this or host, display_template, and area. Example: {"owner":"autovac","template":"run_readiness","area":"dining_room"}. Supply destination separately.'
+        selector:
+          text:
+      presentation:
+        name: Presentation
+        description: "JSON object for show, update, or preview. Supports title, body_markdown, alert_severity, alert_text, progress, items (up to eight label/value/detail rows), source, and freshness."
+        required: false
+        selector:
+          text:
+            multiline: true
       caller_token:
         name: Caller Token
         description: "Opaque audit token echoed in response."
@@ -419,6 +473,7 @@ script:
     sequence:
       - variables:
           _mode: "{{ mode | default('discover', true) | lower | trim }}"
+          _panel_path: /zenos-ai-display/panel
           _entity_id: "{{ entity_id | default('', true) | string | trim }}"
           _room: "{{ room | default('', true) | string | trim | slugify }}"
           _label: "{{ label | default('', true) | string | trim }}"
@@ -446,13 +501,18 @@ script:
           _base_url_pre: "{{ _base_url_override if _base_url_override != '' else _base_url_stored }}"
           _dry_run: "{{ dry_run | default(false) | bool(false) }}"
           _with_audio: "{{ with_audio | default(false) | bool(false) }}"
+          _typed_readout: "{{ _mode != 'templates' and (host is defined or display_template is defined or area is defined or display_areas is defined) }}"
+          _readout_requested: "{{ readout_ref is defined or _typed_readout }}"
+          _readout_ref: >-
+            {% if _typed_readout %}
+              {% set raw = display_areas | default([]) %}
+              {% set ids = (raw | from_json(none) if raw | length <= 1024 else none) if raw is string else raw %}
+              {{ {'owner': host | default(''), 'template': display_template | default(''), 'area': area | default(''), 'areas': ids} }}
+            {% else %}
+              {% set raw = readout_ref | default('') %}
+              {{ raw | from_json(none) if raw is string and raw | length <= 1200 else none }}
+            {% endif %}
           _view_type: "{{ view_type | default('', true) | string | trim }}"
-          _title: "{{ title | default('', true) | string | trim }}"
-          _body_markdown: "{{ body_markdown | default('', true) | string | trim }}"
-          _image_entity: "{{ image_entity | default('', true) | string | trim }}"
-          _alert_severity: "{{ alert_severity | default('', true) | string | trim }}"
-          _alert_text: "{{ alert_text | default('', true) | string | trim }}"
-          _progress: "{{ progress | default(none, true) }}"
           _response_type: "{{ response_type | default('', true) | string | trim }}"
           _ack_owner: "{{ ack_owner | default('', true) | string | trim }}"
           _ack_context: "{{ ack_context | default('', true) | string | trim }}"
@@ -492,6 +552,219 @@ script:
       # or on any other mode. Supervisor unreachable (non-Supervised/Core
       # install) means no way to ask locally at all -- https, no assumed
       # port, is the safer blind guess of the two schemes for that case.
+      - if: "{{ result is not defined and _mode == 'templates' }}"
+        then:
+          - action: script.zen_dojotools_manifest
+            response_variable: _template_directory
+            data:
+              mode: display_templates
+              host: "{{ host | default('') }}"
+              offset: "{{ offset | default(0) }}"
+              caller_token: "{{ _caller_token }}"
+          - variables:
+              result: >-
+                {{ _template_directory.get('result', {'status': 'error', 'error': 'template_directory_unavailable'})
+                   | combine({'panel_path': _panel_path}) }}
+
+      - if: "{{ result is not defined and _readout_requested }}"
+        then:
+          - choose:
+              - conditions: >-
+                  {{ _mode not in ['preview', 'show', 'update'] or (_mode == 'preview' and _dry_run)
+                     or (_mode in ['show', 'update'] and (_dash != 'zenos-ai-display' or _view != 'panel'))
+                     or (_typed_readout and readout_ref is defined)
+                     or presentation is defined or title is defined or body_markdown is defined
+                     or image_entity is defined or alert_text is defined or alert_severity is defined
+                     or progress is defined or view_type is defined or _response_type != ''
+                     or _readout_ref is not mapping
+                     or _readout_ref.keys() | reject('in', ['owner', 'template', 'area', 'areas']) | list | length > 0
+                     or _readout_ref.get('owner') is not string
+                     or _readout_ref.owner is not match('^[a-z0-9_]{1,80}$')
+                     or _readout_ref.get('template') is not string
+                     or _readout_ref.template is not match('^[a-z0-9_]{1,80}$')
+                     or _readout_ref.get('area', '') is not string
+                     or _readout_ref.get('area', '') | trim | length > 100 }}
+                sequence:
+                  - variables:
+                      result: {status: error, error: invalid_readout_reference, dispatched: false}
+            default:
+              - variables:
+                  _readout_areas: "{{ _readout_ref.get('areas', []) }}"
+                  _readout_areas_valid: >-
+                    {{ _readout_areas is sequence and _readout_areas is not string and _readout_areas is not mapping
+                       and _readout_areas | count <= 8
+                       and (_readout_areas | select('string') | select('match', '^[a-z0-9_]{1,100}$') | list | count == _readout_areas | count)
+                       and (_readout_areas | unique | list | count == _readout_areas | count) }}
+              - if: "{{ not _readout_areas_valid }}"
+                then:
+                  - variables:
+                      result: {status: error, error: invalid_readout_areas, dispatched: false}
+                else:
+                  - action: script.zen_dojotools_manifest
+                    continue_on_error: true
+                    response_variable: _readout_directory
+                    data:
+                      mode: display_templates
+                      host: "{{ _readout_ref.owner }}"
+                      display_template: "{{ _readout_ref.template }}"
+                      caller_token: "{{ _caller_token }}"
+              - variables:
+                  _readout_matches: >-
+                    {%- set d = _readout_directory | default({}) -%}
+                    {%- set r = d.get('result', {}) if d is mapping else {} -%}
+                    {{ (r.get('templates', []) | selectattr('owner', 'eq', _readout_ref.owner)
+                        | selectattr('id', 'eq', _readout_ref.template) | list) if r is mapping else [] }}
+                  _readout_declaration: "{{ _readout_matches[0] if _readout_matches | count == 1 else {} }}"
+                  _readout_area: "{{ _readout_ref.get('area', '') | trim | lower }}"
+                  _readout_scope: "{{ _readout_declaration.get('scope', []) }}"
+                  _readout_subject: >-
+                    {{ {'type': 'areas', 'ids': _readout_areas} if _readout_scope == ['areas'] else
+                        ({'type': 'area', 'id': _readout_area} if _readout_scope == ['area'] else {'type': 'house'}) }}
+              - if: >-
+                  {{ result is not defined and (_readout_declaration.get('audience') != 'household'
+                     or _readout_scope not in [['area'], ['areas'], ['house']]
+                     or 'presentation' not in (_readout_declaration.get('returns') or [])
+                     or not (_readout_declaration.get('tool', '') is match('^script[.][a-z0-9_]+$'))
+                     or _readout_declaration.get('tool') not in label_entities('zen_kfc_provider')) }}
+                then:
+                  - variables:
+                      result: {status: error, error: unsupported_readout, dispatched: false}
+              - if: >-
+                  {{ result is not defined and ((_readout_area and _readout_scope != ['area'])
+                       or (_readout_areas and _readout_scope != ['areas'])) }}
+                then:
+                  - variables:
+                      result: {status: error, error: unsupported_scope, dispatched: false}
+              - if: >-
+                  {{ result is not defined and ((_readout_scope == ['area'] and not _readout_area)
+                       or (_readout_scope == ['areas'] and not _readout_areas)) }}
+                then:
+                  - variables:
+                      result: {status: error, error: needs_input, dispatched: false}
+              - if: "{{ result is not defined }}"
+                then:
+                  - action: "{{ _readout_declaration.tool }}"
+                    continue_on_error: true
+                    response_variable: _bound_readout
+                    data: >-
+                      {{ {'mode': 'display_bind', 'display_template': _readout_declaration.id,
+                          'area': _readout_area, 'caller_token': _caller_token}
+                          | combine({'display_areas': _readout_areas | to_json} if _readout_scope == ['areas'] else {}) }}
+                  - variables:
+                      _bound: "{{ _bound_readout.get('result', {}) if _bound_readout is defined and _bound_readout is mapping else {} }}"
+                  - if: >-
+                      {{ _bound is not mapping or _bound.get('status') != 'ok'
+                         or _bound.get('owner') != _readout_declaration.owner
+                         or _bound.get('template') != _readout_declaration.id
+                         or _bound.get('version') != _readout_declaration.version
+                         or _bound.get('subject') != _readout_subject
+                         or _bound.get('presentation') is not mapping }}
+                    then:
+                      - variables:
+                          result: >-
+                            {% set outcome = _bound.get('outcome', _bound.get('error')) if _bound is mapping else none %}
+                            {{ {'status': 'error', 'error': 'readout_bind_failed', 'dispatched': false,
+                                'outcome': outcome if outcome in ['needs_input', 'unknown_target', 'unsupported_scope', 'cert_scope_denied',
+                                  'identity_policy_blocked', 'cert_insufficient', 'no_rooms'] else 'unavailable'} }}
+
+      - variables:
+          _presentation: >-
+            {% set raw = presentation | default('') %}
+            {% if _readout_requested %}
+              {{ _bound.get('presentation') if result is not defined and _bound is defined and _bound is mapping else none }}
+            {% else %}
+              {{ raw | from_json(none) if raw is string and raw | length <= 7000 else none }}
+            {% endif %}
+          _title: "{{ (_presentation.get('title', title | default('', true)) if _presentation is mapping else title | default('', true)) | string | trim }}"
+          _body_markdown: "{{ (_presentation.get('body_markdown', body_markdown | default('', true)) if _presentation is mapping else body_markdown | default('', true)) | string | trim }}"
+          _image_entity: "{{ image_entity | default('', true) | string | trim }}"
+          _alert_severity: "{{ (_presentation.get('alert_severity', alert_severity | default('', true)) if _presentation is mapping else alert_severity | default('', true)) | string | trim }}"
+          _alert_text: "{{ (_presentation.get('alert_text', alert_text | default('', true)) if _presentation is mapping else alert_text | default('', true)) | string | trim }}"
+          _progress: "{{ _presentation.get('progress', progress | default(none)) if _presentation is mapping else progress | default(none) }}"
+
+      - if: >-
+          {{ result is not defined and (presentation is defined or _readout_requested) and (
+             _mode not in ['show', 'update', 'preview'] or
+             _presentation is not mapping or not _presentation or
+             _presentation.keys() | reject('in', ['title', 'body_markdown', 'alert_severity', 'alert_text', 'progress', 'items', 'source', 'freshness']) | list | length > 0 or
+             ('progress' in _presentation and (_presentation.progress is boolean or
+               _presentation.progress is not number or not 0 <= _presentation.progress <= 100)) or
+             ('alert_severity' in _presentation and _presentation.alert_severity not in ['info', 'warn', 'error']) or
+             ('title' in _presentation and (_presentation.title is not string or not 0 < _presentation.title | trim | length <= 120)) or
+             ('body_markdown' in _presentation and (_presentation.body_markdown is not string or not 0 < _presentation.body_markdown | trim | length <= 4000)) or
+             ('alert_text' in _presentation and (_presentation.alert_text is not string or not 0 < _presentation.alert_text | trim | length <= 500))) }}
+        then:
+          - variables:
+              result:
+                status: error
+                error: invalid_presentation
+                detail: "Use a nonempty JSON object with supported presentation keys and values."
+
+      - if: "{{ result is not defined and _presentation is mapping }}"
+        then:
+          - variables:
+              _presentation_rows_valid: >-
+                {% set rows = _presentation.get('items', []) %}
+                {% set ns = namespace(ok=true) %}
+                {% if rows is not sequence or rows is string or rows is mapping or rows | length > 8 %}
+                  {% set ns.ok = false %}
+                {% else %}
+                  {% for row in rows %}
+                    {% if row is not mapping or
+                          row.keys() | reject('in', ['label', 'value', 'detail']) | list | length > 0 or
+                          row.get('label') is not string or not 0 < row.label | trim | length <= 80 or
+                          row.get('value') is not string or not 0 < row.value | trim | length <= 100 or
+                          row.get('detail', '') is not string or row.get('detail', '') | length > 160 %}
+                      {% set ns.ok = false %}
+                    {% endif %}
+                  {% endfor %}
+                {% endif %}
+                {% for key in ['source', 'freshness'] if key in _presentation %}
+                  {% if _presentation[key] is not string or not 0 < _presentation[key] | trim | length <= 100 %}
+                    {% set ns.ok = false %}
+                  {% endif %}
+                {% endfor %}
+                {{ ns.ok }}
+          - if: "{{ _presentation_rows_valid }}"
+            then:
+              - variables:
+                  _display_readout: >-
+                    {{ {'summary': _body_markdown, 'items': _presentation.get('items', []),
+                        'source': _presentation.get('source', ''), 'freshness': _presentation.get('freshness', '')}
+                       | combine({'binding': {'owner': _bound.owner, 'template': _bound.template}}
+                           if _readout_requested else {}) }}
+                  _body_markdown: |-
+                    {%- macro plain(s) -%}
+                      {%- set ns = namespace(text=s | striptags | replace('\r', ' ') | replace('\n', ' ')) -%}
+                      {%- for char, entity in [('&','&#38;'),('<','&#60;'),('>','&#62;'),('*','&#42;'),('_','&#95;'),('[','&#91;'),(']','&#93;'),('~','&#126;'),('|','&#124;'),('`','&#96;'),('\\','&#92;')] -%}
+                        {%- set ns.text = ns.text | replace(char, entity) -%}
+                      {%- endfor -%}
+                      {{- ns.text | trim -}}
+                    {%- endmacro -%}
+                    {%- set ns = namespace(parts=[_body_markdown] if _body_markdown else []) -%}
+                    {%- set rows = _presentation.get('items', []) -%}
+                    {%- if rows -%}
+                      {%- set lines = namespace(items=[]) -%}
+                      {%- for row in rows -%}
+                        {%- set lines.items = lines.items + ['- **' ~ plain(row.label) ~ '** - ' ~ plain(row.value) ~ (' (' ~ plain(row.detail) ~ ')' if row.get('detail') else '')] -%}
+                      {%- endfor -%}
+                      {%- set ns.parts = ns.parts + [lines.items | join('\n')] -%}
+                    {%- endif -%}
+                    {%- set source = plain(_presentation.get('source', '')) -%}
+                    {%- set freshness = plain(_presentation.get('freshness', '')) -%}
+                    {%- if source or freshness -%}
+                      {%- set ns.parts = ns.parts + ['_' ~ ([source, freshness] | reject('equalto', '') | join(', ')) ~ '_'] -%}
+                    {%- endif -%}
+                    {{- ns.parts | join('\n\n') -}}
+          - if: "{{ not _presentation_rows_valid or _body_markdown | length > 4000 or
+                  ([_body_markdown, _display_readout | default({})] | to_json(ensure_ascii=true) | length > 7500) }}"
+            then:
+              - variables:
+                  result:
+                    status: error
+                    error: invalid_presentation
+                    detail: "Use at most eight rows with label, value, and optional detail, and keep the rendered body within 4000 characters and the stored readout within its size budget."
+
       - if: "{{ result is not defined and _base_url_pre == '' and _mode in ['show', 'update'] }}"
         then:
           - action: script.zen_dojotools_systemtools
@@ -522,11 +795,11 @@ script:
                 {%- import 'zenos_ai/zenos_manifest.jinja' as MF -%}
                 {%- set _tm = MF.tool_manifest(
                     tool='zen_dojotools_display',
-                    summary='Cast a dashboard to a TV or display in the house',
+                    summary='List registered KFC readouts by host, then preview or publish typed readouts or authored presentations. With UIX loaded, the shared panel selects supported SpaMaster, Room Manager and AutoVac compositions from verified bindings. Native rendering is the fallback. Preview returns the same panel path for Companion notifications. Dry run writes nothing.',
                     display_name='Display Surface',
                     tier='dojotools',
-                    version='0.7.2',
-                    health={'configured': true, 'status': 'ok', 'notes': ['beta in 2026.10.0; the shared display dashboard ships in 2026.11.0 -- see file header for what is not yet built']},
+                    version='0.12.6',
+                    health={'configured': true, 'status': 'ok', 'notes': ['Canonical shared panel with native fallback and optional specialist readouts. Preview does not dispatch.']},
                     required_labels=['dojotools'],
                     consumes=['entity_or_label_or_room'],
                     returns=['dispatch_result'],
@@ -546,7 +819,7 @@ script:
                       'display_name': 'Display Control',
                       'description': "Show things on the house displays", 'detail': 'Cast a Lovelace view to a house display via zen_dojotools_display mode=show.',
                       'max_level': 1,
-                      'gates': ['mode=show (cert only)', 'mode=update (cert only)', 'mode=dismiss (cert only)'],
+                      'gates': ['mode=show (cert only)', 'mode=update (cert only)', 'mode=dismiss (cert only)', 'mode=preview (cert only)', 'mode=preview_clear (cert only)'],
                       'live_ack_required_for': [],
                       'grant_via': "persona_editor mode=cert_req_grant cert_component=zenos.actuation.display_control (or zen_dojotools_identity mode=cert_list to see current status)",
                       'bundle': ['zenos_agent_basic']
@@ -767,6 +1040,33 @@ script:
                   result:
                     status: help
                     message: >-
+                      Display 0.12.6. Use view_path=panel with the registered dashboard key.
+                      Mode templates lists live KFC display.templates declarations without binding or writing. Use host=autovac for exact lookup and offset=next_offset to continue.
+                      Try mode=preview host=autovac display_template=run_readiness area=<HA area ID>.
+                      For a house-scoped template such as autovac next_run, omit area.
+                      For rooms_overview, use host=room_manager and display_areas as a JSON array of up to eight area IDs.
+                      In compatibility readout_ref JSON, use the areas array for multi-area readouts.
+                      Show and update use the same typed subject inputs. Existing readout_ref JSON is also supported.
+                      Display resolves the registered owner and accepts only declared household readouts with a supported subject.
+                      Use the shared zenos-ai-display/panel route for show or update and select the receiver separately.
+                      A reference uses the owner read permission and the existing Display Control checks.
+                      Use content fields only with authored presentations.
+                      Pass presentation as a JSON string to show, update, or preview.
+                      Keys: title, body_markdown, alert_severity (info/warn/error),
+                      alert_text, progress (0-100), items, source, and freshness.
+                      Use up to eight items with string label, value, and optional detail.
+                      The rendered body is limited to 4000 characters.
+                      Example: {"title":"Next vacuum run","items":[{"label":"Office","value":"Blocked","detail":"Occupied"}],"source":"AutoVac"}.
+                      A supplied presentation key takes precedence over its individual field.
+                      On update, body, items, source, or freshness can replace the rendered body.
+                      Use image_entity separately for a supported image slot.
+                      Use preview to write to the shared panel without a receiver. Preview_clear clears that preview. Use dry_run with show or update to validate without writing to the panel or dispatching to a receiver.
+                      Preview and preview_clear require Display Control level 1 and preserve active real presentations.
+                      The projection sensor exposes structured readout rows and verified owner/template tags.
+                      The main panel renders the SpaMaster composition for verified spa_overview, water_chemistry, and salt_generator bindings when the projection sensor reports UIX loaded.
+                      Under the same condition, Room Manager room_overview shows the room state and last fired scene, and home_overview lists the priority rooms with a household summary.
+                      AutoVac next_run shows the scheduled time, elected rooms, and current blockers. AutoVac run_readiness shows the requested room's election reason and system readiness.
+                      Other readouts, authored presentations, and unavailable UIX render natively at the same panel path.
                       mode=discover [entity_id=X | room=X | label=X] —
                       list castable displays by family (cast/adb/webos)
                       with live state and any extended label guidance.
@@ -827,9 +1127,13 @@ script:
                       wall; adb (Fire TV/Android TV, via Silk)
                       and webos (LG, via native browser) both show the
                       normal HA login screen by design — never bypassed.
-                      Devices running HA Companion don't need this tool
-                      at all — use zen_dojotools_postman
-                      dashboard_path_override instead.
+                      For a phone or tablet running HA Companion, use templates to find the readout
+                      and preview to publish it without casting. After a successful preview, use
+                      Postman mode=resolve_and_dispatch for that person with open_dashboard=true
+                      and dashboard_path_override set to preview.panel_path (/zenos-ai-display/panel).
+                      Send a regular tappable notification without response buttons.
+                      The person taps the notification to open the shared panel. A phone is a destination,
+                      while area or display_areas names the subject that appears on the panel.
 
           # ── DISCOVER ──────────────────────────────────────────────────
           - conditions: "{{ _mode == 'discover' }}"
@@ -874,6 +1178,7 @@ script:
                     scope: "{{ 'scoped' if (_entity_id != '' or _room != '' or _label != '') else 'whole_house' }}"
                     target_count: "{{ _disc_targets | length }}"
                     targets: "{{ _disc_targets }}"
+                    panel_path: "{{ _panel_path }}"
                     interaction_layer:
                       deployed: "{{ _interaction_sensor_exists and _interaction_script_exists }}"
                       shared_sensor: "{{ (label_entities('zen_display_surface') | select('match', 'sensor\\.') | list | first) if _interaction_sensor_exists else none }}"
@@ -893,9 +1198,9 @@ script:
                       (LG) targets both open base_url in their own
                       browser via a wake + VIEW intent / system.launcher
                       open — normal HA login screen, no bypass. Devices
-                      with HA Companion already installed don't belong on
-                      this list at all — route those through
-                      zen_dojotools_postman dashboard_path_override.
+                      with HA Companion use preview to publish, then a regular
+                      Postman notification with open_dashboard=true and
+                      dashboard_path_override from the preview receipt's panel_path.
 
           # ── STATUS (read-only, no cert) ──────────────────────────────
           - conditions: "{{ _mode == 'status' }}"
@@ -939,6 +1244,73 @@ script:
                         session: "{{ _status_session if _status_session | length > 0 else none }}"
 
           # ── SHOW ──────────────────────────────────────────────────────
+          - conditions: "{{ _mode in ['preview', 'preview_clear'] }}"
+            sequence:
+              - action: script.zen_dojotools_identity
+                response_variable: _preview_identity
+                data:
+                  mode: resolve_caller_identity
+                  required_cert: zenos.actuation.display_control
+                  required_cert_level: 1
+                  caller_token: "{{ _caller_token }}"
+              - variables:
+                  _preview_allowed: >-
+                    {% import 'zenos_ai/zen_os_1.jinja' as OS %}
+                    {% set r = OS.resolve_identity_fields(_preview_identity) %}
+                    {% set r = r | from_json({}) if r is string else r %}
+                    {{ r is mapping and r.get('policy_status') == 'allowed' and r.get('authorized', false) }}
+                  _preview_current: >-
+                    {% set vars = state_attr(_hh_cabinet, 'variables') %}
+                    {% set d = vars.get('display_session_current', {}) if vars is mapping else {} %}
+                    {% set d = d | from_json({}) if d is string else d %}
+                    {% set v = d.get('value', d) if d is mapping else {} %}
+                    {{ v | from_json({}) if v is string else v }}
+              - choose:
+                  - conditions: "{{ not _preview_allowed }}"
+                    sequence:
+                      - variables:
+                          result: {status: error, error: cert_insufficient}
+                  - conditions: >-
+                      {{ state_attr(_hh_cabinet, 'variables') is not mapping or
+                         _preview_current is not mapping or
+                         (_preview_current and _preview_current.get('family') != 'preview') }}
+                    sequence:
+                      - variables:
+                          result: {status: error, error: projection_busy_or_unavailable}
+                default:
+                  - variables:
+                      _preview_value: >-
+                        {{ {} if _mode == 'preview_clear' else {
+                          'family': 'preview',
+                          'title': _title or 'Display preview',
+                          'view_type': _view_type or 'message',
+                          'body_markdown': _body_markdown[:4000],
+                          'readout': _display_readout | default({}),
+                          'alert_severity': _alert_severity,
+                          'alert_text': _alert_text[:500],
+                          'progress': ([0, [100, _progress | float(0)] | min] | max) if is_number(_progress) else none,
+                          'image_entity': _image_entity,
+                          'image_bound': false,
+                          'created_at': now().isoformat()
+                        } }}
+                  - action: script.zen_sutra_filecabinet
+                    continue_on_error: true
+                    response_variable: _preview_write
+                    data:
+                      mode: update
+                      write_mode: replace
+                      force_action: true
+                      key: display_session_current
+                      volume_entity_id: "{{ _hh_cabinet }}"
+                      value: "{{ _preview_value | to_json }}"
+                  - variables:
+                      result: >-
+                        {{ ({'status': 'ok', 'dispatched': false, 'preview_active': _mode == 'preview'}
+                            | combine({'panel_path': _panel_path} if _mode == 'preview' else {}))
+                           if _preview_write is mapping and _preview_write.get('status') == 'success'
+                           and _preview_write.get('write_verified') == true
+                           else {'status': 'error', 'error': 'preview_write_unverified', 'dispatched': false} }}
+
           - conditions: "{{ _mode == 'show' }}"
             sequence:
               - choose:
@@ -1181,6 +1553,7 @@ script:
                                 view_type: "{{ _view_type if _view_type != '' else none }}"
                                 title: "{{ _title if _title != '' else none }}"
                                 body_markdown: "{{ _body_markdown if _body_markdown != '' else none }}"
+                                readout: "{{ _display_readout | default({}) }}"
                                 image_entity: "{{ _image_entity if _image_entity != '' else none }}"
                                 image_bound: false
                                 alert_severity: "{{ _alert_severity if _alert_severity != '' else none }}"
@@ -1419,6 +1792,7 @@ script:
                                       'view_type': (_view_type if _view_type != '' else _upd_session.get('view_type')),
                                       'title': (_title if _title != '' else _upd_session.get('title')),
                                       'body_markdown': (_body_markdown if _body_markdown != '' else _upd_session.get('body_markdown')),
+                                      'readout': (_display_readout | default({}) if _body_markdown != '' else _upd_session.get('readout', {})),
                                       'image_entity': (_image_entity if _image_entity != '' else _upd_session.get('image_entity')),
                                       'image_bound': (false if (_image_entity != '' and _image_entity != _upd_session.get('image_entity')) else _upd_session.get('image_bound', false)),
                                       'alert_severity': (_alert_severity if _alert_severity != '' else _upd_session.get('alert_severity')),
@@ -1513,32 +1887,93 @@ script:
                               cert_level: 1
                   - if: "{{ result is not defined }}"
                     then:
-                      - action: script.zen_sutra_filecabinet
-                        continue_on_error: true
-                        data:
-                          mode: update
-                          write_mode: replace
-                          force_action: true
-                          key: "{{ _dis_key }}"
-                          volume_entity_id: "{{ _hh_cabinet }}"
-                          value: "{}"
-                      - action: script.zen_dojotools_event_emitter
-                        continue_on_error: true
-                        data:
-                          mode: emit
-                          component: display
-                          kind: display_session_dismissed
-                          severity: info
-                          summary: "Display session on {{ _dis_entity }} dismissed via zen_dojotools_display."
-                          metadata:
-                            entity_id: "{{ _dis_entity }}"
-                            caller_token: "{{ _caller_token }}"
                       - variables:
-                          result:
-                            status: ok
-                            mode: dismiss
-                            entity_id: "{{ _dis_entity }}"
-                            cleared: true
+                          _dis_sessions: >-
+                            {%- set raw = state_attr(_hh_cabinet, 'variables') -%}
+                            {%- set drawers = raw if raw is mapping else {} -%}
+                            {%- set ns = namespace(sessions={}) -%}
+                            {%- for key in [_dis_key, 'display_session_current'] -%}
+                              {%- set d = drawers.get(key, {}) -%}
+                              {%- set d = d if d is mapping else (d | from_json({}) if d is string else {}) -%}
+                              {%- set v = d.get('value', d) if d is mapping else {} -%}
+                              {%- set v = v if v is mapping else (v | from_json({}) if v is string else {}) -%}
+                              {%- set ns.sessions = dict(ns.sessions, **{key: v if v is mapping else {}}) -%}
+                            {%- endfor -%}
+                            {{ ns.sessions }}
+                      - variables:
+                          _dis_session: "{{ _dis_sessions.get(_dis_key, {}) }}"
+                          _dis_current: "{{ _dis_sessions.get('display_session_current', {}) }}"
+                      # Clear the projection first so a failed write leaves the target identity available for retry.
+                      - if: >-
+                          {{ _dis_session.get('session_id')
+                             and _dis_session.get('entity_id') == _dis_entity
+                             and _dis_current.get('entity_id') == _dis_entity
+                             and _dis_current.get('session_id') == _dis_session.get('session_id') }}
+                        then:
+                          - action: script.zen_sutra_filecabinet
+                            continue_on_error: true
+                            response_variable: _dis_shared_write
+                            data:
+                              mode: update
+                              write_mode: replace
+                              force_action: true
+                              key: display_session_current
+                              volume_entity_id: "{{ _hh_cabinet }}"
+                              value: "{}"
+                          - if: >-
+                              {{ _dis_shared_write is not mapping or
+                                 _dis_shared_write.get('status') != 'success' or
+                                 _dis_shared_write.get('write_verified') != true }}
+                            then:
+                              - variables:
+                                  result:
+                                    status: error
+                                    error: display_clear_unverified
+                                    entity_id: "{{ _dis_entity }}"
+                                    detail: "Shared projection clear could not be verified."
+                      - if: "{{ result is not defined }}"
+                        then:
+                          - action: script.zen_sutra_filecabinet
+                            continue_on_error: true
+                            response_variable: _dis_target_write
+                            data:
+                              mode: update
+                              write_mode: replace
+                              force_action: true
+                              key: "{{ _dis_key }}"
+                              volume_entity_id: "{{ _hh_cabinet }}"
+                              value: "{}"
+                      - if: >-
+                          {{ result is not defined and
+                             (_dis_target_write is not mapping or
+                              _dis_target_write.get('status') != 'success' or
+                              _dis_target_write.get('write_verified') != true) }}
+                        then:
+                          - variables:
+                              result:
+                                status: error
+                                error: display_clear_unverified
+                                entity_id: "{{ _dis_entity }}"
+                                detail: "Target session clear could not be verified."
+                      - if: "{{ result is not defined }}"
+                        then:
+                          - action: script.zen_dojotools_event_emitter
+                            continue_on_error: true
+                            data:
+                              mode: emit
+                              component: display
+                              kind: display_session_dismissed
+                              severity: info
+                              summary: "Display session on {{ _dis_entity }} dismissed via zen_dojotools_display."
+                              metadata:
+                                entity_id: "{{ _dis_entity }}"
+                                caller_token: "{{ _caller_token }}"
+                          - variables:
+                              result:
+                                status: ok
+                                mode: dismiss
+                                entity_id: "{{ _dis_entity }}"
+                                cleared: true
 
           # ── RESPOND ───────────────────────────────────────────────────
           # Called by the shared view's button row (tap_action), not
@@ -1660,6 +2095,21 @@ template:
         entity_id: sensor.zenos_default_household_cabinet
       - trigger: homeassistant
         event: start
+        id: uix_probe
+      - trigger: time_pattern
+        minutes: "/15"
+        id: uix_probe
+      - trigger: event
+        event_type: event_template_reloaded
+        id: uix_probe
+    actions:
+      - if: "{{ trigger.id | default('') == 'uix_probe' }}"
+        then:
+          - action: script.zen_sutra_ha_api
+            continue_on_error: true
+            data:
+              mode: uix_status
+            response_variable: _display_uix
     variables:
       _cabinet_vars: >-
         {%- set _hc = state_attr('sensor.zenos_default_household_cabinet', 'variables') -%}
@@ -1676,6 +2126,14 @@ template:
         state: "{{ 'active' if (_drawer | length > 0) else 'inactive' }}"
         icon: "{{ 'mdi:cast-connected' if (_drawer | length > 0) else 'mdi:cast-off' }}"
         attributes:
+          uix_status: >-
+            {{ _display_uix.get('uix_status', 'unknown') if _display_uix is mapping
+               else ('unknown' if trigger.id | default('') == 'uix_probe'
+               else this.attributes.get('uix_status', 'unknown')) }}
+          uix_checked_at: >-
+            {{ _display_uix.get('uix_checked_at') if _display_uix is mapping
+               else (now().isoformat() if trigger.id | default('') == 'uix_probe'
+               else this.attributes.get('uix_checked_at')) }}
           entity_id: "{{ _drawer.get('entity_id') }}"
           session_id: "{{ _drawer.get('session_id') }}"
           family: "{{ _drawer.get('family') }}"
@@ -1684,6 +2142,7 @@ template:
           view_type: "{{ _drawer.get('view_type') }}"
           title: "{{ _drawer.get('title') }}"
           body_markdown: "{{ _drawer.get('body_markdown') }}"
+          readout: "{{ _drawer.get('readout', {}) }}"
           image_entity: "{{ _drawer.get('image_entity') }}"
           image_bound: "{{ _drawer.get('image_bound', false) }}"
           alert_severity: "{{ _drawer.get('alert_severity') }}"

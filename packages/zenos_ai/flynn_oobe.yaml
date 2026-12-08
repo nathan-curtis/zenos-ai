@@ -1,5 +1,7 @@
 ###############################################################################
-# ZENOS-AI FLYNN: OOBE PROTOCOL (v5.5.2)
+# ZENOS-AI FLYNN: OOBE PROTOCOL (v5.6.0)
+# v5.6.0 (#101017 phase 2): mode=complete no longer asks for the retired zenos_agent_parity bundle. It reads seed_requirements from cert_audit and asks once per stock bundle that holds a missing cert (onboarding is, background isc, autonomous ise). The answer key parity is now seed_requirements (certs, asked_for, asks).
+# v5.5.3 (#10851): the optional persona quick-start step says persona writing needs zenos.identity.persona_write and what to do when it is refused.
 # v5.5.2 (#10670): the held-cert checks use the session caller, not the household
 #   container. With a container ID.caller resolves the responsible agent and needs it
 #   onboarded, which is false until OOBE completes, so on a fresh install every cert
@@ -189,11 +191,12 @@ script:
                       zen_admintools_prompt_loader mode=seed_cert_mode.
                   caller: zen_flynn_oobe
                   reason: "fresh install: read certs enforced"
-          # Parity: the read certs the enabled summaries need (stage s),
+          # Seed requirements: the certs the enabled summaries need (stage s),
           # asked for once the agent is approved, only if any is missing.
           - variables:
-              _oobe_parity: []
-              _oobe_parity_missing: []
+              _oobe_seed: []
+              _oobe_seed_missing: []
+              _oobe_seed_asks: []
           - if: "{{ _oobe_admitted }}"
             then:
               - action: script.zen_dojotools_manifest
@@ -202,32 +205,48 @@ script:
                 data:
                   mode: cert_audit
               - variables:
-                  _oobe_parity: >-
+                  _oobe_seed: >-
                     {%- set _ca = _oobe_ca_raw if _oobe_ca_raw is mapping else {} -%}
                     {%- set _ca = _ca.get('result', _ca) if _ca.get('result') is mapping else _ca -%}
-                    {%- set _b = (_ca.get('bundles', {}) or {}).get('zenos_agent_parity', []) -%}
+                    {%- set _b = _ca.get('seed_requirements', []) -%}
                     {{ _b if _b is sequence and _b is not string else [] }}
-                  _oobe_parity_missing: >-
+                  _oobe_seed_missing: >-
                     {%- import 'zenos_ai/zen_identity.jinja' as ID -%}
                     {%- set _hh = states('sensor.zen_default_household_cabinet_resolved') -%}
                     {%- set ns = namespace(m=[]) -%}
-                    {%- for c in _oobe_parity if not ((ID.caller(c, 1, '', 's') | from_json({})).get('cert_ok', false)) -%}
+                    {%- for c in _oobe_seed if not ((ID.caller(c, 1, '', 's') | from_json({})).get('cert_ok', false)) -%}
                       {%- set ns.m = ns.m + [c] -%}
                     {%- endfor -%}
                     {{ ns.m }}
-              - if: "{{ _oobe_parity_missing | count > 0 }}"
-                then:
-                  - action: script.zen_dojotools_persona_editor
-                    continue_on_error: true
-                    response_variable: _oobe_parity_grant
-                    data:
-                      mode: cert_req_grant
-                      cert_bundle: zenos_agent_parity
-                      cert_level: 1
-                      cert_stages: ise
-                      target: "{{ _ai_cab }}"
+                  _oobe_seed_asks: >-
+                    {#- #101017 phase 2: one ask per stock bundle that holds a missing cert (onboarding reads, background spend, autonomous emit). -#}
+                    {%- set _ca = _oobe_ca_raw if _oobe_ca_raw is mapping else {} -%}
+                    {%- set _ca = _ca.get('result', _ca) if _ca.get('result') is mapping else _ca -%}
+                    {%- set _bb = _ca.get('bundles', {}) -%}
+                    {%- set _bb = _bb if _bb is mapping else {} -%}
+                    {%- set ns = namespace(left=_oobe_seed_missing, out=[]) -%}
+                    {%- for _bn, _st in [('zenos_agent_onboarding', 'is'), ('zenos_agent_background', 'isc'), ('zenos_agent_autonomous', 'ise')] -%}
+                      {%- set _hit = ns.left | select('in', _bb.get(_bn, [])) | list -%}
+                      {%- if _hit | count > 0 -%}
+                        {%- set ns.out = ns.out + [{'bundle': _bn, 'stages': _st, 'certs': _hit}] -%}
+                        {%- set ns.left = ns.left | reject('in', _hit) | list -%}
+                      {%- endif -%}
+                    {%- endfor -%}
+                    {{ ns.out }}
+              - repeat:
+                  for_each: "{{ _oobe_seed_asks }}"
+                  sequence:
+                    - action: script.zen_dojotools_persona_editor
+                      continue_on_error: true
+                      response_variable: _oobe_seed_grant
+                      data:
+                        mode: cert_req_grant
+                        cert_bundle: "{{ repeat.item.bundle }}"
+                        cert_level: 1
+                        cert_stages: "{{ repeat.item.stages }}"
+                        target: "{{ _ai_cab }}"
           # The completion flag is written LAST (#10670): the approval, the
-          # seed-cert mode and the parity ask above run first, so the flag does
+          # seed-cert mode and the seed ask above run first, so the flag does
           # not say done while grant work is still outstanding. A declined ask
           # still does not block completion.
           - action: script.zen_sutra_filecabinet
@@ -248,10 +267,10 @@ script:
               final_response:
                 status: "{{ 'ok' if _oobe_admitted else 'admission_pending' }}"
                 mode: complete
-                parity:
-                  bundle: zenos_agent_parity
-                  certs: "{{ _oobe_parity }}"
-                  asked_for: "{{ _oobe_parity_missing }}"
+                seed_requirements:
+                  asks: "{{ _oobe_seed_asks | default([]) }}"
+                  certs: "{{ _oobe_seed }}"
+                  asked_for: "{{ _oobe_seed_missing }}"
                 admission: "{{ 'granted' if _oobe_admitted else 'pending' }}"
                 message: >-
                   {{ 'OOBE complete flag written.' if _oobe_admitted else
@@ -265,7 +284,7 @@ script:
       - if: "{{ final_response is not defined and _mode == 'run' }}"
         then:
           # The common onboarding certs are asked for ONCE, up front (#10670):
-          # the zenos_agent_onboarding bundle (basic + steward + parity, the
+          # the zenos_agent_onboarding bundle (basic + steward, the
           # set Manifest cert_audit derives). One live ack approves the agent
           # and everything the setup steps need, so every step then runs
           # through the gated tools with no exemption. The ask fires when the
@@ -343,7 +362,7 @@ script:
                 {{
                   {
                     "tool": "zen_flynn_oobe",
-                    "version": "5.5.2",
+                    "version": "5.6.0",
                     "protocol": "ZenOS Home Onboarding",
                     "hard_rules": [
                       "Never ask more than 2 questions at a time.",
@@ -394,7 +413,7 @@ script:
                         "tool": "zen_dojotools_persona_editor",
                         "instructions": [
                           "Check first: zen_dojotools_persona_editor mode: read. If persona_name is already set, this step is done.",
-                          "Minimum fields to set: persona_name (the name the household gives its agent), primary_user (the head of household person entity or name).",
+                          "Minimum fields to set: persona_name (the name the household gives its agent), primary_user (the head of household person entity or name). Writing a persona needs cert zenos.identity.persona_write; if persona_editor mode: write answers cert_required, ask the household admin to approve it (persona_editor mode: cert_req_grant cert_component: zenos.identity.persona_write) or skip this optional step and let the live agent set it in its first conversation.",
                           "Optional but useful now: pronouns, motif, familiarity_level (default: acquainted).",
                           "Full persona identity (voice, environment, familiar, etc.) is the live agent's job in its first conversation — do not over-configure here.",
                           "Do not write ai_user data via zen_dojotools_profile_editor — that tool no longer accepts ai_user target_type. Use zen_dojotools_persona_editor for all ai_user writes."

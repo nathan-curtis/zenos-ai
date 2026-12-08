@@ -2,7 +2,10 @@
 # ZenOS-AI DojoTools: Utilities Bundle
 # Phase 1 migration from scripts.yaml
 #
-# Version: 5.6.0
+# Version: 5.8.0
+# v5.8.0 (#10843): Timekeeper 1.7.0 answers a truthful countdown. An active timer's remaining time is derived from finishes_at and one observation time (clamped at zero), not copied from the remaining attribute Home Assistant leaves at the full duration; a paused timer keeps its retained value; idle, unavailable and unknown have no countdown (null, never zero). The direct read and the dashboard rows share one projection (remaining, remaining_seconds, countdown, remaining_attribute, finishes_at, observed_at) and the dashboard adds active_count, paused_count, unavailable_count and idle_count; timer_count and native list handling are unchanged.
+# v5.7.1 (#10863): Zones bearing between two nearby points (under about a mile apart) no longer fails: the haversine term is read as a number (it arrived as text and 1 minus text raised a TypeError). Found testing on H.
+# v5.7.0 (#10863): Zones 1.4.0 bearing takes zones and explicit coordinates only: a target or origin that is not a zone.* with coordinates (a person, a device tracker, anything else) is refused (invalid_target, invalid_origin), explicit coordinates must be a complete in-range numeric pair (0 is valid), and a home without coordinates is home_unavailable, never the equator.
 # v5.6.0 (#10825): help 3.3.0: the about text describes Room Manager v3's states, authoring through Scribe (new_thought, formalize_scroll, publish_kfc, enable) instead of the old KungFu Writer and force_summary,
 #   decisions and acts, and adds a short routing guide (which tool answers what). Text only.
 # v5.5.2: Text 1.3.3: read and set answer value as text ("18", not 18); the
@@ -2561,7 +2564,7 @@ script:
                     summary='Timers, schedules, world clock, and device alarms',
                     display_name='Timekeeper',
                     tier='dojotools',
-                    version='1.6.1',
+                    version='1.7.0',
                     health={'configured': true, 'status': 'ok', 'notes': []},
                     required_labels=['dojotools'],
                     optional_labels=['timer', 'room_timer', 'nightlight_timer', 'control_burnout'],
@@ -2597,10 +2600,13 @@ script:
               _incl_sched: "{{ include_schedules | default(true, true) | bool(true) }}"
               _purpose_labels: [room_timer, nightlight_timer, occupied_timer, asleep_timer, sleep_timer, control_burnout]
           - variables:
+              _td_observed: "{{ now().isoformat() }}"
               _td_timers: >-
+                {%- import 'zenos_ai/zen_target_resolve.jinja' as TARGET -%}
                 {%- set ns = namespace(list=[]) -%}
                 {%- for e in states.timer -%}
                   {%- if _incl_idle or e.state != 'idle' -%}
+                    {%- set _proj = TARGET.timer_projection(e.state, e.attributes.get('remaining'), e.attributes.get('finishes_at'), _td_observed) | from_json -%}
                     {%- set _labs = labels(e.entity_id) -%}
                     {%- set _purpose = (_purpose_labels | select('in', _labs) | list | first) | default('', true) -%}
                     {%- set ns.list = ns.list + [{
@@ -2608,11 +2614,12 @@ script:
                       'friendly_name': e.name, 'entity_name': (entity_name(e.entity_id) if entity_name is defined else none), 'device_name': (device_name(e.entity_id) if device_id(e.entity_id) else none),
                       'state': e.state,
                       'remaining': e.attributes.get('remaining'),
+                      'remaining_attribute': e.attributes.get('remaining'),
                       'duration': e.attributes.get('duration'),
                       'finishes_at': e.attributes.get('finishes_at'),
                       'purpose': _purpose,
                       'labels': _labs
-                    }] -%}
+                    } | combine(_proj, {'observed_at': _td_observed})] -%}
                   {%- endif -%}
                 {%- endfor -%}
                 {{ ns.list }}
@@ -2677,6 +2684,11 @@ script:
                 native_partial: "{{ (_td_nl | rejectattr('answered') | list | count) > 0 or _td_lists_all | count > 10 or _td_nl_items.total > 100 }}"
                 native_archive_included: "{{ _incl_arch }}"
                 timer_count: "{{ _td_timers | count }}"
+                observed_at: "{{ _td_observed }}"
+                active_count: "{{ _td_timers | selectattr('state', 'eq', 'active') | list | count }}"
+                paused_count: "{{ _td_timers | selectattr('state', 'eq', 'paused') | list | count }}"
+                unavailable_count: "{{ _td_timers | selectattr('state', 'in', ['unavailable', 'unknown']) | list | count }}"
+                idle_count: "{{ _td_timers | selectattr('state', 'eq', 'idle') | list | count }}"
                 timers: "{{ _td_timers }}"
                 native_items: "{{ _td_nl_items['items'] }}"
                 schedule_count: "{{ _td_schedules | count }}"
@@ -3088,6 +3100,8 @@ script:
           _state: "{{ states(_entity_id) }}"
           _remaining: "{{ state_attr(_entity_id, 'remaining') }}"
           _duration_attr: "{{ state_attr(_entity_id, 'duration') }}"
+          _finishes_at: "{{ state_attr(_entity_id, 'finishes_at') }}"
+          _observed: "{{ now().isoformat() }}"
 
       # ── mode: set with no operation is a real caller mistake ──────────────
       - if:
@@ -3109,6 +3123,10 @@ script:
             value_template: "{{ result is not defined and (_tm_mode == 'read' or get_raw is not none or op_raw is none) }}"
         then:
           - variables:
+              _rd_proj: >-
+                {%- import 'zenos_ai/zen_target_resolve.jinja' as TARGET -%}
+                {{- TARGET.timer_projection(_state, _remaining, _finishes_at, _observed) -}}
+          - variables:
               result:
                 ok: true
                 tool: zen_dojotools_timekeeper
@@ -3116,7 +3134,12 @@ script:
                 mode: read
                 entity_id: "{{ _entity_id }}"
                 state: "{{ _state }}"
-                remaining: "{{ _remaining }}"
+                remaining: "{{ (_rd_proj | from_json if _rd_proj is string else _rd_proj).remaining }}"
+                remaining_seconds: "{{ (_rd_proj | from_json if _rd_proj is string else _rd_proj).remaining_seconds }}"
+                countdown: "{{ (_rd_proj | from_json if _rd_proj is string else _rd_proj).countdown }}"
+                remaining_attribute: "{{ _remaining }}"
+                finishes_at: "{{ _finishes_at if _finishes_at not in ['None', 'none', ''] else none }}"
+                observed_at: "{{ _observed }}"
                 duration: "{{ _duration_attr }}"
 
       # ── Operation validation ───────────────────────────────────────────────
@@ -4445,7 +4468,7 @@ script:
                     summary='Create, change, and measure zones',
                     display_name='Zone Manager',
                     tier='dojotools',
-                    version='1.3.1',
+                    version='1.4.0',
                     health={'configured': true, 'status': 'ok', 'notes': []},
                     required_labels=['dojotools'],
                     optional_labels=['zone'],
@@ -4796,6 +4819,50 @@ script:
                     error: missing_required
                     message: bearing mode requires entity_id (zone) or latitude + longitude
 
+          # #10863: bearing is geometry on PLACES. A target or origin entity must be
+          # a zone.* that really has coordinates; a person, device tracker or any
+          # other entity is refused (their location is governed by tracking consent,
+          # and distance or bearing must not leak it). Explicit coordinates must be
+          # a complete, numeric pair in range (0 is valid); the default origin is
+          # home, and a home without coordinates is an error, never the equator.
+          - if: "{{ result is not defined }}"
+            then:
+            - variables:
+                _bz_why: >-
+                  {%- set ns = namespace(w='') -%}
+                  {%- set _tl = _lat | float(none) if _lat is not none else none -%}
+                  {%- set _tn = _lon | float(none) if _lon is not none else none -%}
+                  {%- set _ol = _origin_lat | float(none) if _origin_lat is not none else none -%}
+                  {%- set _on = _origin_lon | float(none) if _origin_lon is not none else none -%}
+                  {%- if _entity_id != '' and (not _entity_id.startswith('zone.') or state_attr(_entity_id, 'latitude') is none or state_attr(_entity_id, 'longitude') is none) -%}
+                    {%- set ns.w = 'invalid_target' -%}
+                  {%- elif _origin_entity_id != '' and (not _origin_entity_id.startswith('zone.') or state_attr(_origin_entity_id, 'latitude') is none or state_attr(_origin_entity_id, 'longitude') is none) -%}
+                    {%- set ns.w = 'invalid_origin' -%}
+                  {%- elif _entity_id == '' and (_tl is none or _tn is none or _tl < -90 or _tl > 90 or _tn < -180 or _tn > 180) -%}
+                    {%- set ns.w = 'invalid_coordinates' -%}
+                  {%- elif _origin_entity_id == '' and (_origin_lat is not none or _origin_lon is not none) and (_ol is none or _on is none or _ol < -90 or _ol > 90 or _on < -180 or _on > 180) -%}
+                    {%- set ns.w = 'invalid_origin_coordinates' -%}
+                  {%- elif _origin_entity_id == '' and _origin_lat is none and _origin_lon is none and (state_attr('zone.home', 'latitude') is none or state_attr('zone.home', 'longitude') is none) -%}
+                    {%- set ns.w = 'home_unavailable' -%}
+                  {%- endif -%}
+                  {{- ns.w -}}
+            - if: "{{ (_bz_why | string | trim) != '' }}"
+              then:
+              - variables:
+                  result:
+                    ok: false
+                    tool: zen_dojotools_zones
+                    caller_token: "{{ _token }}"
+                    error: "{{ _bz_why | string | trim }}"
+                    message: >-
+                      {%- set w = _bz_why | string | trim -%}
+                      {%- if w == 'invalid_target' -%}entity_id must be a zone (zone.*) that has coordinates. Person and device tracker locations are not available here.
+                      {%- elif w == 'invalid_origin' -%}origin_entity_id must be a zone (zone.*) that has coordinates. Person and device tracker locations are not available here.
+                      {%- elif w == 'invalid_coordinates' -%}latitude and longitude must both be numbers in range (-90 to 90, -180 to 180).
+                      {%- elif w == 'invalid_origin_coordinates' -%}origin_latitude and origin_longitude must both be numbers in range (-90 to 90, -180 to 180).
+                      {%- else -%}The home zone has no coordinates, so there is no default origin. Pass origin_entity_id or origin coordinates.
+                      {%- endif -%}
+
           # Resolve target coordinates
           - if: "{{ result is not defined }}"
             then:
@@ -4863,7 +4930,7 @@ script:
                   {{ (sin(_b_dlat / 2) ** 2) +
                      cos(_b_ol_r) * cos(_b_tl_r) * (sin(_b_dlon / 2) ** 2) }}
             - variables:
-                _b_dist_m: "{{ _b_earth_r * 2 * atan2(sqrt(_b_a), sqrt(1 - _b_a)) }}"
+                _b_dist_m: "{{ _b_earth_r * 2 * atan2(sqrt(_b_a | float(0)), sqrt(1 - (_b_a | float(0)))) }}"
                 _b_y: "{{ sin(_b_dlon) * cos(_b_tl_r) }}"
                 _b_x: >-
                   {{ cos(_b_ol_r) * sin(_b_tl_r) -

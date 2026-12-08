@@ -1,6 +1,9 @@
 {# =====================================================================
    ZenOS-AI - Zen Query Engine (ZQ-1)
-   Version: 4.10.0
+   Version: 4.13.0
+   4.13.0 (#101016, Vee article 5839): every state-derived filter also reads the consent-masked state: numeric_above and numeric_below, the numeric and stats_eligible shortcuts, top_by_numeric and bottom_by_numeric and the numeric_state sort. A masked person, tracker or registered location-derived entity reads as consent_required (not a number), so none of them can reveal it.
+   4.12.0 (#101016): the consent mask also covers KNOWN location-derived entities (the lineage registry in zen_target_resolve 1.3.0), so a distance, speed or ETA copied from a person or tracker is not a count or ordering oracle either. No registry, no change.
+   4.11.0 (#10848): the state filters (state_equals, include_states, exclude_states, regex) and the state sort and top outputs act on the consent-projected state of a person or device_tracker (consent_required without the owner zone consent), so a filter or count cannot act as an oracle on the raw location state. New parameter consent_enforced (default true; the Index script passes false only for a call no user started).
    4.10.0: name matching survives HA dropping friendly_name. friendly_name_regex
      matches the friendly_name while HA sets it, else the device name + entity
      name HA composed it from. New entity_name_regex and device_name_regex match
@@ -35,10 +38,33 @@
   {%- endif -%}
 {%- endmacro -%}
 
-{%- macro zen_filter(filter_json, entity_list) -%}
+{%- macro zen_filter(filter_json, entity_list, consent_enforced=true) -%}
 
   {# --- 0. Parse filter JSON safely ----------------------------------- #}
   {%- set f = filter_json | from_json({}) if filter_json is string else filter_json -%}
+
+  {# #10848: a person or device_tracker whose owner has not consented to share
+     location (TARGET.location_consent zone, default none) has the state
+     consent_required, in every state filter, sort and output of this macro:
+     the filters must not act as a count or ordering oracle on the raw state.
+     consent_enforced is set by the calling script (false only for a call no
+     user started); a caller-supplied filter field can not change it. #}
+  {%- import 'zenos_ai/zen_target_resolve.jinja' as _TGT -%}
+  {%- set _mk = namespace(ids=[]) -%}
+  {%- if consent_enforced is not sameas false -%}
+    {%- for _p in (states.person | list) + (states.device_tracker | list) -%}
+      {%- if not (_TGT.location_consent(_p.entity_id) | from_json({"zone": false})).get("zone", false) -%}
+        {%- set _mk.ids = _mk.ids + [_p.entity_id] -%}
+      {%- endif -%}
+    {%- endfor -%}
+    {#- (#101016) a KNOWN location-derived entity (the lineage registry) is masked the same way -#}
+    {%- for _d in (_TGT.location_derived_entities() | from_json([])) -%}
+      {%- if not (_TGT.location_consent(_d) | from_json({"zone": false})).get("zone", false) -%}
+        {%- set _mk.ids = _mk.ids + [_d] -%}
+      {%- endif -%}
+    {%- endfor -%}
+  {%- endif -%}
+  {%- set _masked = _mk.ids -%}
 
   {%- set domain         = f.get('domain') %}
   {%- set label          = f.get('label') %}
@@ -200,7 +226,7 @@
   {%- if state_equals %}
     {%- set new = namespace(list=[]) %}
     {%- for ent in pipe.ids %}
-      {%- if states(ent) == state_equals %}
+      {%- if ('consent_required' if ent in _masked else states(ent)) == state_equals %}
         {%- set new.list = new.list + [ent] %}
       {%- endif %}
     {%- endfor %}
@@ -211,7 +237,7 @@
   {%- if include_states %}
     {%- set new = namespace(list=[]) %}
     {%- for ent in pipe.ids %}
-      {%- if states(ent) in include_states %}
+      {%- if ('consent_required' if ent in _masked else states(ent)) in include_states %}
         {%- set new.list = new.list + [ent] %}
       {%- endif %}
     {%- endfor %}
@@ -222,7 +248,7 @@
   {%- if exclude_states %}
     {%- set new = namespace(list=[]) %}
     {%- for ent in pipe.ids %}
-      {%- if states(ent) not in exclude_states %}
+      {%- if ('consent_required' if ent in _masked else states(ent)) not in exclude_states %}
         {%- set new.list = new.list + [ent] %}
       {%- endif %}
     {%- endfor %}
@@ -296,7 +322,7 @@
   {%- if num_above is not none or num_below is not none %}
     {%- set new = namespace(list=[]) %}
     {%- for ent in pipe.ids %}
-      {%- set val = states(ent) | float(none) %}
+      {%- set val = ('consent_required' if ent in _masked else states(ent)) | float(none) %}
       {%- if val is not none %}
         {%- set ok = true %}
         {%- if num_above is not none and val <= num_above %}
@@ -317,7 +343,7 @@
   {%- if regex %}
     {%- set new = namespace(list=[]) %}
     {%- for ent in pipe.ids %}
-      {%- set s = states(ent) %}
+      {%- set s = ('consent_required' if ent in _masked else states(ent)) %}
       {%- if s is string and s | regex_search(regex) %}
         {%- set new.list = new.list + [ent] %}
       {%- endif %}
@@ -371,7 +397,7 @@
   {%- if sc.get('numeric') %}
     {%- set new = namespace(list=[]) %}
     {%- for ent in pipe.ids %}
-      {%- if states(ent) | float(none) is not none %}
+      {%- if ('consent_required' if ent in _masked else states(ent)) | float(none) is not none %}
         {%- set new.list = new.list + [ent] %}
       {%- endif %}
     {%- endfor %}
@@ -393,7 +419,7 @@
     {%- for ent in pipe.ids %}
       {%- set _sc  = state_attr(ent, 'state_class') %}
       {%- set _uom = state_attr(ent, 'unit_of_measurement') %}
-      {%- set _num = states(ent) | float(none) %}
+      {%- set _num = ('consent_required' if ent in _masked else states(ent)) | float(none) %}
       {%- set _dis = state_attr(ent, 'disabled_by') %}
       {%- if _sc in ['measurement','total','total_increasing']
            and _uom is not none and _uom != ''
@@ -504,7 +530,7 @@
     {%- set n = sc.get('top_by_numeric') | int %}
     {%- set objs = namespace(list=[]) %}
     {%- for ent in pipe.ids %}
-      {%- set objs.list = objs.list + [{'eid': ent, 'val': states(ent)|float(none)}] %}
+      {%- set objs.list = objs.list + [{'eid': ent, 'val': ('consent_required' if ent in _masked else states(ent)) | float(none)}] %}
     {%- endfor %}
     {%- set sorted = objs.list
        | selectattr('val','!=',none)
@@ -518,7 +544,7 @@
     {%- set n = sc.get('bottom_by_numeric') | int %}
     {%- set objs = namespace(list=[]) %}
     {%- for ent in pipe.ids %}
-      {%- set objs.list = objs.list + [{'eid': ent, 'val': states(ent)|float(none)}] %}
+      {%- set objs.list = objs.list + [{'eid': ent, 'val': ('consent_required' if ent in _masked else states(ent)) | float(none)}] %}
     {%- endfor %}
     {%- set sorted = objs.list
        | selectattr('val','!=',none)
@@ -532,7 +558,7 @@
     {%- set n = sc.get('top_by_state') | int %}
     {%- set objs = namespace(list=[]) %}
     {%- for ent in pipe.ids %}
-      {%- set objs.list = objs.list + [{'eid': ent, 'st': states(ent)}] %}
+      {%- set objs.list = objs.list + [{'eid': ent, 'st': ('consent_required' if ent in _masked else states(ent))}] %}
     {%- endfor %}
     {%- set sorted = objs.list | sort(attribute='st', reverse=true) %}
     {%- set pipe.ids = (sorted|map(attribute='eid')|list)[0:n] %}
@@ -543,7 +569,7 @@
     {%- set n = sc.get('bottom_by_state') | int %}
     {%- set objs = namespace(list=[]) %}
     {%- for ent in pipe.ids %}
-      {%- set objs.list = objs.list + [{'eid': ent, 'st': states(ent)}] %}
+      {%- set objs.list = objs.list + [{'eid': ent, 'st': ('consent_required' if ent in _masked else states(ent))}] %}
     {%- endfor %}
     {%- set sorted = objs.list | sort(attribute='st', reverse=false) %}
     {%- set pipe.ids = (sorted|map(attribute='eid')|list)[0:n] %}
@@ -623,7 +649,7 @@
   {%- elif sort_by == 'state' %}
     {%- set objs = namespace(list=[]) %}
     {%- for ent in pipe.ids %}
-      {%- set objs.list = objs.list + [{'eid': ent, 'st': states(ent)}] %}
+      {%- set objs.list = objs.list + [{'eid': ent, 'st': ('consent_required' if ent in _masked else states(ent))}] %}
     {%- endfor %}
     {%- set sorted = objs.list | sort(attribute='st', reverse=(sort_order=='desc')) %}
     {%- set pipe.ids = sorted | map(attribute='eid') | list %}
@@ -631,7 +657,7 @@
   {%- elif sort_by == 'numeric_state' %}
     {%- set objs = namespace(list=[]) %}
     {%- for ent in pipe.ids %}
-      {%- set objs.list = objs.list + [{'eid': ent, 'val': states(ent)|float(none)}] %}
+      {%- set objs.list = objs.list + [{'eid': ent, 'val': ('consent_required' if ent in _masked else states(ent)) | float(none)}] %}
     {%- endfor %}
     {%- set sorted = objs.list
        | selectattr('val','!=',none)

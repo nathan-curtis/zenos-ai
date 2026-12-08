@@ -1,6 +1,18 @@
 ###############################################################################
 # DojoTools — Autovac
-# zen_dojotools_autovac (v5.33.0)
+# zen_dojotools_autovac (v5.38.0)
+# v5.38.0 (#10950, Vee 2026-12-08, Nathan's 90 second suggestion): transit is no longer cleaning credit for a run autovac did not dispatch. The room tracker now also records how many seconds the robot stayed in each room; at the dock a tracked room is credited as cleaned only when the stay was at least system.transit_dwell_seconds (default 90). A shorter stay stays in rooms_observed and is listed in the new rooms_transit of status.last_run (with dwell_seconds and the threshold), and the room remains due. Rooms autovac sent itself (current_run.rooms) are credited as before; a session with no dwell data keeps the old behaviour; error and camera FAIL rules are unchanged.
+# v5.37.2 (#10932, #10934): provision asks Inventory for seed_stock true explicitly (the installed set that ships with the robot is the catalog), because Inventory provision_bom now books no stock unless asked. No change in what AutoVac provisions.
+# v5.37.1 (#10771, Nathan approved Vee fix): the run-duration sensor is found by role. The explicit autovac_duration label wins, on an entity of the active vacuum own device only, and exactly one is required (two or more is ambiguous and resolves to nothing); with no label the old autovac label plus a last_clean_dur suffix still works. The learner accepts seconds, minutes and hours, rejects an unavailable or non-numeric sensor, and only uses a reading updated since the current run started, so an old duration can never teach a new run; a run with no recorded start learns nothing. The role is in setup labels, help, the manifest and the label list, and swap_robot already carries every autovac label to the replacement robot by entity name. The run-complete event reports last_clean_duration_s from the fresh figure and last_clean_duration_source.
+# v5.37.0 (#10951, #10950, #10771): (1) the 90 second start watchdog no longer clears a valid run during a Roborock mop pre-wash: when the robot own labeled status sensor entered a mop-service state after the dispatch (a wash already running before it does not count) the wait is extended to five minutes in all; the run is cleared and the push sent only if the current run is still exactly the run the check was started for (clean passes its started_at as run_started_at), so a cancel, a newer run or a fault wins; the push and the check answer say which phase timed out. (2) status.current_run is the run in flight and status.last_run is now a bounded terminal receipt of the last finished run (run_started_at, finished_at, outcome docked or error, source, rooms_requested, rooms_observed, rooms_credited, rooms_verified_completed null = unknown, verification); a run that ends in a vacuum error credits no room as cleaned, a camera FAIL still credits none, the run-complete event and the analyze answer report rooms_cleaned only for credited rooms and add rooms_requested, and last_finish_at is set whether or not rooms were credited. (3) #10771: window_fit budgets the whole run, not just the room: cleaning minutes plus 2 per room passed, a 4 minute mop pre-wash for a room that needs the mop (the Dec 5 robot took 2 min 38 s), and 4 minutes to return to the dock (an assumption, flagged as such in the evidence), with a 1.5 margin instead of 1.25 for a low-confidence shared figure; an ordinary multi-room run now teaches each credited room a shared low-confidence minutes figure (total minutes split evenly, source learned_shared) that never replaces a figure a person set or a single-room run learned.
+# v5.36.2 (#10855): the one Grocy userfield write that binds the robot entity to its machine product goes through Inventory link_field_set instead of the Grocy sutra (the provision commit already needs zenos.autovac.setup, which is also what the link needs).
+# v5.36.1 (#10855): the water and wear stock checks reads the Grocy stock and location data through Inventory instead of the Grocy sutra (stock_get_product_details); same answer. The one Grocy userfield write that binds the robot to its product still uses the sutra and is tracked separately.
+# v5.36.0 (#10942): publish read-only setup, system configuration and room configuration readouts.
+# v5.35.0 (#10942): add a house-scoped next-run Display readout.
+# v5.34.3 (#10942): document the exact-area owner bind and Display entry point.
+# v5.34.2 (#10942): declare the Display host using the Oracle KFC component shape.
+# v5.34.1 (#10942): declare household-safe readout projection in the KFC manifest.
+# v5.34.0 (#10942): declare and bind the room readiness Display readout.
 # v5.33.0 (#10788): the staged model catalog is accepted and provisions like a shipped preset. Every model in
 #   .autovac_presets_staged is provisionable: parts are matched to the bot model, and provision seeds the installed
 #   set that ships with the vacuum (bot and dock bins), with no spares. A part marked unknown or family_claim_only is
@@ -209,6 +221,9 @@
 #        autovac_dnd           → DnD binary_sensor (optional — disables runs when on)
 #        autovac_water_low     → water-low binary_sensor (optional — warns in briefing)
 #        autovac_schedule      → schedule entities that trigger runs
+#        autovac_duration      → the robot last-clean duration sensor on the vacuum own device (optional,
+#                                  a finished run teaches its rooms how long they take; the old autovac label plus
+#                                  a last_clean_dur entity id suffix still works when this label is absent)
 #        autovac_current_room  → vacuum current-room sensor (optional — enables per-room timing
 #                                  stats AND manual-run tracking, see mode=analyze)
 #        autovac_wear          → consumable wear sensors (optional — wired to catalog at provision)
@@ -301,6 +316,7 @@ script:
               - decision
               - decision_bind
               - decision_bind_scheduled
+              - display_bind
               - reelect
               - swap_robot
               - kfc_manifest
@@ -318,14 +334,19 @@ script:
         description: "Optional governance token: echoed in all responses."
         selector:
           text:
+      display_template:
+        name: Display template
+        description: "Readout ID for display_bind. Use run_readiness or room_config with an exact HA area ID. Omit area for next_run, setup_status, and system_config."
+        selector:
+          text:
       decision_template:
         name: Decision Template
         description: "decision_bind only: the decision template id (Oracle binds it; mode=decision lists them)."
         selector:
           text:
       area:
-        name: Decision Area
-        description: "decision_bind only: the room (area id or Autovac room key) a room template is about."
+        name: Template area
+        description: "Room subject for decision_bind or display_bind. Display requires an exact HA area ID. Decision binding also accepts an AutoVac room key."
         selector:
           text:
       room:
@@ -498,6 +519,44 @@ script:
       # Read by kfc_manifest (Oracle finds it on the component), mode=decision and
       # decision_bind. Advice only: no decision starts, stops or queues anything.
       - variables:
+          _av_display:
+            requires: {cert: zenos.autovac.status, level: 1}
+            templates:
+              - id: run_readiness
+                version: 1
+                purpose: Explain readiness for the next cleaning in a configured area.
+                scope: [area]
+                fields: {required: [area], optional: []}
+                returns: [presentation]
+                audience: household
+              - id: next_run
+                version: 1
+                purpose: Show the next cleaning schedule, current room election and run blockers.
+                scope: [house]
+                fields: {required: [], optional: []}
+                returns: [presentation]
+                audience: household
+              - id: setup_status
+                version: 1
+                purpose: Show robot, room and schedule wiring and optional sensor availability.
+                scope: [house]
+                fields: {required: [], optional: []}
+                returns: [presentation]
+                audience: household
+              - id: system_config
+                version: 1
+                purpose: Show current AutoVac system policy and switches.
+                scope: [house]
+                fields: {required: [], optional: []}
+                returns: [presentation]
+                audience: household
+              - id: room_config
+                version: 1
+                purpose: Show current cleaning settings for one configured room.
+                scope: [area]
+                fields: {required: [area], optional: []}
+                returns: [presentation]
+                audience: household
           _av_decision:
             requires: {cert: zenos.decision.component.autovac, level: 1}
             scheduled: true
@@ -598,7 +657,7 @@ script:
             {%- if _mode in ['configure', 'setup', 'preset', 'schedule_edit', 'schedule_add', 'schedule_remove'] -%}zenos.autovac.setup
             {%- elif _mode == 'swap_robot' and (action | default('plan', true) | string | lower | trim) in ['commit', 'resume', 'finish', 'rollback'] -%}zenos.autovac.setup
             {%- elif _mode in ['clean', 'run_elected', 'run_away', 'stop', 'queue', 'dequeue', 'clear', 'skip', 'unskip', 'ready', 'unready', 'mark_cleaned', 'pause', 'unpause', 'maintenance_set', 'maintenance_clear'] -%}zenos.autovac.operate
-            {%- elif _mode == 'summary' -%}zenos.autovac.status
+            {%- elif _mode in ['summary', 'display_bind'] -%}zenos.autovac.status
             {%- else -%}{%- endif -%}
       - if: "{{ response is not defined and _av_required_cert != '' }}"
         then:
@@ -609,7 +668,7 @@ script:
               mode: resolve_caller_identity
               required_cert: "{{ _av_required_cert }}"
               required_cert_level: 1
-              target_entity: "{{ _room if _room != '' else 'autovac' }}"
+              target_entity: "{{ (area | default('', true) | string | lower | trim) if _mode == 'display_bind' else (_room if _room != '' else 'autovac') }}"
               caller_token: "{{ _caller_token }}"
           - variables:
               _av_id_fields: >-
@@ -721,9 +780,29 @@ script:
           _last_area_ent: >-
             {%- import 'zenos_ai/zen_target_resolve.jinja' as TARGET -%}
             {{ TARGET.resolve_targets(label='autovac', domain_pattern='sensor\\..*last_clean_area') | from_json | first | default('') }}
-          _last_dur_ent: >-
+          # #10771: the run-duration sensor is found by role, not by a legacy name suffix. The
+          # explicit autovac_duration label wins, but only on an entity of the ACTIVE vacuum's own
+          # device (so a retired or second robot's sensor is never read); exactly one is required,
+          # and two or more is ambiguous and resolves to nothing rather than a guess. With no
+          # label, the old autovac label plus a last_clean_dur entity id suffix still works.
+          _dur_dev_ents: >-
+            {%- set d = device_id(_vac_ent) if _vac_ent != '' else none -%}
+            {{ device_entities(d) | list if d else [] }}
+          _dur_labeled: >-
+            {%- set all = label_entities('autovac_duration') | select('match', 'sensor\\.') | list -%}
+            {{ (all | select('in', _dur_dev_ents) | list) if _dur_dev_ents | length > 0 else all }}
+          _dur_legacy: >-
             {%- import 'zenos_ai/zen_target_resolve.jinja' as TARGET -%}
-            {{ TARGET.resolve_targets(label='autovac', domain_pattern='sensor\\..*last_clean_dur') | from_json | first | default('') }}
+            {{ TARGET.resolve_targets(label='autovac', domain_pattern='sensor\\..*last_clean_dur') | from_json }}
+          _dur_source: >-
+            {%- if _dur_labeled | length == 1 -%}label
+            {%- elif _dur_labeled | length > 1 -%}ambiguous
+            {%- elif _dur_legacy | length > 0 -%}legacy
+            {%- else -%}none{%- endif -%}
+          _last_dur_ent: >-
+            {%- if _dur_source == 'label' -%}{{ _dur_labeled | first }}
+            {%- elif _dur_source == 'legacy' -%}{{ _dur_legacy | first }}
+            {%- else -%}{%- endif -%}
           _last_start_ent: >-
             {%- import 'zenos_ai/zen_target_resolve.jinja' as TARGET -%}
             {{ TARGET.resolve_targets(label='autovac', domain_pattern='sensor\\..*last_clean_start') | from_json | first | default('') }}
@@ -775,6 +854,7 @@ script:
                   'autovac_schedule':     label_entities('autovac_schedule') | list,
                   'autovac_current_room': label_entities('autovac_current_room') | select('match', 'sensor\.') | list | first | default('NOT WIRED (optional)'),
                   'autovac_status':       label_entities('autovac_status') | select('match', 'sensor\.') | list | first | default('NOT WIRED (optional)'),
+                  'autovac_duration':     ({'entity': _last_dur_ent, 'source': _dur_source} if _last_dur_ent != '' else ('AMBIGUOUS: more than one sensor carries autovac_duration on the robot device' if _dur_source == 'ambiguous' else 'NOT WIRED (optional)')),
                   'autovac_wear':         label_entities('autovac_wear') | list
                 } }}
               _help_schedules: >-
@@ -833,6 +913,7 @@ script:
                     'decision': 'The decision templates Autovac declares (zero inference). Ask them through zen_dojotools_oracle mode=decide host=autovac: autovac_summary_refresh; room_candidate, route_disruption and window_fit with area=<room>. window_fit needs the room minutes: mode=configure room=<room> config={"minutes": N} (0 clears), or a run that cleans only that room records them. Advice only.',
                     'reelect': 'Look again at which rooms could be cleaned now (decision mode on; at most every 5 minutes). Asks the room templates unattended and keeps the latest answer, shown by mode=decision as last_reelection. Runs hourly and when the home mode or the number of people home changes. Also suggests groups of good rooms on one floor that fit one run. Advice only unless opportunistic dispatch is turned on (see opportunistic).',
                     'opportunistic': 'OFF by default. System: mode=configure config={"opportunistic_dispatch":"preview"} (every layer runs and logs, nothing is sent) or "on" (sends), "off" turns it off. Room: mode=configure room=<room> config={"opportunistic":true} opts that room in (false opts out); no room is opted in for you. After a re-election the first opted-in room whose candidate answer is clean_now, route is clear and window fits (an unknown or insufficient answer never dispatches), outside any blackout, is sent as a clean through the shared act emitter: the kill switch, the Autovac emit cert at stage e and the declared act all still apply, the room must be vacant and the robot docked. At most one dispatch an hour. mode=decision last_reelection shows what it did or why not.',
+                    'display_bind': 'Read-only household readouts: run_readiness and room_config take an exact HA area ID. next_run, setup_status and system_config take no area. Setup and configuration readouts only display current values. Discover it through Display mode=templates host=autovac. Display calls this binder internally with the initiating caller; the KFC declaration requires AutoVac Status.',
                     'decision_bind': 'Called by Oracle to bind a template to evidence; decision_bind_scheduled for the unattended run. Rules settle blocked, occupied and unknown cases without a model.',
                     'summary': 'Read-only scored view for the autovac component and for anyone who needs the short answer: urgency (0-5), action_required (3 or more), reasons, vacuum_state, battery_pct, can_run_now and blockers, elected_rooms, due_rooms, overdue_rooms, next_schedule, dnd, paused_today, out_of_service, watch_entities. Never acts. Needs zenos.autovac.status.',
                     'run_elected': 'Fire all currently elected rooms now. dry_run=true previews election + sends Postman notification without starting the vacuum. Use to test election logic.',
@@ -924,6 +1005,7 @@ script:
                     'autovac_dnd': 'Optional. Binary sensor. Gates all runs while on.',
                     'autovac_water_low': 'Optional. Binary sensor. Triggers water_low_action behavior.',
                     'autovac_current_room': 'Optional. Current-room sensor. Enables per-room timing stats.',
+                    'autovac_duration': 'Optional. The robot own last-clean duration sensor (a number with a unit of seconds, minutes or hours, e.g. core roborock Cleaning time). It must sit on the same HA device as the autovac vacuum; two on one device is ambiguous and none is used. Lets a finished run teach its rooms how long they take (only a reading updated since that run started is used). Without the label an entity labeled autovac whose id ends last_clean_dur is still found.',
                     'autovac_status': 'Optional. The robot status sensor (e.g. core roborock sensor.<name>_status). Lets a mop-wash or other servicing dock keep the run open instead of ending it.',
                     'autovac_wear': 'Optional (auto-applied at provision). Roborock wear sensors for IoT→ERP wear loop.',
                     'Zen Household Cabinet': 'REQUIRED (system label). Cabinet sensor must exist.'
@@ -1198,7 +1280,7 @@ script:
                and _av_read_val is mapping and ('rooms' in _av_read_val or 'system' in _av_read_val) }}
       - if: >-
           {{ response is not defined and not _av_drawer_missing and not _av_read_ok
-             and _mode not in ['help', 'status', 'health', 'inspect', 'tool_manifest', 'kfc_manifest', 'summary', 'decision', 'decision_bind', 'decision_bind_scheduled', 'run_state', 'schedule', 'schedule_blocks', 'maintenance_get', 'register', 'unregister', 'stacks_by_anchor'] }}
+             and _mode not in ['help', 'status', 'health', 'inspect', 'tool_manifest', 'kfc_manifest', 'summary', 'decision', 'display_bind', 'decision_bind', 'decision_bind_scheduled', 'run_state', 'schedule', 'schedule_blocks', 'maintenance_get', 'register', 'unregister', 'stacks_by_anchor'] }}
         then:
           - variables:
               response:
@@ -1383,7 +1465,7 @@ script:
               # every label object the tool can use (core, schedule layers, day scopes);
               # create_labels makes only the ones Home Assistant does not have yet
               _labels_to_create: >-
-                {%- set want = ['autovac', 'autovac_dnd', 'autovac_water_low', 'autovac_schedule', 'autovac_current_room', 'autovac_status',
+                {%- set want = ['autovac', 'autovac_dnd', 'autovac_water_low', 'autovac_schedule', 'autovac_current_room', 'autovac_status', 'autovac_duration',
                                 'autovac_room_schedule', 'autovac_blackout', 'autovac_weekday', 'autovac_weekend',
                                 'autovac_mon', 'autovac_tue', 'autovac_wed', 'autovac_thu', 'autovac_fri', 'autovac_sat', 'autovac_sun'] -%}
                 {{ want | reject('in', labels() | list) | list }}
@@ -1986,13 +2068,40 @@ script:
       # does, and the run clean recorded is still there, the run is cleared
       # (a fresh read, so nothing written in between is lost) and a push says
       # so. Nobody waits on this: clean answers dispatched straight away.
+      # #10951: a Roborock accepts a dispatch, washes the mop first (status washing_the_mop, vacuum
+      # still docked) and only then cleans, which can take over two minutes. When the robot's own
+      # labeled status sensor entered a mop-service state AFTER this dispatch (a wash already
+      # running before it does not count), the wait is extended to five minutes in all, no more.
+      # The run is cleared and the push sent only if the current run is still exactly the run this
+      # check was started for (a cancel, a newer run or a fault wins), and the push says which
+      # phase timed out.
       - if: "{{ response is not defined and _mode == 'start_check' }}"
         then:
+          - variables:
+              _sc_t0: "{{ now() }}"
+              _sc_run_id: "{{ run_started_at | default('', true) | string }}"
+              _sc_dev: >-
+                {%- set d = device_id(_vac_ent) if _vac_ent != '' else none -%}
+                {{ device_entities(d) | list if d else [] }}
+              _sc_stat_ent: "{{ (label_entities('autovac_status') | select('match', 'sensor\\.') | select('in', _sc_dev) | list | first) | default('', true) }}"
+              _sc_prep: false
           - wait_template: "{{ _vac_ent != '' and states(_vac_ent) in ['cleaning', 'returning', 'paused'] }}"
             timeout: "00:01:30"
             continue_on_timeout: true
           - variables:
               _sc_started: "{{ wait.completed if wait is defined else false }}"
+          - if: >-
+              {{ not _sc_started and _sc_stat_ent != ''
+                 and states(_sc_stat_ent) in ['going_to_wash_the_mop', 'attaching_the_mop', 'detaching_the_mop', 'washing_the_mop']
+                 and ((expand(_sc_stat_ent) | first).last_changed >= _sc_t0) }}
+            then:
+              - variables:
+                  _sc_prep: true
+              - wait_template: "{{ _vac_ent != '' and states(_vac_ent) in ['cleaning', 'returning', 'paused', 'error'] }}"
+                timeout: "00:03:30"
+                continue_on_timeout: true
+              - variables:
+                  _sc_started: "{{ states(_vac_ent) in ['cleaning', 'returning', 'paused'] }}"
           - if: "{{ not _sc_started }}"
             then:
               - action: script.zen_sutra_filecabinet
@@ -2008,7 +2117,7 @@ script:
               - variables:
                   _sc_ok: "{{ _sc_fc is mapping and _sc_fc.get('status', '') == 'success' and _sc_val is mapping and 'rooms' in _sc_val and 'system' in _sc_val }}"
                   _sc_run: "{{ (_sc_val.get('system', {}) if _sc_val is mapping else {}).get('current_run', {}) }}"
-              - if: "{{ _sc_ok and _sc_run is mapping and _sc_run | length > 0 and states(_vac_ent) not in ['cleaning', 'returning', 'paused'] }}"
+              - if: "{{ _sc_ok and _sc_run is mapping and _sc_run | length > 0 and states(_vac_ent) not in ['cleaning', 'returning', 'paused'] and (_sc_run_id == '' or (_sc_run.get('started_at', '') | string) == _sc_run_id) }}"
                 then:
                   - action: script.zen_sutra_filecabinet
                     data:
@@ -2024,7 +2133,8 @@ script:
                       title: "Autovac — Run Didn't Start"
                       message: >-
                         {{ (state_attr(_vac_ent, 'friendly_name') or 'The vacuum') }} was sent to clean
-                        {{ rooms | default('', true) | replace(',', ', ') }} but has not started after 90 seconds
+                        {{ rooms | default('', true) | replace(',', ', ') }} but has not started after
+                        {{ '5 minutes (it was preparing, washing the mop, and never began cleaning)' if _sc_prep else '90 seconds' }}
                         (it is {{ states(_vac_ent) }}). The run was cleared; nothing was marked cleaned.
                         Check the robot, or that each room's area is mapped to the robot's segments.
                       urgency: 4
@@ -2033,6 +2143,7 @@ script:
           - variables:
               response: >-
                 {{ {'mode': 'start_check', 'result': 'started' if _sc_started else 'did_not_start',
+                    'phase': ('started_after_preparing' if _sc_prep else 'started') if _sc_started else ('preparation_timed_out' if _sc_prep else 'no_activity'),
                     'rooms': rooms | default('', true), 'vacuum_state': states(_vac_ent) if _vac_ent != '' else none} }}
 
       # ---- swap_robot: replace the household robot (#10743) ---------------------
@@ -3421,13 +3532,15 @@ script:
                         then:
                           - if:
                               - condition: template
-                                value_template: "{{ states('script.zen_sutra_grocy') in ['on', 'off'] }}"
+                                value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
                             then:
-                              - action: script.zen_sutra_grocy
+                              - action: script.zen_dojotools_inventory
                                 data:
-                                  action_type: put
-                                  endpoint: "/userfields/products/{{ _prov_mpid }}"
-                                  payload: "{{ {'ha_entity_id': _vac_ent} | tojson }}"
+                                  mode: link_field_set
+                                  entity: products
+                                  field_name: ha_entity_id
+                                  product_id: "{{ _prov_mpid }}"
+                                  link_value: "{{ _vac_ent }}"
                                 response_variable: _prov_uf_raw
 
                       # Step 3-6: BOM provision (product+chore+label+seed via provision_bom)
@@ -3460,7 +3573,8 @@ script:
                             {{ {
                               'robot_name':      _prov_robot_name,
                               'ha_labels':       'autovac,autovac_part',
-                              'chore_ha_labels': 'autovac,autovac_chore'
+                              'chore_ha_labels': 'autovac,autovac_chore',
+                              'seed_stock': true
                             } | combine({'parts': ns.parts}) | tojson }}
                       - if:
                           - condition: template
@@ -3999,15 +4113,15 @@ script:
                             _sw_product_id: "{{ repeat.item.part.product_id | int(none) }}"
                         - if:
                             - condition: template
-                              value_template: "{{ states('script.zen_sutra_grocy') in ['on', 'off'] }}"
+                              value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
                           then:
-                            - action: script.zen_sutra_grocy
+                            - action: script.zen_dojotools_inventory
                               data:
-                                action_type: read
-                                endpoint: "stock/products/{{ _sw_product_id }}"
+                                mode: stock_get_product_details
+                                product_id: "{{ _sw_product_id }}"
                               response_variable: _sw_stock_raw
                         - variables:
-                            _sw_stock_content: "{{ _sw_stock_raw['result']['content'] | default({}, true) }}"
+                            _sw_stock_content: "{{ (_sw_stock_raw.get('result', {}) if _sw_stock_raw is mapping else {}) | default({}, true) }}"
                         - variables:
                             _sw_stock_amt: "{{ _sw_stock_content.get('stock_amount', 0) | int(0) }}"
                         - if: "{{ _sw_stock_amt == 0 and _sw_pv.get('reorder_enabled', true) }}"
@@ -4159,15 +4273,15 @@ script:
                           _cw_product_id: "{{ _cw_part.get('product_id') | int(none) }}"
                       - if:
                           - condition: template
-                            value_template: "{{ states('script.zen_sutra_grocy') in ['on', 'off'] }}"
+                            value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
                         then:
-                          - action: script.zen_sutra_grocy
+                          - action: script.zen_dojotools_inventory
                             data:
-                              action_type: read
-                              endpoint: "stock/products/{{ _cw_product_id }}"
+                              mode: stock_get_product_details
+                              product_id: "{{ _cw_product_id }}"
                             response_variable: _cw_stock_raw
                       - variables:
-                          _cw_stock_content: "{{ _cw_stock_raw['result']['content'] | default({}, true) }}"
+                          _cw_stock_content: "{{ (_cw_stock_raw.get('result', {}) if _cw_stock_raw is mapping else {}) | default({}, true) }}"
                       - variables:
                           _cw_stock_amt: "{{ _cw_stock_content.get('stock_amount', 0) | int(0) }}"
                           _cw_wear_val:  "{{ (_cw_wear_norm | float(none)) | round(1) if (_cw_wear_norm | float(none)) is not none else -1 }}"
@@ -4344,6 +4458,8 @@ script:
                                   - variables:
                                       _vacuum_service: >-
                                         {{ 'xiaomi_miio.vacuum_clean_segment' }}
+                                  - variables:
+                                      _clean_run_started: "{{ now().isoformat() }}"
                                   - action: script.zen_sutra_filecabinet
                                     data:
                                       mode: update
@@ -4353,7 +4469,7 @@ script:
                                       value: >-
                                         {{ {'rooms': _av_rooms, 'system': _av_system | combine({
                                               'current_run': {
-                                                'started_at': now().isoformat(),
+                                                'started_at': _clean_run_started,
                                                 'schedule_entity_id': 'manual',
                                                 'rooms': _clean_rooms,
                                                 'segments': _segments,
@@ -4397,6 +4513,7 @@ script:
                                       variables:
                                         mode: start_check
                                         rooms: "{{ _clean_rooms | join(',') }}"
+                                        run_started_at: "{{ _clean_run_started }}"
                                     continue_on_error: true
                                   - variables:
                                       response: >-
@@ -4905,7 +5022,11 @@ script:
                 {%- elif 'AUTOVAC: ATTENTION' in _ca -%}attention
                 {%- elif 'AUTOVAC: SUCCESS' in _ca -%}success
                 {%- else -%}unknown{%- endif -%}
-              _stamp_last_cleaned: "{{ _cam_ent == '' or _cam_verdict != 'fail' }}"
+              # #10950: a run that ended in a vacuum error credits no room as cleaned (nothing
+              # independently shows which rooms were finished before the fault), and a camera
+              # FAIL still credits none. Both rooms stay due; the receipt says what was
+              # requested, observed and credited.
+              _stamp_last_cleaned: "{{ (_cam_ent == '' or _cam_verdict != 'fail') and _trigger_id != 'error' }}"
           - variables:
               # Fall back to the manual-run room tracker (session_rooms, built
               # off the current-room sensor by the cleaning_started/
@@ -4913,17 +5034,46 @@ script:
               # run itself and current_run.rooms is empty -- this closes the
               # loop so a manually-started clean still gets last_cleaned
               # stamped and falls out of election.
+              # #10950 (Vee, Nathan: about 90 seconds of continuous presence): a room the robot only crossed is
+              # a visit, not a cleaned room. For a run autovac did not dispatch itself, a room tracked
+              # by the room tracker is credited only when the robot stayed in it at least
+              # system.transit_dwell_seconds (default 90); a shorter stay stays in rooms_observed and
+              # rooms_transit and the room remains due. Rooms autovac itself sent (current_run.rooms) are
+              # credited as before. A session with no dwell data at all (tracked before this change)
+              # keeps the old behaviour.
+              _dwell_thr: "{{ _av_system.get('transit_dwell_seconds', 90) | int(90) }}"
+              _dwell_all: >-
+                {%- set dw = _av_system.get('session_room_dwell', {}) if _av_system.get('session_room_dwell') is mapping else {} -%}
+                {%- set cur = (_av_system.get('session_current_room', '') or '') | string -%}
+                {%- set since = (_av_system.get('session_current_since', '') or '') | string -%}
+                {%- set tail = ((now() - as_datetime(since)).total_seconds()) if (cur != '' and since != '') else 0 -%}
+                {{ dict(dw, **({cur: ((dw.get(cur, 0) | float(0)) + tail) | round(0)} if cur != '' else {})) }}
+              _session_credit: >-
+                {%- set ns = namespace(l=[]) -%}
+                {%- for r in (_av_system.get('session_rooms', []) or []) if ((_dwell_all | length) == 0) or ((_dwell_all.get(r, 0) | float(0)) >= (_dwell_thr | int(90))) -%}
+                  {%- set ns.l = ns.l + [r] -%}
+                {%- endfor -%}
+                {{ ns.l }}
               _run_rooms: >-
                 {{ _current_run.get('rooms', []) if (_current_run.get('rooms', []) | length > 0)
-                   else _av_system.get('session_rooms', []) }}
-              # How long one room takes, learned only from a run that cleaned that room alone.
-              # 0 = nothing to learn (unit unknown, or outside 1 to 240 minutes).
+                   else _session_credit }}
+              # The minutes the finished run took, from the robot's own duration sensor. 0 = nothing to
+              # learn: no sensor, a sensor that is unavailable or not a number, a unit that is not
+              # seconds, minutes or hours, a figure outside 1 to 240 minutes, or (#10771) a reading
+              # that was not updated since THIS run started, so a previous run's duration can never
+              # teach a new run. A run with no recorded start cannot be correlated and learns nothing.
               _learned_minutes: >-
-                {%- set raw = states(_last_dur_ent) | float(0) if _last_dur_ent != '' else 0 -%}
-                {%- set unit = (state_attr(_last_dur_ent, 'unit_of_measurement') | default('', true) | string | lower) if _last_dur_ent != '' else '' -%}
-                {%- set div = {'s': 60, 'min': 1, 'h': 1 / 60}.get(unit) -%}
-                {%- set m = (raw / div) | round(0) | int if div else 0 -%}
-                {{ m if 1 <= m <= 240 else 0 }}
+                {%- set ent = _last_dur_ent -%}
+                {%- set st = states(ent) if ent != '' else '' -%}
+                {%- set raw = (st | float(none)) if st not in ['', 'unknown', 'unavailable', 'none'] else none -%}
+                {%- set unit = (state_attr(ent, 'unit_of_measurement') | default('', true) | string | lower) if ent != '' else '' -%}
+                {%- set div = {'s': 60, 'sec': 60, 'seconds': 60, 'min': 1, 'minutes': 1, 'h': 1 / 60, 'hr': 1 / 60, 'hours': 1 / 60}.get(unit) -%}
+                {%- set started = (_current_run.get('started_at', '') if _current_run is mapping else '') | default('', true) | string -%}
+                {%- set obj = (expand(ent) | first | default(none)) if ent != '' else none -%}
+                {%- set upd = (obj.last_reported or obj.last_updated) if obj is not none else none -%}
+                {%- set fresh = started != '' and upd is not none and (as_datetime(started) is not none) and upd >= as_datetime(started) -%}
+                {%- set m = ((raw / div) | round(0) | int) if (raw is not none and div) else 0 -%}
+                {{ m if (fresh and 1 <= m <= 240) else 0 }}
           - variables:
               _updated_rooms: >-
                 {%- set ns = namespace(r=_av_rooms) -%}
@@ -4937,7 +5087,14 @@ script:
                       })}) -%}
                       {#- A figure a person set is never overwritten. -#}
                       {%- if _run_rooms | length == 1 and _learned_minutes | int(0) > 0 and ns.r[rn].get('minutes_source') != 'set' -%}
-                        {%- set ns.r = ns.r | combine({rn: ns.r[rn] | combine({'minutes': _learned_minutes | int, 'minutes_source': 'learned'})}) -%}
+                        {%- set ns.r = ns.r | combine({rn: ns.r[rn] | combine({'minutes': _learned_minutes | int, 'minutes_source': 'learned', 'minutes_confidence': 'high'})}) -%}
+                      {#- #10771: an ordinary multi-room run teaches a shared, low-confidence figure: the
+                          run's total minutes (which include the mop wash, any service stop and the return to
+                          the dock, so they overstate rather than understate) split evenly over the rooms the
+                          run was credited for. It never replaces a figure a person set or a single-room run
+                          learned, and window_fit gives it a bigger safety margin. -#}
+                      {%- elif _run_rooms | length > 1 and _learned_minutes | int(0) > 0 and ns.r[rn].get('minutes_source') not in ['set', 'learned'] -%}
+                        {%- set ns.r = ns.r | combine({rn: ns.r[rn] | combine({'minutes': ([(_learned_minutes | int(0) / (_run_rooms | length)) | round(0, 'ceil') | int, 1] | max), 'minutes_source': 'learned_shared', 'minutes_confidence': 'low'})}) -%}
                       {%- endif -%}
                     {%- else -%}
                       {%- set ns.r = ns.r | combine({rn: ns.r[rn] | combine({
@@ -4948,6 +5105,26 @@ script:
                   {%- endif -%}
                 {%- endfor -%}
                 {{ ns.r }}
+          # #10950: the terminal receipt of this run, kept in system.last_run until the next run
+          # ends. Requested rooms (what was sent), observed rooms (what the room tracker saw the
+          # robot in: a visit, not a finished clean) and credited rooms (what was stamped
+          # cleaned) are kept apart; verified_completed stays null (unknown) because the robot
+          # does not report per-segment completion here, and verification names the only
+          # evidence there is (the camera verdict).
+          - variables:
+              _last_run_receipt: >-
+                {{ {'run_started_at': ((_current_run.get('started_at') if _current_run is mapping else none) or none),
+                    'finished_at': now().isoformat(),
+                    'outcome': 'error' if _trigger_id == 'error' else 'docked',
+                    'source': ((_current_run.get('schedule_entity_id') if _current_run is mapping else none) or 'untracked'),
+                    'rooms_requested': ((_current_run.get('rooms', []) if _current_run is mapping else []) or []),
+                    'rooms_observed': (_av_system.get('session_rooms', []) or []),
+                    'rooms_transit': ([] if (_current_run.get('rooms', []) | length > 0) else ((_av_system.get('session_rooms', []) or []) | reject('in', _run_rooms) | list)),
+                    'dwell_seconds': _dwell_all,
+                    'transit_dwell_seconds': _dwell_thr,
+                    'rooms_credited': (_run_rooms if _stamp_last_cleaned else []),
+                    'rooms_verified_completed': none,
+                    'verification': ('camera_' ~ _cam_verdict) if _cam_ent != '' else 'none'} }}
           - if: "{{ _run_rooms | length > 0 }}"
             then:
               # session_rooms only clears when this pass actually
@@ -4969,8 +5146,9 @@ script:
                   value: >-
                     {{ {'rooms': _updated_rooms, 'system': _av_system | combine(
                         {'current_run': {}, 'session_rooms': [], 'session_rooms_updated_at': '',
-                         'last_finish_at': now().isoformat()} if _stamp_last_cleaned
-                        else {'current_run': {}}
+                         'session_room_dwell': {}, 'session_current_room': '', 'session_current_since': '',
+                         'last_finish_at': now().isoformat(), 'last_run': _last_run_receipt} if _stamp_last_cleaned
+                        else {'current_run': {}, 'last_finish_at': now().isoformat(), 'last_run': _last_run_receipt}
                     )} | tojson }}
             else:
               - alias: Clear stale current_run when no rooms were tracked
@@ -5067,9 +5245,11 @@ script:
               event:
                 kind: autovac_run_complete
                 status: "{{ 'error' if _trigger_id == 'error' else 'complete' }}"
-                rooms_cleaned: "{{ _run_rooms }}"
+                rooms_cleaned: "{{ _run_rooms if _stamp_last_cleaned else [] }}"
+                rooms_requested: "{{ _run_rooms }}"
                 last_clean_area_m2: "{{ states(_last_area_ent) | float(0) if _last_area_ent != '' else 0 }}"
-                last_clean_duration_s: "{{ states(_last_dur_ent) | int(0) if _last_dur_ent != '' else 0 }}"
+                last_clean_duration_s: "{{ (_learned_minutes | int(0)) * 60 }}"
+                last_clean_duration_source: "{{ _dur_source }}"
                 analysis: "{{ _cam_analysis }}"
                 camera_verdict: "{{ _cam_verdict }}"
                 last_cleaned_stamped: "{{ _stamp_last_cleaned }}"
@@ -5077,7 +5257,8 @@ script:
               response: >-
                 {{ {'mode': 'analyze', 'result': 'ok', 'caller_token': _caller_token,
                     'status': ('error' if _trigger_id == 'error' else 'complete'),
-                    'rooms_cleaned': _run_rooms,
+                    'rooms_cleaned': _run_rooms if _stamp_last_cleaned else [],
+                    'rooms_requested': _run_rooms,
                     'camera_used': _cam_ent != '',
                     'camera_verdict': _cam_verdict,
                     'last_cleaned_stamped': _stamp_last_cleaned,
@@ -5637,6 +5818,7 @@ script:
                       mode: summary
                   trigger_subscriptions: "daily_midnight,ha_start,force_summary"
                   decision: "{{ _av_decision }}"
+                  display: "{{ _av_display }}"
                   drift_threshold: 30
                   emission_cooldown_minutes: 120
                   meta:
@@ -5993,17 +6175,17 @@ script:
               {%- import 'zenos_ai/zenos_manifest.jinja' as MF -%}
               {%- set _tm = MF.tool_manifest(
                 tool='zen_dojotools_autovac',
-                summary='Robot vacuum control and status',
+                summary='Robot vacuum control and status with readiness, schedule, setup and configuration Display templates',
                 display_name='Autovac',
                 tier='dojotools',
-                version='5.33.0',
+                version='5.38.0',
                 health=_autovac_health,
                 required_labels=['autovac'],
-                optional_labels=['autovac_battery','autovac_dnd','autovac_water_low','autovac_schedule','autovac_current_room','autovac_status','autovac_wear','autovac_calendar','autovac_error_detail'],
+                optional_labels=['autovac_battery','autovac_dnd','autovac_water_low','autovac_schedule','autovac_current_room','autovac_status','autovac_duration','autovac_wear','autovac_calendar','autovac_error_detail'],
                 consumes=['household_cabinet:autovac'],
                 returns='status|setup|configure|queue|clean|run|briefing|consumables|check_wear|cleaning_evidence|maintenance results',
                 failure_policy='return error shape',
-                modes=['status','summary','decision','decision_bind','decision_bind_scheduled','reelect','help','setup','queue','dequeue','clear','skip','unskip','ready','unready','mark_cleaned','configure','preset','consumables','check_wear','pause','unpause','clean','run_elected','run_away','stop','run_state','run','schedule','schedule_blocks','schedule_edit','schedule_add','schedule_remove','analyze','briefing','handle_ack','nightly_reset','morning_reset','kfc_manifest','stacks_by_anchor','register','unregister','health','inspect','tool_manifest','maintenance_set','maintenance_clear','maintenance_get'],
+                modes=['status','summary','display_bind','decision','decision_bind','decision_bind_scheduled','reelect','help','setup','queue','dequeue','clear','skip','unskip','ready','unready','mark_cleaned','configure','preset','consumables','check_wear','pause','unpause','clean','run_elected','run_away','stop','run_state','run','schedule','schedule_blocks','schedule_edit','schedule_add','schedule_remove','analyze','briefing','handle_ack','nightly_reset','morning_reset','kfc_manifest','stacks_by_anchor','register','unregister','health','inspect','tool_manifest','maintenance_set','maintenance_clear','maintenance_get'],
                 icon='mdi:robot-vacuum',
                 color='teal',
                 stripe=3,
@@ -6013,7 +6195,7 @@ script:
                 seed_modes=['summary@zenos.autovac.status:1'],
                 caller_token='{{ _caller_token }}'
               ) | from_json -%}
-              {{- _tm | combine({'provider_key': 'autovac', 'register_mode': 'register', 'decision': true, 'kfc_manifest': true, 'certs_required': [{
+              {{- _tm | combine({'provider_key': 'autovac', 'register_mode': 'register', 'decision': true, 'display': true, 'kfc_manifest': true, 'certs_required': [{
                   'cert': 'zenos.decision.component.autovac', 'display_name': 'Autovac Decisions', 'max_level': 1, 'st_ok': 'ic',
                   'description': "Use the vacuum's decision templates through Oracle",
                   'detail': 'Lets the agent ask Oracle the Autovac templates (autovac_summary_refresh, room_candidate, route_disruption, window_fit). Needs zenos.decision.use and the operator decision switch; binding also needs zenos.autovac.status. Advice only: never starts or queues a run.',
@@ -6182,7 +6364,10 @@ script:
                 'minimum_battery':  _av_system.get('minimum_battery', 20) | int(20),
                 'opportunistic_dispatch': _av_system.get('opportunistic_dispatch', 'off')
               } }}
-            _last_run: "{{ _av_system.get('current_run', none) }}"
+            # #10950: status.current_run is the run in flight (empty when idle) and status.last_run
+            # is the terminal receipt of the last finished run (empty until one has finished).
+            _current_run_report: "{{ _av_system.get('current_run', {}) or {} }}"
+            _last_run: "{{ _av_system.get('last_run', {}) or {} }}"
         - if: "{{ label_entities('autovac_calendar') | list | length > 0 }}"
           then:
             - action: calendar.get_events
@@ -6486,6 +6671,107 @@ script:
                       reason: "{{ _lk_skip | trim }}"
                       caller_token: "{{ _caller_token }}"
         # ── KF6.5 mode=decision (zero inference) ───────────────────────
+        - if: "{{ response is not defined and _mode == 'display_bind' }}"
+          then:
+            - variables:
+                _display_area: "{{ area | default('', true) | string | lower | trim }}"
+                _display_template: "{{ display_template | default('', true) | string | lower | trim }}"
+                response: >-
+                  {%- set t = _av_display.templates | selectattr('id', 'eq', _display_template) | first | default(none) -%}
+                  {%- set ns = namespace(matches=[]) -%}
+                  {%- set scope = t.scope[0] if t is mapping else '' -%}
+                  {%- set error = 'unknown_template' if not scope else
+                      ('needs_input' if scope == 'area' and not _display_area else
+                        ('unsupported_scope' if scope == 'house' and _display_area else '')) -%}
+                  {%- if not error and scope == 'area' and _display_area in areas() -%}
+                    {%- for d in _room_decisions if (_av_rooms.get(d.room, {}).get('area_id') or d.room) == _display_area -%}
+                      {%- set ns.matches = ns.matches + [d] -%}
+                    {%- endfor -%}
+                  {%- endif -%}
+                  {%- set error = error or ('unavailable' if _display_template in ['system_config', 'room_config'] and not _av_read_ok else
+                    ('unknown_target' if scope == 'area' and ns.matches | length != 1 else '')) -%}
+                  {%- if error -%}
+                    {{ {'status': 'error', 'outcome': error, 'required': ['area'] if error == 'needs_input' else []} }}
+                  {%- elif t.id in ['setup_status', 'system_config', 'room_config'] -%}
+                    {%- if t.id == 'setup_status' -%}
+                      {%- set schedules = label_entities('autovac_schedule') | list -%}
+                      {%- set water_live = _water_low_ents | select('has_value') | list -%}
+                      {%- set items = [
+                        {'label': 'Vacuum', 'value': 'Not linked' if not _vac_ent else ('Available' if has_value(_vac_ent) else 'Unavailable')},
+                        {'label': 'Configuration', 'value': 'Readable' if _av_read_ok else ('Missing' if _av_drawer_missing else 'Unreadable')},
+                        {'label': 'Rooms', 'value': (_av_rooms | count | string) ~ ' configured' if _av_read_ok else 'Unavailable'},
+                        {'label': 'Global schedules', 'value': (schedules | count | string) ~ ' labeled', 'detail': (schedules | select('has_value') | list | count | string) ~ ' reporting state'},
+                        {'label': 'Cleaning target', 'value': ('Home Assistant areas' if _use_clean_area else 'Vacuum segments') if _vac_ent else 'Unavailable'},
+                        {'label': 'Battery', 'value': 'Reporting' if _battery_known else 'Unavailable'},
+                        {'label': 'Current-room sensor', 'value': 'Reporting' if _current_room_live else ('Unavailable' if _current_room_ent else 'Not linked')},
+                        {'label': 'Optional DND and water sensors', 'value': 'DND: ' ~ ('reporting' if _dnd_ent and has_value(_dnd_ent) else 'unavailable')
+                           ~ ', Water: ' ~ ('reporting' if water_live else 'unavailable')}
+                      ] -%}
+                      {%- set title = 'AutoVac setup status' -%}
+                    {%- elif t.id == 'system_config' -%}
+                      {%- set cfg = _system_config -%}
+                      {%- set items = [
+                        {'label': 'AutoVac', 'value': 'Enabled' if cfg.enabled else 'Disabled'},
+                        {'label': 'Paused today', 'value': 'Yes' if cfg.pause_today else 'No'},
+                        {'label': 'Minimum battery', 'value': (cfg.minimum_battery | string) ~ '%'},
+                        {'label': 'Low-water policy', 'value': cfg.water_low_action | string | title | truncate(100, true, '')},
+                        {'label': 'Run when away', 'value': 'On' if _av_system.get('run_on_away', false) | bool(false) else 'Off'},
+                        {'label': 'Opportunistic dispatch', 'value': cfg.opportunistic_dispatch | string | title | truncate(100, true, '')},
+                        {'label': 'Briefing push', 'value': 'On' if _av_system.get('briefing_push', true) | bool(true) else 'Off'},
+                        {'label': 'Run notices', 'value': 'On' if _av_system.get('run_notices', true) | bool(true) else 'Off'}
+                      ] -%}
+                      {%- set title = 'AutoVac system configuration' -%}
+                    {%- else -%}
+                      {%- set d = ns.matches[0] -%}
+                      {%- set cfg = _av_rooms[d.room] -%}
+                      {%- set minutes = cfg.get('minutes', 0) | int(0) -%}
+                      {%- set items = [
+                        {'label': 'Scheduled cleaning', 'value': 'Enabled' if d.enabled else 'Disabled'},
+                        {'label': 'Cleaning interval', 'value': (d.days_between | string) ~ ' days'},
+                        {'label': 'Ready confirmation', 'value': 'Required' if d.requires_ready else 'Not required'},
+                        {'label': 'Mopping', 'value': 'Required' if cfg.get('requires_mop', false) | bool(false) else 'Not required'},
+                        {'label': 'Cleaning while occupied', 'value': 'Allowed' if d.allow_occupied else 'Blocked'},
+                        {'label': 'Opportunistic cleaning', 'value': 'Enabled' if d.opportunistic else 'Disabled'},
+                        {'label': 'Expected duration', 'value': (minutes | string) ~ ' min' if minutes > 0 else 'Not set'},
+                        {'label': 'Cleaning target', 'value': 'Home Assistant area' if _use_clean_area else ('Segment ' ~ d.segment if d.segment else 'Not set')}
+                      ] -%}
+                      {%- set title = (area_name(_display_area) or _display_area)[:95] ~ ' AutoVac configuration' -%}
+                    {%- endif -%}
+                    {{ {'status': 'ok', 'owner': 'autovac', 'template': t.id, 'version': t.version,
+                        'subject': {'type': 'house'} if scope == 'house' else {'type': 'area', 'id': _display_area},
+                        'presentation': {'title': title, 'items': items, 'source': 'AutoVac'}} }}
+                  {%- elif scope == 'house' -%}
+                    {%- set seconds = _next_schedule.get('in_seconds', -1) | int(-1) if _next_schedule is mapping else -1 -%}
+                    {%- set next_time = (now().timestamp() + seconds) | timestamp_custom('%a %I:%M %p', true) if seconds >= 0 else
+                        ('Time unavailable' if _next_schedule is mapping else 'No upcoming run found') -%}
+                    {%- set planned = _elected | map(attribute='room') | list -%}
+                    {%- set room_names = namespace(items=[]) -%}
+                    {%- for key in planned[:4] -%}
+                      {%- set aid = _av_rooms.get(key, {}).get('area_id') or key -%}
+                      {%- set room_names.items = room_names.items + [(area_name(aid) or (key | replace('_', ' ') | title))[:32]] -%}
+                    {%- endfor -%}
+                    {%- set detail = room_names.items | join(', ') ~ (', +' ~ (planned | count - 4) ~ ' more' if planned | count > 4 else '') -%}
+                    {%- set items = [
+                        {'label': 'Next scheduled run', 'value': next_time},
+                        {'label': 'Currently elected', 'value': (planned | count | string) ~ ' rooms', 'detail': detail},
+                        {'label': 'Run readiness', 'value': 'Ready now' if _run_readiness.can_run_now else 'Waiting', 'detail': _run_readiness.reason[:160]},
+                        {'label': 'Water', 'value': 'Water low' if _water_low else 'No low-water alert'}
+                      ] -%}
+                    {{ {'status': 'ok', 'owner': 'autovac', 'template': t.id, 'version': t.version,
+                        'subject': {'type': 'house'},
+                        'presentation': {'title': 'Next AutoVac run', 'items': items, 'source': 'AutoVac'}} }}
+                  {%- else -%}
+                    {%- set d = ns.matches[0] -%}
+                    {%- set items = [
+                      {'label': 'Room', 'value': 'Elected' if d.elected else 'Waiting', 'detail': d.reason},
+                      {'label': 'AutoVac', 'value': _run_readiness.reason},
+                      {'label': 'Water', 'value': 'Water low' if _water_low else 'No low-water alert'}
+                    ] -%}
+                    {{ {'status': 'ok', 'owner': 'autovac', 'template': t.id, 'version': t.version,
+                        'subject': {'type': 'area', 'id': _display_area},
+                        'presentation': {'title': (area_name(_display_area) or _display_area) ~ ' cleaning readiness',
+                                         'items': items, 'source': 'AutoVac'}} }}
+                  {%- endif -%}
         - if: "{{ _mode == 'decision' }}"
           then:
             - variables:
@@ -6680,24 +6966,37 @@ script:
                           {%- endfor -%}
                           {{ ns.m | min if ns.m | count > 0 else -1 }}
                     - variables:
-                        # Two minutes of travel allowance for each room passed on the way.
-                        _db_need: "{{ (_db_minutes | int(0)) + 2 * ([(_db_route | count) - 1, 0] | max) }}"
+                        # #10771: the time a run really needs is more than the room's cleaning minutes.
+                        # Two minutes of travel for each room passed on the way (an assumption, not
+                        # measured), a mop pre-wash before the robot leaves the dock (the Dec 5 robot took
+                        # 2 min 38 s, so 4 minutes with margin) and the return to the dock after the last
+                        # room (no measurement yet: 4 minutes, an assumption). A room whose minutes came
+                        # from a shared multi-room figure is low confidence and gets a 1.5 margin instead
+                        # of 1.25. All of it is shown in the evidence so nothing is hidden in the total.
+                        _db_travel: "{{ 2 * ([(_db_route | count) - 1, 0] | max) }}"
+                        _db_prep: "{{ 4 if (_db_room.get('requires_mop', false) | bool(false)) else 0 }}"
+                        _db_return: 4
+                        _db_margin: "{{ 1.5 if (_db_room.get('minutes_confidence', '') == 'low' or _db_room.get('minutes_source', '') == 'learned_shared') else 1.25 }}"
+                    - variables:
+                        _db_need: "{{ (_db_minutes | int(0)) + (_db_travel | int) + (_db_prep | int) + (_db_return | int) }}"
                     - variables:
                         _db_det: >-
                           {%- if _db_route_gap | trim != '' or _db_minutes | int(0) <= 0 or _db_window | int(-1) < 0 -%}insufficient_evidence
                           {%- elif _db_need | int > _db_window | int -%}does_not_fit
-                          {%- elif (_db_need | int) * 1.25 <= _db_window | int -%}fits
+                          {%- elif (_db_need | int) * (_db_margin | float) <= _db_window | int -%}fits
                           {%- endif -%}
                         _db_reason: >-
                           {%- if _db_route_gap | trim != '' -%}{{ _db_route_gap | trim }}
                           {%- elif _db_minutes | int(0) <= 0 -%}No minutes are recorded for this room. Set them with mode=configure config={"minutes": N}, or let a run clean only this room.
                           {%- elif _db_window | int(-1) < 0 -%}No coming scheduled run or blackout bounds the window.
                           {%- elif _db_need | int > _db_window | int -%}Needs about {{ _db_need }} minutes; {{ _db_window }} are left.
-                          {%- elif (_db_need | int) * 1.25 <= _db_window | int -%}Needs about {{ _db_need }} minutes; {{ _db_window }} are left.
+                          {%- elif (_db_need | int) * (_db_margin | float) <= _db_window | int -%}Needs about {{ _db_need }} minutes ({{ _db_minutes }} cleaning, {{ _db_travel }} travel, {{ _db_prep }} mop pre-wash, {{ _db_return }} return) with a {{ _db_margin }} margin; {{ _db_window }} are left.
                           {%- endif -%}
                         _db_evidence: >-
                           {{ {'target': _db_room.get('room', _db_area), 'room_minutes': _db_minutes, 'minutes_source': _db_room.get('minutes_source', 'unknown'),
-                              'need_minutes_with_travel': _db_need, 'window_minutes': _db_window, 'rooms_passed': [(_db_route | count) - 1, 0] | max, 'mops': _db_room.get('requires_mop', false)} }}
+                              'minutes_confidence': _db_room.get('minutes_confidence', 'unknown'),
+                              'need_minutes_with_travel': _db_need, 'budget': {'cleaning': _db_minutes, 'travel': _db_travel | int, 'prep': _db_prep | int, 'return': _db_return | int, 'margin': _db_margin | float, 'assumed': ['travel', 'return']},
+                              'window_minutes': _db_window, 'rooms_passed': [(_db_route | count) - 1, 0] | max, 'mops': _db_room.get('requires_mop', false)} }}
                         _db_rev: "{{ ('window_fit|' ~ _db_area ~ '|' ~ _db_need ~ '|' ~ ((_db_window | int) // 5) ~ '|' ~ (_db_route_gap | trim)) | md5 }}"
             - if: "{{ response is not defined and _db_tpl == 'room_candidate' }}"
               then:
@@ -6783,6 +7082,7 @@ script:
                     'elected_rooms': _elected,
                     'queued_rooms': _queued_rooms,
                     'skipped_rooms': _skipped_rooms,
+                    'current_run': _current_run_report,
                     'last_run': _last_run,
                     'schedule_entities': _schedule_report,
                     'next_schedule': _next_schedule,
@@ -7432,7 +7732,7 @@ automation:
                       volume_entity_id: "{{ _cs_hc }}"
                       key: autovac
                       value: >-
-                        {{ {'rooms': _cs_av.get('rooms', {}), 'system': _cs_av.get('system', {}) | combine({'session_rooms': [], 'session_rooms_updated_at': ''})} | tojson }}
+                        {{ {'rooms': _cs_av.get('rooms', {}), 'system': _cs_av.get('system', {}) | combine({'session_rooms': [], 'session_rooms_updated_at': '', 'session_room_dwell': {}, 'session_current_room': '', 'session_current_since': ''})} | tojson }}
               - action: script.zen_dojotools_alertmanager
                 data:
                   mode: clear
@@ -7471,7 +7771,16 @@ automation:
                     {%- set _slug = area_id(_room) | default('', true) -%}
                     {%- set _cur = _sys.get('session_rooms', []) -%}
                     {%- set _new = (_cur + [_slug]) | unique | list if (_slug != '' and _slug not in _cur) else _cur -%}
-                    {{ {'rooms': _av.get('rooms', {}), 'system': _sys | combine({'session_rooms': _new, 'session_rooms_updated_at': now().isoformat()})} | tojson }}
+                    {#- #10950: how long the robot stayed in each room this run. When it moves from one room to
+                        another, the seconds spent in the room it left are added to that room. A short crossing
+                        (a hallway between two rooms) then shows as a visit with a small number of seconds. -#}
+                    {%- set _prev = (_sys.get('session_current_room', '') or '') | string -%}
+                    {%- set _since = (_sys.get('session_current_since', '') or '') | string -%}
+                    {%- set _dw = _sys.get('session_room_dwell', {}) if _sys.get('session_room_dwell') is mapping else {} -%}
+                    {%- set _dw = dict(_dw, **{_prev: ((_dw.get(_prev, 0) | float(0)) + ((now() - as_datetime(_since)).total_seconds())) | round(0)}) if (_prev != '' and _since != '' and _slug != '' and _slug != _prev) else _dw -%}
+                    {%- set _upd = {'session_rooms': _new, 'session_rooms_updated_at': now().isoformat(), 'session_room_dwell': _dw} -%}
+                    {%- set _upd = dict(_upd, session_current_room=_slug, session_current_since=now().isoformat()) if (_slug != '' and _slug != _prev) else _upd -%}
+                    {{ {'rooms': _av.get('rooms', {}), 'system': _sys | combine(_upd)} | tojson }}
             alias: Room changed mid-clean — append to the manual-run room tracker
           # Fixed bug: a room could stay stuck on 'Cleaning' long after the
           # robot genuinely left it — cleaning_control_resync's own clear

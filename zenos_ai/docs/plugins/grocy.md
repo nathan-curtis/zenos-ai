@@ -1,6 +1,6 @@
 # ZenOS-AI Grocy Inventory Component
 
-**Version:** 5.13.10  
+**Version:** 5.16.0  
 **Package:** `packages/zenos_ai/plugins/grocy/grocy.yaml`  
 **Primary script:** `zen_dojotools_inventory`  
 **Internal REST dispatcher:** `zen_sutra_grocy`  
@@ -16,7 +16,17 @@
 > - The Grocy Sutra reports a POST or DELETE that fails as an error; it used to report success.
 > - The userfield schema is 1.4.0: run `userfields_deploy`. New fields reach an MCP client after a restart.
 
+> **2026.12.0 (5.16.0):** the last tools that wrote to Grocy directly now go through Inventory.
+> - `link_field_set` stores one integration link id on a Grocy record and reads it back: the robot entity on a product (`ha_entity_id`, needs `zenos.autovac.setup`), the Mealie food on a product (`mealie_ingredient_id`, needs `zenos.knowledge.kitchen_catalog_edit`) and the CRM company on a shopping list or shopping location (`crm_company_id`, needs `zenos.knowledge.inventory_asset_edit` until Rolodex has its own write cert). Any other pair is refused. AutoVac, the Mealie sync and Twenty `vendor_link` call it, so nothing outside this plugin calls the Grocy Sutra.
+
+> **2026.12.0 (5.15.0):** asset records are protected, and Inventory is the only door to Grocy.
+> - `userobjects_create`, `userentity_values_set` and a confirmed `userobjects_delete` check the cert that owns the record's entity: Library catalog items need `catalog_edit`, depreciable assets and their allocations need `transaction_write`, everything else needs the new `inventory_asset_edit` (level 1 to create and set, level 2 to delete). Deleting always needs level 2 of `inventory_asset_edit`, and without `confirm_action` it only previews. Library and Finance callers need no extra Inventory grant.
+> - Setting values checks that the object belongs to the named entity before writing, and the response carries the values read back.
+> - New reads: `userobjects_list` pages by entity (it used to drop rows past 200), `userentities_list` takes `userentity_name`, `locations_find` takes `location_id`, and `stock_log_list` reads one product's stock log. Library, Finance COGS, Plant, Room Manager and AutoVac read Grocy through these instead of the Grocy Sutra.
+
 ## Overview
+
+Inventory 5.14.4 aligns the help, tool manifest, and response version. If the MCP description still shows an older version after a script reload, refresh the connector schema.
 
 Since 5.7: `register` repairs the schema on start and daily, list reads report `result.truncation` (total, returned, truncated), and the health check warns when Grocy is configured but its schema is not deployed.
 

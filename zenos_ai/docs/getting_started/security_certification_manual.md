@@ -129,8 +129,11 @@ Every certification has a short plain `description`, written for the phone appro
 | `zenos.inference.vision` | Let the camera `look` and `scan` call a model on a picture (stage `i`) |
 | `zenos.knowledge.catalog_edit` |
 | `zenos.knowledge.inventory_schema_edit` | Change how the pantry inventory is organized; level 2 also deletes |
+| `zenos.knowledge.inventory_asset_edit` | Create and change durable asset records in the pantry inventory; level 2 also deletes them |
+| `zenos.knowledge.kitchen_catalog_edit` | Change the recipe, food, cookbook, organizer and unit catalog; level 2 also deletes |
+| `zenos.knowledge.kitchen_stock_edit` | Book cooked, wasted or bought food into the pantry stock |
 | `zenos.knowledge.kfc_publish` | Update what the assistant knows how to do |
-| `zenos.knowledge.stacks_edit` | Edit and file your scanned documents |
+| `zenos.knowledge.stacks_edit` | Edit and file your scanned documents and wiki pages; level 2 also changes the Stacks configuration and deletes wiki pages |
 | `zenos.library.read` | Read what is waiting in the document inbox (counts and file names) for the background summary |
 | `zenos.media.generate` | Create AI images (costs money each time) |
 | `zenos.media.playback_control` | Play music and control the TVs and speakers |
@@ -437,12 +440,16 @@ No phone? The console override stands in for the approval, the same as any other
 | `zen_dojotools_ectoplasm` (Spook actions) | `zenos.spatial.room_topology_edit` (reused) | `area_create`/`area_delete`, `area_update`, `floor_create`/`floor_delete`, `floor_update`, `area_assign_device`/`area_unassign_device`, `area_assign_entity`/`area_unassign_entity`, `floor_assign_area`/`floor_unassign_area` (`area_delete`/`floor_delete` at level 2) | — |
 | `zen_dojotools_ectoplasm` (Spook actions) | `zenos.registry.lifecycle_control` (reused) | Level 1: `entity_hide`/`entity_unhide`, `entity_rename`, `entity_set_icon`, `entity_set_aliases`, the alias modes for entities, areas and floors, `label_assign_area`/`label_unassign_area`, `label_assign_device`/`label_unassign_device`, `category_assign`/`category_unassign`. Level 2: entity/device/integration enable and disable, `category_create`/`category_delete`, `automation_snooze`/`automation_turn_on_for`, helper create/delete, `entity_set_id`, `schedule_create`/`schedule_delete`/`schedule_set_day`, `timer_set_duration` | — |
 | `zen_dojotools_inventory` (Grocy) | `zenos.knowledge.inventory_schema_edit` | Level 1: `userfields_deploy`/`repair`/`create`, `userentities_create`, `locations_add`/`rename`/`update_description`/`metadata_set`/`reparent_bulk`/`hierarchy_rebuild`, `units_add`/`units_update`, `unit_conversions_add`, `shopping_locations_rename`. Level 2: `userfields_delete`, `userentities_delete`, `locations_delete`/`delete_safe`, `unit_conversions_delete`, `catalog_delete_product`, `products_merge`. Stock, products, chores, tasks, shopping and batteries stay ungated | — |
+| `zen_dojotools_inventory` (Grocy) | `zenos.knowledge.inventory_asset_edit` | Level 1 or the entity owner's cert: `userobjects_create`, `userentity_values_set`, `link_field_set` (the link cert is chosen by the field: `ha_entity_id` needs `zenos.autovac.setup`, `mealie_ingredient_id` needs `zenos.knowledge.kitchen_catalog_edit`, `crm_company_id` on a shopping list or location needs this cert) (catalog_item needs `zenos.knowledge.catalog_edit`, depreciable_asset and asset_allocation need `zenos.finance.transaction_write`, every other entity this cert). Level 2: a confirmed `userobjects_delete`, always this cert. | `i` |
+| `zen_dojotools_kitchen` | `zenos.knowledge.kitchen_catalog_edit` | Level 1: recipe, food, cookbook, organizer and unit writes, `foods_tag`, `notes_resolve`/`notes_promote`, `shopping_list_link`, the sync cases. Level 2: `recipes_delete`, `cookbooks_delete`, `organizers_delete`, `food_delete`, `unit_delete`. | `i` |
+| `zen_dojotools_kitchen` | `zenos.knowledge.kitchen_stock_edit` | `recipe_consume`, `waste_log`, `leftovers_to_stock`, `receipt_to_stock` unless dry_run (level 1) | `i` |
+| `zen_dojotools_filecabinet` (wiki stack) | `zenos.knowledge.stacks_edit` (reused) | Level 1: `stack=wiki` `create`/`update`/`upsert`/`relabel`, and a `copy` or `move` into the wiki (`destination_stack=wiki`). Level 2: `stack=wiki` `delete`, and a `move` out of the wiki. Reads, searches, a copy out of the wiki and the cabinet stack are not gated by this cert. | `i` |
 | `zen_dojotools_ectoplasm` (Spook actions) | `zenos.registry.purge` | `orphan_cleanup` (level 2) | — |
 | `zen_dojotools_ectoplasm` | `zenos.registry.read` | `repair_list`, `ghost_list`, `orphaned_db_list` (level 1, read only) | — |
 | `zen_dojotools_scribe` | `zenos.knowledge.kfc_publish` | `publish_kfc`, `republish_kfc`, and `patch`/`replace`/`clear_field`/`delete` when the target artifact is an already-published `kfc` | — |
 | `zen_dojotools_media_manager` | `zenos.media.prefs_edit` | `prefs_set`, `prefs_apply`, `room_default_set`, `setup` | — |
 | `zen_dojotools_media_manager` | `zenos.media.playback_control` | `play_media`, `queue_command`/`queue_remove`/`queue_play_item`/`queue_clear_from_here`/`queue_unfavorite`, `source_set`, `sound_mode_set`, `activity_set`/`activity_apply`/`activity_end` | — |
-| `zen_dojotools_library` | `zenos.knowledge.stacks_edit` | Paperless-NGX document writes (stacks department) | — |
+| `zen_dojotools_library` | `zenos.knowledge.stacks_edit` | Level 1: Paperless-NGX document writes (stacks department). Level 2: `stacks_configure` writes (`set`, `update`, `reset`; `inspect` stays open) | — |
 | `zen_dojotools_library` | `zenos.knowledge.catalog_edit` | Physical-item catalog writes (catalog department) | — |
 | `zen_dojotools_zenzork` | `zenos.spatial.household_config_edit` | `mode=setup` (north calibration / portal commissioning) only | — |
 | `zen_dojotools_boolean` | `zenos.helper.boolean_edit` | `input_boolean`/`switch` writes | — |

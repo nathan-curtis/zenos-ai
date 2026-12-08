@@ -1,6 +1,9 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Identity
-# Version: 5.16.0
+# Version: 5.18.0
+# v5.18.0 (#101012, #101025): resolve_caller_identity only matches a held cert that is inside its validity window (not_before passed, not_after not passed; an entry with neither is valid; an unreadable date is not valid), so an expired grant stops satisfying a check; it used to read the level and ignore the dates. Uses zen_identity cert_entry_valid.
+# v5.17.1 (#10699): provision_member checks BOTH authorities (zenos.identity.household_admin and zenos.system.cabinet_lifecycle_control, level 1, each against the chosen slot) before it provisions anything, so a scope or cert denial can no longer leave an allocated, unwired cabinet (the slot was chosen after the entry gate and its scope was never checked). A call no user started passes. The manifest now reports the real version.
+# v5.17.0 (#10699): the household and family wiring modes (adds, provision, set_default_family at level 1; removes, set_principal, link_partners, unlink_partners at level 2 plus a live ack) need cert zenos.identity.household_admin; acl_migrate that writes needs zenos.system.cabinet_admin level 1. The gate runs before the ACL schema gate so force_action cannot reach an implicit migration, checks each target against the cert scope, and passes a call no user started (context.user_id empty). confirm_action and force_action are never a gate.
 # v5.16.0 (#10674): mode=permission_report, the operator's read-only permission report: who can read, write, delete and
 #   administer each cabinet (and its drawer overrides), which certs each agent holds, what the audit mode would deny
 #   (counted from the HA log lines still there), and what tools declare against what is granted. It writes nothing and
@@ -656,7 +659,7 @@ script:
                 summary='Who is who: identity, families, households, and certs',
                 display_name='Identity',
                 tier='dojotools',
-                version='1.5.0',
+                version='5.18.0',
                 health={'configured': true, 'status': 'ok', 'notes': []},
                 required_labels=['dojotools'],
                 optional_labels=['identity', 'personality_module'],
@@ -698,6 +701,15 @@ script:
                   'gates': ['permission_report'],
                   'live_ack_required_for': ['permission_report'],
                   'grant_via': 'persona_editor mode=cert_req_grant cert_component=zenos.identity.permission_report'
+                }, {
+                  'cert': 'zenos.identity.household_admin',
+                  'display_name': 'Household administration',
+                  'description': "Change who belongs to the household and its families (asks you for the big changes)",
+                  'detail': 'Identity household and family wiring (household_add_family, household_add_member, family_add_member, provision_member, set_default_family at level 1; the removes, set_principal, link_partners and unlink_partners at level 2, which also ask a live human every time). acl_migrate that writes uses zenos.system.cabinet_admin level 1. A call no user started (boot, setup, Flynn) passes; confirm_action and force_action are never a gate. Never part of a default grant.',
+                  'max_level': 2,
+                  'gates': ['household_add_family', 'household_add_member', 'family_add_member', 'provision_member', 'set_default_family', 'household_remove_family', 'household_remove_member', 'family_remove_member', 'set_principal', 'link_partners', 'unlink_partners'],
+                  'live_ack_required_for': ['household_remove_family', 'household_remove_member', 'family_remove_member', 'set_principal', 'link_partners', 'unlink_partners'],
+                  'grant_via': 'persona_editor mode=cert_req_grant cert_component=zenos.identity.household_admin'
                 }]
             }) -}}
       - if: "{{ _id_bare }}"
@@ -1269,8 +1281,10 @@ script:
                 _rci_cert_matches: >-
                   {%- set ns = namespace(out=[]) -%}
                   {%- set _rc = required_cert | default('', true) | string -%}
+                  {%- import 'zenos_ai/zen_identity.jinja' as _VID -%}
                   {%- if _rci_certs is mapping -%}
-                    {%- for _hk, _he in _rci_certs.items() -%}
+                    {#- 2026.12 (#101012): an expired or not-yet-valid grant does not match. -#}
+                    {%- for _hk, _he in _rci_certs.items() if ((_VID.cert_entry_valid(_he) | trim) == 'true') -%}
                       {%- if _hk == _rc or _rc.startswith(_hk ~ '.') -%}
                         {%- set ns.out = ns.out + [{'key': _hk, 'entry': _he, 'len': (_rc | length) if _hk == _rc else (_hk | length)}] -%}
                       {%- elif _rci_cert_alias != '' and _hk == _rci_cert_alias -%}
@@ -1819,6 +1833,101 @@ script:
                   component: zen_dojotools_identity
                   severity: info
                   summary: Manifest rebuild triggered by build_identity_manifest.
+
+    # ── Household admin gate (#10699) ───────────────────────────────────────
+    # The modes that write household and family wiring and ACL principals need
+    # cert zenos.identity.household_admin (stage i). Level 1: the adds, provision
+    # and set_default_family. Level 2 plus a live human ack: the removes,
+    # set_principal, link_partners (it gives each side delegation authority and
+    # the first occupant fills the principal slot) and unlink_partners.
+    # acl_migrate that writes (dry_run false) needs zenos.system.cabinet_admin
+    # level 1; its dry run stays read-only and open. confirm_action and
+    # force_action are never a gate. The gate runs before the schema gate below,
+    # so force_action cannot reach an implicit acl_migrate without it.
+    # A call no user started (context.user_id empty: boot, Flynn's bootstrap,
+    # the setup and repair scripts) is internal and passes, the same rule the
+    # entry gate uses. Each target (household, family, member, partner) is also
+    # checked against the cert's scope: a scope deny refuses before any effect.
+    - if: >-
+        {{- response is not defined
+            and _mode in ['household_add_family', 'household_add_member', 'household_remove_family',
+                          'household_remove_member', 'family_add_member', 'family_remove_member',
+                          'provision_member', 'set_principal', 'link_partners', 'unlink_partners',
+                          'set_default_family', 'acl_migrate']
+            and ((context.user_id if context is defined else '') | default('', true) | string | trim) != ''
+            and (_mode != 'acl_migrate' or not (dry_run | default(true) | bool)) -}}
+      then:
+        - variables:
+            _ha_cert: "{{- 'zenos.system.cabinet_admin' if _mode == 'acl_migrate' else 'zenos.identity.household_admin' -}}"
+            _ha_level: >-
+              {{- 2 if _mode in ['household_remove_family', 'household_remove_member', 'family_remove_member',
+                                 'set_principal', 'link_partners', 'unlink_partners'] else 1 -}}
+            _ha_targets: >-
+              {%- set ns = namespace(t=[]) -%}
+              {%- for c in [_hh_target, family_entity | default('', true), member_entity | default('', true),
+                            ai_entity | default('', true), target_entity | default('', true)] -%}
+                {%- set c = c | string | trim -%}
+                {%- if c not in ['', 'unknown', 'unavailable', 'none'] and c not in ns.t -%}{%- set ns.t = ns.t + [c] -%}{%- endif -%}
+              {%- endfor -%}
+              {{- ns.t | tojson -}}
+        - variables:
+            _ha_caller: >-
+              {%- import 'zenos_ai/zen_identity.jinja' as ID -%}
+              {{- ID.caller(_ha_cert, _ha_level | int(1)) | from_json -}}
+        - if: "{{- _ha_caller.policy_status != 'allowed' or _ha_caller.guid == '' or not _ha_caller.cert_ok -}}"
+          then:
+            - variables:
+                response:
+                  mode: "{{ _mode }}"
+                  status: error
+                  code: cert_required
+                  message: >-
+                    {{ _mode }} needs cert {{ _ha_cert }} at level {{ _ha_level }}{{ ' and a live human approval' if (_ha_level | int(1)) >= 2 and _mode != 'acl_migrate' else '' }}.
+                    Nothing was changed. Request it: persona_editor mode=cert_req_grant cert_component={{ _ha_cert }}.
+                  timestamp: "{{ now().isoformat() }}"
+        - repeat:
+            for_each: "{{ _ha_targets if (_ha_caller.cert_ok and response is not defined) else [] }}"
+            sequence:
+              - if: "{{- response is not defined -}}"
+                then:
+                  - action: script.zen_dojotools_identity
+                    response_variable: _ha_scope
+                    continue_on_error: true
+                    data:
+                      mode: resolve_caller_identity
+                      required_cert: "{{ _ha_cert }}"
+                      required_cert_level: "{{ _ha_level }}"
+                      target_entity: "{{ repeat.item }}"
+                  - if: >-
+                      {{- (_ha_scope is mapping and ((_ha_scope.get('result', _ha_scope) | default({})).get('scope_decision', '') == 'deny')) -}}
+                    then:
+                      - variables:
+                          response:
+                            mode: "{{ _mode }}"
+                            status: error
+                            code: scope_denied
+                            target: "{{ repeat.item }}"
+                            message: "The {{ _ha_cert }} grant does not cover {{ repeat.item }}. Nothing was changed."
+                            timestamp: "{{ now().isoformat() }}"
+        - if: "{{- response is not defined and (_ha_level | int(1)) >= 2 and _mode != 'acl_migrate' -}}"
+          then:
+            - action: script.zen_dojotools_identity
+              response_variable: _ha_ack
+              continue_on_error: true
+              data:
+                mode: request_live_ack
+                ack_message: >-
+                  Your agent asks to change household wiring: {{ _mode }}{{ ' on ' ~ (_ha_targets | join(', ')) if (_ha_targets | count) > 0 else '' }}. This changes who belongs where or who may act for whom. Approve?
+                ack_max_wait_seconds: 120
+            - if: "{{- not (_ha_ack is mapping and _ha_ack.get('approved', false) | bool) -}}"
+              then:
+                - variables:
+                    response:
+                      mode: "{{ _mode }}"
+                      status: error
+                      code: "{{ 'ack_declined' if (_ha_ack is mapping and _ha_ack.get('reason', '') == 'declined') else 'ack_not_approved' }}"
+                      message: "No live human approval; nothing was changed."
+                      timestamp: "{{ now().isoformat() }}"
 
     # ── ACL schema gate (#10626) ────────────────────────────────────────────
     # Identity sets up households and families on the ACL v2 record. A setup
@@ -4380,6 +4489,55 @@ script:
                           'timestamp': now().isoformat()
                         }
                       -}}
+    # ── provision_member preflight (#10699) ────────────────────────────────
+    # The slot is chosen only here, after the entry gate, so its scope was never
+    # checked. provision_member then provisions the slot and wires it into the
+    # family: a denial in the second step (scope or authority) left an allocated,
+    # orphan cabinet. Both authorities, the Provisioner's
+    # (zenos.system.cabinet_lifecycle_control L1) and the membership's
+    # (zenos.identity.household_admin L1), are checked against the chosen slot
+    # BEFORE anything is provisioned. A call no user started passes, the same
+    # rule as the entry gate. ──
+    - if: >-
+        {{- response is not defined and _mode == 'provision_member'
+            and ((context.user_id if context is defined else '') | default('', true) | string | trim) != '' -}}
+      then:
+        - repeat:
+            for_each:
+              - zenos.identity.household_admin
+              - zenos.system.cabinet_lifecycle_control
+            sequence:
+              - if: "{{- response is not defined -}}"
+                then:
+                  - action: script.zen_dojotools_identity
+                    response_variable: _pm_pf
+                    continue_on_error: true
+                    data:
+                      mode: resolve_caller_identity
+                      required_cert: "{{ repeat.item }}"
+                      required_cert_level: 1
+                      target_entity: "{{ _pm_slot }}"
+                      caller_token: "{{ caller_token | default('') }}"
+                  - variables:
+                      _pm_pf_fields: >-
+                        {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+                        {%- set _raw = OS.resolve_identity_fields(_pm_pf) -%}
+                        {{- (_raw | from_json) if _raw is string else _raw -}}
+                      _pm_pf_scope: >-
+                        {{- ((_pm_pf.get('result', _pm_pf) | default({})).get('scope_decision', '')) if _pm_pf is mapping else '' -}}
+                  - if: "{{- _pm_pf_fields.policy_status != 'allowed' or not _pm_pf_fields.authorized or _pm_pf_scope == 'deny' -}}"
+                    then:
+                      - variables:
+                          response:
+                            mode: provision_member
+                            status: error
+                            code: "{{ 'scope_denied' if _pm_pf_scope == 'deny' else 'cert_required' }}"
+                            cert: "{{ repeat.item }}"
+                            slot: "{{ _pm_slot }}"
+                            message: >-
+                              provision_member needs {{ repeat.item }} at level 1{{ ' covering ' ~ _pm_slot if _pm_pf_scope == 'deny' else '' }}.
+                              Both the provisioning and the family wiring are checked first so a refusal cannot leave an allocated, unwired cabinet. Nothing was provisioned or changed.
+                            timestamp: "{{ now().isoformat() }}"
     - if: "{{- response is not defined and _mode == 'provision_member' -}}"
       then:
 

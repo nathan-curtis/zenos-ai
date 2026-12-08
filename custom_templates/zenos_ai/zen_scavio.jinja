@@ -1,0 +1,92 @@
+{# Scavio H-E-B response projection. This template receives the REST response only. #}
+{%- macro text(value, limit=160) -%}
+  {{- (value | replace('\r', ' ') | replace('\n', ' ') | trim)[:limit] if value is string else '' -}}
+{%- endmacro -%}
+
+{%- macro product(row) -%}
+  {%- set id = row.get('id', '') | string -%}
+  {%- set price = row.get('price') -%}
+  {%- set stock = row.get('in_stock') -%}
+  {%- set upc = row.get('upc') -%}
+  {%- set url = row.get('url', row.get('product_url')) -%}
+  {%- set url = 'https://www.heb.com' ~ url if url is string and url.startswith('/product-detail/') else url -%}
+  {%- set methods = row.get('availability') -%}
+  {{- {
+    'retailer_product_id': id, 'name': text(row.get('name')),
+    'brand': text(row.get('brand')) or none, 'size': text(row.get('size'), 80) or none,
+    'upc': upc if upc is string and upc is match('^[0-9]{8,14}$') else none,
+    'in_stock': stock if stock is boolean else none,
+    'price_cents': price if price is integer and price >= 0 else none,
+    'currency': 'USD' if price is integer and price >= 0 else none,
+    'unit_price': text(row.get('unit_price'), 80) or none,
+    'aisle': text(row.get('product_location')) or none,
+    'fulfillment': (methods[:12] | select('string') | map('trim') | reject('eq', '') | select('match', '^[A-Za-z0-9 ._ -]{1,48}$') | list)
+                   if methods is sequence and methods is not string and methods is not mapping else none,
+    'product_url': url if url is string and url is match('^https://(www[.])?heb[.]com/product-detail/[A-Za-z0-9_-]+/' ~ id ~ '$') else none
+  } | to_json -}}
+{%- endmacro -%}
+
+{%- macro normalize(mode, response, store_id='', product_id='', page_size=10, received_at='') -%}
+  {%- set base = {'provider': 'scavio', 'retailer': 'heb', 'store_id': store_id or none,
+    'store_name': none, 'products': [], 'stores': [], 'received_at': received_at,
+    'fetched_at': none, 'credits_used': none, 'credits_remaining': none} -%}
+  {%- set r = response if response is mapping else {} -%}
+  {%- set code = r.get('status') | int(0) -%}
+  {%- if code != 200 -%}
+    {%- set diagnostic = {400: 'invalid_provider_request', 401: 'credential_rejected', 403: 'provider_access_denied',
+                          429: 'rate_limited', 503: 'provider_unavailable'}.get(code, 'provider_failure') -%}
+    {%- set headers = r.get('headers') if r.get('headers') is mapping else {} -%}
+    {%- set retry = headers.get('Retry-After', headers.get('retry-after')) | int(-1) -%}
+    {%- if mode == 'product' and code == 404 -%}
+      {{- base | combine({'status': 'not_found', 'diagnostic': 'product_not_found'}) | to_json -}}
+    {%- else -%}
+      {{- base | combine({'status': 'error', 'diagnostic': diagnostic if code else 'transport_unavailable_or_timeout',
+                          'http_status': code or none, 'retry_after_seconds': retry if code == 429 and retry >= 0 else none}) | to_json -}}
+    {%- endif -%}
+  {%- else -%}
+    {%- set body = r.get('content') -%}
+    {%- set body = (body | from_json(none)) if body is string else body -%}
+    {%- set data = body.get('data') if body is mapping else none -%}
+    {%- set base = base | combine({
+      'credits_used': body.get('credits_used') if body is mapping and body.get('credits_used') is integer and body.get('credits_used') >= 0 else none,
+      'credits_remaining': body.get('credits_remaining') if body is mapping and body.get('credits_remaining') is integer and body.get('credits_remaining') >= 0 else none,
+      'fetched_at': body.get('fetched_at') if body is mapping and body.get('fetched_at') is string
+        and body.get('fetched_at') is match('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.+-]+Z?$') else none}) -%}
+    {%- set store = data.get('store') if data is mapping else none -%}
+    {%- set echo = store.get('store_id', '') | string if store is mapping else '' -%}
+    {%- if data is not mapping -%}
+      {{- base | combine({'status': 'error', 'diagnostic': 'invalid_provider_response'}) | to_json -}}
+    {%- elif mode in ['search', 'product'] and not echo -%}
+      {{- base | combine({'status': 'error', 'diagnostic': 'store_not_echoed'}) | to_json -}}
+    {%- elif mode in ['search', 'product'] and echo != store_id -%}
+      {{- base | combine({'status': 'error', 'diagnostic': 'store_mismatch'}) | to_json -}}
+    {%- else -%}
+      {%- set rows = data.get('stores') if mode == 'stores' else (data.get('products') if mode == 'search' else [data]) -%}
+      {%- set result = namespace(rows=[], valid=rows is sequence and rows is not string and rows is not mapping) -%}
+      {%- if result.valid -%}
+        {%- for row in rows[:60 if mode == 'stores' else page_size] -%}
+          {%- set id = row.get('store_number' if mode == 'stores' else 'id', '') | string if row is mapping else '' -%}
+          {%- set name = text(row.get('name')) if row is mapping else '' -%}
+          {%- if mode == 'stores' and id is match('^[0-9]{1,5}$') and name -%}
+            {%- set address = row.get('address') if row.get('address') is mapping else {} -%}
+            {%- set parts = [text(address.get('street')), text(address.get('city'), 80), text(address.get('state'), 24), text(address.get('zip'), 12)] -%}
+            {%- set result.rows = result.rows + [{'store_id': id, 'store_name': name, 'address': parts | reject('eq', '') | join(', ')}] -%}
+          {%- elif mode != 'stores' and id is match('^[0-9]{1,18}$') and name and (mode != 'product' or id == product_id) -%}
+            {%- set result.rows = result.rows + [product(row) | from_json] -%}
+          {%- else -%}
+            {%- set result.valid = false -%}
+          {%- endif -%}
+        {%- endfor -%}
+      {%- endif -%}
+      {%- if not result.valid -%}
+        {{- base | combine({'status': 'error', 'diagnostic': 'invalid_provider_response'}) | to_json -}}
+      {%- else -%}
+        {{- base | combine({'status': 'ok' if result.rows else 'not_found',
+            'diagnostic': none if result.rows else 'no_matches',
+            'store_name': text(store.get('name')) or none if store is mapping else none,
+            'products': result.rows if mode != 'stores' else [], 'stores': result.rows if mode == 'stores' else [],
+            'total_results': data.get('total_results') if data.get('total_results') is integer and data.get('total_results') >= 0 else none}) | to_json -}}
+      {%- endif -%}
+    {%- endif -%}
+  {%- endif -%}
+{%- endmacro -%}

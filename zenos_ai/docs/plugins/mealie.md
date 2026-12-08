@@ -1,8 +1,14 @@
 # ZenOS-AI Mealie / Kitchen Plugin
 
+> **2026.12.0 (Kitchen 5.27.0):** writes need the right cert, decided once before any case runs.
+> - Stock cases (`recipe_consume`, `waste_log`, `leftovers_to_stock`, and `receipt_to_stock` unless it is a dry run) need `kitchen_stock_edit` level 1.
+> - Recipe, food, cookbook, organizer and unit writes, the note resolve and promote steps, list links and the sync cases need `kitchen_catalog_edit` level 1; deleting a recipe, cookbook, organizer, food or unit needs level 2.
+> - Reads, meal plan and shopping list entries, comments, prep scheduling and the retailer cases are unchanged. A new write case is gated by its declared write level. Automations and the scheduler are not affected.
+> - The Inventory product repoint also writes Mealie foods through Kitchen, so a person running it needs `kitchen_catalog_edit` level 1 as well as the Inventory cert.
+
 > **2026.12.0 (Kitchen 5.24.5, 5.24.6):** `recipes_create` saves every field (the name first, then a verified update) and returns the recipe id. `recipes_update` refuses an ingredient food it can't resolve (`unresolved_ingredient`; free text is fine) and reads the recipe back, answering `partial` with the problems when Mealie holds something else. `recipes_find` answers `search_failed` when Mealie can't be searched, instead of finding nothing.
 
-**Version:** 5.24.2
+**Version:** 5.27.0
 **Package:** `packages/zenos_ai/plugins/mealie/mealie.yaml`
 **Primary script:** `zen_dojotools_kitchen`
 **Internal REST dispatcher:** `zen_sutra_mealie`
@@ -37,6 +43,26 @@ Mealie and Grocy serve different roles and use deliberately different vocabulary
 For pantry stock, quantities, and purchase tracking, use `zen_dojotools_inventory`. For anything meal or recipe related, use `zen_dojotools_kitchen`.
 
 ---
+
+## Retailer availability
+
+Kitchen 5.25.2 can look up retailer-reported H-E-B availability through the
+optional Scavio adapter. This works without Twenty. The internal Scavio Sutra provides a local tool manifest for certificate discovery. Call these as
+`mode=run case=<case>`.
+
+| Case | Purpose |
+|---|---|
+| `retailer_config` | Inspect the saved store and adapter setup without spending credits. |
+| `retailer_stores` | Find stores by ZIP. Requires Paid Search and Home Config Write, both level 1. |
+| `retailer_config_set` | Verify and save the operator's store using its ZIP, store ID and `retailer_confirm=true`. Requires both certificates. |
+| `retailer_search` | Search at the saved store. Requires Paid Search level 1. |
+| `retailer_product` | Check a specific retailer product ID at the saved store. Requires Paid Search level 1. |
+
+Paid inquiry responses include `paid_search_note`. A missing grant stops commissioning before Scavio is called. For a stocked item,
+use the provider's store and observation time when reporting availability.
+Inventory and Grocy remain the authority for household stock and product
+associations. Supplier links on Grocy lists are managed separately in Rolodex
+with `vendor_link`.
 
 ## Modes
 

@@ -1,5 +1,6 @@
 ###############################################################################
-# FLYNN: UNIFIED ENGINE (v5.5.1)
+# FLYNN: UNIFIED ENGINE (v5.6.0)
+# v5.6.0 (#101012): the Stepgate Sentinel asks certadmin for certificate maintenance (cert_maintenance) once per boot census (the start pass clears the marker; the first pass outside warmup runs it), after each new cert index build, and at least daily. It always applies (Nathan: it must run, there is no plan-only case, and an equivalent rename or a cap does not change what a grant authorizes); the result is saved in the scratchpad cabinet key _cert_maint_report. No new automation.
 # v5.5.1 (#10787): a reset or restored install registers its components on its own. Step 0 creates zen_kfc_provider with the
 #   other labels (it was never created, so after a reset nothing could label a component provider and the provider
 #   discovery of Oracle, Scribe and the summaries found none), and the KFC seed also runs when no script carries that
@@ -618,6 +619,53 @@ automation:
             data:
               variables:
                 mode: cert_cache_refresh
+      # Certificate maintenance (#101012): once per cert index build (so on boot and
+      # after an upgrade), never in warmup or the ha_start pass, and only once the
+      # saved cert index carries the declared maximum levels. It always applies (there is
+      # no plan-only case). The
+      # renames and level caps it applies keep every date, scope, stage and
+      # constraint of the grant and ask no one; exceptions are reported and left
+      # alone. Fire and forget, idempotent: a pass that finds nothing to do writes nothing.
+      - variables:
+          _cm_idx_built: >-
+            {%- set v = state_attr('sensor.zenos_scratchpad_cabinet', 'variables') or {} -%}
+            {%- set d = v.get('_cert_tool_index', {}) -%}
+            {%- set d = d.get('value', d) if d is mapping else d -%}
+            {%- set d = (d | from_json({})) if d is string else d -%}
+            {{ (d.get('built_at', '') if (d is mapping and d.get('cert_max')) else '') | string }}
+          _cm_last_at: >-
+            {%- set v = state_attr('sensor.zenos_scratchpad_cabinet', 'variables') or {} -%}
+            {%- set d = v.get('_cert_maint_report', {}) -%}
+            {%- set d = d.get('value', d) if d is mapping else d -%}
+            {%- set d = (d | from_json({})) if d is string else d -%}
+            {{ (d.get('at', '') if d is mapping else '') | string }}
+      # The start pass clears the marker, so the first pass after a boot (outside warmup)
+      # takes a fresh census; any later pass runs it again only after a new cert index
+      # build or a day, so a healthy system does not run it every five minutes.
+      - if: "{{ trigger.id == 'ha_start' }}"
+        then:
+          - action: script.zen_sutra_filecabinet
+            continue_on_error: true
+            data:
+              mode: upsert
+              write_mode: replace
+              force_action: true
+              volume_entity_id:
+                - sensor.zenos_scratchpad_cabinet
+              key: _cert_maint_report
+              value: '{"at": "", "note": "cleared at start"}'
+      - if: >-
+          {{ not _early_in_warmup and trigger.id != 'ha_start'
+             and (_cm_last_at == ''
+                  or (_cm_idx_built != '' and _cm_last_at < _cm_idx_built)
+                  or (as_timestamp(now()) - as_timestamp(_cm_last_at, 0)) > 86400) }}
+        then:
+          - action: script.turn_on
+            target:
+              entity_id: script.zen_admintools_certadmin
+            data:
+              variables:
+                mode: cert_maintenance
       # KFC seed: register the components once the Dojo cabinet is online and holds
       # none. The startup, daily and reload runs of the KFC bootstrap automation
       # fire before a fresh (or freshly reset) install has built its cabinets, so

@@ -1,6 +1,9 @@
 ###############################################################################
 # ZenOS-AI DojoTools: ToDo
-# Version: 5.5.3
+# Version: 5.6.2
+# v5.6.2 (#10927, Vee 5697): the two generic reads (every list under a label, and one list read with a wildcard) called todo.get_items with no status, so Home Assistant returned only open items and a read for status completed always came back empty. Both now ask for needs_action and completed and filter to the requested status afterwards. This fixes the wrapper only: the Microsoft To Do integration itself reports zero completed items on Household Chores (its per-list show completed option, to be checked by the operator), which no wrapper change can fix.
+# v5.6.1 (#10927, Vee's H acceptance): a delete, update or remove of an item that is not on the list is write_rejected (item_not_found), found by looking the target up (open and completed, by id or name) before anything is sent, instead of an unanswered write that waited 14 s and read as write_unconfirmed. A Microsoft delete reads open and completed items, so a completed item is resolved to its id and deleted by id; the native remove by name does not match a completed item. The 250 ms receipt margin stays: it is a mitigation (the caller's listener is up well before the first event), not a proof of synchronization, and true two-caller admission is still untested.
+# v5.6.0 (#10927): list writes go through one private single-instance writer (zen_sutra_todo_writer) instead of detached self-runs of this script, so a list service that does not answer holds one run and never piles up workers. A busy writer answers backend_busy at once; an unstarted write is dispatch_unconfirmed and a started one that is not confirmed is write_unconfirmed, neither retried, with a correlation id and what was done, uncertain and not attempted. The writer also checks the list's own supported features (create, update, delete, due date, due date-time, description) the way Home Assistant does, so a write the list cannot take is write_rejected with a reason (list_does_not_support_due_date and the like) instead of an unconfirmed write.
 # v5.5.3 (#10815): with no to-do list available the tool answers todo_unavailable
 #   instead of failing.
 # v5.5.2 (#10807): Microsoft To Do lists are recognized (integration ms365_todo), so delete
@@ -229,62 +232,8 @@ script:
     # Each write gets 10 s and the whole call 30 s, well inside a 90 s MCP chain.
     - variables:
         _td_deadline: "{{ as_timestamp(now()) + 30 }}"
-        _td_unconfirmed: []
+        _td_queue: []
 
-    # Writer run (#10807): a write is launched as its own run, so the caller never
-    # waits on a list service that does not answer. It reaches here only through
-    # the same gates; each operation needs the action type that was gated.
-    - if: "{{ final_response is not defined and _td_write is defined and _td_write is mapping }}"
-      then:
-      - delay:
-          milliseconds: 200
-      - choose:
-        - conditions: "{{ _td_write.get('op') == 'add' and action_type in ['create'] }}"
-          sequence:
-          - action: todo.add_item
-            target:
-              entity_id: "{{ todo_list_entity }}"
-            data: "{{ _td_write.get('data') }}"
-          - event: zen_todo_write_done
-            event_data:
-              token: "{{ _td_write.get('token') }}"
-        - conditions: "{{ _td_write.get('op') == 'ms_new' and action_type in ['create'] }}"
-          sequence:
-          - action: ms365_todo.new_todo
-            target:
-              entity_id: "{{ todo_list_entity }}"
-            data: "{{ _td_write.get('data') }}"
-          - event: zen_todo_write_done
-            event_data:
-              token: "{{ _td_write.get('token') }}"
-        - conditions: "{{ _td_write.get('op') == 'update' and action_type in ['update'] }}"
-          sequence:
-          - action: todo.update_item
-            target:
-              entity_id: "{{ todo_list_entity }}"
-            data: "{{ _td_write.get('data') }}"
-          - event: zen_todo_write_done
-            event_data:
-              token: "{{ _td_write.get('token') }}"
-        - conditions: "{{ _td_write.get('op') == 'remove' and action_type in ['delete'] }}"
-          sequence:
-          - action: todo.remove_item
-            target:
-              entity_id: "{{ todo_list_entity }}"
-            data: "{{ _td_write.get('data') }}"
-          - event: zen_todo_write_done
-            event_data:
-              token: "{{ _td_write.get('token') }}"
-        - conditions: "{{ _td_write.get('op') == 'ms_delete' and action_type in ['delete'] }}"
-          sequence:
-          - action: ms365_todo.delete_todo
-            target:
-              entity_id: "{{ todo_list_entity }}"
-            data: "{{ _td_write.get('data') }}"
-          - event: zen_todo_write_done
-            event_data:
-              token: "{{ _td_write.get('token') }}"
-      - stop: todo writer finished
 
     - if: "{{ final_response is not defined }}"
       then:
@@ -296,6 +245,8 @@ script:
           - action: todo.get_items
             target:
               entity_id: '{{ label_entities }}'
+            data:
+              status: [needs_action, completed]
             response_variable: _lbl_items_raw
             continue_on_error: true
           - variables:
@@ -348,7 +299,7 @@ script:
                   summary='To-do and shopping lists',
                   display_name='ToDo',
                   tier='dojotools',
-                  version='5.5.3',
+                  version='5.6.2',
                   health={'configured': true, 'status': 'ok', 'notes': []},
                   required_labels=['dojotools'],
                   optional_labels=['todo', 'tasks'],
@@ -512,45 +463,7 @@ script:
                       _td_op: update
                       _td_data: '{{ bulk_update_data }}'
                   - variables:
-                      _td_token: "{{ context.id }}_{{ (as_timestamp(now()) * 1000) | int }}"
-                      _td_left: "{{ [10, [0, (_td_deadline | float(0)) - as_timestamp(now())] | max] | min }}"
-                      _td_done: false
-                  - if: "{{ _td_left | float(0) > 0.5 }}"
-                    then:
-                    - action: script.turn_on
-                      target:
-                        entity_id: script.zen_dojotools_todo
-                      data:
-                        variables:
-                          mode: "{{ action_type }}"
-                          list_name: "{{ list_name }}"
-                          caller_token: "{{ caller_token | default('', true) }}"
-                          _td_write:
-                            token: "{{ _td_token }}"
-                            op: "{{ _td_op }}"
-                            data: "{{ _td_data }}"
-                    - wait_for_trigger:
-                      - trigger: event
-                        event_type: zen_todo_write_done
-                        event_data:
-                          token: "{{ _td_token }}"
-                      timeout:
-                        seconds: "{{ _td_left | float(1) }}"
-                      continue_on_timeout: true
-                    - variables:
-                        _td_done: "{{ wait.completed }}"
-                  - if: "{{ not _td_done }}"
-                    then:
-                    - variables:
-                        _td_unconfirmed: "{{ _td_unconfirmed + [_td_data.get('item') or _td_data.get('subject') or _td_data.get('todo_id')] }}"
-                    - action: system_log.write
-                      continue_on_error: true
-                      data:
-                        level: warning
-                        logger: zenos.todo
-                        message: >-
-                          {{ _td_op }} not confirmed in time on {{ todo_list_entity }}:
-                          '{{ _td_data.get('item') or _td_data.get('subject') or _td_data.get('todo_id') }}'.
+                      _td_queue: "{{ _td_queue + [{'op': _td_op, 'data': _td_data, 'label': (_td_data.get('item') or _td_data.get('subject') or _td_data.get('todo_id') or '')}] }}"
               - variables:
                   final_response: "{{\n  {\n    \"status\": \"success\",\n    \"message\"\
                     : \"Updated status for \" ~ (items | length) ~ \" item(s) in list\
@@ -632,45 +545,7 @@ script:
                        | combine({'description': update_data.get('description')} if update_data.get('description') else {})
                        | combine({'rename':      update_data.get('rename')}      if update_data.get('rename')      else {}) }}
               - variables:
-                  _td_token: "{{ context.id }}_{{ (as_timestamp(now()) * 1000) | int }}"
-                  _td_left: "{{ [10, [0, (_td_deadline | float(0)) - as_timestamp(now())] | max] | min }}"
-                  _td_done: false
-              - if: "{{ _td_left | float(0) > 0.5 }}"
-                then:
-                - action: script.turn_on
-                  target:
-                    entity_id: script.zen_dojotools_todo
-                  data:
-                    variables:
-                      mode: "{{ action_type }}"
-                      list_name: "{{ list_name }}"
-                      caller_token: "{{ caller_token | default('', true) }}"
-                      _td_write:
-                        token: "{{ _td_token }}"
-                        op: "{{ _td_op }}"
-                        data: "{{ _td_data }}"
-                - wait_for_trigger:
-                  - trigger: event
-                    event_type: zen_todo_write_done
-                    event_data:
-                      token: "{{ _td_token }}"
-                  timeout:
-                    seconds: "{{ _td_left | float(1) }}"
-                  continue_on_timeout: true
-                - variables:
-                    _td_done: "{{ wait.completed }}"
-              - if: "{{ not _td_done }}"
-                then:
-                - variables:
-                    _td_unconfirmed: "{{ _td_unconfirmed + [_td_data.get('item') or _td_data.get('subject') or _td_data.get('todo_id')] }}"
-                - action: system_log.write
-                  continue_on_error: true
-                  data:
-                    level: warning
-                    logger: zenos.todo
-                    message: >-
-                      {{ _td_op }} not confirmed in time on {{ todo_list_entity }}:
-                      '{{ _td_data.get('item') or _td_data.get('subject') or _td_data.get('todo_id') }}'.
+                  _td_queue: "{{ _td_queue + [{'op': _td_op, 'data': _td_data, 'label': (_td_data.get('item') or _td_data.get('subject') or _td_data.get('todo_id') or '')}] }}"
               - variables:
                   final_response: "{{\n  {\n    \"status\": \"success\",\n    \"message\"\
                     : \"Updated item '\" ~ update_data.get('item','') ~ \"' in list '\"\
@@ -688,6 +563,8 @@ script:
           - action: todo.get_items
             target:
               entity_id: '{{ todo_list_entity }}'
+            data:
+              status: [needs_action, completed]
             response_variable: list_items
             continue_on_error: true
           - variables:
@@ -749,45 +626,7 @@ script:
                         description: '{{ item_desc }}'
                         reminder: '{{ item_reminder }}'
                   - variables:
-                      _td_token: "{{ context.id }}_{{ (as_timestamp(now()) * 1000) | int }}"
-                      _td_left: "{{ [10, [0, (_td_deadline | float(0)) - as_timestamp(now())] | max] | min }}"
-                      _td_done: false
-                  - if: "{{ _td_left | float(0) > 0.5 }}"
-                    then:
-                    - action: script.turn_on
-                      target:
-                        entity_id: script.zen_dojotools_todo
-                      data:
-                        variables:
-                          mode: "{{ action_type }}"
-                          list_name: "{{ list_name }}"
-                          caller_token: "{{ caller_token | default('', true) }}"
-                          _td_write:
-                            token: "{{ _td_token }}"
-                            op: "{{ _td_op }}"
-                            data: "{{ _td_data }}"
-                    - wait_for_trigger:
-                      - trigger: event
-                        event_type: zen_todo_write_done
-                        event_data:
-                          token: "{{ _td_token }}"
-                      timeout:
-                        seconds: "{{ _td_left | float(1) }}"
-                      continue_on_timeout: true
-                    - variables:
-                        _td_done: "{{ wait.completed }}"
-                  - if: "{{ not _td_done }}"
-                    then:
-                    - variables:
-                        _td_unconfirmed: "{{ _td_unconfirmed + [_td_data.get('item') or _td_data.get('subject') or _td_data.get('todo_id')] }}"
-                    - action: system_log.write
-                      continue_on_error: true
-                      data:
-                        level: warning
-                        logger: zenos.todo
-                        message: >-
-                          {{ _td_op }} not confirmed in time on {{ todo_list_entity }}:
-                          '{{ _td_data.get('item') or _td_data.get('subject') or _td_data.get('todo_id') }}'.
+                      _td_queue: "{{ _td_queue + [{'op': _td_op, 'data': _td_data, 'label': (_td_data.get('item') or _td_data.get('subject') or _td_data.get('todo_id') or '')}] }}"
                 default:
                 - variables:
                     _td_op: add
@@ -796,45 +635,7 @@ script:
                          | combine({'due_date': item_due} if item_due else {})
                          | combine({'description': item_desc} if item_desc else {}) }}
                 - variables:
-                    _td_token: "{{ context.id }}_{{ (as_timestamp(now()) * 1000) | int }}"
-                    _td_left: "{{ [10, [0, (_td_deadline | float(0)) - as_timestamp(now())] | max] | min }}"
-                    _td_done: false
-                - if: "{{ _td_left | float(0) > 0.5 }}"
-                  then:
-                  - action: script.turn_on
-                    target:
-                      entity_id: script.zen_dojotools_todo
-                    data:
-                      variables:
-                        mode: "{{ action_type }}"
-                        list_name: "{{ list_name }}"
-                        caller_token: "{{ caller_token | default('', true) }}"
-                        _td_write:
-                          token: "{{ _td_token }}"
-                          op: "{{ _td_op }}"
-                          data: "{{ _td_data }}"
-                  - wait_for_trigger:
-                    - trigger: event
-                      event_type: zen_todo_write_done
-                      event_data:
-                        token: "{{ _td_token }}"
-                    timeout:
-                      seconds: "{{ _td_left | float(1) }}"
-                    continue_on_timeout: true
-                  - variables:
-                      _td_done: "{{ wait.completed }}"
-                - if: "{{ not _td_done }}"
-                  then:
-                  - variables:
-                      _td_unconfirmed: "{{ _td_unconfirmed + [_td_data.get('item') or _td_data.get('subject') or _td_data.get('todo_id')] }}"
-                  - action: system_log.write
-                    continue_on_error: true
-                    data:
-                      level: warning
-                      logger: zenos.todo
-                      message: >-
-                        {{ _td_op }} not confirmed in time on {{ todo_list_entity }}:
-                        '{{ _td_data.get('item') or _td_data.get('subject') or _td_data.get('todo_id') }}'.
+                    _td_queue: "{{ _td_queue + [{'op': _td_op, 'data': _td_data, 'label': (_td_data.get('item') or _td_data.get('subject') or _td_data.get('todo_id') or '')}] }}"
           - variables:
               final_response: "{{\n  {\n    \"status\": \"success\",\n    \"message\": \"Created \" ~ (items | length) ~ \" item(s) in '\" ~ list_name ~ \"'.\",\n    \"list_name\": list_name,\n    \"items\": items\n  } | tojson\n}}"
           - variables:
@@ -847,9 +648,13 @@ script:
           sequence:
           - if: '{{ is_ms365_todo }}'
             then:
+            # Completed items too (#10927, Vee): a completed item is not matched by name by the
+            # native remove, so its id is needed. Open and completed are both read here.
             - action: todo.get_items
               target:
                 entity_id: '{{ todo_list_entity }}'
+              data:
+                status: [needs_action, completed]
               response_variable: _del_raw
               continue_on_error: true
             - variables:
@@ -858,6 +663,10 @@ script:
                 _del_uid_map: >-
                   {%- set _at = state_attr(todo_list_entity, 'all_todos') -%}
                   {%- set ns = namespace(map={}) -%}
+                  {%- set _gi = ((_del_raw if _del_raw is mapping else {}).get(todo_list_entity) or {}).get('items', []) -%}
+                  {%- for gi in (_gi if _gi is iterable and _gi is not string else []) if gi is mapping and gi.get('uid', '') != '' and gi.get('summary', '') != '' -%}
+                    {%- set ns.map = ns.map | combine({gi.get('summary', ''): gi.get('uid', '')}) -%}
+                  {%- endfor -%}
                   {%- if _at is not none and _at is iterable and _at is not string -%}
                     {%- for itm_raw in _at -%}
                       {%- set itm = (itm_raw | from_json) if itm_raw is string else itm_raw -%}
@@ -905,90 +714,14 @@ script:
                         _td_data:
                           todo_id: '{{ _del_uid }}'
                     - variables:
-                        _td_token: "{{ context.id }}_{{ (as_timestamp(now()) * 1000) | int }}"
-                        _td_left: "{{ [10, [0, (_td_deadline | float(0)) - as_timestamp(now())] | max] | min }}"
-                        _td_done: false
-                    - if: "{{ _td_left | float(0) > 0.5 }}"
-                      then:
-                      - action: script.turn_on
-                        target:
-                          entity_id: script.zen_dojotools_todo
-                        data:
-                          variables:
-                            mode: "{{ action_type }}"
-                            list_name: "{{ list_name }}"
-                            caller_token: "{{ caller_token | default('', true) }}"
-                            _td_write:
-                              token: "{{ _td_token }}"
-                              op: "{{ _td_op }}"
-                              data: "{{ _td_data }}"
-                      - wait_for_trigger:
-                        - trigger: event
-                          event_type: zen_todo_write_done
-                          event_data:
-                            token: "{{ _td_token }}"
-                        timeout:
-                          seconds: "{{ _td_left | float(1) }}"
-                        continue_on_timeout: true
-                      - variables:
-                          _td_done: "{{ wait.completed }}"
-                    - if: "{{ not _td_done }}"
-                      then:
-                      - variables:
-                          _td_unconfirmed: "{{ _td_unconfirmed + [_td_data.get('item') or _td_data.get('subject') or _td_data.get('todo_id')] }}"
-                      - action: system_log.write
-                        continue_on_error: true
-                        data:
-                          level: warning
-                          logger: zenos.todo
-                          message: >-
-                            {{ _td_op }} not confirmed in time on {{ todo_list_entity }}:
-                            '{{ _td_data.get('item') or _td_data.get('subject') or _td_data.get('todo_id') }}'.
+                        _td_queue: "{{ _td_queue + [{'op': _td_op, 'data': _td_data, 'label': (_td_data.get('item') or _td_data.get('subject') or _td_data.get('todo_id') or '')}] }}"
                     else:
                     - variables:
                         _td_op: remove
                         _td_data:
                           item: '{{ item_name }}'
                     - variables:
-                        _td_token: "{{ context.id }}_{{ (as_timestamp(now()) * 1000) | int }}"
-                        _td_left: "{{ [10, [0, (_td_deadline | float(0)) - as_timestamp(now())] | max] | min }}"
-                        _td_done: false
-                    - if: "{{ _td_left | float(0) > 0.5 }}"
-                      then:
-                      - action: script.turn_on
-                        target:
-                          entity_id: script.zen_dojotools_todo
-                        data:
-                          variables:
-                            mode: "{{ action_type }}"
-                            list_name: "{{ list_name }}"
-                            caller_token: "{{ caller_token | default('', true) }}"
-                            _td_write:
-                              token: "{{ _td_token }}"
-                              op: "{{ _td_op }}"
-                              data: "{{ _td_data }}"
-                      - wait_for_trigger:
-                        - trigger: event
-                          event_type: zen_todo_write_done
-                          event_data:
-                            token: "{{ _td_token }}"
-                        timeout:
-                          seconds: "{{ _td_left | float(1) }}"
-                        continue_on_timeout: true
-                      - variables:
-                          _td_done: "{{ wait.completed }}"
-                    - if: "{{ not _td_done }}"
-                      then:
-                      - variables:
-                          _td_unconfirmed: "{{ _td_unconfirmed + [_td_data.get('item') or _td_data.get('subject') or _td_data.get('todo_id')] }}"
-                      - action: system_log.write
-                        continue_on_error: true
-                        data:
-                          level: warning
-                          logger: zenos.todo
-                          message: >-
-                            {{ _td_op }} not confirmed in time on {{ todo_list_entity }}:
-                            '{{ _td_data.get('item') or _td_data.get('subject') or _td_data.get('todo_id') }}'.
+                        _td_queue: "{{ _td_queue + [{'op': _td_op, 'data': _td_data, 'label': (_td_data.get('item') or _td_data.get('subject') or _td_data.get('todo_id') or '')}] }}"
             else:
             - repeat:
                 for_each: '{{ items }}'
@@ -1002,45 +735,7 @@ script:
                     _td_data:
                       item: '{{ item_name }}'
                 - variables:
-                    _td_token: "{{ context.id }}_{{ (as_timestamp(now()) * 1000) | int }}"
-                    _td_left: "{{ [10, [0, (_td_deadline | float(0)) - as_timestamp(now())] | max] | min }}"
-                    _td_done: false
-                - if: "{{ _td_left | float(0) > 0.5 }}"
-                  then:
-                  - action: script.turn_on
-                    target:
-                      entity_id: script.zen_dojotools_todo
-                    data:
-                      variables:
-                        mode: "{{ action_type }}"
-                        list_name: "{{ list_name }}"
-                        caller_token: "{{ caller_token | default('', true) }}"
-                        _td_write:
-                          token: "{{ _td_token }}"
-                          op: "{{ _td_op }}"
-                          data: "{{ _td_data }}"
-                  - wait_for_trigger:
-                    - trigger: event
-                      event_type: zen_todo_write_done
-                      event_data:
-                        token: "{{ _td_token }}"
-                    timeout:
-                      seconds: "{{ _td_left | float(1) }}"
-                    continue_on_timeout: true
-                  - variables:
-                      _td_done: "{{ wait.completed }}"
-                - if: "{{ not _td_done }}"
-                  then:
-                  - variables:
-                      _td_unconfirmed: "{{ _td_unconfirmed + [_td_data.get('item') or _td_data.get('subject') or _td_data.get('todo_id')] }}"
-                  - action: system_log.write
-                    continue_on_error: true
-                    data:
-                      level: warning
-                      logger: zenos.todo
-                      message: >-
-                        {{ _td_op }} not confirmed in time on {{ todo_list_entity }}:
-                        '{{ _td_data.get('item') or _td_data.get('subject') or _td_data.get('todo_id') }}'.
+                    _td_queue: "{{ _td_queue + [{'op': _td_op, 'data': _td_data, 'label': (_td_data.get('item') or _td_data.get('subject') or _td_data.get('todo_id') or '')}] }}"
           - variables:
               final_response: >-
                 {%- if (_del_ambiguous | default([])) | length > 0 -%}
@@ -1054,19 +749,138 @@ script:
               final_response: "{{ (final_response if final_response is mapping else (final_response | from_json)) | combine({'caller_token': caller_token | default('')}) }}"
           - set_conversation_response: '{{ final_response }}'
           alias: delete items
-    - if: "{{ _td_unconfirmed | count > 0 }}"
+    # Writes (#10927): each queued write goes to the private single-instance writer
+    # (zen_sutra_todo_writer), one at a time. A busy writer is answered backend_busy at
+    # once; a write is never retried, and a write that was not confirmed is reported as
+    # uncertain, never as done. The 30 s call deadline is not extended; once it is spent
+    # the rest are reported not attempted.
+    - if: "{{ _td_queue | count > 0 }}"
       then:
       - variables:
-          final_response:
-            status: error
-            error: write_unconfirmed
-            message: >-
-              Not confirmed in time (10 s each, 30 s per call): {{ _td_unconfirmed | join(', ') }}. It may still
-              land. Read '{{ list_name }}' before trying again.
-            unconfirmed: "{{ _td_unconfirmed }}"
-            list_name: "{{ list_name }}"
-            caller_token: "{{ caller_token | default('', true) }}"
-      - set_conversation_response: "{{ final_response }}"
+          _td_halt: ''
+          _td_halt_token: ''
+          _td_applied: []
+          _td_not_attempted: []
+          _td_uncertain: []
+          _td_rejected: []
+      - repeat:
+          for_each: "{{ _td_queue }}"
+          sequence:
+          - if: "{{ _td_halt != '' }}"
+            then:
+            - variables:
+                _td_not_attempted: "{{ _td_not_attempted + [repeat.item.get('label', '')] }}"
+            else:
+            - variables:
+                _td_token: "{{ context.id }}_{{ repeat.index }}_{{ (as_timestamp(now()) * 1000) | int }}"
+                _td_left: "{{ [10, [0, (_td_deadline | float(0)) - as_timestamp(now())] | max] | min }}"
+                _td_t0: "{{ as_timestamp(now()) }}"
+                _td_wr_missing: "{{ states('script.zen_sutra_todo_writer') in ['unavailable', 'unknown'] }}"
+                _td_wr_busy: "{{ is_state('script.zen_sutra_todo_writer', 'on') or (state_attr('script.zen_sutra_todo_writer', 'current') | int(0)) > 0 }}"
+            - choose:
+              - conditions: "{{ _td_wr_missing }}"
+                sequence:
+                - variables:
+                    _td_halt: writer_unavailable
+                    _td_halt_token: "{{ _td_token }}"
+                    _td_not_attempted: "{{ _td_not_attempted + [repeat.item.get('label', '')] }}"
+              - conditions: "{{ _td_wr_busy }}"
+                sequence:
+                - variables:
+                    _td_halt: backend_busy
+                    _td_halt_token: "{{ _td_token }}"
+                    _td_not_attempted: "{{ _td_not_attempted + [repeat.item.get('label', '')] }}"
+              - conditions: "{{ _td_left | float(0) <= 0.5 }}"
+                sequence:
+                - variables:
+                    _td_halt: deadline_reached
+                    _td_halt_token: "{{ _td_token }}"
+                    _td_not_attempted: "{{ _td_not_attempted + [repeat.item.get('label', '')] }}"
+              default:
+              - action: script.turn_on
+                target:
+                  entity_id: script.zen_sutra_todo_writer
+                data:
+                  variables:
+                    token: "{{ _td_token }}"
+                    mode: "{{ repeat.item.get('op') }}"
+                    entity_id: "{{ todo_list_entity }}"
+                    data: "{{ repeat.item.get('data') }}"
+              - wait_for_trigger:
+                - trigger: event
+                  event_type: zen_todo_write_done
+                  event_data:
+                    token: "{{ _td_token }}"
+                timeout:
+                  seconds: "{{ _td_left | float(1) }}"
+                continue_on_timeout: true
+              - choose:
+                - conditions: "{{ wait.completed and wait.trigger.event.data.get('result') == 'ok' }}"
+                  sequence:
+                  - variables:
+                      _td_applied: "{{ _td_applied + [repeat.item.get('label', '')] }}"
+                - conditions: "{{ wait.completed }}"
+                  sequence:
+                  - variables:
+                      _td_halt: write_rejected
+                      _td_halt_token: "{{ _td_token }}"
+                      _td_rejected: "{{ _td_rejected + [{'item': repeat.item.get('label', ''), 'reason': wait.trigger.event.data.get('reason', '')}] }}"
+                # No done receipt. The writer's last_triggered says whether it ever started this write.
+                - conditions: "{{ as_timestamp(state_attr('script.zen_sutra_todo_writer', 'last_triggered'), 0) >= (_td_t0 | float(0)) }}"
+                  sequence:
+                  - variables:
+                      _td_halt: write_unconfirmed
+                      _td_halt_token: "{{ _td_token }}"
+                      _td_uncertain: "{{ _td_uncertain + [repeat.item.get('label', '')] }}"
+                  - action: system_log.write
+                    continue_on_error: true
+                    data:
+                      level: warning
+                      logger: zenos.todo
+                      message: "{{ repeat.item.get('op') }} started but not confirmed on {{ todo_list_entity }} (correlation {{ _td_token }}): '{{ repeat.item.get('label', '') }}'."
+                default:
+                - variables:
+                    _td_halt: dispatch_unconfirmed
+                    _td_halt_token: "{{ _td_token }}"
+                    _td_uncertain: "{{ _td_uncertain + [repeat.item.get('label', '')] }}"
+                - action: system_log.write
+                  continue_on_error: true
+                  data:
+                    level: warning
+                    logger: zenos.todo
+                    message: "{{ repeat.item.get('op') }} not started on {{ todo_list_entity }} (correlation {{ _td_token }}): '{{ repeat.item.get('label', '') }}'. The writer showed no start."
+      - if: "{{ _td_halt != '' }}"
+        then:
+        - variables:
+            final_response:
+              status: error
+              error: "{{ _td_halt }}"
+              message: >-
+                {%- if _td_halt == 'backend_busy' -%}
+                  The list writer is busy with another write, so this call did not start. Nothing was changed. Try again shortly.
+                {%- elif _td_halt == 'writer_unavailable' -%}
+                  The list writer is not available. Nothing was changed.
+                {%- elif _td_halt == 'deadline_reached' -%}
+                  The 30 s call limit was reached before every write ran. Done: {{ _td_applied | join(', ') or 'none' }}. Not attempted: {{ _td_not_attempted | join(', ') }}.
+                {%- elif _td_halt == 'write_rejected' -%}
+                  The writer refused the write ({{ _td_rejected | map(attribute='reason') | join(', ') }}). Done: {{ _td_applied | join(', ') or 'none' }}. Not attempted: {{ _td_not_attempted | join(', ') or 'none' }}.
+                {%- elif _td_halt == 'dispatch_unconfirmed' -%}
+                  The writer showed no start for {{ _td_uncertain | join(', ') }}, so it may or may not have run. It was not retried.
+                {%- else -%}
+                  The writer started {{ _td_uncertain | join(', ') }} but did not confirm it in time. It may still land. It was not retried.
+                {%- endif -%}
+              applied: "{{ _td_applied }}"
+              uncertain: "{{ _td_uncertain }}"
+              unconfirmed: "{{ _td_uncertain }}"
+              not_attempted: "{{ _td_not_attempted }}"
+              rejected: "{{ _td_rejected }}"
+              correlation: "{{ _td_halt_token }}"
+              next_step: >-
+                {%- if _td_uncertain | count > 0 -%}Read '{{ list_name }}' to see what landed before any retry; do not repeat the write blindly.
+                {%- else -%}Nothing uncertain was left behind; the call can be repeated for the items not done.{%- endif -%}
+              list_name: "{{ list_name }}"
+              caller_token: "{{ caller_token | default('', true) }}"
+        - set_conversation_response: "{{ final_response }}"
     - if:
         - condition: template
           value_template: >-
@@ -1196,3 +1010,195 @@ script:
           text:
     icon: mdi:clipboard-check-multiple
 
+
+  # ── Private single-instance writer for the to-do lists (#10927) ──────────────
+  # The only code that writes a to-do item. Not exposed to MCP, the Dispatcher or Act:
+  # zen_dojotools_todo checks the caller (onboarding gate, cert, scope) and then queues
+  # the write here. mode: single with max_exceeded: warning means a second write while
+  # one is outstanding is dropped by Home Assistant (never queued, never restarted), so a
+  # list service that does not answer holds one run, not a pile of them. It is told what
+  # to do, never who the caller is: it takes no identity or authority field. The write is
+  # validated (operation, list, field names) and answered with a zen_todo_write_done event
+  # carrying the correlation token and result ok or rejected. A write the list service
+  # does not finish sends no receipt, and the caller reports that as uncertain.
+  zen_sutra_todo_writer:
+    alias: Zen Sutra ToDo Writer
+    description: >-
+      Internal: the single-instance write path for to-do lists, started only by
+      zen_dojotools_todo after its gates. One write at a time, validated, receipted by
+      event. Not for direct use.
+    mode: single
+    max_exceeded: warning
+    icon: mdi:playlist-edit
+    fields:
+      mode:
+        description: "add, ms_new, update, remove, ms_delete (a write) or tool_manifest."
+        required: true
+        selector:
+          select:
+            options:
+            - add
+            - ms_new
+            - update
+            - remove
+            - ms_delete
+            - tool_manifest
+      token:
+        description: Correlation token the receipt event carries back to the caller.
+        required: false
+        selector:
+          text:
+      entity_id:
+        description: The to-do list entity to write.
+        required: false
+        selector:
+          text:
+      data:
+        description: The fields of the write (allowed names depend on mode).
+        required: false
+        selector:
+          object:
+    sequence:
+    - variables:
+        _w_mode: "{{ mode | default('', true) | string | trim | lower }}"
+        _w_token: "{{ token | default('', true) | string | trim }}"
+        _w_entity: "{{ entity_id | default('', true) | string | trim | lower }}"
+        _w_data: "{{ data if data is mapping else {} }}"
+        _w_response: {}
+        _w_allowed:
+          add: [item, due_date, description]
+          update: [item, status, due_date, description, rename]
+          remove: [item]
+          ms_new: [subject, due, description, reminder]
+          ms_delete: [todo_id]
+        _w_required:
+          add: item
+          update: item
+          remove: item
+          ms_new: subject
+          ms_delete: todo_id
+    - if: "{{ _w_mode == 'tool_manifest' }}"
+      then:
+      - variables:
+          _w_response: >-
+            {%- import 'zenos_ai/zenos_manifest.jinja' as MF -%}
+            {{- MF.tool_manifest(
+              tool='zen_sutra_todo_writer',
+              summary='Internal: single-instance write path for to-do lists',
+              display_name='ToDo Writer Sutra (Internal)',
+              tier='sutra',
+              version='1.0.0',
+              health={'configured': true, 'status': 'ok', 'notes': []},
+              required_labels=['dojotools'],
+              optional_labels=['todo'],
+              failure_policy='hard',
+              mcp_exposed=false,
+              stripe=0,
+              impact='hard',
+              caller_token=''
+            ) | from_json -}}
+      else:
+      - variables:
+          _w_reason: >-
+            {#- The list's own feature flags, the same ones Home Assistant checks, so a refusal it
+                would raise is a confirmed rejection here and not an unanswered write. -#}
+            {%- set _sf = (state_attr(_w_entity, 'supported_features') | int(0)) -%}
+            {%- set _due = (_w_data.get('due_date') | string | trim) if _w_data.get('due_date') else '' -%}
+            {%- set _desc = (_w_data.get('description') | string | trim) if _w_data.get('description') else '' -%}
+            {%- if _w_mode not in _w_allowed -%}unknown_operation
+            {%- elif _w_token == '' -%}missing_token
+            {%- elif _w_entity is not match('^todo[.][a-z0-9_]+$') -%}bad_list
+            {%- elif _w_entity not in (states.todo | map(attribute='entity_id') | list) -%}unknown_list
+            {%- elif _w_mode in ['ms_new', 'ms_delete'] and _w_entity not in (integration_entities('ms365_todo') + integration_entities('ms365')) -%}not_a_microsoft_list
+            {%- elif (_w_data.keys() | list | reject('in', _w_allowed[_w_mode]) | list | count) > 0 -%}unknown_field
+            {%- elif not (_w_data.get(_w_required[_w_mode]) | string | trim) -%}missing_{{ _w_required[_w_mode] }}
+            {%- elif _w_mode == 'add' and (_sf | bitwise_and(1)) == 0 -%}list_does_not_support_create
+            {%- elif _w_mode == 'update' and (_sf | bitwise_and(4)) == 0 -%}list_does_not_support_update
+            {%- elif _w_mode == 'remove' and (_sf | bitwise_and(2)) == 0 -%}list_does_not_support_delete
+            {%- elif _w_mode in ['add', 'update'] and _due != '' and (':' in _due) and (_sf | bitwise_and(32)) == 0 -%}list_does_not_support_due_datetime
+            {%- elif _w_mode in ['add', 'update'] and _due != '' and (':' not in _due) and (_sf | bitwise_and(16)) == 0 -%}list_does_not_support_due_date
+            {%- elif _w_mode in ['add', 'update'] and _desc != '' and (_sf | bitwise_and(64)) == 0 -%}list_does_not_support_description
+            {%- endif -%}
+      # A change to an item that is not there is a confirmed rejection, found before anything is
+      # sent (#10927, Vee): the target is looked up, open and completed, by id or by name, in both
+      # the service answer and the list's own copy. If neither can be read, the write goes on and a
+      # failure stays uncertain, as it is not known.
+      - if: "{{ _w_reason | trim == '' and _w_mode in ['update', 'remove', 'ms_delete'] }}"
+        then:
+        - action: todo.get_items
+          target:
+            entity_id: "{{ _w_entity }}"
+          data:
+            status: [needs_action, completed]
+          response_variable: _w_items
+          continue_on_error: true
+        - variables:
+            _w_reason: >-
+              {%- set r = _w_items if (_w_items is defined and _w_items is mapping) else {} -%}
+              {%- set its = ((r.get(_w_entity) or {}).get('items', [])) if r | length > 0 else none -%}
+              {%- set at = state_attr(_w_entity, 'all_todos') -%}
+              {%- set target = ((_w_data.get('todo_id') if _w_mode == 'ms_delete' else _w_data.get('item')) | string | trim) -%}
+              {%- set ns = namespace(known=[], readable=false) -%}
+              {%- if its is not none and its is iterable and its is not string -%}
+                {%- set ns.readable = true -%}
+                {%- for it in its if it is mapping -%}{%- set ns.known = ns.known + [it.get('uid', '') | string, it.get('summary', '') | string] -%}{%- endfor -%}
+              {%- endif -%}
+              {%- if at is not none and at is iterable and at is not string -%}
+                {%- set ns.readable = true -%}
+                {%- for raw in at -%}
+                  {%- set it = (raw | from_json(none)) if raw is string else raw -%}
+                  {%- if it is mapping -%}{%- set ns.known = ns.known + [it.get('todo_id', '') | string, it.get('subject', '') | string] -%}{%- endif -%}
+                {%- endfor -%}
+              {%- endif -%}
+              {{ 'item_not_found' if (ns.readable and target not in ns.known) else '' }}
+      - if: "{{ _w_reason | trim != '' }}"
+        then:
+        # Same margin as a write, so the caller's listener is up before the receipt.
+        - delay:
+            milliseconds: 250
+        - event: zen_todo_write_done
+          event_data:
+            token: "{{ _w_token }}"
+            result: rejected
+            reason: "{{ _w_reason | trim }}"
+        else:
+        # Short margin so the caller has its receipt listener up before the first event.
+        - delay:
+            milliseconds: 250
+        - choose:
+          - conditions: "{{ _w_mode == 'add' }}"
+            sequence:
+            - action: todo.add_item
+              target:
+                entity_id: "{{ _w_entity }}"
+              data: "{{ _w_data }}"
+          - conditions: "{{ _w_mode == 'ms_new' }}"
+            sequence:
+            - action: ms365_todo.new_todo
+              target:
+                entity_id: "{{ _w_entity }}"
+              data: "{{ _w_data }}"
+          - conditions: "{{ _w_mode == 'update' }}"
+            sequence:
+            - action: todo.update_item
+              target:
+                entity_id: "{{ _w_entity }}"
+              data: "{{ _w_data }}"
+          - conditions: "{{ _w_mode == 'remove' }}"
+            sequence:
+            - action: todo.remove_item
+              target:
+                entity_id: "{{ _w_entity }}"
+              data: "{{ _w_data }}"
+          - conditions: "{{ _w_mode == 'ms_delete' }}"
+            sequence:
+            - action: ms365_todo.delete_todo
+              target:
+                entity_id: "{{ _w_entity }}"
+              data: "{{ _w_data }}"
+        - event: zen_todo_write_done
+          event_data:
+            token: "{{ _w_token }}"
+            result: ok
+    - stop: ToDo writer finished
+      response_variable: _w_response

@@ -1,4 +1,6 @@
-# Zen DojoTools ToDo — v5.5.3
+# Zen DojoTools ToDo — v5.6.1
+
+> **2026.12.0 (5.6.0):** list writes go through one private writer that takes one write at a time, so a list service that doesn't answer can no longer pile up stuck runs. If the writer is busy the call answers `backend_busy` at once and changes nothing. A write that never started is `dispatch_unconfirmed`, and one that started but wasn't confirmed is `write_unconfirmed`. Neither is retried. The answer names what was done, what is uncertain and what was not attempted, with a `correlation` id and a `next_step`. Read the list before repeating an uncertain write.
 
 > **2026.12.0 (5.5.3):** with no to-do list available, the tool answers `todo_unavailable` instead of failing. Room Manager, SpaMaster and Taskmaster carry on and say they couldn't read your lists.
 
@@ -126,6 +128,9 @@ items:
 | `list_not_found` | `list_name` doesn't match any `todo.*` entity | Check spelling; wildcard read returns all valid names |
 | `auth_failure` | Integration token expired (401) | Re-authenticate via Settings → Integrations; verify list after write |
 | `bulk_complex` | Bulk update with multi-field edit attempted | Send one item at a time for multi-field edits |
+| `backend_busy` | The list writer was busy with another write. Nothing was changed | Try again shortly |
+| `dispatch_unconfirmed` / `write_unconfirmed` | The write did not start, or started and was not confirmed in time. It may still land and is not retried | Read the list first; the answer carries `uncertain`, `not_attempted` and a `correlation` id |
+| `write_rejected` | The writer refused the write (`reason` says why, for example `list_does_not_support_due_date` when the list cannot hold a due date, or `item_not_found` when an update or delete names an item that is not on the list, open or completed). Nothing was sent or changed for that item | Fix the request |
 | `ambiguous_item` | An `update` or `delete` named an item by a name more than one item on the list carries. Nothing was changed; the error lists each matching `uid` and its due date | Send the one you mean as `{uid: <uid>}` |
 
 ---
@@ -134,6 +139,8 @@ items:
 
 | Version | Change |
 |---------|--------|
+| v5.6.1 | 2026.12.0: an update or delete of an item that is not on the list is `write_rejected` (`item_not_found`), found before anything is sent; a Microsoft delete reads open and completed items so a completed item is deleted by its id (#10927). |
+| v5.6.0 | 2026.12.0: list writes go through the private single-instance writer `zen_sutra_todo_writer`; `backend_busy`, `dispatch_unconfirmed`, `write_unconfirmed` and `write_rejected` with a `correlation` id, nothing retried (#10927). |
 | v5.4.3 | 2026.11.1: `update` and `delete` take `{uid: <uid>}` to name one item exactly, and refuse a name more than one item carries (`ambiguous_item`, with the matching uids) instead of picking one. Delete still needs `todo_control` level 2. |
 | v5.2.2 | 2026.10.1: `create` and `update` gated by `todo_control` level 1 instead of `pii_disclosure_control`; `label_targets` read fixed. |
 | v5.2.0 | 2026.10.0: `delete` gated on the new `todo_control` certification (level 2). Response wrapped in the standard OS envelope. Header/`tool_manifest`/`help` versions aligned (previously 5.1.1 / 5.2.0 / 2.5.0). Description trimmed to point at `mode=help`. |

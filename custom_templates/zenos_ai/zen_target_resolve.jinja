@@ -1,4 +1,5 @@
-{#- zen_target_resolve.jinja -- Version: 1.2.0 -#}
+{#- zen_target_resolve.jinja -- Version: 1.3.0 -#}
+{#- 1.3.0: location lineage (#101016). location_lineage, location_derived and location_derived_entities read an explicit registry (household cabinet drawer location_lineage) of KNOWN entities that copy or project a person or tracker location (a distance, a speed, an ETA, a presence fusion); location_consent answers such an entity by ALL of its sources (every source must be a person or tracker whose owner consented for the entity class, an empty or unknown source set is no consent). An entity that is not listed, a person and a tracker are unchanged, and a missing drawer changes nothing. -#}
 {#- 1.2.0: device_config_entries (#10654). HA deprecated the device
     attribute config_entries (removed in 2027.10); a device has one
     config_entry_id since 2026.8. Older cores still read the plural. -#}
@@ -329,4 +330,169 @@ device_entities_all(device_id)
     }] -%}
   {%- endfor -%}
   {{- ns.items | to_json(pretty_print=true) -}}
+{%- endmacro -%}
+
+
+{#-
+@macro: location_lineage
+@desc:  (#101016) The location lineage of one entity: whether it is a KNOWN copy or
+        projection of a person's or device tracker's location (a distance, a speed,
+        an ETA, a presence fusion), and from which sources. The registry is the
+        household cabinet drawer location_lineage, {entity_id: {"sources":
+        ["person.x", ...], "class": "zone" | "gps"}}; class gps (default) needs the
+        owner's gps_full consent, class zone needs gps_zone. It is explicit on
+        purpose: nothing is inferred, an entity that is not listed is untouched, and
+        a missing drawer changes nothing. A person or tracker is never "derived".
+@param  entity_id  any entity.
+@returns JSON {derived: bool, sources: [..], class: str}
+-#}
+{%- macro location_lineage(entity_id) -%}
+  {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+  {%- set _eid = entity_id | default('', true) | string | trim -%}
+  {%- set _reg = CABS.cabinet_drawer_value(states('sensor.zen_default_household_cabinet_resolved'), 'location_lineage', {}) | from_json({}) -%}
+  {%- set _reg = _reg.get('value', _reg) if (_reg is mapping and 'value' in _reg and _reg | length == 1) else _reg -%}
+  {%- set _reg = (_reg | from_json({})) if _reg is string else _reg -%}
+  {%- set _e = (_reg.get(_eid) if (_reg is mapping and not (_eid.startswith('person.') or _eid.startswith('device_tracker.'))) else none) -%}
+  {%- if _e is mapping -%}
+    {%- set _src = (_e.get('sources') if (_e.get('sources') is sequence and _e.get('sources') is not string) else []) | map('string') | list -%}
+    {{- {'derived': true, 'sources': _src, 'class': ('zone' if (_e.get('class', 'gps') | string | lower) == 'zone' else 'gps')} | tojson -}}
+  {%- else -%}
+    {{- {'derived': false, 'sources': [], 'class': ''} | tojson -}}
+  {%- endif -%}
+{%- endmacro -%}
+
+{#-
+@macro: location_derived
+@desc:  (#101016) The text true when entity_id is a KNOWN location-derived entity
+        (see location_lineage), else false. Compare it as text.
+-#}
+{%- macro location_derived(entity_id) -%}
+  {{- 'true' if ((location_lineage(entity_id) | from_json({'derived': false})).get('derived', false)) else 'false' -}}
+{%- endmacro -%}
+
+{#-
+@macro: location_derived_entities
+@desc:  (#101016) The entity ids listed in the location lineage registry.
+@returns JSON list.
+-#}
+{%- macro location_derived_entities() -%}
+  {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+  {%- set _reg = CABS.cabinet_drawer_value(states('sensor.zen_default_household_cabinet_resolved'), 'location_lineage', {}) | from_json({}) -%}
+  {%- set _reg = _reg.get('value', _reg) if (_reg is mapping and 'value' in _reg and _reg | length == 1) else _reg -%}
+  {%- set _reg = (_reg | from_json({})) if _reg is string else _reg -%}
+  {{- ((_reg.keys() | list) if _reg is mapping else []) | reject('match', '^(person|device_tracker)[.]') | list | tojson -}}
+{%- endmacro -%}
+
+{#-
+@macro: location_consent
+@desc:  (#10848) Whether the person who owns an entity's location has agreed to
+        share it. A person.* is its own owner; a device_tracker.* belongs to the
+        person whose device_trackers list it. Consent is read from that person's
+        own profile (tracking.gps_zone: zone/state, tracking.gps_full: raw
+        coordinates; the two are independent) and DEFAULTS TO NONE: no owner,
+        several owners, no single personal cabinet, no profile or an unreadable
+        profile all mean no consent. A certificate never overrides it.
+@param  entity_id  a person.* or device_tracker.* entity.
+@returns JSON {zone: bool, gps: bool, owner: str}
+-#}
+{%- macro location_consent(entity_id) -%}
+  {%- set _eid = entity_id | default('', true) | string | trim -%}
+  {%- set _lin = location_lineage(_eid) | from_json({'derived': false}) -%}
+  {#- (#101016) A known location-derived entity answers by ALL of its sources: every
+      source must be a person or tracker whose owner consented for the entity's class;
+      an empty, unknown or mixed source set is no consent (default deny). -#}
+  {%- if _lin.get('derived', false) -%}
+    {%- set d = namespace(zone=true, gps=true, n=0) -%}
+    {%- for _s in _lin.get('sources', []) -%}
+      {%- set _sc = (location_consent(_s) | from_json({'zone': false, 'gps': false})) -%}
+      {%- set d.n = d.n + 1 -%}
+      {%- if not _sc.get('zone', false) -%}{%- set d.zone = false -%}{%- endif -%}
+      {%- if not _sc.get('gps', false) -%}{%- set d.gps = false -%}{%- endif -%}
+      {%- if not (_s.startswith('person.') or _s.startswith('device_tracker.')) -%}{%- set d.zone = false -%}{%- set d.gps = false -%}{%- endif -%}
+    {%- endfor -%}
+    {%- set _z = (d.n > 0 and d.zone) if _lin.get('class') == 'zone' else (d.n > 0 and d.gps) -%}
+    {%- set _g = (d.n > 0 and d.gps) -%}
+    {{- {'zone': _z, 'gps': _g, 'owner': '', 'derived': true} | tojson -}}
+  {%- else -%}
+  {%- set _user_cabs = label_entities('zen_user_cabinet') | list -%}
+  {%- set o = namespace(owners=[], cabs=[], zone=false, gps=false) -%}
+  {%- if _eid.startswith('person.') -%}
+    {%- set o.owners = [_eid] -%}
+  {%- elif _eid.startswith('device_tracker.') -%}
+    {%- for p in states.person -%}
+      {%- if _eid in ((p.attributes.get('device_trackers') or []) | list) -%}{%- set o.owners = o.owners + [p.entity_id] -%}{%- endif -%}
+    {%- endfor -%}
+  {%- endif -%}
+  {%- if o.owners | length == 1 -%}
+    {%- for lbl in labels(o.owners[0]) | reject('match', '^zen_') | list -%}
+      {%- for c in label_entities(lbl) | select('in', _user_cabs) | list -%}
+        {%- if c not in o.cabs -%}{%- set o.cabs = o.cabs + [c] -%}{%- endif -%}
+      {%- endfor -%}
+    {%- endfor -%}
+  {%- endif -%}
+  {%- if o.cabs | length == 1 -%}
+    {%- set _vars = state_attr(o.cabs[0], 'variables') | default({}, true) -%}
+    {%- set _vars = _vars if _vars is mapping else {} -%}
+    {%- set _up_raw = _vars.get('_user_profile') -%}
+    {%- set _up_val = _up_raw.get('value', _up_raw) if _up_raw is mapping and 'value' in _up_raw else (_up_raw if _up_raw is mapping else {}) -%}
+    {%- set _up = _up_val | from_json({}) if _up_val is string else _up_val -%}
+    {%- set _fp_raw = _vars.get('_family_profile') -%}
+    {%- set _fp_val = _fp_raw.get('value', _fp_raw) if _fp_raw is mapping and 'value' in _fp_raw else (_fp_raw if _fp_raw is mapping else {}) -%}
+    {%- set _fp = _fp_val | from_json({}) if _fp_val is string else _fp_val -%}
+    {%- set _p = _up if (_up is mapping and _up | length > 0) else (_fp if _fp is mapping else {}) -%}
+    {%- set _tr = _p.get('tracking', {}) if _p is mapping else {} -%}
+    {%- set _tr = _tr if _tr is mapping else {} -%}
+    {%- set o.zone = _tr.get('gps_zone', false) | bool -%}
+    {%- set o.gps = _tr.get('gps_full', false) | bool -%}
+  {%- endif -%}
+  {{- {'zone': o.zone, 'gps': o.gps, 'owner': (o.owners[0] if o.owners | length == 1 else '')} | tojson -}}
+  {%- endif -%}
+{%- endmacro -%}
+
+
+{#-
+@macro: timer_projection
+@desc:  (#10843) One truthful countdown for a timer helper, shared by the direct
+        read and the dashboard rows. An ACTIVE timer's remaining time is derived
+        from its finishes_at and the observation time (clamped at zero), never
+        copied from the remaining attribute, which Home Assistant leaves at the
+        full duration while a timer runs. A PAUSED timer keeps its retained
+        remaining value. idle, unavailable and unknown have no countdown: the
+        answer is null, never a zero and never a running timer.
+@param  state        the timer state (active, paused, idle, unavailable, unknown)
+@param  remaining    the raw remaining attribute (H:MM:SS, maybe 'N days, ...')
+@param  finishes_at  the finishes_at attribute (ISO timestamp) or none
+@param  observed_at  one timestamp for the whole read (ISO)
+@returns JSON {remaining_seconds: int|null, remaining: 'H:MM:SS'|null, countdown: str}
+-#}
+{%- macro timer_projection(state, remaining, finishes_at, observed_at) -%}
+  {%- set _st = state | default('', true) | string | lower | trim -%}
+  {%- set _obs = as_timestamp(observed_at, none) -%}
+  {%- set _end = as_timestamp(finishes_at, none) -%}
+  {%- set o = namespace(sec=none, why='') -%}
+  {%- if _st == 'active' -%}
+    {%- if _end is not none and _obs is not none -%}
+      {%- set o.sec = [0, ((_end - _obs) | round(0, 'ceil')) | int] | max -%}
+      {%- set o.why = 'derived from finishes_at' -%}
+    {%- else -%}
+      {%- set o.why = 'active but finishes_at is not readable' -%}
+    {%- endif -%}
+  {%- elif _st == 'paused' -%}
+    {%- set _m = (remaining | default('', true) | string | trim) | regex_findall('^(?:(\d+) days?, )?(\d+):(\d{2}):(\d{2})') -%}
+    {%- if _m | length > 0 -%}
+      {%- set _t = _m[0] -%}
+      {%- set o.sec = ((_t[0] | int(0)) * 86400) + ((_t[1] | int(0)) * 3600) + ((_t[2] | int(0)) * 60) + (_t[3] | int(0)) -%}
+      {%- set o.why = 'paused: retained remaining value' -%}
+    {%- else -%}
+      {%- set o.why = 'paused but the retained remaining value is not readable' -%}
+    {%- endif -%}
+  {%- elif _st in ['unavailable', 'unknown', ''] -%}
+    {%- set o.why = 'unavailable: no countdown' -%}
+  {%- else -%}
+    {%- set o.why = _st ~ ': no countdown' -%}
+  {%- endif -%}
+  {%- set _s = o.sec -%}
+  {{- {'remaining_seconds': _s,
+       'remaining': (('%d:%02d:%02d' | format((_s // 3600), ((_s % 3600) // 60), (_s % 60))) if _s is not none else none),
+       'countdown': o.why} | tojson -}}
 {%- endmacro -%}

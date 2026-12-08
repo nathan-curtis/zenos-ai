@@ -1,0 +1,412 @@
+{#- zen_spa_chem.jinja -- Version: 1.0.0 -#}
+{#
+-----------------------
+ZEN SPA CHEMISTRY REFERENCE API
+-----------------------
+One versioned manufacturer reference for spa water chemistry and the one pure
+evaluator that judges a reading against it. SpaMaster status, chemistry,
+summary, log, history, help and the KFC decisions all read the same
+reference here, so a threshold is written once. Owner overrides are a
+separate input to the caller, never mixed into this reference. Import once:
+  {%- import 'zenos_ai/zen_spa_chem.jinja' as SC -%}
+All macros return JSON strings; callers do | from_json on the result.
+
+reference()
+  The reference: revision, per-analyte unit, source, green range and the
+  red cut points where the manufacturer gives them. An analyte with no
+  published severity bands (NaCl, alkalinity, hardness, phosphate, ORP)
+  has none here and is judged low / high only: no band is invented.
+  Sources are attributed by title, part number, revision and page.
+
+evaluate(analyte, value, quality='ok')
+  Judge one reading. A value that is not a number, or an analyte not in the
+  reference, is band 'unknown': a missing analyte is never read as fine.
+  band: green | low_yellow | low_red | high_yellow | high_red | low | high | unknown
+  severity: 0 green, 1 yellow, 2 red, null when unknown or unbanded.
+  The green endpoint wins on overlap. quality is the caller's own state
+  (ok, unknown, offline, expired, init24h, stale, interference); only 'ok'
+  is trusted. A reading that is not trusted is still judged, and says so.
+
+judge(analyte, value, lo=none, hi=none, quality='ok')
+  evaluate() plus the ACTIVE range (lo / hi: the owner's range when the active profile sets
+  one, else the manufacturer green range). The manufacturer band is always reported, so an owner
+  setpoint never hides it. Adds active_min, active_max, active_source (owner | manufacturer | local_heuristic),
+  side (low | high | ok | null when unknown) and in_active_range.
+
+sensor_life(hours, warn=1440)
+  The IQ MONITORING sensor's remaining life (the iq_hoursleft entity), not the salt generator
+  cartridge. state: due (more than 0, at most warn hours), expired (0), invalid (negative),
+  unavailable (no number), ok (above warn). A missing, expired or invalid reading is never
+  nominal. Generator telemetry is a separate field, never derived from these hours.
+
+nacl_grams_needed(target_ppm, measured_ppm, liters)
+  Pure salt grams to raise measured NaCl to the target:
+  (target - measured) * liters / 1000, never negative. Returns amount null
+  and a reason when any input is missing or not a positive number: the
+  amount is withheld, never guessed.
+#}
+
+{%- macro reference() -%}
+{{ {
+  'revision': '2026.12.0',
+  'sources': {
+    'dealer_guide': 'Watkins FreshWater IQ Dealer Service Guide, PN 63581 Rev B, July 2024, printed p89',
+    'owner_manual': 'Watkins owner manual, PN 305324 Rev A, Jan 2024, p7'
+  },
+  'analytes': {
+    'tds': {'label': 'IQ TDS (conductivity)', 'unit': 'ppm', 'source': 'dealer_guide', 'green_min': 1901, 'green_max': 2500, 'low_red_below': 1750, 'high_red_above': 3000, 'note': 'Conductivity TDS from the IQ sensor. It is not NaCl and is never converted to NaCl.'},
+    'chlorine': {'label': 'Free chlorine', 'unit': 'ppm', 'source': 'dealer_guide', 'green_min': 1, 'green_max': 5, 'low_red_below': 0.5, 'high_red_above': 6},
+    'ph': {'label': 'pH', 'unit': '', 'source': 'dealer_guide', 'green_min': 7.2, 'green_max': 7.8, 'low_red_below': 7, 'high_red_above': 8},
+    'nacl': {'label': 'Salt (NaCl, strip)', 'unit': 'ppm', 'source': 'owner_manual', 'target': 1750, 'green_min': 1500, 'green_max': 2000, 'dealer_strip_range': [1750, 2000], 'note': 'Measured NaCl from a test strip. The consumer range is 1500-2000; the dealer strip recommendation is 1750-2000.'},
+    'alkalinity': {'label': 'Total alkalinity', 'unit': 'ppm', 'source': 'dealer_guide', 'target': 80, 'green_min': 40, 'green_max': 120},
+    'hardness': {'label': 'Calcium hardness', 'unit': 'ppm', 'source': 'dealer_guide', 'target': 50, 'green_min': 25, 'green_max': 75},
+    'phosphate': {'label': 'Phosphate', 'unit': 'ppb', 'source': 'dealer_guide', 'target': 150, 'green_min': 0, 'green_max': 300, 'note': 'Target below 150 ppb; allowed 0-300 ppb.'},
+    'orp': {'label': 'ORP', 'unit': 'mV', 'source': 'local_heuristic', 'green_min': 600, 'green_max': none, 'note': 'A local heuristic, not a manufacturer value.'}
+  },
+  'quality_states': ['ok', 'unknown', 'offline', 'expired', 'init24h', 'stale', 'interference']
+} | tojson }}
+{%- endmacro -%}
+
+{%- macro evaluate(analyte, value, quality='ok') -%}
+{%- set ref = reference() | from_json -%}
+{%- set a = ref.analytes.get(analyte | string | lower) -%}
+{%- set q = (quality | string | lower) if (quality | string | lower) in ref.quality_states else 'unknown' -%}
+{%- set ok = a is mapping and value is not none and (value | string) not in ['', 'unknown', 'unavailable', 'none'] and (value | is_number) -%}
+{%- if not ok -%}
+{{ {'analyte': analyte | string | lower, 'value': none, 'unit': (a.unit if a is mapping else ''), 'band': 'unknown', 'severity': none, 'in_range': false, 'quality': ('unknown' if q == 'ok' else q), 'trusted': false, 'reference_revision': ref.revision} | tojson }}
+{%- else -%}
+{%- set v = value | float -%}
+{%- set gmin = a.get('green_min') -%}
+{%- set gmax = a.get('green_max') -%}
+{%- set lr = a.get('low_red_below') -%}
+{%- set hr = a.get('high_red_above') -%}
+{%- if gmin is not none and v < gmin -%}
+  {%- set band = ('low_red' if v < lr else 'low_yellow') if lr is not none else 'low' -%}
+{%- elif gmax is not none and v > gmax -%}
+  {%- set band = ('high_red' if v > hr else 'high_yellow') if hr is not none else 'high' -%}
+{%- else -%}
+  {%- set band = 'green' -%}
+{%- endif -%}
+{%- set sev = 0 if band == 'green' else (2 if band in ['low_red', 'high_red'] else (1 if band in ['low_yellow', 'high_yellow'] else none)) -%}
+{{ {'analyte': analyte | string | lower, 'value': v, 'unit': a.unit, 'band': band, 'severity': sev, 'in_range': band == 'green', 'quality': q, 'trusted': q == 'ok', 'reference_revision': ref.revision} | tojson }}
+{%- endif -%}
+{%- endmacro -%}
+
+{#- judge(analyte, value, lo, hi, quality): evaluate() plus the ACTIVE range. lo and hi are the
+    range in force (the manufacturer green range unless the owner profile sets its own); the
+    manufacturer band is still reported, so an owner setpoint never hides what the reference says.
+    in_active_range is judged against lo/hi, so an owner range is honored and labeled. -#}
+{%- macro judge(analyte, value, lo=none, hi=none, quality='ok') -%}
+{%- set ref = reference() | from_json -%}
+{%- set a = ref.analytes.get(analyte | string | lower) -%}
+{%- set e = evaluate(analyte, value, quality) | from_json -%}
+{%- set alo = lo if lo is not none else (a.get('green_min') if a is mapping else none) -%}
+{%- set ahi = hi if hi is not none else (a.get('green_max') if a is mapping else none) -%}
+{%- set known = e.band != 'unknown' -%}
+{%- set side = none if not known else ('low' if (alo is not none and e.value < alo) else ('high' if (ahi is not none and e.value > ahi) else 'ok')) -%}
+{{ e | combine({'active_min': alo, 'active_max': ahi, 'active_source': ('owner' if ((lo is not none and a is mapping and lo != a.get('green_min')) or (hi is not none and a is mapping and hi != a.get('green_max'))) else ('local_heuristic' if (a is mapping and a.get('source') == 'local_heuristic') else 'manufacturer')), 'side': side, 'in_active_range': (side == 'ok') if known else false}) | tojson }}
+{%- endmacro -%}
+
+{#- sensor_life(hours, warn): the IQ MONITORING sensor's remaining life (the iq_hoursleft entity),
+    not the salt generator cartridge. due = more than 0 and at most warn hours (the manufacturer
+    yellow is about two months; the default estimate is 1440 h), expired = 0 (actionable),
+    invalid = negative, unavailable = no number, ok = more than warn. A missing, expired or
+    invalid reading is never nominal. Generator telemetry is a separate field and is never
+    derived from these hours. -#}
+{%- macro sensor_life(hours, warn=1440) -%}
+{%- set okh = hours is not none and (hours | string) not in ['', 'unknown', 'unavailable', 'none'] and (hours | is_number) -%}
+{%- set w = (warn | float(1440)) if (warn is not none and (warn | string) not in ['', 'none']) else 1440.0 -%}
+{%- if not okh -%}
+{{ {'state': 'unavailable', 'hours': none, 'warn_hours': w, 'nominal': false} | tojson }}
+{%- else -%}
+{%- set h = hours | float -%}
+{{ {'state': ('invalid' if h < 0 else ('expired' if h == 0 else ('due' if h <= w else 'ok'))), 'hours': h, 'warn_hours': w, 'nominal': h > w} | tojson }}
+{%- endif -%}
+{%- endmacro -%}
+
+{#- products(): the product chemistry the dose model uses. A product is its active chemistry, molar
+    mass, purity (or available chlorine) and the grams in one household scoop. Purity and scoop size
+    come from the owner or from the container data in the preset (container weight / doses per
+    container); anything not given is ASSUMED and marked so in the answer. Override any of it with
+    spa_config products (setup config_json). -#}
+{%- macro products() -%}
+{{ {
+  'ph_down': {'name': 'pH Down (sodium bisulfate, solid crystal)', 'chemistry': 'sodium_bisulfate', 'mw': 120.06, 'eq_per_mol': 1, 'purity_pct': 95, 'purity_source': 'owner', 'scoop': 'tbsp', 'g_per_scoop': 15.1, 'scoop_source': 'preset container 2.5 lb / 75 doses (1 tbsp each)'},
+  'ph_up': {'name': 'pH Increaser (sodium carbonate, powder)', 'chemistry': 'sodium_carbonate', 'mw': 105.99, 'purity_pct': 100, 'purity_source': 'owner', 'scoop': 'tbsp', 'g_per_scoop': 15.0, 'scoop_source': 'preset container 18 oz / 34 doses (1 tbsp each)'},
+  'alk_up': {'name': 'baking soda (sodium bicarbonate)', 'chemistry': 'sodium_bicarbonate', 'mw': 84.01, 'purity_pct': 100, 'purity_source': 'assumed (not given)', 'scoop': 'tbsp', 'g_per_scoop': 14.0, 'scoop_source': 'assumed (a level tablespoon, not given)'},
+  'sanitizer': {'name': 'Spa Sanitizer 56 (dichlor, powder)', 'chemistry': 'dichlor', 'purity_pct': 95, 'available_chlorine_pct': 56, 'purity_source': 'owner gave dichlor powder 95 percent; the available chlorine is ASSUMED 56 percent from the product name (Spa Sanitizer 56): confirm which the label states', 'scoop': 'tsp', 'g_per_scoop': 5.04, 'scoop_source': 'preset container 1 lb / 90 doses (1 tsp each)'},
+  'oxidizer_mps': {'name': 'MPS oxidizer (potassium peroxymonosulfate, powder)', 'chemistry': 'potassium_peroxymonosulfate', 'purity_pct': 36.2, 'purity_source': 'owner', 'scoop': 'tsp', 'g_per_scoop': 5.04, 'scoop_source': 'preset container 5 lb / 450 doses (1 tsp each)', 'note': 'The household dose rule (0.5 tsp per bather per 30 min) is owner practice, not a calculated dose; MPS raises ORP without free chlorine.'}
+} | tojson }}
+{%- endmacro -%}
+
+{#- dose_plan(analyte, value, lo, hi, liters, ta_ppm, temp_f, overrides): how far off a reading is and
+    a dose PLAN from chemistry, not a label dose.
+      pH: carbonate equilibrium (total alkalinity, pH, water temperature, volume) with
+          temperature-corrected constants (K1, K2, Kw). The dose is the acid or base that moves the
+          closed system to the target pH, converted to grams and scoops through the product's purity.
+          Closed form: acid n = TA - (CT f + g); carbonate m = (CT f + g - TA) / (2 - f).
+      Alkalinity (low): sodium bicarbonate moles = the missing equivalents; the pH it leaves is
+          found by solving the carbonate system.
+      Chlorine (low): grams = ppm x liters / (1000 x available chlorine fraction).
+    It never claims a result: the answer states its inputs, what it assumed, the predicted result and
+    its limits. A tub open to the air outgases CO2, so pH drifts back up after an acid dose: add in
+    parts and retest after the water has circulated. No hardness rate: how far off only. -#}
+{%- macro dose_plan(analyte, value, lo, hi, liters, ta_ppm=none, temp_f=none, overrides={}, ph_now=none) -%}
+{%- set an = analyte | string | lower -%}
+{%- set ok = value is not none and (value | string) not in ['', 'unknown', 'unavailable', 'none'] and (value | is_number) -%}
+{%- set vol = (liters | float(0)) if (liters is not none and (liters | string) not in ['', 'none', 'unknown']) else 0 -%}
+{%- set gal = vol / 3.78541 -%}
+{%- if not ok or lo is none or hi is none -%}
+{{ {'estimated': false, 'reason': 'no reading'} | tojson }}
+{%- else -%}
+{%- set v = value | float -%}
+{%- set miss = (lo - v) if v < lo else ((v - hi) if v > hi else 0) -%}
+{%- if miss <= 0 -%}
+{{ {'estimated': false, 'reason': 'in range', 'bring_chemicals': false} | tojson }}
+{%- else -%}
+{%- set direction = 'low' if v < lo else 'high' -%}
+{%- set prods = (products() | from_json) | combine(overrides if overrides is mapping else {}, recursive=True) -%}
+{%- set ns = namespace(prod=none, grams=none, pred=none, bring=true, assumed=[]) -%}
+{%- set ta_known = ta_ppm is not none and (ta_ppm | string) not in ['', 'none', 'unknown', 'unavailable'] and (ta_ppm | is_number) -%}
+{%- set ta = (ta_ppm | float) if ta_known else 80.0 -%}
+{%- if not ta_known -%}{%- set ns.assumed = ns.assumed + ['alkalinity 80 ppm (not measured: test it with a strip)'] -%}{%- endif -%}
+{%- set tf_known = temp_f is not none and (temp_f | string) not in ['', 'none', 'unknown', 'unavailable'] and (temp_f | is_number) -%}
+{%- set tf = (temp_f | float) if tf_known else 100.0 -%}
+{%- if not tf_known -%}{%- set ns.assumed = ns.assumed + ['water temperature 100 F (no reading)'] -%}{%- endif -%}
+{%- set T = (tf - 32) * 5 / 9 + 273.15 -%}
+{%- set K1 = 10 ** (-(3404.71 / T + 0.032786 * T - 14.8435)) -%}
+{%- set K2 = 10 ** (-(2902.39 / T + 0.02379 * T - 6.4980)) -%}
+{%- set Kw = 10 ** (-(4470.99 / T - 6.0875 + 0.01706 * T)) -%}
+{%- set size = ((miss | float) / 1) -%}
+{%- set small = {'ph': 0.3, 'alkalinity': 20, 'chlorine': 0.5, 'hardness': 20}.get(an, 0) -%}
+{%- set big = {'ph': 0.7, 'alkalinity': 50, 'chlorine': 1.5, 'hardness': 50}.get(an, 0) -%}
+{#- how much is the size of the move to the TARGET (the middle of the range), not the miss from the range edge -#}
+{%- set gap = (((lo + hi) / 2) - v) | abs -%}
+{%- set how = 'a little' if gap <= small else ('a fair amount' if gap <= big else 'a lot') -%}
+{%- if an == 'ph' -%}
+  {%- set H0 = 10 ** (-v) -%}
+  {%- set d0 = H0 * H0 + K1 * H0 + K1 * K2 -%}
+  {%- set f0 = (K1 * H0 + 2 * K1 * K2) / d0 -%}
+  {%- set TA = ta / 50000.0 -%}
+  {%- set CT = (TA - Kw / H0 + H0) / f0 -%}
+  {%- set pht = ((lo + hi) / 2) -%}
+  {%- set Ht = 10 ** (-pht) -%}
+  {%- set dt = Ht * Ht + K1 * Ht + K1 * K2 -%}
+  {%- set ft = (K1 * Ht + 2 * K1 * K2) / dt -%}
+  {%- set gt = Kw / Ht - Ht -%}
+  {%- if direction == 'high' -%}
+    {%- set p = prods.ph_down -%}
+    {%- set n = TA - (CT * ft + gt) -%}
+    {%- set ns.prod = p -%}
+    {%- if n > 0 and vol > 0 -%}
+      {%- set ns.grams = n * vol / ((p.purity_pct / 100.0) / (p.mw / p.eq_per_mol)) -%}
+      {%- set ns.pred = {'ph_if_closed': pht | round(2), 'alkalinity_ppm': ((TA - n) * 50000) | round(0)} -%}
+    {%- endif -%}
+  {%- else -%}
+    {%- set p = prods.ph_up -%}
+    {%- set m = (CT * ft + gt - TA) / (2 - ft) -%}
+    {%- set ns.prod = p -%}
+    {%- if m > 0 and vol > 0 -%}
+      {%- set ns.grams = m * vol * p.mw / (p.purity_pct / 100.0) -%}
+      {%- set ns.pred = {'ph_if_closed': pht | round(2), 'alkalinity_ppm': ((TA + 2 * m) * 50000) | round(0)} -%}
+    {%- endif -%}
+  {%- endif -%}
+{%- elif an == 'alkalinity' and direction == 'low' -%}
+  {%- set p = prods.alk_up -%}
+  {%- set TAt = ((lo + hi) / 2) / 50000.0 -%}
+  {%- set TA = v / 50000.0 -%}
+  {%- set m = TAt - TA -%}
+  {%- set ns.prod = p -%}
+  {%- if m > 0 and vol > 0 -%}
+    {%- set ns.grams = m * vol * p.mw / (p.purity_pct / 100.0) -%}
+    {%- set ph0 = (ph_now | float) if (ph_now is not none and (ph_now | string) not in ['', 'none', 'unknown', 'unavailable'] and (ph_now | is_number)) else 7.5 -%}
+    {%- if not (ph_now is not none and (ph_now | string) not in ['', 'none', 'unknown', 'unavailable'] and (ph_now | is_number)) -%}{%- set ns.assumed = ns.assumed + ['pH 7.5 for the alkalinity step (no pH reading)'] -%}{%- endif -%}
+    {%- set H0 = 10 ** (-ph0) -%}
+    {%- set d0 = H0 * H0 + K1 * H0 + K1 * K2 -%}
+    {%- set f0 = (K1 * H0 + 2 * K1 * K2) / d0 -%}
+    {%- set CT1 = (TA - Kw / H0 + H0) / f0 + m -%}
+    {%- set Alk1 = TA + m -%}
+    {%- set b = namespace(lo=4.0, hi=11.0) -%}
+    {%- for i in range(45) -%}
+      {%- set mid = (b.lo + b.hi) / 2 -%}
+      {%- set Hm = 10 ** (-mid) -%}
+      {%- set dm = Hm * Hm + K1 * Hm + K1 * K2 -%}
+      {%- set fm = (K1 * Hm + 2 * K1 * K2) / dm -%}
+      {%- if (CT1 * fm + Kw / Hm - Hm) < Alk1 -%}{%- set b.lo = mid -%}{%- else -%}{%- set b.hi = mid -%}{%- endif -%}
+    {%- endfor -%}
+    {%- set ns.pred = {'alkalinity_ppm': (v + m * 50000) | round(0), 'ph_if_closed': ((b.lo + b.hi) / 2) | round(2)} -%}
+  {%- endif -%}
+{%- elif an == 'chlorine' and direction == 'low' -%}
+  {%- set p = prods.sanitizer -%}
+  {%- set tgt = ((lo + hi) / 2) -%}
+  {%- set ns.prod = p -%}
+  {%- if vol > 0 -%}
+    {%- set ns.grams = (tgt - v) * vol / (1000.0 * (p.available_chlorine_pct / 100.0)) -%}
+    {%- set ns.pred = {'free_chlorine_ppm': tgt | round(1), 'cyanuric_acid_added_ppm': ((tgt - v) * 0.9) | round(1)} -%}
+  {%- endif -%}
+{%- elif (an == 'chlorine' and direction == 'high') or (an in ['alkalinity', 'hardness'] and direction == 'high') -%}
+  {%- set ns.bring = false -%}
+{%- endif -%}
+{%- set p = ns.prod -%}
+{%- set amount = ((ns.grams / p.g_per_scoop) | round(1)) if (ns.grams is not none and p is not none) else none -%}
+{%- if p is not none and 'assumed' in (p.get('purity_source', '') | string | lower) -%}{%- set ns.assumed = ns.assumed + [p.name ~ ' purity: ' ~ p.purity_source] -%}{%- endif -%}
+{%- if p is not none and 'assumed' in (p.get('scoop_source', '') | string | lower) -%}{%- set ns.assumed = ns.assumed + [p.name ~ ' scoop size: ' ~ p.scoop_source] -%}{%- endif -%}
+{{ {
+  'estimated': ns.grams is not none,
+  'verified': false,
+  'method': 'carbonate equilibrium and product stoichiometry' if an in ['ph', 'alkalinity'] else ('available chlorine arithmetic' if an == 'chlorine' else 'none'),
+  'bring_chemicals': ns.bring,
+  'direction': direction,
+  'miss': (miss | round(2)),
+  'how_much': (('a little' if amount <= 1.5 else ('a fair amount' if amount <= 4 else 'a lot')) if amount is not none else how),
+  'product': (p.name if p is not none else none),
+  'grams': ((ns.grams | round(1)) if ns.grams is not none else none),
+  'amount': amount,
+  'unit': (p.scoop if p is not none else none),
+  'first_addition': ((amount / 2) | round(1)) if amount is not none else none,
+  'predicted': ns.pred,
+  'volume_gal': ((gal | round(0)) if vol > 0 else none),
+  'assumptions': ns.assumed,
+  'limits': ['closed-system estimate: an open tub outgases CO2 and pH drifts back up after acid, so add in parts and retest', 'ideal-solution constants (no ionic-strength correction), mixing takes about one full turnover of the water', 'cyanuric acid from dichlor adds to measured alkalinity'],
+  'retest': 'after the water has circulated (about one full turnover, jets on)',
+  'basis': 'Computed from chemistry for this spa\'s volume, not a label dose: follow the product label, add in parts and retest.',
+  'withheld_reason': (none if ns.grams is not none or p is none else ('the spa volume is not known' if vol <= 0 else 'no dose is needed to reach the target'))
+} | tojson }}
+{%- endif -%}
+{%- endif -%}
+{%- endmacro -%}
+
+{#- diagnose(readings, ranges, trends, mps, monitor): cross-signal findings from the readings together,
+    with the 24 hour trends where there are any. Deterministic rules, no inference: each finding is
+    LIKELY (never certain), says what supports it and what to check. readings: {chlorine, orp, ph, tds}
+    (numbers or none); ranges: {cl_min, cl_max, orp_min, ph_max}; trends: {metric: {mean, dir, buckets}}
+    (dir rising | falling | flat) or {}; mps: true when MPS is a suspect (hours_since_mps given);
+    monitor: the monitoring sensor state (ok, due, expired, invalid, unavailable).
+    A disagreement that the day's mean does not show is a single reading and is not reported. -#}
+{%- macro diagnose(readings, ranges, trends={}, mps=false, monitor='unknown') -%}
+{%- set ns = namespace(out=[]) -%}
+{%- set cl = readings.get('chlorine') -%}
+{%- set orp = readings.get('orp') -%}
+{%- set ph = readings.get('ph') -%}
+{%- set cl_low = cl is not none and cl < ranges.cl_min -%}
+{%- set cl_hi = cl is not none and cl > ranges.cl_max -%}
+{%- set cl_ok = cl is not none and not cl_low and not cl_hi -%}
+{%- set orp_low = orp is not none and orp < ranges.orp_min -%}
+{%- set orp_ok = orp is not none and not orp_low -%}
+{%- set ph_hi = ph is not none and ph > ranges.ph_max -%}
+{%- set tcl = trends.get('chlorine') if trends is mapping else none -%}
+{%- set torp = trends.get('orp') if trends is mapping else none -%}
+{%- set ttds = trends.get('tds') if trends is mapping else none -%}
+{%- set dcl = tcl.get('dir') if tcl is mapping else none -%}
+{%- set dorp = torp.get('dir') if torp is mapping else none -%}
+{%- set dtds = ttds.get('dir') if ttds is mapping else none -%}
+{#- a disagreement counts when the day's mean says the same, or when there is no day to check -#}
+{%- set cl_day_low = (tcl is not mapping) or (tcl.get('mean') is not number) or (tcl.get('mean') < ranges.cl_min) -%}
+{%- set cl_day_notlow = (tcl is not mapping) or (tcl.get('mean') is not number) or (tcl.get('mean') >= ranges.cl_min) -%}
+{%- set orp_day_low = (torp is not mapping) or (torp.get('mean') is not number) or (torp.get('mean') < ranges.orp_min) -%}
+{%- set orp_day_ok = (torp is not mapping) or (torp.get('mean') is not number) or (torp.get('mean') >= ranges.orp_min) -%}
+{%- set bad_monitor = monitor in ['expired', 'invalid'] -%}
+{%- if (cl_ok or cl_hi) and orp_low and cl_day_notlow and orp_day_low -%}
+  {%- set ns.out = ns.out + [{'id': 'chlorine_ok_orp_low', 'severity': 2, 'summary': 'Chlorine reads ' ~ cl ~ ' ppm (not low) but ORP is ' ~ orp ~ ' mV (below ' ~ ranges.orp_min ~ '): the sanitizer may not be working as the chlorine number suggests.',
+    'likely': (['pH is high (' ~ ph ~ '): high pH suppresses ORP and weakens chlorine, so correct pH first and recheck'] if ph_hi else []) + ['chloramines or high stabilizer (cyanuric acid from dichlor) tying up the chlorine', 'a drifting or fouled ORP probe'],
+    'check': ['test pH by strip', 'test free and total chlorine (DPD) for chloramines', 'test cyanuric acid', 'clean or calibrate the ORP probe']}] -%}
+{%- endif -%}
+{%- if cl_low and orp_ok and cl_day_low and orp_day_ok -%}
+  {%- set ns.out = ns.out + [{'id': 'chlorine_low_orp_ok', 'severity': 2, 'summary': 'Chlorine is low (' ~ cl ~ ' ppm) but ORP reads ' ~ orp ~ ' mV (ok): the ORP is probably not showing chlorine.',
+    'likely': (['MPS oxidizer is holding ORP up while free chlorine is low: sanitizer is not proven'] if mps else ['a non-chlorine oxidizer is raising ORP', 'a chlorine reading that is wrong (sensor or strip)']),
+    'check': ['confirm chlorine with a DPD or strip reading', 'if MPS was dosed, chlorine and ORP will not agree until it is used up']}] -%}
+{%- endif -%}
+{%- if cl_low and orp_low and dcl == 'falling' and dorp == 'falling' -%}
+  {%- set ns.out = ns.out + [{'id': 'sanitizer_demand', 'severity': 3, 'summary': 'Chlorine (' ~ cl ~ ' ppm) and ORP (' ~ orp ~ ' mV) are both low and both falling: the sanitizer is being used faster than it is made.',
+    'likely': ['high bather load or organic demand', 'low salt-generator output or a failing generator cell'] + (['the IQ monitoring sensor is ' ~ monitor ~ ', so these readings need confirming'] if bad_monitor else []),
+    'check': ['dose sanitizer per the label and retest', 'check salt output and NaCl by strip', 'check the monitoring sensor life']}] -%}
+{%- endif -%}
+{%- if cl_ok and dcl == 'falling' and dorp == 'falling' -%}
+  {%- set ns.out = ns.out + [{'id': 'sanitizer_falling', 'severity': 1, 'summary': 'Chlorine and ORP are both in range but both falling: expect chlorine to be low soon.',
+    'likely': ['rising demand (bathers, heat, sun) or lower generator output'], 'check': ['retest later today', 'check salt output']}] -%}
+{%- endif -%}
+{%- if cl_ok and dcl == 'falling' and dorp == 'rising' -%}
+  {%- set ns.out = ns.out + [{'id': 'orp_rising_chlorine_falling', 'severity': 1, 'summary': 'ORP is rising while chlorine falls: something other than chlorine is raising ORP.',
+    'likely': (['MPS oxidizer'] if mps else ['a non-chlorine oxidizer (MPS) or an ORP probe drifting up']), 'check': ['confirm chlorine with DPD']}] -%}
+{%- endif -%}
+{%- if dtds == 'rising' and dcl == 'falling' -%}
+  {%- set ns.out = ns.out + [{'id': 'tds_rising_chlorine_falling', 'severity': 1, 'summary': 'IQ TDS is rising while chlorine falls: the conductivity reading may be drifting, or minerals are being added.',
+    'likely': ['TDS probe fouling or drift', 'added minerals or product (it is conductivity, not salt)'], 'check': ['check the TDS history', 'confirm NaCl with a strip before acting']}] -%}
+{%- endif -%}
+{%- if ph_hi and cl_low -%}
+  {%- set ns.out = ns.out + [{'id': 'high_ph_weakens_chlorine', 'severity': 1, 'summary': 'pH is high (' ~ ph ~ ') and chlorine is low: chlorine sanitizes less well at high pH, so fix pH too.',
+    'likely': ['reduced chlorine effectiveness at high pH'], 'check': ['correct pH (alkalinity first), then recheck chlorine']}] -%}
+{%- endif -%}
+{%- if bad_monitor and ns.out | count > 0 -%}
+  {%- set ns.out = ns.out + [{'id': 'monitor_sensor_untrusted', 'severity': 2, 'summary': 'The IQ monitoring sensor is ' ~ monitor ~ ': the readings above are not trustworthy until it is replaced.',
+    'likely': ['an expired or invalid sensor reading'], 'check': ['replace the monitoring sensor, confirm with strips meanwhile']}] -%}
+{%- endif -%}
+{{ ns.out | tojson }}
+{%- endmacro -%}
+
+
+{#- generator(r, cfg, tds_band): the salt generator's OWN telemetry as one block, separate from the IQ
+    monitoring sensor (which is sensor_life). r: {age, age_unit, hours, status, error, test_age,
+    test_unit, level} as read (numbers or strings, none when the entity is absent). cfg:
+    {cartridge_days, test_days}: the household's replacement and strip-test intervals (the preset's
+    chore periods), not manufacturer figures. tds_band: the reference band of the IQ TDS reading
+    (evaluate().band) for the cross-check. Never derives anything from the monitoring hours. Findings
+    are fixed rules, each a LIKELY with what to check. A reading that is missing is unknown, never ok. -#}
+{%- macro generator(r, cfg={}, tds_band='unknown') -%}
+{%- set ns = namespace(f=[]) -%}
+{%- macro days(v, unit) -%}
+  {%- if v is none or (v | string) in ['', 'unknown', 'unavailable', 'none'] or not (v | is_number) -%}none
+  {%- else -%}{{ ((v | float) / 24.0) if (unit | string | lower) in ['h', 'hr', 'hrs', 'hour', 'hours'] else (((v | float) / 86400.0) if (unit | string | lower) in ['s', 'sec', 'secs', 'second', 'seconds'] else (v | float)) }}
+  {%- endif -%}
+{%- endmacro -%}
+{%- set age = days(r.get('age'), r.get('age_unit')) | trim -%}
+{%- set age_d = (age | float) if age != 'none' else none -%}
+{%- set tst = days(r.get('test_age'), r.get('test_unit')) | trim -%}
+{%- set test_d = (tst | float) if tst != 'none' else none -%}
+{%- set c_days = (cfg.get('cartridge_days', 120) | float(120)) -%}
+{%- set t_days = (cfg.get('test_days', 14) | float(14)) -%}
+{%- set status = (r.get('status') | string | lower | trim) if r.get('status') is not none else '' -%}
+{%- set err = (r.get('error') | string | lower | trim) if r.get('error') is not none else '' -%}
+{%- set err_known = err not in ['', 'unknown', 'unavailable', 'none'] -%}
+{%- set err_set = err_known and err not in ['0', '0.0', 'ok', 'none', 'no error', 'no_error', 'clear'] -%}
+{%- set status_bad = status in ['error', 'fault', 'failed', 'fail'] or ('error' in status) or ('fault' in status) -%}
+{%- set lvl = (r.get('level') | string | lower | trim) if r.get('level') is not none else '' -%}
+{%- set lvl_known = lvl not in ['', 'unknown', 'unavailable', 'none'] -%}
+{%- set p_side = 'high' if ('high' in lvl) else ('low' if ('low' in lvl) else ('ok' if (lvl_known and (('green' in lvl) or (lvl in ['ok', 'good', 'normal', 'ideal']))) else 'unknown')) -%}
+{%- set p_sev = 2 if ('red' in lvl) else (1 if ('yellow' in lvl or 'amber' in lvl) else (0 if p_side == 'ok' else none)) -%}
+{%- set b = tds_band | string | lower -%}
+{%- set b_side = 'high' if b.startswith('high') else ('low' if b.startswith('low') else ('ok' if b == 'green' else 'unknown')) -%}
+{%- if age_d is not none and age_d >= c_days -%}
+  {%- set ns.f = ns.f + [{'id': 'generator_cartridge_due', 'severity': 2, 'summary': 'The salt generator cartridge is ' ~ (age_d | round(0) | int) ~ ' days old (the household replaces it every ' ~ (c_days | round(0) | int) ~ ' days).', 'likely': ['the cartridge has reached the household replacement interval'], 'check': ['order or fit the replacement (see the parts list)', 'check generation hours and salt output']}] -%}
+{%- endif -%}
+{%- if err_set or status_bad -%}
+  {%- set ns.f = ns.f + [{'id': 'generator_error', 'severity': 3, 'summary': 'The salt generator reports a fault (' ~ ('error code ' ~ (r.get('error') | string | trim) if err_set else 'module status ' ~ status) ~ ').', 'likely': ['a generator or cartridge fault the controller has flagged'], 'check': ['read the controller display for the code', 'check the cartridge seating and the salt level by strip']}] -%}
+{%- endif -%}
+{%- if test_d is not none and test_d > t_days -%}
+  {%- set ns.f = ns.f + [{'id': 'salt_strip_test_overdue', 'severity': 1, 'summary': 'The last manual salt (NaCl) test was ' ~ (test_d | round(0) | int) ~ ' days ago (the household tests every ' ~ (t_days | round(0) | int) ~ ' days).', 'likely': ['NaCl is only known from a strip: the IQ sensor reads TDS'], 'check': ['test salt (NaCl) with a strip']}] -%}
+{%- endif -%}
+{%- if lvl_known and ((p_side == 'high' and b_side != 'high') or (p_side == 'low' and b_side != 'low') or (p_side == 'ok' and b_side in ['high', 'low'])) and b_side != 'unknown' -%}
+  {%- set ns.f = ns.f + [{'id': 'panel_level_differs', 'severity': 1, 'summary': 'The controller reports its salt level as ' ~ r.get('level') ~ ' but the reference band of the IQ TDS reading is ' ~ tds_band ~ '.', 'likely': ['the controller is acting on its own band, and the two readings are a moment or a hysteresis apart', 'the TDS reading sits close to a band edge'], 'check': ['watch the TDS trend', 'confirm NaCl with a strip before adding salt or draining']}] -%}
+{%- endif -%}
+{{ {
+  'present': (r.get('age') is not none or r.get('hours') is not none or r.get('status') is not none or r.get('error') is not none or r.get('test_age') is not none or r.get('level') is not none),
+  'cartridge': {'age_days': (age_d | round(1)) if age_d is not none else none, 'interval_days': c_days, 'days_left': ((c_days - age_d) | round(0) | int) if age_d is not none else none, 'state': ('unknown' if age_d is none else ('due' if age_d >= c_days else 'ok'))},
+  'generation_hours': r.get('hours'),
+  'module_status': (status if status != '' else none),
+  'error': {'code': ((r.get('error') | string | trim) if err_known else none), 'state': ('error' if err_set else ('none' if err_known else 'unavailable'))},
+  'manual_test': {'age_days': (test_d | round(0) | int) if test_d is not none else none, 'interval_days': t_days, 'state': ('unknown' if test_d is none else ('overdue' if test_d > t_days else 'ok'))},
+  'panel_level': {'raw': (r.get('level') if lvl_known else none), 'side': p_side, 'severity': p_sev, 'reference_tds_band': tds_band},
+  'findings': ns.f,
+  'note': 'The salt generator reports this itself. It is separate from the IQ monitoring sensor life, and the intervals are the household\'s, not the manufacturer\'s.'
+} | tojson }}
+{%- endmacro -%}
+{%- macro nacl_grams_needed(target_ppm, measured_ppm, liters) -%}
+{%- set okt = target_ppm is not none and (target_ppm | string) not in ['', 'unknown', 'unavailable', 'none'] and (target_ppm | is_number) -%}
+{%- set okm = measured_ppm is not none and (measured_ppm | string) not in ['', 'unknown', 'unavailable', 'none'] and (measured_ppm | is_number) -%}
+{%- set okl = liters is not none and (liters | string) not in ['', 'unknown', 'unavailable', 'none'] and (liters | is_number) and (liters | float) > 0 -%}
+{%- if okt and okm and okl -%}
+{{ {'amount_g': ([0, ((target_ppm | float) - (measured_ppm | float)) * (liters | float) / 1000] | max) | round(0), 'reason': none, 'formula': '(target_nacl_ppm - measured_nacl_ppm) * liters / 1000'} | tojson }}
+{%- else -%}
+{{ {'amount_g': none, 'reason': ('needs measured NaCl (a test strip, not TDS)' if not okm else ('needs the spa volume' if not okl else 'needs a target NaCl')), 'formula': '(target_nacl_ppm - measured_nacl_ppm) * liters / 1000'} | tojson }}
+{%- endif -%}
+{%- endmacro -%}

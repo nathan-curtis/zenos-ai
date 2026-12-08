@@ -1,6 +1,10 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Postman
-# Version: 5.6.2
+# Version: 5.6.6
+# v5.6.6 (#10864): zenos.comms.dispatch is NOT in the Basic bundle (operator: back to how it was). It reaches agents through the Parity bundle (and so onboarding) and Autonomous, exactly as before; Announce's duplicate declaration stays stage i only so it adds no emit stage.
+# v5.6.5 (#10864): zenos.comms.dispatch (the one Postman and Announce share) joins the Basic bundle at stage i (operator decision Dec 4: Announce is a Basic agent capability). Only Postman's declaration carries the bundle tag; Announce's duplicate declaration is stage i only, so Announce adds no emit (e) stage; the autonomous bundle still derives e from Postman's own ie. No new cert, no grant.
+# v5.6.4 (announce): the root cause of the expected str at message errors. A kata with attention false, empty, None or a number (the agent saying nothing needs attention) was sent as the message False. Now a kata supplies text only when its attention or suggested action is text; with none, Postman answers skipped (no_message) and sends nothing (at life-safety urgency it still says Action required). Announce also drops a message that is not text (false, true, none, null, a bare number or list) and refuses it with message is required instead of failing in the platform.
+# v5.6.3 (#10854): announce (Announce 1.3.0) called by a user or an agent needs zenos.comms.dispatch level 1 before any satellite, media duck or speech; a call no user started (automations and the internal notices of Climate, Dispatcher and Security Manager) passes. The cert is declared in the Announce manifest.
 # v5.6.2: a push to a notify service that does not exist is answered, not thrown. push_send first asks whether the exact
 #   service is there (script.zen_sutra_ha_api has_service). If it is not, it writes ONE warning that names the service and
 #   how to set it up, and answers status missing_service: no raw "Service not found" error in the log, and the delivery check
@@ -543,10 +547,22 @@ script:
 
       # ── 0b. Kata-input fallback + SP1 user cabinet resolution ────────────
       - variables:
+          # #announce: a kata supplies text only when its attention (or suggested action) IS
+          # text. attention false, empty, None or a number is the agent saying nothing needs
+          # attention: that is not a message and must not be sent (it used to be sent as the
+          # word False, which the voice and push paths then rejected as a non-string). A kata
+          # with neither field keeps the old 'Action required.'; at life-safety urgency a
+          # kata with no usable text still says 'Action required.'.
           _message: >-
             {%- if _message != '' -%}{{ _message }}
             {%- elif _kata_raw is mapping and _kata_raw | length > 0 -%}
-              {{ _kata_raw.get('attention', _kata_raw.get('suggested_act_desc', 'Action required.')) }}
+              {%- set _ka = _kata_raw.get('attention') -%}
+              {%- set _kd = _kata_raw.get('suggested_act_desc') -%}
+              {%- if _ka is string and (_ka | trim) != '' and (_ka | trim | lower) not in ['false', 'none', 'null', 'true', 'n/a'] -%}{{ _ka | trim }}
+              {%- elif _kd is string and (_kd | trim) != '' and (_kd | trim | lower) not in ['false', 'none', 'null', 'true', 'n/a'] -%}{{ _kd | trim }}
+              {%- elif 'attention' not in _kata_raw and 'suggested_act_desc' not in _kata_raw -%}Action required.
+              {%- elif _urgency >= 9 -%}Action required.
+              {%- endif -%}
             {%- else -%}{{ _message }}{%- endif -%}
           _title: >-
             {%- if _title != '' -%}{{ _title }}
@@ -561,6 +577,17 @@ script:
             {%- else -%}
               {{ _user_cab }}
             {%- endif -%}
+
+      # ── 0b'. Nothing to say. A kata that carries no text (attention false/empty and no
+      # suggested action) is not a notification: stop here, send nothing, and say why.
+      - if: "{{ _final_response is not defined and _message == '' and _kata_raw is mapping and _kata_raw | length > 0 }}"
+        then:
+          - variables:
+              _final_response:
+                status: skipped
+                reason: no_message
+                message: "The kata carries no text to send (attention is empty, false or not text, and there is no suggested action), so nothing was sent."
+                caller_token: "{{ _caller_token }}"
 
       # ── 0c. Parse on_ack + depth gate ─────────────────────────────────────
       # Nulled when _ack_depth >= 3 (hard recursion limit).
@@ -2526,7 +2553,7 @@ script:
                 summary='Turns push notification button taps into events',
                 display_name='Announce',
                 tier='dojotools',
-                version='1.2.0',
+                version='1.3.0',
                 health='',
                 required_labels=['dojotools'],
                 optional_labels=[],
@@ -2536,7 +2563,18 @@ script:
                 modes=['announce','tool_manifest'],
                 icon='mdi:bullhorn-outline',
                 color='amber'
-              ) | from_json -}}
+              ) | from_json | combine({
+                'certs_required': [{
+                  'cert': 'zenos.comms.dispatch',
+                  'display_name': 'Comms Dispatch',
+                  'description': "Speak and ask through the house speakers (calls from automations and internal tools always go)",
+                  'detail': 'announce, called by a user or an agent, needs zenos.comms.dispatch level 1, the same cert Postman uses. A call no user started (automations, schedules, internal notices) passes. No new cert and no new stage.',
+                  'max_level': 1,
+                  'st_ok': 'i',
+                  'gates': ['mode=announce (user or agent calls)'],
+                  'grant_via': "persona_editor mode=cert_req_grant cert_component=zenos.comms.dispatch (or zen_dojotools_identity mode=cert_list to see current status)"
+                }]
+              }) -}}
 
       # ── Onboarding gate (zen_os_1 entry_gate): an agent without
       # zenos.agent.basic gets help and tool_manifest only. Automations (no
@@ -2560,7 +2598,13 @@ script:
 
       # ── 0. Normalize ───────────────────────────────────────────────────────
       - variables:
-          _msg:              "{{ message | default('', true) | string | trim }}"
+          # A message must be text. false, true, none, null or a bare JSON value (a number,
+          # a list, an object) is not a message: it is dropped here so the call is refused
+          # below with 'message is required' and nothing is spoken.
+          _msg: >-
+            {%- set _m = message | default('', true) | string | trim -%}
+            {%- set _pj = _m | from_json('__text__') -%}
+            {{- '' if ((_m | lower) in ['false', 'true', 'none', 'null'] or not (_pj == '__text__' or _pj is string)) else _m -}}
           _area:             "{{ target_area | default('', true) | string | trim }}"
           _duck:             "{{ duck_media | default(true) | bool }}"
           _caller_token:     "{{ caller_token | default('', true) | string | trim }}"
@@ -2579,6 +2623,46 @@ script:
               status: error
               tool: zen_dojotools_announce
               message: "message is required"
+
+      # ── 0.6. Cert gate (#10854): a call a user or agent started needs
+      # zenos.comms.dispatch level 1, the cert Postman already uses. Before any
+      # satellite, media duck or TTS. A call no user started (automations,
+      # schedules, the internal notices of Climate, Dispatcher and Security
+      # Manager) passes, the same rule as the entry gate above. ──
+      - if: >-
+          {{ _result is not defined
+             and ((context.user_id if context is defined else '') | default('', true) | string | trim) != '' }}
+        then:
+          - action: script.zen_dojotools_identity
+            response_variable: _an_id_raw
+            continue_on_error: true
+            data:
+              mode: resolve_caller_identity
+              required_cert: zenos.comms.dispatch
+              required_cert_level: 1
+              caller_token: "{{ _caller_token }}"
+          - variables:
+              _an_id_fields: >-
+                {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+                {%- set _raw = OS.resolve_identity_fields(_an_id_raw) -%}
+                {{- (_raw | from_json) if _raw is string else _raw -}}
+          - if: "{{ _an_id_fields.policy_status != 'allowed' or not _an_id_fields.authorized }}"
+            then:
+              - variables:
+                  _result:
+                    status: error
+                    tool: zen_dojotools_announce
+                    error: cert_insufficient
+                    message: >-
+                      announce speaks through the house speakers and needs cert zenos.comms.dispatch at level 1.
+                      Nothing was spoken.
+                    can_request: "{{ _an_id_fields.policy_status == 'allowed' }}"
+                    request_via:
+                      tool: zen_dojotools_persona_editor
+                      mode: cert_req_grant
+                      cert_component: zenos.comms.dispatch
+                      cert_level: 1
+                    caller_token: "{{ _caller_token }}"
 
       # ── 1. Resolve target satellites — only if not already answered ────────
       - if: "{{ _result is not defined }}"

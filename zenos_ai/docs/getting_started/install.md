@@ -99,6 +99,9 @@ Generate a token at **Profile → Security → Long-Lived Access Tokens** in you
 > paperless_ngx_token: "Token <paperless-ngx-api-token>"
 > twenty_bearer: "Bearer <twenty-crm-api-token>"
 > firefly_iii_bearer: "Bearer <firefly-iii-personal-access-token>"
+>
+> # Kitchen retailer availability (Scavio package, optional)
+> scavio_auth: "Bearer <scavio-api-key>"
 > ```
 > **Not using a plugin?** Add a dummy value anyway (`"unused"`) — HA will fail to load if the key is referenced but absent.
 >
