@@ -313,7 +313,7 @@ MCP-exposed HA to-do list CRUD. `create`/`update` are cert-gated (`zenos.comms.p
 ## 32. Zen AdminTools Cabinet Writer — v1.8.0
 **File:** [`zen_admintools_cabinet_writer_readme.md`](zen_admintools_cabinet_writer_readme.md)
 
-The admin door: the one writer for structural, system and vault cabinet writes that FileCabinet refuses by design. Not MCP-exposed. Every write names its caller, is logged, and is verified on the cabinet before it answers. `merge` writes only the changed keys; agent and console writes pass an audit-only gate.
+The admin door: the one writer for structural, system and vault cabinet writes that FileCabinet refuses by design. Not MCP-exposed. Every write names its caller, is logged, and is verified on the cabinet before it answers. `merge` writes only the changed keys; the door is system access: agent and console writes are checked and recorded, not enforced.
 
 ---
 

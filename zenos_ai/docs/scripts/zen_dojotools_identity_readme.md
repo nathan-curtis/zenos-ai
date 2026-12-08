@@ -655,7 +655,7 @@ Answer fields: `status`, `target`, `old_acl`, `new_acl`, `approver` (`live_ack`,
 - **Fields:** `report_section` (`summary`, the default, `cabinets`, `grants`, `evidence` or `declared`) and `report_offset`, which pages the long lists (cabinets 8 a page, grants and declared 40).
 - **`cabinets`:** per cabinet, its class, owner and prime, and for each of read, write, delete and administer, who may do it, the cert and ack it needs, and which layer set that (default, cabinet or drawer), plus drawer overrides (names only, never values).
 - **`grants`:** per agent, every cert held, with level, stages, whether it is scoped or constrained, its expiry, and whether any tool declares it.
-- **`evidence`:** what the audit mode would deny, counted from the `fc_acl_audit` and `door_gate_audit` lines still in the Home Assistant log. That is a window, not full history. Live cert audit events aren't kept in the log, so they read as unknown.
+- **`evidence`:** what enforcement would deny, counted from the `fc_acl_audit` lines and the admin door's `door_gate_audit` records (recorded, not enforced) still in the Home Assistant log. That is a window, not full history. Live cert audit events aren't kept in the log, so they read as unknown.
 - **`declared`:** certs that tools declare but nobody holds, beside the grants. A declaration is what a tool asks for, not authority.
 - **Every value is known, known-empty, or unknown with the reason.** Unreadable never reads as empty.
 - **Not in the report:** drawer values, credentials and the raw audit lines.
