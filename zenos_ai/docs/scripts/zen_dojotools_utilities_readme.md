@@ -1,6 +1,6 @@
 # Zen DojoTools Utilities
 
-**Script versions** (per-script `tool_manifest`, canonical): `help` 3.3.0 · `calculator` 1.4.0 · `dice_roller` 1.1.0 · `wait` 1.1.0 · `select_control` 1.3.1 · `boolean` 1.3.1 · `number` 1.3.1 · `text` 1.3.1 · `timekeeper` 1.6.1 · `water_heater` 1.3.1 · `datetime` 1.3.1 · `zones` 1.3.1.
+**Script versions** (per-script `tool_manifest`, canonical): `help` 3.3.0 · `calculator` 1.4.0 · `dice_roller` 1.1.0 · `wait` 1.1.0 · `select_control` 1.3.1 · `boolean` 1.3.1 · `number` 1.3.1 · `text` 1.3.1 · `timekeeper` 1.7.0 · `water_heater` 1.3.1 · `datetime` 1.3.1 · `zones` 1.4.1.
 
 *Calculator, dice, announcements, music search, system help, wait, cabinet audit, and canonical HA domain control tools*
 
@@ -286,6 +286,8 @@ Verb naming (`turn_on`/`turn_off`/`toggle`) models HA's own intents; entity reso
 
 ### zen_dojotools_timekeeper
 
+> **2026.12.0 (1.7.0):** a truthful countdown. An active timer's remaining time is derived from `finishes_at` and one observation time (clamped at zero), not copied from the `remaining` attribute Home Assistant leaves at the full duration. A paused timer keeps its retained value; idle, unavailable and unknown have no countdown (`null`, never zero). The direct read and the dashboard rows share one projection (`remaining`, `remaining_seconds`, `countdown`, `remaining_attribute`, `finishes_at`, `observed_at`), and the dashboard adds `active_count`, `paused_count`, `unavailable_count` and `idle_count`.
+
 > **2026.12.0 (1.6.0, 1.6.1):** native satellite timer lists. 1.6.1: `pause`, `resume`, `cancel`, `finish`, `remove`, `add_time` and `subtract_time` return no data, so they are called without asking Home Assistant for a response, which it refuses. Checked against a real list on Home Assistant 2026.12. Pass `name=timer_list.<entity>`. It needs Home Assistant 2026.12; on an older one the answer is `unsupported` and nothing is sent, and helper timers (`timer.*`) work exactly as before.
 >
 > - **Read** lists the list's timers (`status=` filters) or one by `timer_id=`. **Control** is `create`, `pause`, `resume`, `cancel`, `finish`, `remove`, `add_time` and `subtract_time`, each on one timer by `timer_id`, behind the same `zenos.helper.timer_control` cert aimed at the list entity. `start` stays helper only (use `create` or `resume`); `cancel` is silent, `finish` rings and `remove` deletes.
@@ -386,6 +388,8 @@ GET response includes `has_date` and `has_time` flags.
 ---
 
 ### zen_dojotools_zones
+
+> **2026.12.0 (1.4.0, 1.4.1):** `bearing` takes zones and explicit coordinates only. A target or origin that isn't a `zone.*` with coordinates (a person, a device tracker, anything else) is refused (`invalid_target`, `invalid_origin`), explicit coordinates must be a complete in-range numeric pair (0 is valid), and a home without coordinates is `home_unavailable`, never the equator. A bearing between two nearby points (under about a mile apart) no longer fails.
 
 Full zone CRUD and haversine bearing for HA zones. Zones defined in `configuration.yaml` are read-only — only dynamically created zones (via UI or this tool) support write operations. The `zone.home` zone cannot be deleted.
 

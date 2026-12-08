@@ -1,4 +1,6 @@
-# Zen DojoTool Dispatcher — v5.6.17
+# Zen DojoTool Dispatcher — v5.6.19
+
+> **2026.12.0 (5.6.18, 5.6.19):** a dispatched `zen_dojotools_filecabinet` call with `action_type` `clone` is refused (`admin_only`), because the dispatcher runs with no user behind it and the tool's own check can't see who asked. A message in a dispatched Postman or Announce call that isn't text is passed on as empty, so the tool refuses it cleanly.
 
 > **2026.12.0 (5.6.16, 5.6.17):** the urgency handler finds the Dojo cabinet by its label id, and an exception ticket needs a declared, true [exception condition](#disposition-policy).
 

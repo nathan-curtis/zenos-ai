@@ -1,6 +1,9 @@
 # ZenOS-AI Security Manager
 
-**Version:** 5.34.2
+**Version:** 5.34.3
+
+> **2026.12.0 (5.34.3):** indoor motion and presence sensors that read on are occupancy, not openings. The rollup counts them as `open_while_armed` only when the panel is `armed_away` or `armed_vacation`; in `armed_home` and `disarmed` they are dropped from the attention rows (readiness still lists them for arming). Every other open sensor, a triggered or pending panel, and any sensor whose type isn't known to be motion or presence still alert. The Ninja prompt carries the same rule.
+
 
 > **2026.12.0 (5.34.1, 5.34.2):** a night arm blocked only by a watched cover that the cover watch is about to close waits quietly. And the security rollup declares Postman as the act it may suggest, so it sends through the same gate as every act.
 

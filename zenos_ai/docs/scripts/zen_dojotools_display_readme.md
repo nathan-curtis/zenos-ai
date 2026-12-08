@@ -1,4 +1,6 @@
-# Zen DojoTools Display — v0.12.2 (beta)
+# Zen DojoTools Display — v0.12.6 (beta)
+
+> **2026.12.0 (0.12.3 to 0.12.6):** the panel selects a specialist composition from the verified owner and template of a readout, with a native fallback. It renders registered Spa Master readouts, Room Manager's room and home compositions, and AutoVac's next-run and room-readiness compositions.
 
 > **2026.12.0 (0.12.2):** when a readout cannot be built, `readout_bind_failed` carries the owner's reason in `outcome`: `needs_input`, `unknown_target`, `unsupported_scope`, `cert_scope_denied`, `identity_policy_blocked`, `cert_insufficient`, or `no_rooms` (the house overview has no registered rooms to show); anything else is `unavailable`.
 

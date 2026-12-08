@@ -1,4 +1,6 @@
-# Zen DojoTools Scheduler — v5.9.2
+# Zen DojoTools Scheduler — v5.9.3
+
+> **2026.12.0 (5.9.3):** a subscribed component whose own `meta.enabled` is false (read at the top of the drawer or inside a mounted drawer's kfc payload) is no longer launched. It used to be launched and left to Ninja to skip itself, and a burst of those launches could fill Ninja's two-run queue so a real call was dropped. `force_summary` by name still reaches Ninja, which answers the typed `meta_disabled` skip.
 
 > **2026.12.0 (5.9.2):** the previous-runs read no longer logs a template error on a cabinet that isn't built yet. A new Kata cabinet has no variables, and each pass during a cold boot tripped on it; it now reads an empty history.
 

@@ -1,6 +1,17 @@
 # ZenOS-AI AutoVac
 
-**Version:** 5.33.0
+**Version:** 5.38.0
+
+> **2026.12.0 (5.34.0 to 5.38.0):**
+>
+> - **Display readouts (5.34.0 to 5.36.0).** AutoVac declares household-safe readouts on the Display host: `next_run` (house scope), `run_readiness` (one exact area) and the read-only `setup_status`, `system_config` and `room_config`. See [Display](../scripts/zen_dojotools_display_readme.md).
+> - **Inventory (5.36.1, 5.36.2, 5.37.2).** The water and wear stock reads and the one Grocy link that binds the robot to its machine product go through Inventory (`link_field_set`, which needs `zenos.autovac.setup`). Provision asks Inventory for `seed_stock` explicitly, because the installed set that ships with the robot is the catalog and Inventory books no stock unless asked.
+> - **Start watchdog (5.37.0).** The 90 second watchdog no longer clears a valid run during a Roborock mop pre-wash. When the robot's own status sensor enters a mop-service state after the dispatch, the wait extends to five minutes in all, and the run is cleared (and the push sent) only if it is still exactly the run the check began for, so a cancel, a newer run or a fault wins.
+> - **Run receipts (5.37.0).** `status.current_run` is the run in flight. `status.last_run` is a bounded receipt of the last finished run: its start and finish, outcome (`docked` or `error`), source, rooms requested, observed and credited, and whether completion was verified. A run that ends in a vacuum error credits no room, and neither does a camera FAIL.
+> - **`window_fit` budgets the whole run (5.37.0).** Cleaning minutes plus 2 per room passed, a 4 minute mop pre-wash for a room that needs the mop, and 4 minutes back to the dock (an assumption, flagged as one in the evidence), with a 1.5 margin when the figure is a low-confidence shared one. A multi-room run teaches each credited room a shared, low-confidence figure that never replaces one a person set or a single-room run learned.
+> - **Run-duration sensor (5.37.1).** Found by role: the `autovac_duration` label on an entity of the active vacuum's own device, exactly one (two is ambiguous and resolves to nothing); otherwise the older `autovac` label plus a `last_clean_dur` suffix. The learner accepts seconds, minutes and hours and uses only a reading updated since the current run started.
+> - **Transit is not cleaning (5.38.0).** For a run AutoVac didn't dispatch, the room tracker records seconds per room, and at the dock a room is credited only when the stay was at least `system.transit_dwell_seconds` (default 90). A shorter stay is listed in `status.last_run.rooms_transit` with the dwell and the threshold, and the room stays due. Rooms AutoVac sent itself are credited as before.
+
 
 > **2026.12.0 (5.33.0):** the staged model catalog provisions like a shipped preset. See [Hardware match and the model catalog](#hardware-match-and-the-model-catalog).
 

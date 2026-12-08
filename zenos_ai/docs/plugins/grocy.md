@@ -1,6 +1,9 @@
 # ZenOS-AI Grocy Inventory Component
 
-**Version:** 5.16.0  
+**Version:** 5.18.4  
+
+> **2026.12.0 (5.17.0 to 5.18.4):** `bulk_location_move` sends only the location, reads the Grocy HTTP status as an integer (a missing or malformed reply is a failure), reads the product back and reports each item as `moved`, `failed` or `unverified`, with a `success`, `partial` or `error` status. `locations_add` with a note writes it to the location description, and a failed write is an error. The plain read takes `read_page` and `read_per_page` (one chosen page, with `has_more` and `next_page`) and `read_all` (every page, 500 rows at a time, up to 40 pages); a read that gets no answer at all is a structured error. `catalog_audit`, `stock_bbd_audit` and `stock_waste_expired` read the fields they need, so a product is no longer a false `no_unit` finding and a best-before equal to the purchase date is no longer a false date; the two stock audits page their answers. `provision_bom` books no stock unless the bill sets `seed_stock: true` (new products only) or `reseed: true`.
+
 **Package:** `packages/zenos_ai/plugins/grocy/grocy.yaml`  
 **Primary script:** `zen_dojotools_inventory`  
 **Internal REST dispatcher:** `zen_sutra_grocy`  

@@ -1,6 +1,6 @@
 # OOBE — Out-of-Box Experience
 
-> **Version:** 2026.11.1 | **Last Updated:** Nov 2026
+> **Version:** 2026.12.0 | **Last Updated:** Dec 2026
 
 > **2026.11.1 (OOBE 5.5.0 to 5.5.2): one ask.** `mode=run` asks once, at the start, for the `zenos_agent_onboarding` bundle: the backstage pass, the Basic certs and the Steward certs at level 1 (37 in all, including the read certs the background summaries need), behind one live acknowledgement. The setup steps then run through the gated tools with no exemption. A component's own certs (the vacuum, the spa, the printer) are asked for when you turn that component on, not here. `complete` writes its done flag last, so done means the pass and the read certs are really in place. A household with no phone to approve on uses the console override in the [Install Guide](install.md).
 
@@ -44,7 +44,7 @@ flowchart TD
 
 Flynn manages OOBE detection automatically at boot (Gate 3.5). There are two entry paths.
 
-**First, you approve your agent.** Before any setup step, `zen_flynn_oobe mode=run` asks you to approve the agent: one push to your phone for the `zenos_agent_basic` bundle, which carries `zenos.agent.basic`, the agent's backstage pass. Until you say yes, the setup steps' tools refuse the agent, and `run` answers `approval_required` and nothing else. The push goes to `notify.admin_devices` ([Install Step 3.5](install.md#step-35--set-up-your-mobile-notification-path)). If it can't reach you, use the console override ([If no push can reach you](install.md#if-no-push-can-reach-you)). An agent that finished onboarding but was never approved gets one "waiting for approval" notice from Flynn, and answers as itself in the meantime.
+**First, you approve your agent.** Before any setup step, `zen_flynn_oobe mode=run` asks you to approve the agent: one push to your phone for the `zenos_agent_onboarding` bundle (the Basic and Steward certs, 37 in all), which carries `zenos.agent.basic`, the agent's backstage pass. If Flynn can't read the bundle, it asks for `zenos_agent_basic` alone. Until you say yes, the setup steps' tools refuse the agent, and `run` answers `approval_required` and nothing else. The push goes to `notify.admin_devices` ([Install Step 3.5](install.md#step-35--set-up-your-mobile-notification-path)). If it can't reach you, use the console override ([If no push can reach you](install.md#if-no-push-can-reach-you)). An agent that finished onboarding but was never approved gets one "waiting for approval" notice from Flynn, and answers as itself in the meantime.
 
 **Path 1 — Conversational (recommended)**
 
@@ -195,9 +195,9 @@ The script itself is not a general-purpose dojotool — it is surfaced only thro
 
 | Mode | What It Does |
 |---|---|
-| `run` | Asks you to approve the agent (the `zenos_agent_basic` bundle, one live ack) when it doesn't hold `zenos.agent.basic` yet, then returns the full onboarding protocol. Declined or timed out: `approval_required`, and no protocol |
+| `run` | Asks you to approve the agent (the `zenos_agent_onboarding` bundle, one live ack) when it doesn't hold `zenos.agent.basic` yet, then returns the full onboarding protocol. Declined or timed out: `approval_required`, and no protocol |
 | `status` | Reports current OOBE state (complete flag, persona name, pending status), `badge_held`, and whether admission is granted or pending |
-| `complete` | Writes the `_oobe_complete` flag to the AI user cabinet. If the badge is still missing, it asks for the bundle, then the badge alone. Still missing after that: `admission_pending`, with `next_step` pointing at `run`. Declining doesn't undo completion |
+| `complete` | Writes the `_oobe_complete` flag to the AI user cabinet. If the badge is still missing, it asks for the bundle, then the badge alone. Still missing after that: `admission_pending`, with `next_step` pointing at `run`. Declining doesn't undo completion. On a fresh install, the first completion switches the read-cert gate to enforce and asks once for each stock bundle that holds a missing cert (in practice the background bundle, for model spend). See the [certification manual](security_certification_manual.md#66-read-certs-and-seed-requirements) |
 
 ### Status response
 

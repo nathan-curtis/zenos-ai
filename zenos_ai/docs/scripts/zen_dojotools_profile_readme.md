@@ -1,4 +1,11 @@
-# Zen DojoTools Profile Editor — v5.4.2 · Persona Editor v1.5.4
+# Zen DojoTools Profile Editor — v5.4.2 · Persona Editor v1.9.0
+
+> **2026.12.0 (Persona Editor 1.6.0 to 1.9.0):**
+>
+> - **Persona writes need a cert (1.6.0, 1.8.3).** `write` and `restore` need `zenos.identity.persona_write` level 1; `sign`, and `write` with autosign, need level 2 and a live human acknowledgement. The gate runs before any snapshot, write or signature, checks the scope for the exact target, and refuses a non-cabinet target. `read`, the cert request modes and a call no user started pass. The cert is in no standard bundle.
+> - **Custom bundles (1.7.0).** `cert_req_bundle_set` and `cert_req_bundle_remove` ask for a custom permission set to be edited or deleted. They need `zenos.identity.bundle_manage` (interactive, level 1), fail closed without a resolvable caller, and forward to CertAdmin, which asks a person to approve every operation.
+> - **Enforcement (1.8.0).** `enforcement_status` (read-only readiness of the read-cert gate, no cert) and `enforcement_request` (needs `zenos.system.enforcement_cutover`; CertAdmin checks the evidence reference, asks a person to approve that exact switch, checks again and writes).
+> - **Renewal (1.9.0).** `renewal_status` (which of the agent's certs are expiring or expired, read-only) and `renewal_request` (renew one held cert: an evidence reference, a fresh approval of that cert and term, and only the dates change). CertAdmin is the only executor. See the [certification manual](../getting_started/security_certification_manual.md#68-expiry-renewal-and-maintenance).
 
 *Read, write, sign, restore, and certify ZenOS identity profiles*
 

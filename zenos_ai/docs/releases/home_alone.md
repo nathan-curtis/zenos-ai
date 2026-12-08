@@ -246,8 +246,8 @@ What the house does while the Boss is out. Each one is off until you turn it on,
 
 ## Added
 
-- **Security Manager 5.10.0 to 5.34.0:** `coverage` (every opening the house reads and where it comes from), a night arm that asks readiness first and tries again, arming that locks the doors, readiness, temporary overrides, the activity ledger, `lens`, the Zen Security Sentry, vacuum sync, the occupied-while-away notice, dusk and dawn lighting, arrival lights, exterior covers, the appliance sentry, a camera look when a watched cover opens, the weather close on any `cover_close_signal`, and `summary` behind `zenos.security.read`. See [Security Manager](../components/security_manager.md#coverage).
-- **Autovac 5.8.0 to 5.33.0:**
+- **Security Manager 5.10.0 to 5.34.3:** `coverage` (every opening the house reads and where it comes from), a night arm that asks readiness first and tries again, arming that locks the doors, readiness, temporary overrides, the activity ledger, `lens`, the Zen Security Sentry, vacuum sync, the occupied-while-away notice, dusk and dawn lighting, arrival lights, exterior covers, the appliance sentry, a camera look when a watched cover opens, the weather close on any `cover_close_signal`, and `summary` behind `zenos.security.read`. See [Security Manager](../components/security_manager.md#coverage).
+- **Autovac 5.8.0 to 5.38.0:**
   - its own scored component, behind `zenos.autovac.status`;
   - `swap_robot`: replace your robot vacuum, and Autovac moves to the new one and keeps the old one's maintenance records. A swap locks dispatch while it runs, and one that stopped half way can be resumed;
   - the Roborock Qrevo Edge 3 Pro parts catalog; a part not confirmed for the exact model is tracked but never reordered;
@@ -273,36 +273,38 @@ What the house does while the Boss is out. Each one is off until you turn it on,
 - **Plans that run on their own (Oracle 1.0.0, Scribe 5.23.0):** a component you author can carry a plan of decisions instead of questions. The stored, approved plan runs unattended under the agent that approved it, and its answer can hand an act to the gated act path, which previews unless you turned live acts on. Plans share one hourly call budget (`compose_calls_per_hour`, 60 by default), stop asking once the answer is settled, and `mode=ports` lists what each decision takes and gives. See [Oracle](../scripts/zen_dojotools_oracle_readme.md#plan-templates).
 - **Exception tickets need a declared condition (Ninja 5.17.0, Dispatcher 5.6.17):** a component whose policy allows a Radar ticket must say when, as an entity state held for a number of minutes. The model's urgency alone no longer files one.
 - **Media Manager 6.7.0:** a request for one room can no longer wake an AVR zone on another floor (`zone_unsafe`; `allow_cross_zone` or an `entity_id` overrides), `zone_plan` shows the plan, and `resolve_debug` and `discover` flag mis-labelled rooms. See [Media Manager](../components/media_manager.md#zone-safe-routing).
-- **Timekeeper 1.6.1:** native satellite timer lists (`name=timer_list.<entity>`) on Home Assistant 2026.12 or later. Helper timers are unchanged.
+- **Timekeeper 1.6.1 to 1.7.0:** native satellite timer lists (`name=timer_list.<entity>`) on Home Assistant 2026.12 or later. Helper timers are unchanged, and a running timer's countdown is worked out from when it finishes instead of read from an attribute Home Assistant leaves at the full duration.
 - **Permission report (Identity 5.16.0):** `mode=permission_report` is an operator-only, read-only report of cabinet permissions, each agent's grants, what audit mode would refuse, and what tools declare against what is held. It needs the new `zenos.identity.permission_report` cert (in no default grant) and a live approval every time. See [Identity](../scripts/zen_dojotools_identity_readme.md#permission_report--the-operators-permission-report).
 - **Discoverable acts (Manifest 6.20.0, Inspect 5.4.0):** `act_directory` lists every act the house can be asked to take, with live options for its arguments, and Inspect shows the ones that apply to what you inspect. Listing an act is not permission to take it.
 - **A background services bundle:** `zenos_agent_background` grants the model-spend and decision certs together (twelve certs, stages `isc`, so one approval covers summaries, interactive use and scheduled decisions), and the grant level is capped per cert, and `zenos.decision.use` goes to 3, so pass `cert_level=1` to keep it at 1. See [the certification manual](../getting_started/security_certification_manual.md).
 - **Model-spend certs:** `zenos.inference.summarize` (the Ninja and SuperSummary), `zenos.inference.vision` (camera look and scan) and `zenos.inference.generate` (ZenZork's narrator). They are logged until `seed_cert_mode` is on enforce, then a call without the grant is refused. See [the certification manual](../getting_started/security_certification_manual.md).
 - **Room Manager `state_sensor_areas`:** fills the area of each room-state sensor so area questions find the room. Run it after adding a room.
 - **Climate 2.3.0 to 2.5.1:** a scored summary and the `climate` component, and the envelope offer. Room Manager's `hvac_coverage` says which rooms each air handler serves. See [Climate](../scripts/zen_dojotools_climate_readme.md).
-- **Taskmaster 0.10.0 to 1.3.1:** briefing and almanac read the Weather tool: the next 24 hours' high and low, and hazards with when they start. It's also an Oracle host (never medications). See [Taskmaster](../kung_fu/taskmaster.md).
+- **Taskmaster 0.10.0 to 1.3.3:** briefing and almanac read the Weather tool: the next 24 hours' high and low, and hazards with when they start. It's also an Oracle host (never medications). See [Taskmaster](../kung_fu/taskmaster.md).
 - **Spa Master 5.7.0 to 5.14.0:** a scored summary and the `spamaster` component, behind `zenos.spa.read`, and an Oracle host. Chemistry is judged against its 24-hour trend, and your open hot tub notes show in the summary, with readings you've flagged not treated as confirmed. One manufacturer reference now judges every reading, and your own setpoint is shown beside it, never in place of it. Doses are a computed plan that states its assumptions and never a label dose. Cross-signal diagnostics, the salt generator's own readings, and Display readouts are new. `setup` validates, previews and reads back. No re-setup is needed. See [Spa Master](../components/spamaster.md).
 - **Service Desk 0.6.0 to 0.10.0 (Zammad plugin):** a scored summary and the `servicedesk` component, behind `zenos.service.read`, and an Oracle host. See [Zammad](../plugins/zammad.md).
-- **Rolodex 1.16.0 to 1.16.5 (Twenty plugin):** a scored summary of guest stays (rooms and dates, never names) that seeds the `rolodex` component, behind `zenos.rolodex.read`. See [Twenty](../plugins/twenty.md).
-- **Library 6.16.0, 6.16.1:** a scored summary of the Paperless inbox and failed imports (counts and file names, never content) and the first `library` component, behind `zenos.library.read`. See [Library](../scripts/zen_dojotools_library_readme.md).
+- **Rolodex 1.16.0 to 1.16.7 (Twenty plugin):** a scored summary of guest stays (rooms and dates, never names) that seeds the `rolodex` component, behind `zenos.rolodex.read`. See [Twenty](../plugins/twenty.md).
+- **Library 6.16.0 to 6.17.1:** a scored summary of the Paperless inbox and failed imports (counts and file names, never content) and the first `library` component, behind `zenos.library.read`. See [Library](../scripts/zen_dojotools_library_readme.md).
 - **A plugin that's installed but not set up scores 0** in the Service Desk, Rolodex and Library summaries, instead of reporting itself unreachable every hour.
-- **Room Manager 5.19.2 to 5.31.1:**
+- **Room Manager 5.19.2 to 5.35.4:**
   - `home_overview` and `summary` carry a temporary security override;
   - `summary` reports a room occupied while armed Away;
   - `hvac_coverage`;
+  - household-safe [Display readouts](../scripts/zen_dojotools_display_readme.md): a room, up to eight rooms, a room's setup coverage, and a house overview led by room states;
   - an Oracle host: `resummary_warranted`, `event_disposition`, and per room `room_occupancy`, `room_status`, `hold_review`, `disturbance` and `guest_ready`, behind `zenos.decision.component.room_manager`.
 
   See [Room Manager](../components/room_manager.md).
 - **Postman 5.6.0:** a call that reached nobody answers `no_channel`.
-- **SystemTools 5.4.3, 5.5.0:**
+- **SystemTools 5.4.3 to 5.8.2:**
   - the health report tells a Spook that failed to load from one that isn't installed;
-  - it names the security watchers and any disabled automation.
+  - it names the security watchers and any disabled automation, and lists advisory `log_findings` for known recurring log noise;
+  - `ha_log_viewer` says whether it matched, how many lines and over what range, and that rotated logs aren't searched.
 
   See [SystemTools](../scripts/zen_dojotools_systemtools_readme.md).
-- **Labels 5.11.0 to 5.12.0:** tagging or untagging through the tool re-arms the watchers that read that label (labeling in the Home Assistant UI still needs the watcher turned off and on), and `area_assign` places devices, including vacuums, and reports where each one landed. See [Labels](../scripts/zen_dojotools_labels_readme.md#area_assign).
-- **Plant 5.14.0 to 5.17.0:** water and electrical summaries, the `water` and `electrical` components, behind `zenos.water.read` and `zenos.electrical.read`, from two new Plant codexes. Both are Oracle hosts; a decision never touches a valve or a breaker. See [The Plant codexes](../components/plant_manager.md#the-plant-codexes).
-- **Inventory 5.10.0 to 5.13.5 (Grocy plugin):** `receipt_intake`; `bulk_stock_add` checks every line before it writes; `stock_bbd_audit` and `stock_waste_expired`; `product_unit_audit` and `product_unit_repair`. See [Inventory](../plugins/grocy.md).
-- **FileCabinet 6.41.0:** `list` and `fleet` report drawer sizes, so you can see what fills a cabinet. See [FileCabinet](../scripts/zen_dojotools_filecabinet_readme.md#list).
+- **Labels 5.11.0 to 5.14.0:** tagging or untagging through the tool re-arms the watchers that read that label (labeling in the Home Assistant UI still needs the watcher turned off and on), and `area_assign` places devices, including vacuums, and reports where each one landed. See [Labels](../scripts/zen_dojotools_labels_readme.md#area_assign).
+- **Plant 5.14.0 to 5.17.3:** water and electrical summaries, the `water` and `electrical` components, behind `zenos.water.read` and `zenos.electrical.read`, from two new Plant codexes. Both are Oracle hosts; a decision never touches a valve or a breaker. See [The Plant codexes](../components/plant_manager.md#the-plant-codexes).
+- **Inventory 5.10.0 to 5.18.4 (Grocy plugin):** `receipt_intake`; `bulk_stock_add` checks every line before it writes; `stock_bbd_audit` and `stock_waste_expired` (paged); `product_unit_audit` and `product_unit_repair`; `bulk_location_move` reads each product back and reports moved, failed or unverified; paged reads for large inventories; and `provision_bom` books no stock unless you ask for it (`seed_stock`). See [Inventory](../plugins/grocy.md).
+- **FileCabinet 6.41.0 to 6.45.0:** `list` and `fleet` report drawer sizes, so you can see what fills a cabinet. See [FileCabinet](../scripts/zen_dojotools_filecabinet_readme.md#list).
 - **Certificates have a lifecycle (CertAdmin 1.10.0 to 1.17.0, Identity 5.18.0, Flynn 5.6.0):**
   - Basic, Steward and Advanced come from one policy with a level and stage ceiling per member, so a broad request is cut to what each member allows and the approval says what was cut. Custom bundles can be set and removed, behind their own approval.
   - Expiry is enforced. An expired or not-yet-valid grant no longer counts as held.
@@ -312,6 +314,7 @@ What the house does while the Boss is out. Each one is off until you turn it on,
   - See [the certification manual](../getting_started/security_certification_manual.md#68-expiry-renewal-and-maintenance).
 - **Location-derived sensors keep their source's consent (Index 5.8.0, History 5.5.0, Query 4.13.0):** list a derived entity, such as a distance-to-home or an ETA sensor, in the household drawer `location_lineage` with its source people or trackers, and it answers only when every source has consented. Without consent, Index keeps only its name, icon, unit and device class, Query masks it (and cannot be used to classify it by value), and History refuses. Entities you don't list are untouched, and dashboards and automations still read Home Assistant directly. A helper you created in the interface, such as a proximity or a group, needs your own check that it is listed.
 - **List writes are bounded and say what happened (ToDo 5.6.2, Taskmaster 1.3.3):** every write goes through one private writer, and the answer says whether it was applied, rejected, or may still land. A write is never retried. See [ToDo](../scripts/zen_dojotools_todo_readme.md).
+- **Display readouts (beta):** an owner tool can publish a household-safe readout to the shared Display panel, and `mode=templates` finds them. Room Manager, AutoVac and Spa Master publish theirs; the panel needs no cast target to preview one. See [Display](../scripts/zen_dojotools_display_readme.md).
 - **Oracle 1.0.0 (new, preview, off by default):** typed judgments through Home Assistant's `ai_task.evaluate`. 35 templates across eight components (Room Manager, Weather, Spa Master, Service Desk, Taskmaster, Autovac, and Plant's water and electrical), each naming its own outcomes, plus `ask` for an agent's own questions. One question can tell you whether a room is occupied, whether something is wrong and who is likely there. The same question about an unchanged room uses no model, every decision is logged with how it was answered, and an oracle-lens lookup lists what you can ask. `compose` checks, costs and runs a plan that combines decisions with Index's own set grammar. Oracle judges and never acts itself. It sits behind the operator's decision switch, `zenos.decision.use` and each component's decision cert (`zenos.decision.component.<component>`). See [Oracle](../scripts/zen_dojotools_oracle_readme.md#the-hosts) and [the story](#an-oracle-in-a-pear-tree).
 
 ---
@@ -371,7 +374,8 @@ Oracle is off until you turn on decision mode, which no agent can reach. After t
 - **Autovac's controller has new triggers, and a new act cert.** Reload automations before scripts. `zenos.autovac.act` (stage `e` only) is in no bundle; grant it only if you want a decision to start a clean. Live acts are off per component until you enable them.
 - **New Autovac folders:** copy `.autovac_presets_staged` and `.autovac_hw_codes.yaml` with the rest of `packages`.
 - **After adding a room, run `zen_dojotools_room_manager mode=state_sensor_areas`.**
-- **A new custom template, `zen_act.jinja`:** reload custom templates before scripts, or restart.
+- **New custom templates, `zen_act.jinja`, `zen_spa_chem.jinja` and `zen_scavio.jinja`:** reload custom templates before scripts, or restart. Copy the hidden `.spa_presets` folder with the rest of `packages`.
+- **Some features need a newer Home Assistant:** Oracle needs 2026.11, and native timer lists and History's `history` mode need 2026.12. Without them those answer that they aren't available.
 - **Includes 2026.11.1 and 2026.11.2,** with 11.1's security fixes.
 
 ---
@@ -392,6 +396,18 @@ Oracle is off until you turn on decision mode, which no agent can reach. After t
 - **Friday's start-up context is about 29% smaller, and she routes every request through one rule:** the right specialist first, and a refusal is final. That's Cortex 48, 'True North'. Cortex 49 adds one directive, COGNITIVE ROUTING: discover with Index, ask the specialist for facts, use the Ninja and Kata for context, Oracle for bounded judgments, and report missing evidence instead of inventing it. See [AdminTools](../scripts/zen_dojotools_admintools_readme.md).
 - **The agent switches any helper toggle or switch you ask for,** even ones not exposed to Assist.
 - **A mount carries its whole tree.** A drawer under a link to another cabinet now lives in that cabinet, and a link is never written over data that would leave it split between two. See [FileCabinet](../scripts/zen_dojotools_filecabinet_readme.md#virtualdrawer-mount-point).
+- **Writes that were open now need a cert.** Nothing is revoked, but an agent that held none of these can no longer do them until you grant the cert. None is in a standard bundle unless noted. All pass when no user started the call (boot, Flynn, automations).
+  - `zenos.identity.household_admin`: adding, wiring and removing household and family members (level 2 and a live approval to remove, set the principal or link partners).
+  - `zenos.identity.persona_write`: writing or restoring the agent's own persona (level 2 and a live approval to sign it).
+  - `zenos.finance.transaction_write`: a Firefly III transaction that really writes (previews stay open).
+  - `zenos.plant.auto_shutoff_config_edit`: changing which devices the leak responder may shut off. Only a switch or a valve can carry the label.
+  - `zenos.knowledge.stacks_edit`: wiki changes in FileCabinet (level 2 to delete). `clone` of a cabinet is administrative only.
+  - `zenos.knowledge.inventory_asset_edit`, `kitchen_catalog_edit` and `kitchen_stock_edit`: asset records, the recipe and food catalog, and booking cooked, wasted or bought food.
+  - `zenos.comms.dispatch` (a Steward member): `announce` called by a user or an agent. Notices the house sends on its own are unchanged.
+  - `zenos.registry.label_lifecycle_control` level 2: a confirmed `install` in Labels. Level 1 is out of the Steward bundle.
+  - Manifest's writing modes (`publish`, `bootstrap_kfc`, `repair` with `confirm` and the rest) need `zenos.system.cabinet_admin` level 1 when a user started the call.
+  - The Z-Wave ticket sync runs only from the Scheduler, and the container codex no longer writes its own Portainer URL.
+- **Location is shared only with the owner's consent.** `person_list`, `inspect`, `history` and Query's state filters answer a person's or tracker's state, source, trackers and coordinates only when their profile allows it (`tracking.gps_zone` for state, source and trackers, `tracking.gps_full` for coordinates, each on its own, default none). Without it the state reads `consent_required`. Grant consent in the profile first if you rely on these.
 - **Household and family cabinet admin (expand, mount, ACL) is open to anyone holding `zenos.system.cabinet_admin` with the live approval,** not only the owner. Personal cabinets stay owner-only.
 - **The Abbot only decides which background summaries run.** See [the Scheduler](../scripts/zen_dojotools_scheduler_readme.md).
   - Maintenance (reloads, the manifests, garbage collection, display and Rolodex checks) has its own automation, so a script reload no longer waits behind summaries.

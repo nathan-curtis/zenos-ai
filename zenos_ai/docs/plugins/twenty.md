@@ -1,6 +1,9 @@
 # ZenOS-AI Rolodex (Twenty CRM) Plugin
 
-**Version:** 1.16.5
+**Version:** 1.16.7
+
+> **2026.12.0 (1.16.6, 1.16.7):** the hot tub update time is read from the Spa Master kata drawer. `vendor_link` writes the Grocy `crm_company_id` link through Inventory `link_field_set` and answers `linked` only when the stored value reads back; the Grocy side needs `zenos.knowledge.inventory_asset_edit` level 1.
+
 
 > **2026.12.0 (1.16.5):** an unreadable calendar is not answered as "no events". `stays_list` and `appointments_list` answer `status: error`, `error: calendar_unreadable` and `result.calendar_unreadable: true`; `active_stay_prefs` and `active_appointment` answer `active: null` (unknown, not false) with `calendar_unreadable: true`; `timeline` lists that source as failed. `timeline` also read each calendar's answer in a form that never held events, so its stays and appointments were always empty; it now reads the events.
 

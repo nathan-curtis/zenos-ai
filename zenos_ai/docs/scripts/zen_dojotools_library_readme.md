@@ -1,4 +1,6 @@
-# Zen DojoTools Library — v6.16.1
+# Zen DojoTools Library — v6.17.1
+
+> **2026.12.0 (6.17.0, 6.17.1):** Library reads Grocy only through Inventory (the catalog-item lookups, product and location lookups); nothing else changes, and the writes already went through Inventory. `zenos.knowledge.stacks_edit` is declared with a maximum level of 2, matching what `stacks_configure` writes already needed; there is no bundle member and no default level 2.
 
 *Knowledge broker and Lens owner for the Monastery*
 

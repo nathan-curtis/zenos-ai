@@ -1,6 +1,6 @@
 # ZenOS-AI: First Run Guide
 
-> **Version:** 2026.11.1 | **Last Updated:** Nov 2026
+> **Version:** 2026.12.0 | **Last Updated:** Dec 2026
 
 *What this covers: what happens automatically the first time Home Assistant starts with ZenOS-AI installed, and the one conversation (OOBE) where your AI learns your home. By the end, your AI will know your rooms, your household, and be ready to actually do things.*
 

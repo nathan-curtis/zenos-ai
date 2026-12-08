@@ -1,6 +1,9 @@
 # ZenOS-AI Kitchen Sync (Mealie↔Grocy Sync Engine)
 
-**Version:** 5.6.0 (internal version at runtime; file header says 5.4.0)
+**Version:** 5.6.4 (internal version at runtime; file header says 5.4.0)
+
+> **2026.12.0 (5.6.4):** the Grocy product to Mealie food link (`mealie_ingredient_id`) is written through Inventory `link_field_set`, which needs `zenos.knowledge.kitchen_catalog_edit` level 1, the same cert as the `sync_now` case.
+
 **Package:** `packages/zenos_ai/plugins/mealie/kitchen_sync.yaml`
 **Script:** `zen_admintools_kitchen_sync`
 **Companion:** [mealie](mealie.md) — ships in the same `plugins/mealie/` folder

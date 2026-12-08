@@ -1,4 +1,6 @@
-# Zen DojoTools SystemTools — v5.6.2
+# Zen DojoTools SystemTools — v5.8.2
+
+> **2026.12.0 (5.7.0 to 5.8.2):** `ha_log_viewer` answers what it found (`match_state`, `returned_count`, `match_count`, `match_range`, and a `coverage` block for `search`), and reads a log line with no timezone offset. `zen_health_report` carries advisory `log_findings` for known recurring log noise. The event emitter reserves the kind `room_state_changed`. See the [component page](../components/systemtools.md) for the detail.
 
 > **2026.12.0 (5.6.2):** an unknown-icon repair is reported as `cosmetic`, not as a missing dependency, so it can't block approval guidance. A real missing service still is a missing dependency.
 

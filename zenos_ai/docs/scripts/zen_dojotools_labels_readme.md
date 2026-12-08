@@ -1,4 +1,6 @@
-# Zen DojoTools Labels — v5.12.0
+# Zen DojoTools Labels — v5.14.0
+
+> **2026.12.0 (5.13.0, 5.14.0):** the `zen_plant_auto_shutoff` label (the set of devices the leak responder may shut off) is guarded. Tagging, untagging, creating, updating or deleting it needs `zenos.plant.auto_shutoff_config_edit` level 1, and it can only be tagged onto a `switch` or a `valve`: any other target is refused with `plant_shutoff_bad_target` before any change. Other labels stay open, and a call no user started passes. An `install` that really runs (`confirm: true`) needs `zenos.registry.label_lifecycle_control` level 2 and a fresh live acknowledgement, like `reset` (the preview stays open). Level 1 `label_lifecycle_control` is in no standard bundle any more; a grant already held stays until you review it, and nothing is revoked.
 
 *Create, read, update, delete, and assign labels in the Home Assistant label index*
 

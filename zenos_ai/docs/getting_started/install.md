@@ -1,6 +1,6 @@
 # ZenOS-AI: Install Guide
 
-> **Version:** 2026.11.1 | **Last Updated:** Nov 2026
+> **Version:** 2026.12.0 | **Last Updated:** Dec 2026
 
 *What this covers: getting the ZenOS-AI files into your Home Assistant install, confirming it started up correctly, and making sure your phone can actually receive the notifications the system will depend on almost immediately. By the end, Flynn (the system's own startup checker — see [Concepts](concepts.md)) will confirm everything loaded, and you'll be ready to talk to your AI for the first time in [First Run](first_run.md).*
 
@@ -14,6 +14,7 @@
 - **Spook Integration** Installable through HACS. [Spook Install instructions](https://spook.boo/installation/)
   > **On Home Assistant 2026.11, install Spook 5.12.0.** It's tested with ZenOS on 2026.11. Avoid 5.6.0 to 5.11.1: 5.6.0 to 5.10.0 fail to load on 2026.11, and 5.11.0 and 5.11.1 freeze a ZenOS install for 30 to 40 seconds at a time. See the ZenOS Spook advisory in the [README](../../../README.md).
   > **No Microsoft 365 Teams?** Spook will flag a ghost warning about `script.zen_dojotools_teams` referencing `sensor.homeassistant_chat` and `sensor.homeassistant_status`. These entities only exist with the M365 Teams integration. The warning is harmless — ignore it, or suppress it by assigning a `watchman_ignore` label to those entities.
+- **Newer Home Assistant for some features.** Oracle needs 2026.11 and an AI Task entity that supports evaluation. Native satellite timer lists (Timekeeper) and the `history` mode (History) need 2026.12. Everything else runs without them, and a feature that needs a newer Home Assistant answers that it isn't available.
 - **A conversation agent** configured in HA with a tool-calling capable model. Models smaller than ~8B parameters or with short context windows are not recommended — ZenOS-AI prompts are large and tool use is required.
 - **The Home Assistant Companion App**, installed on your phone and logged into this HA instance, with notification permission granted. Step 3.5 below walks through confirming this works — do it before you finish this guide, not after. As of 2026.9.0 this isn't optional infrastructure: every certification grant (locks, alarm, covers, infra, room overrides) requires a real push notification reaching a real device, with no fallback, every time.
 - SSH or filesystem access to your HA config directory
@@ -40,6 +41,8 @@ blueprints/template/zenos/room_state.yaml  →  <ha_config>/blueprints/template/
 ```
 
 If `packages/`, `custom_templates/`, or `blueprints/template/zenos/` directories don't exist in your HA config yet, create them.
+
+> **Copy the hidden folders too.** Several folders under `packages/zenos_ai/dojotools/` start with a dot (`.spa_presets`, `.autovac_presets`, `.autovac_presets_staged`, `.persona_certs`, `.zenzork_loot`, `.zenzork_quests`), and so does the file `.autovac_hw_codes.yaml`. A file manager or `cp -r *` can skip them. Spa Master, Autovac and ZenZork load their presets and content from there.
 
 ---
 
@@ -99,6 +102,7 @@ Generate a token at **Profile → Security → Long-Lived Access Tokens** in you
 > paperless_ngx_token: "Token <paperless-ngx-api-token>"
 > twenty_bearer: "Bearer <twenty-crm-api-token>"
 > firefly_iii_bearer: "Bearer <firefly-iii-personal-access-token>"
+> portainer_token: "<portainer-access-token>"
 >
 > # Kitchen retailer availability (Scavio package, optional)
 > scavio_auth: "Bearer <scavio-api-key>"
@@ -308,6 +312,8 @@ Continue to [first_run.md](first_run.md) to complete OOBE and enable the summari
 
 If any other sensor shows `warn` or `error`, check its attributes for detail. Flynn will attempt self-repair on the next HA restart or health sensor change.
 
+**Upgrading from 2026.11?** Read [Read this before upgrading](../releases/home_alone.md#read-this-before-upgrading) first: it lists the reload order, the new folders and templates, and the bundles you'll be asked to approve.
+
 **Your agent needs its backstage pass.** Until you approve it at the start of onboarding, every ZenOS tool answers the agent with help and `guarded: onboarding_required`, and points it at `zen_flynn_oobe mode=run`. Home Assistant can't tell a dashboard button or your own Developer Tools call from the agent, so those are refused too until then. Approve the agent first; the plugin configure calls below work after that. See the [Security & Certification manual, Section 2.5](security_certification_manual.md#25-the-backstage-pass-zenosagentbasic).
 
 **The vault cabinet.** `sensor.zen_cabinet_health` warns until the vault (`sensor.zenos_vault_cabinet`) is online. Flynn provisions it on its own on the first pass after warmup. Nothing to do unless the warning stays.
@@ -344,6 +350,7 @@ The rest have no URL helper. Their URL lives in the household cabinet's `integra
 | Paperless-NGX | `plugins/paperless_ngx/paperless_ngx.yaml` | `zen_dojotools_library` `section: stacks`, `mode: stacks_configure`, `input_json: {"action": "set", "url": "https://your-paperless-host"}` | `integrations_config.paperless_ngx.url` | `paperless_ngx_token` |
 | Wiki.js | `plugins/wiki_js/dojotools_wikijs.yaml` | `script.zen_root_wikijs` `action_type: configure`, `base_url: https://your-wiki-host` (internal, not MCP-exposed) | `integrations_config.wikijs.url` | `wikijs_token_bearer` |
 | Portainer | `plugins/portainer/portainer.yaml` | `script.zen_admintools_portainer_acl` `mode: config_set`, `url: https://your-portainer-host:9443`, `confirm: true` (admin, not MCP-exposed). Containers stay uncontrollable until you also set `controllable_containers`. | `integrations_config.portainer.url` | `portainer_token` |
+| Scavio (optional, Kitchen retailer availability) | `plugins/scavio/scavio.yaml` | Nothing to configure. Install it only with `scavio_auth` set; Kitchen authorizes the requests and owns the configured store. See [Mealie](../plugins/mealie.md). | — | `scavio_auth` |
 
 One more plugin is not configured at all:
 

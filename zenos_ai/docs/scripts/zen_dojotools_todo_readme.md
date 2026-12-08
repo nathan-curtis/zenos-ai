@@ -1,4 +1,6 @@
-# Zen DojoTools ToDo — v5.6.1
+# Zen DojoTools ToDo — v5.6.2
+
+> **2026.12.0 (5.6.2):** the generic reads (every list under a label, and one list with a wildcard) ask Home Assistant for both open and completed items and filter afterwards, so a read for status `completed` no longer comes back empty. This fixes the wrapper only; the Microsoft To Do integration itself reports its own completion state.
 
 > **2026.12.0 (5.6.0):** list writes go through one private writer that takes one write at a time, so a list service that doesn't answer can no longer pile up stuck runs. If the writer is busy the call answers `backend_busy` at once and changes nothing. A write that never started is `dispatch_unconfirmed`, and one that started but wasn't confirmed is `write_unconfirmed`. Neither is retried. The answer names what was done, what is uncertain and what was not attempted, with a `correlation` id and a `next_step`. Read the list before repeating an uncertain write.
 

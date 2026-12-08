@@ -1,4 +1,6 @@
-# Zen DojoTools FileCabinet — v6.43.3
+# Zen DojoTools FileCabinet — v6.45.0
+
+> **2026.12.0 (6.44.0, 6.45.0):** `clone` and `transfer_guid` are administrative: the public tool refuses `clone` with `admin_only` before anything is read or written (a call no user started passes), and it is no longer advertised in the tool's actions. A `transfer_guid` clone verifies that every drawer key reached the destination and only then removes the source drawers; otherwise the source is kept and the answer says `skipped_unverified`. Drawer `copy` and `move` are unchanged. Wiki mutations are authorized before any route runs: `create`, `update`, `upsert`, `relabel` and a `copy` or `move` into the wiki need `zenos.knowledge.stacks_edit` level 1, and `delete` and a `move` out of the wiki need level 2. Reads, searches, a copy out of the wiki and the cabinet stack are unchanged.
 
 > **2026.12.0 (6.43.2, 6.43.3):** a `move` or `copy` of a drawer tree confirms every drawer by value, meta and ACL. A move removes nothing until the whole tree is confirmed; otherwise it answers `partial` (`tree_move_incomplete`, `tree_copy_incomplete` for a copy) with the failed keys, and the source stays. Child labels move with the tree. Moving a drawer into its own subtree is refused (`dest_inside_source`). Both FileCabinet scripts run up to 40 calls at once (10 before), so bursts aren't dropped.
 

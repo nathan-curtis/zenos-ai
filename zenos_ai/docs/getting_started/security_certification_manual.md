@@ -111,6 +111,7 @@ Every certification has a short plain `description`, written for the phone appro
 | `zenos.comms.todo_control` | Add and edit to-do items; level 2 also deletes |
 | `zenos.finance.account_control` | Delete finance accounts |
 | `zenos.finance.read` | Read your budget, bills and net worth for the background summary |
+| `zenos.finance.transaction_write` | Add, change and transfer finance transactions for real (previews stay open) |
 | `zenos.health.read` | Read your medication reminders for the background summary |
 | `zenos.helper.boolean_edit` | Flip on/off switches and toggles |
 | `zenos.helper.datetime_edit` | Change date and time settings |
@@ -120,7 +121,10 @@ Every certification has a short plain `description`, written for the phone appro
 | `zenos.helper.timer_control` | Start, pause and stop timers |
 | `zenos.helper.zones_edit` | Add and change map zones like Home or Work |
 | `zenos.identity.acl_take_ownership` | Unlock a locked file (asks you each time) |
+| `zenos.identity.bundle_manage` | Ask to set or remove a custom permission set (asks you each time) |
+| `zenos.identity.household_admin` | Add, wire and remove household and family members; level 2 also removes, sets the principal and links partners (level 2 asks you each time) |
 | `zenos.identity.permission_report` | Read the permission report (asks you each time) |
+| `zenos.identity.persona_write` | Write or restore the agent's own persona; level 2 also signs it (asks you each time) |
 | `zenos.identity.profile_write` | Edit household and family profiles |
 | `zenos.infra.container_control` | Restart server apps; level 3 also stops or removes them |
 | `zenos.infra.zwave_control` | Turn on hidden Z-Wave device sensors |
@@ -154,6 +158,7 @@ Every certification has a short plain `description`, written for the phone appro
 | `zenos.spatial.room_topology_edit` | Change your home's rooms and floors; level 2 also deletes |
 | `zenos.system.cabinet_admin` | Make protected system changes (asks you each time); level 2 also changes cabinet labels |
 | `zenos.system.cabinet_lifecycle_control` | Set up and repair the assistant's storage |
+| `zenos.system.enforcement_cutover` | Move the read-cert gate from audit to enforce (asks you each time) |
 | `zenos.system.home_config_write` | Change home mode, quiet hours and schedules |
 | `zenos.system.reload_restart` | Restart or reload Home Assistant |
 | `zenos.weather.read` | Read the weather and forecast for the background summary |
@@ -482,6 +487,8 @@ No phone? The console override stands in for the approval, the same as any other
 | `zen_dojotools_room_manager` | `zenos.room.behavior_control` (reused) | `label_discover`'s `confirm_action=true` bulk-tag-apply path (preview stays open) | — |
 | `zen_dojotools_generate_image` | `zenos.media.generate` | Every generation call (costs real API spend per call) | — |
 | `zen_dojotools_print_shop` | `zenos.media.print_control` | `configure`, `test_page`, `print_text`, `print_image`, `clean`, `nozzle_check` (`status`/`list_jobs`/`help` stay open) | — |
+| `zen_dojotools_persona_editor` | `zenos.identity.persona_write` | `write` and `restore` (level 1); `sign` and `write` with autosign (level 2 and a live ack). `read` and the cert request modes stay open. | — |
+| `zen_dojotools_identity` | `zenos.identity.household_admin` | The household and family wiring modes: `adds`, `provision`, `set_default_family` (level 1); `removes`, `set_principal`, `link_partners`, `unlink_partners` (level 2 and a live ack). `provision_member` also needs `zenos.system.cabinet_lifecycle_control` level 1. | — |
 | `zen_dojotools_profile_editor` | `zenos.identity.profile_write` | `write` (household/user/family profile mutation; `read` stays open) | — |
 | `zen_dojotools_postman` | `zenos.comms.dispatch` | `resolve_and_dispatch` (except life-safety/breakthrough urgency, which always goes), `direct_dispatch`, `author_policy`, `clear_tag` | — |
 | `zen_dojotools_systemtools` | `zenos.system.reload_restart` | `ha_restart`, `ha_reload_all` (checked once `confirm=true` is given, in addition to the confirm gate) | — |
