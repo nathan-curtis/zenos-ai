@@ -1,7 +1,7 @@
 # Release Notes — 2026.12.0 'Home Alone'
 
-**Status:** Public beta 3
-**ETA:** Release candidate the week of 2026-12-07. Release planned for Saturday 2026-12-19.
+**Status:** Release candidate 1
+**ETA:** Release planned for Saturday 2026-12-19.
 **Branch:** `feat/2026.12.0`
 **Base:** 2026.11.2 (patch on 2026.11.0 'This Is Spinal Tap')
 
@@ -10,6 +10,10 @@
 - **Beta 1** (2026-11-18): the release as first published.
 - **Beta 2** (2026-11-25): Cortex 48 'True North', Autovac's `swap_robot`, mounts that carry their whole tree, the Plant summaries, the Abbot's new shape, stale summaries flagged, and the Oracle preview.
 - **Beta 3** (2026-12-02): decision mode starts working in the background, and you can author your own decisions and plans. Safer arming: the night arm checks the house first, and the doors lock before the panel arms. Autovac advises on which room to clean. Act discovery and model-spend certs. Taskmaster 1.0 and a much faster room summary. ZenOS loads on Home Assistant 2026.10.4 again, and there are fixes across Autovac, rooms, covers, recipes and inventory.
+
+### Release candidates
+
+- **RC1** (2026-12-08): certificates get a lifecycle (expiry is enforced, renewal, maintenance, bundles from one policy), location-derived sensors keep their source's consent, Spa Master judges water against one manufacturer reference, and list writes are bounded and report what happened. Fixes across Inventory, Autovac, Security Manager, Display and the tool contract.
 
 <!-- Minimum Home Assistant version: to confirm. Room Manager's timers use the timer.finished trigger (about 2026.5); Spook needs 2026.11. -->
 
@@ -272,12 +276,12 @@ What the house does while the Boss is out. Each one is off until you turn it on,
 - **Timekeeper 1.6.1:** native satellite timer lists (`name=timer_list.<entity>`) on Home Assistant 2026.12 or later. Helper timers are unchanged.
 - **Permission report (Identity 5.16.0):** `mode=permission_report` is an operator-only, read-only report of cabinet permissions, each agent's grants, what audit mode would refuse, and what tools declare against what is held. It needs the new `zenos.identity.permission_report` cert (in no default grant) and a live approval every time. See [Identity](../scripts/zen_dojotools_identity_readme.md#permission_report--the-operators-permission-report).
 - **Discoverable acts (Manifest 6.20.0, Inspect 5.4.0):** `act_directory` lists every act the house can be asked to take, with live options for its arguments, and Inspect shows the ones that apply to what you inspect. Listing an act is not permission to take it.
-- **A background services bundle:** `zenos_agent_background` grants the model-spend and decision certs together (twelve certs, stages `isc`, so one approval covers summaries, interactive use and scheduled decisions), and the three spend certs are also part of the parity bundle. The grant level is capped per cert, and `zenos.decision.use` goes to 3, so pass `cert_level=1` to keep it at 1. See [the certification manual](../getting_started/security_certification_manual.md).
+- **A background services bundle:** `zenos_agent_background` grants the model-spend and decision certs together (twelve certs, stages `isc`, so one approval covers summaries, interactive use and scheduled decisions), and the grant level is capped per cert, and `zenos.decision.use` goes to 3, so pass `cert_level=1` to keep it at 1. See [the certification manual](../getting_started/security_certification_manual.md).
 - **Model-spend certs:** `zenos.inference.summarize` (the Ninja and SuperSummary), `zenos.inference.vision` (camera look and scan) and `zenos.inference.generate` (ZenZork's narrator). They are logged until `seed_cert_mode` is on enforce, then a call without the grant is refused. See [the certification manual](../getting_started/security_certification_manual.md).
 - **Room Manager `state_sensor_areas`:** fills the area of each room-state sensor so area questions find the room. Run it after adding a room.
 - **Climate 2.3.0 to 2.5.1:** a scored summary and the `climate` component, and the envelope offer. Room Manager's `hvac_coverage` says which rooms each air handler serves. See [Climate](../scripts/zen_dojotools_climate_readme.md).
 - **Taskmaster 0.10.0 to 1.3.1:** briefing and almanac read the Weather tool: the next 24 hours' high and low, and hazards with when they start. It's also an Oracle host (never medications). See [Taskmaster](../kung_fu/taskmaster.md).
-- **Spa Master 5.7.0 to 5.11.2:** a scored summary and the `spamaster` component, behind `zenos.spa.read`, and an Oracle host. Chemistry is judged against its 24-hour trend, and your open hot tub notes show in the summary, with readings you've flagged not treated as confirmed. See [Spa Master](../components/spamaster.md).
+- **Spa Master 5.7.0 to 5.14.0:** a scored summary and the `spamaster` component, behind `zenos.spa.read`, and an Oracle host. Chemistry is judged against its 24-hour trend, and your open hot tub notes show in the summary, with readings you've flagged not treated as confirmed. One manufacturer reference now judges every reading, and your own setpoint is shown beside it, never in place of it. Doses are a computed plan that states its assumptions and never a label dose. Cross-signal diagnostics, the salt generator's own readings, and Display readouts are new. `setup` validates, previews and reads back. No re-setup is needed. See [Spa Master](../components/spamaster.md).
 - **Service Desk 0.6.0 to 0.10.0 (Zammad plugin):** a scored summary and the `servicedesk` component, behind `zenos.service.read`, and an Oracle host. See [Zammad](../plugins/zammad.md).
 - **Rolodex 1.16.0 to 1.16.5 (Twenty plugin):** a scored summary of guest stays (rooms and dates, never names) that seeds the `rolodex` component, behind `zenos.rolodex.read`. See [Twenty](../plugins/twenty.md).
 - **Library 6.16.0, 6.16.1:** a scored summary of the Paperless inbox and failed imports (counts and file names, never content) and the first `library` component, behind `zenos.library.read`. See [Library](../scripts/zen_dojotools_library_readme.md).
@@ -299,6 +303,15 @@ What the house does while the Boss is out. Each one is off until you turn it on,
 - **Plant 5.14.0 to 5.17.0:** water and electrical summaries, the `water` and `electrical` components, behind `zenos.water.read` and `zenos.electrical.read`, from two new Plant codexes. Both are Oracle hosts; a decision never touches a valve or a breaker. See [The Plant codexes](../components/plant_manager.md#the-plant-codexes).
 - **Inventory 5.10.0 to 5.13.5 (Grocy plugin):** `receipt_intake`; `bulk_stock_add` checks every line before it writes; `stock_bbd_audit` and `stock_waste_expired`; `product_unit_audit` and `product_unit_repair`. See [Inventory](../plugins/grocy.md).
 - **FileCabinet 6.41.0:** `list` and `fleet` report drawer sizes, so you can see what fills a cabinet. See [FileCabinet](../scripts/zen_dojotools_filecabinet_readme.md#list).
+- **Certificates have a lifecycle (CertAdmin 1.10.0 to 1.17.0, Identity 5.18.0, Flynn 5.6.0):**
+  - Basic, Steward and Advanced come from one policy with a level and stage ceiling per member, so a broad request is cut to what each member allows and the approval says what was cut. Custom bundles can be set and removed, behind their own approval.
+  - Expiry is enforced. An expired or not-yet-valid grant no longer counts as held.
+  - A daily and boot-time maintenance pass renames old flat names, caps over-level grants, and gives a legacy grant with no end date a window of three calendar months from the day it was migrated. It never extends or revives a grant.
+  - `renewal_status` and `renewal_apply` renew one grant at a time inside its last 90 days, for up to a year, with a person's approval.
+  - `enforcement_status` and `enforcement_apply` move the read-cert gate from audit to enforce, with evidence and a fresh approval.
+  - See [the certification manual](../getting_started/security_certification_manual.md#68-expiry-renewal-and-maintenance).
+- **Location-derived sensors keep their source's consent (Index 5.8.0, History 5.5.0, Query 4.13.0):** list a derived entity, such as a distance-to-home or an ETA sensor, in the household drawer `location_lineage` with its source people or trackers, and it answers only when every source has consented. Without consent, Index keeps only its name, icon, unit and device class, Query masks it (and cannot be used to classify it by value), and History refuses. Entities you don't list are untouched, and dashboards and automations still read Home Assistant directly. A helper you created in the interface, such as a proximity or a group, needs your own check that it is listed.
+- **List writes are bounded and say what happened (ToDo 5.6.2, Taskmaster 1.3.3):** every write goes through one private writer, and the answer says whether it was applied, rejected, or may still land. A write is never retried. See [ToDo](../scripts/zen_dojotools_todo_readme.md).
 - **Oracle 1.0.0 (new, preview, off by default):** typed judgments through Home Assistant's `ai_task.evaluate`. 35 templates across eight components (Room Manager, Weather, Spa Master, Service Desk, Taskmaster, Autovac, and Plant's water and electrical), each naming its own outcomes, plus `ask` for an agent's own questions. One question can tell you whether a room is occupied, whether something is wrong and who is likely there. The same question about an unchanged room uses no model, every decision is logged with how it was answered, and an oracle-lens lookup lists what you can ask. `compose` checks, costs and runs a plan that combines decisions with Index's own set grammar. Oracle judges and never acts itself. It sits behind the operator's decision switch, `zenos.decision.use` and each component's decision cert (`zenos.decision.component.<component>`). See [Oracle](../scripts/zen_dojotools_oracle_readme.md#the-hosts) and [the story](#an-oracle-in-a-pear-tree).
 
 ---
@@ -332,16 +345,13 @@ Oracle is off until you turn on decision mode, which no agent can reach. After t
 - **On Home Assistant 2026.11, use Spook 5.12.0** (see the [Spook advisory](../../../README.md)). Spook 5.6 to 5.10 can't load on 2026.11, and 5.11.0 and 5.11.1 freeze a ZenOS install.
 - **Climate has its own file,** `dojotools_climate.yaml`, out of the Utilities bundle.
 - **The weather source is the entity labeled `main_weather`.** `zen_weather` is still read.
-- **Grant `zenos_agent_parity` again (one phone approval).**
-  - It's built from the summaries you have on, so it picks up their new read certs:
-    - `zenos.security.read` (the security summary now seeds from Security Manager's own `summary`);
-    - `zenos.autovac.status`, `zenos.weather.read`, `zenos.climate.read` and `zenos.spa.read`;
-    - `zenos.water.read` and `zenos.electrical.read`, for the Plant summaries;
-    - `zenos.inference.summarize`, `zenos.inference.vision` and `zenos.inference.generate`, so your summaries, camera looks and narrator keep running once the model-spend gate is enforced;
-    - with the Zammad plugin, `zenos.service.read`;
-    - with the Twenty plugin, `zenos.rolodex.read`, and with Paperless, `zenos.library.read`. These two are in no standard bundle, because guest stays and file names can be personal, so only parity or a single grant gives them.
+- **Approve the stock bundles you're asked for (a phone approval each).**
+  - `zenos_agent_parity` is gone. What your summaries, acts and model spend need is worked out from what you have switched on, and the ask goes through `zenos_agent_onboarding` (the read certs), `zenos_agent_background` (model spend) and `zenos_agent_autonomous` (the emit certs of enabled acts), once per bundle that holds something missing. Nothing is asked when nothing is missing. An old grant keeps its `zenos_agent_parity` note as history only.
+  - `zenos.rolodex.read` and `zenos.library.read` are now in Steward, so the onboarding bundle covers them.
+  - `zenos.registry.label_lifecycle_control` is in no standard bundle any more. Grant it on its own if the agent creates labels.
   - An existing grant doesn't gain new members by itself.
   - With `seed_cert_mode` on enforce, a summary whose cert is missing stops. In audit, the default on an upgrade, it logs `seed_cert_audit` and keeps running.
+- **Expiry is enforced.** A legacy grant with no end date gets three calendar months from the day it was migrated. Renew what you still want inside its last 90 days (`renewal_status`, then `renewal_apply`), or it stops counting.
 - **Restart Home Assistant after upgrading.**
   - If you reload instead: custom templates first (the summarizers and the recovery router import a new macro, and cabinet mounts need the new cabinet templates), then template entities (the pressure sensor, Flynn health's `decision_mode` and the cabinet resolvers), then automations, wait, then scripts, last and on their own (a script reload stops automation runs in flight). Autovac's controller and the new watchers need the automations before the scripts, and background summaries start once scripts are reloaded (the Scheduler starts its work through a new script, `zen_abbot_launch`).
   - Then run `zen_dojotools_systemtools mode=zen_resolver_refresh`. Room timers expire through Home Assistant's `timer.finished` trigger on their labels, and a TV sleep timer gets its new `tv_sleep_timer` label at the next resync; until then it doesn't start. A restart does this for you.
@@ -448,6 +458,7 @@ Oracle is off until you turn on decision mode, which no agent can reach. After t
 - **A product with a 0-day best-before default isn't booked as expiring the day it was bought.** `stock_bbd_audit` finds the entries that were.
 - **A product can't be saved without a real unit.** A unit that didn't resolve was saved as empty, and once the product had stock no tool could fix it. Now it's refused, and `product_unit_repair` fixes the ones that were saved.
 - **Spa Master's consumables answer.** Every action answered "Unknown action".
+- **Spa Master no longer reads the IQ sensor's "salt" as salt.** It measures conductivity (TDS), and was compared with salt ranges, so a normal reading could be reported as too much salt. It is judged against the TDS bands, and salt comes only from a test strip. The monitoring sensor's remaining life is no longer reported as the salt cartridge's.
 - **ZenOS loads and runs on Home Assistant 2026.10.4 again.** Optional-plugin calls stopped Flynn onboarding, ToolScan and `cert_audit` on older Home Assistant.
 - **A room no longer goes dark when you close the door right after walking in.**
 - **Autovac keeps tracking rooms after a robot swap or a renamed sensor.** Label the sensor `autovac_current_room`.

@@ -425,6 +425,7 @@ Run when a cabinet fails identity's ACL schema check (identity answers `acl_sche
 
 | Version | Change |
 |---------|--------|
+| v5.20.0 | `prompt_loader mode=seed_cert_mode` reads `seed_requirements` and `seed_components` from `cert_audit`; the `zenos_agent_parity` bundle is retired. `enforce` asks once per stock bundle that holds a missing cert: onboarding (read certs, stages `is`), background (model spend, `isc`), autonomous (emit, `ise`). Status and apply answers use `seed_certs`, `seed_missing`, `seed_asked` and `seed_asks`. |
 | v5.19.0 | cabinetadmin 4.10.0: `reset_all` restarts Home Assistant when it finishes (`restart_ha`, `will_restart`). See [reset_all](#reset_all-scope-and-dry-run). |
 | v5.18.0 | prompt_loader `mode=versions`, read only: the latest bundled Cortex version and codename, the supported slots, and how the installed Cortex compares (`current`, `behind`, `ahead`, `missing`, `unreadable` or `inconsistent`). Flynn's [automatic Cortex upgrades](zen_flynn_readme.md#cortex-currency) use it. |
 | v5.17.0 | prompt_loader 49.0: cortex 49 (True North) is cortex 48 plus one directive, COGNITIVE ROUTING: Index to discover, specialists for facts, the Ninja and Kata for context, Oracle for bounded judgments, `compose` before inventing, a direct request to the owning tool, a recurring need proposed as a parked Scribe component and enabled only when asked and approved, missing evidence reported and never invented. Slots 46, 48 and 49 (45 retired). |
@@ -435,7 +436,7 @@ Run when a cabinet fails identity's ACL schema check (identity answers `acl_sche
 | v5.13.0 | prompt_loader 45.7: the `seed_cert_mode` enforce parity ask uses stages `ise`. |
 | v5.12.0 | prompt_loader 45.6 declares `mcp_exposed=false` and `never_expose`: it holds the lock switches and the cortex. Anything that exposes entities must refuse it. |
 | v5.11.0 | prompt_loader 45.5: switching `seed_cert_mode` to enforce stamps the katas of summaries whose read cert is missing, so their data leaves the prompt at once. |
-| v5.10.0 | prompt_loader 45.4: `mode=seed_cert_mode` (`status`, `audit`, `enforce`; console only). `status` lists the parity certs still missing; `enforce` asks for parity once. See [Read certs and parity](../getting_started/security_certification_manual.md#66-read-certs-and-parity). |
+| v5.10.0 | prompt_loader 45.4: `mode=seed_cert_mode` (`status`, `audit`, `enforce`; console only). `status` lists the parity certs still missing; `enforce` asks for parity once (retired in v5.20.0). See [Read certs](../getting_started/security_certification_manual.md#66-read-certs-and-seed-requirements). |
 | v5.9.0 | reset_template 5.2.0: `kfc_template` schema 1.5.0 (existing installs re-press it). Its notes give the KF6 rules: `meta.requires` is enforced on the responsible agent with stage `s`, and `suggested_act_event` needs the emit-stage cert. |
 | v5.8.0 | cabinetadmin 4.9.0: `reset_all` takes `scope` (`all`, the default: every cabinet and every `zen_` label; `core`: the Ring-0 cabinets) and `dry_run`; `scope: all` also needs the label delete cert; a refused clear is reported (`partial`). reset_labels 1.1.0: the label delete cert at level 2 and a live ack on every call. |
 | v5.7.0 | prompt_loader 45.3: `mode=fc_acl_mode`, the console-only FileCabinet lock switch. |

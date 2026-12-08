@@ -60,7 +60,7 @@ Anything else answers `status: error`, `reason: "guarded: onboarding_required: .
 
 **Calls no user started pass:** boot, Flynn, automations, the scheduler. They carry no `context.user_id`, the same rule the admin door uses.
 
-**Getting the pass.** `zen_flynn_oobe mode=run` asks for the `zenos_agent_onboarding` bundle (one live ack; it carries the pass, the basic certs, steward at level 1 and the parity certs) before it hands out any setup steps. A component's own certs are asked for when you turn that component on. On an install that finished onboarding before 2026.11.0, the agent already holds the pass if you approved the bundle then. If it doesn't, Flynn posts one "waiting for approval" notice, and every gated tool points the agent at `zen_flynn_oobe mode=run`.
+**Getting the pass.** `zen_flynn_oobe mode=run` asks for the `zenos_agent_onboarding` bundle (one live ack; it is the Basic and Steward bundles together, 37 certs: the pass, everyday control, the house-model and alert settings, and the read certs the background summaries need) before it hands out any setup steps. A component's own certs are asked for when you turn that component on. On an install that finished onboarding before 2026.11.0, the agent already holds the pass if you approved the bundle then. If it doesn't, Flynn posts one "waiting for approval" notice, and every gated tool points the agent at `zen_flynn_oobe mode=run`.
 
 **Home Assistant can't tell you from the agent.** A dashboard button, or a call you make yourself from Developer Tools, runs as a logged-in user, the same as the agent. Before the pass is granted, those calls are refused too. The exceptions are the console override (Section 4) and the admin tools, which have their own gates.
 
@@ -163,9 +163,9 @@ Every certification has a short plain `description`, written for the phone appro
 
 `cert_list` is the source of truth: it carries each certification's `max_level` (the highest level any tool actually checks) and its `detail`.
 
-**Validity dates.** Every grant made in 2026.11.0 or later records `not_before` (when it was issued) and `not_after` (one year later), in UTC, using the X.509 field names. `cert_list` shows them. Nothing enforces expiry yet.
+**Validity dates.** Every grant made in 2026.11.0 or later records `not_before` (when it was issued) and `not_after` (one year later), in UTC, using the X.509 field names. `cert_list` shows them. Expiry is enforced (2026.12.0): an expired or not-yet-valid grant does not count as held, and a date that cannot be read counts as expired. See [Expiry, renewal and maintenance](#68-expiry-renewal-and-maintenance).
 
-**Renamed in 2026.11.0.** Every certification now lives under `zenos.*`. The 42 that had flat names (`lock_control`, `todo_control` and the rest) moved to dotted names, such as `zenos.actuation.lock_control` and `zenos.comms.todo_control`. For one release, a grant under either name satisfies a check against the other. `cert_list` shows a grant held under its old name as held, with `reissue_pending`. Reissuing it under the new name replaces the old grant and keeps its scope. A bundle grant drops its members' old grants. The alias is removed in 2026.12, so reissue before then.
+**Renamed in 2026.11.0.** Every certification now lives under `zenos.*`. The 42 that had flat names (`lock_control`, `todo_control` and the rest) moved to dotted names, such as `zenos.actuation.lock_control` and `zenos.comms.todo_control`. For one release, a grant under either name satisfies a check against the other. `cert_list` shows a grant held under its old name as held, with `reissue_pending`. Reissuing it under the new name replaces the old grant and keeps its scope. A bundle grant drops its members' old grants. The alias is removed in 2026.12, so reissue before then. From 2026.12.0, certificate maintenance renames a flat-name grant for you (see [6.8](#68-expiry-renewal-and-maintenance)).
 
 **Dotted certification names and prefix inheritance.** A certification name may be dotted (`zenos.<domain>.<capability>`); holding a broader parent node satisfies a check against any descendant below it at that parent's level, the same precedence X.509 policy OIDs use — an explicit narrower grant can still restrict below what a broader one implies. Every certification is dotted as of 2026.11.0. `resolve_caller_identity`'s response includes `cert_satisfied_by`, showing which held certification actually matched.
 
@@ -178,16 +178,16 @@ flowchart TD
 
 A narrower grant held at the same or a lower level than the broader one it sits under restricts, it never widens — the explicit entry wins for its own node, the parent still covers everything else beneath it.
 
-**Certification bundles.** `cert_req_grant` accepts `cert_bundle=` as an alternative to `cert_component=`, granting every certification in the named bundle with one combined live ack instead of one per member. A bundle's membership comes from either a code-tagged declaration (a certification's own catalog entry can carry `bundle: ['name']`) or a runtime-editable set stored in the household cabinet, visible in `zen_dojotools_manifest mode=cert_audit`'s `bundles` view. One code-tagged bundle ships, `zenos_agent_basic`: a starter set of routine, reversible certifications, with the backstage pass (Section 2.5), that Flynn requests (one live ack) when onboarding starts. It includes no security, lock, infrastructure, PII-disclosure, or comms-dispatch certification. A third kind of bundle is derived: `cert_audit` builds `zenos_agent_autonomous` from every cert whose tool allows the Ninja emit stage. Editing an *existing* bundle's membership is not exposed through any agent-facing tool — only `zen_admintools_certadmin` (never agent-reachable, `mcp_exposed: false`) can change one via `cert_bundle_set`, requiring its own fresh live ack every time, since widening a bundle silently widens every future grant of it.
+**Certification bundles.** `cert_req_grant` accepts `cert_bundle=` as an alternative to `cert_component=`, granting every certification in the named bundle with one combined live ack instead of one per member. A bundle's membership comes from one of three places. The three authority bundles, `zenos_agent_basic`, `zenos_agent_steward` and `zenos_agent_advanced`, are derived by `cert_audit` from one approved policy that gives each member a level and the stages a bundle grant may give it. `zenos_agent_background` is declared on the certs themselves (a certification's catalog entry carries `bundle: ['name']`). `zenos_agent_autonomous` is derived from every cert whose tool allows the Ninja emit stage. A household can also keep custom bundles, a runtime-editable set stored in the household cabinet and visible in `zen_dojotools_manifest mode=cert_audit`'s `bundles` view. Flynn requests Basic and Steward together as the onboarding bundle (one live ack) when onboarding starts. Editing an *existing* bundle's membership is not exposed to an agent directly. The operator uses `zen_admintools_certadmin` (never agent-reachable, `mcp_exposed: false`) with `cert_bundle_set`. An agent that holds `zenos.identity.bundle_manage` can ask for a custom bundle to be set or removed through Persona Editor (`cert_req_bundle_set`, `cert_req_bundle_remove`). Either way every change needs its own fresh live ack, since widening a bundle silently widens every future grant of it. Names beginning `zenos_agent_` are reserved: they cannot be created or edited, and a standard bundle cannot be removed.
 
 `cert_req_grant` does expose one narrow path to *originate* a brand-new bundle: passing `cert_bundle` (a name that doesn't exist yet) with `cert_bundle_members` (a JSON array of cert names) registers that bundle. This is **define-only by default** — the bundle is created granted to nobody. Pass `also_grant=true` in the same call to also grant it to the target as part of the same live ack. `cert_bundle_members` has no effect if `cert_bundle` already names an existing bundle; changing an existing bundle's membership still requires an operator using `cert_bundle_set` directly.
 
-**Standard bundles.** A bundle grant gives every member the same level, so the level you grant decides what's included.
+**Standard bundles.** A grant of Basic, Steward or Advanced is cut per member by the policy: a broad `cert_stages` request is reduced to the stages that member may have in that bundle, and a level to the member's ceiling. A stage or level you already hold is never lowered, and the approval text and the answer say what was cut. The other bundles give every member the same level, so the level you grant decides what's included.
 
-- `zenos_agent_basic`: the backstage pass and everyday control (lights, scenes, covers, climate, water heater, displays, media playback, helper edits, timers, todo delete) and the weather and spa reads, `zenos.weather.read` (Weather 1.0.4) and `zenos.spa.read` (Spa Master 5.7.0). Requested when Flynn's OOBE starts.
-- `zenos_agent_steward`: running the house model, granted at level 1. Room Manager topology and behavior (`zenos.spatial.room_topology_edit`, `zenos.room.behavior_control`), label create/update (`zenos.registry.label_lifecycle_control`), registry cosmetics and area assignment (`zenos.registry.lifecycle_control`), Grocy schema and locations (`zenos.knowledge.inventory_schema_edit`), house settings (`zenos.system.home_config_write`), profiles (`zenos.identity.profile_write`), zones (`zenos.helper.zones_edit`) and alert policy (`zenos.alerts.policy_edit`). At level 1 it cannot delete areas, labels, registry objects or Grocy structure.
-- `zenos_agent_advanced`: physical security. `zenos.actuation.lock_control`, `zenos.actuation.security_control`, `zenos.room.control_override` (clearing a room out of Paused) and `zenos.alerts.camera_policy_edit`, plus the read certs that background summaries of the house need: `zenos.security.read` (Security Manager 5.26.2), `zenos.autovac.status`, `zenos.media.print_status`, and `zenos.service.read` when the Zammad plugin is installed (0.6.2; a house without it never sees it in the bundle). The bundle grants the ability only: every live acknowledgement these certifications require still goes to a phone.
-- `zenos_agent_parity` (2026.11.0): one approval that keeps an upgraded install running as before. `cert_audit` builds it from what actually runs: the read certs your enabled summaries need, the emit cert of any act still carried by the 11 act bridge, and (2026.12.0) the three model-spend certs, so an install upgrading from a build with no spend gate keeps its summaries, camera looks and narrator running once the gate is enforced. Granted with stages `ise` by default, and each member gets only the stages its tool allows. See [Read certs](#66-read-certs-and-parity).
+- `zenos_agent_basic` (18 certs, level 1, interactive): the backstage pass and everyday control: lights, scenes, covers, climate, water heater, locks (`zenos.actuation.lock_control`), displays, media playback, helper edits and timers, and to-do (`zenos.comms.todo_control`, level 2, so it includes delete), plus the weather and spa reads (`zenos.weather.read`, `zenos.spa.read`).
+- `zenos_agent_steward` (21 certs, level 1): running the house. Alert policy and camera alert policy (`zenos.alerts.policy_edit`, `zenos.alerts.camera_policy_edit`), house settings (`zenos.system.home_config_write`), profiles (`zenos.identity.profile_write`), Room Manager behavior (`zenos.room.behavior_control`), zones (`zenos.helper.zones_edit`) and sending notifications (`zenos.comms.dispatch`, interactive), plus the fourteen read certs the background summaries need: spa, weather, `zenos.autovac.status`, climate, electrical, finance, health, library, `zenos.media.print_status`, presence, rolodex, security, service and water. Each read cert carries the stages its tool allows. Creating labels (`zenos.registry.label_lifecycle_control`) is in no standard bundle: grant it on its own.
+- `zenos_agent_advanced` (5 certs, level 1, interactive): structure and physical security. Registry cosmetics and area assignment (`zenos.registry.lifecycle_control`), Room Manager topology (`zenos.spatial.room_topology_edit`), Grocy schema and locations (`zenos.knowledge.inventory_schema_edit`), `zenos.actuation.security_control` and `zenos.room.control_override` (clearing a room out of Paused). The bundle grants the ability only: every live acknowledgement these certifications require still goes to a phone.
+- `zenos_agent_onboarding`: Basic and Steward together, 37 distinct certs (the spa and weather reads are in both). It is what Flynn's OOBE asks for first, behind one live ack.
 - `zenos_agent_background` (2026.12.0): the model-spend and decision certs together, twelve in all: `zenos.inference.summarize`, `zenos.inference.vision`, `zenos.inference.generate`, `zenos.decision.use`, and the decision cert of each built-in host (`zenos.decision.component.` plus `autovac`, `electrical`, `room_manager`, `servicedesk`, `spamaster`, `taskmaster`, `water` and `weather`). Read certs stay out. It is granted with stages `isc` by default, so one approval covers summaries (`s`), interactive use (`i`) and scheduled decisions (`c`), and each member takes only the stages its tool allows. **Mind the level.** A bundle grant gives every member the same level, capped at that member's maximum (`cert_level`, default 2). Most members top out at 1, but `zenos.decision.use` goes to 3, so a default grant gives it level 2, which also allows free-form `ask` (advisory only). Pass `cert_level=1` to keep it at 1. A component you author with Scribe is not in the bundle: it asks for its own cert when you enable it.
 - `zenos_agent_autonomous` (2026.11.0): every cert whose tool allows the Ninja emit stage: `zenos.comms.dispatch`, `zenos.security.camera_scan` and `zenos.pipeline.chain`. It is derived, not hand-kept, so a tool that later allows that stage joins on its own. Granting it adds the interactive and Ninja emit stages (`ie`), so the agent can send the summarizer's routine notifications in the background. See [Stages](#64-stages).
 - Admin certifications (cabinets, reload/restart, infrastructure, finance, registry purge, plant auto-shutoff, KFC publish, PII whitelist) are never bundled.
@@ -346,7 +346,8 @@ A `deny` scope entry (Section 6) short-circuits before the live-ack step ever ru
 
 ---
 
-## 6.6 READ CERTS AND PARITY
+<a id="66-read-certs-and-parity"></a>
+## 6.6 READ CERTS AND SEED REQUIREMENTS
 
 *(2026.11.0)* Some summaries read private data in the background: your finances, your medication reminders, who is home. A tool says which cert reads each of those seed modes, and the background summary may read them only while the agent holds that cert with the Ninja seed stage (`s`). Asking in conversation isn't gated.
 
@@ -366,26 +367,34 @@ A `deny` scope entry (Section 6) short-circuits before the live-ack step ever ru
 **The switch is `seed_cert_mode`,** read from the system cabinet and set from a console session, like the FileCabinet lock:
 
 ```
-zen_admintools_prompt_loader mode=seed_cert_mode action_type=status   # what's missing for parity
+zen_admintools_prompt_loader mode=seed_cert_mode action_type=status   # what's missing
 zen_admintools_prompt_loader mode=seed_cert_mode action_type=enforce
 zen_admintools_prompt_loader mode=seed_cert_mode action_type=audit
 ```
 
 - **Audit** is the default, and where every upgrade lands. A missing read cert logs `seed_cert_audit` and changes nothing.
-- **Enforce** is where a fresh install starts (Flynn's first `complete` writes it). A missing read cert refuses the run (`seed_cert_required`), and that summary's data leaves the prompt until the cert is granted. Switching to enforce asks for parity once if anything is missing.
+- **Enforce** is where a fresh install starts (Flynn's first `complete` writes it). A missing read cert refuses the run (`seed_cert_required`), and that summary's data leaves the prompt until the cert is granted. Switching to enforce asks once for each stock bundle that holds a missing cert, if anything is missing.
 
-**One approval for parity.** Grant `zenos_agent_parity` and every summary you already run keeps running:
+**Asking for what's missing.** What the enabled summaries, acts and model spend need is the *seed requirements*. `cert_audit` computes the list (`seed_requirements`, with `seed_components` mapping each summary to its cert and level); nothing grants it. When something is missing, the ask goes through the stock bundles, once per bundle that holds a missing cert:
+
+| Bundle | Covers | Stages |
+|---|---|---|
+| `zenos_agent_onboarding` | The read certs | `is` |
+| `zenos_agent_background` | Model spend (summarize, vision, generate) | `isc` |
+| `zenos_agent_autonomous` | The emit certs of the acts you have enabled | `ise` |
+
+A cert is asked for once, under the first bundle that holds it, and nothing is asked when nothing is missing. On a fresh install the onboarding bundle covers the reads at OOBE; the first `complete` switches to enforce and asks only for Background. A summary refused for a missing read cert asks for the onboarding bundle once and remembers it for seven days. An upgraded install grants the bundles it is asked for:
 
 ```yaml
 action: script.zen_admintools_certadmin
 data:
   mode: cert_req_grant
-  cert_bundle: zenos_agent_parity
+  cert_bundle: zenos_agent_onboarding
 ```
 
-No phone? The console override stands in for the approval, the same as any other grant (Section 4).
+No phone? The console override stands in for the approval, the same as any other grant (Section 4). Grants made before 2026.12.0 keep `granted_via_bundle: zenos_agent_parity` as history; nothing reads it for access.
 
-**Model spend asks for its own certs (2026.12.0).** A call that pays for a model asks first, right before the provider call, so revoking a grant stops the next spend, queued work included. The three capabilities are `zenos.inference.summarize` (the Ninja and SuperSummary, stage `s`), `zenos.inference.vision` (camera `look` and `scan`, stage `i`) and `zenos.inference.generate` (ZenZork's narrator, stage `i`). Image generation keeps `zenos.media.generate`. `seed_cert_mode` decides what a missing grant does, the same switch as the read certs: in audit, the default, the call goes ahead and the miss is logged; in enforce, the call is refused with `inference_not_granted`, no provider is asked, and nothing falls back to another model. Life-safety and deterministic paths never ask. All three are in the `zenos_agent_background` bundle, in `zenos_agent_advanced` and in `zenos_agent_parity`, so granting any of them covers the spend.
+**Model spend asks for its own certs (2026.12.0).** A call that pays for a model asks first, right before the provider call, so revoking a grant stops the next spend, queued work included. The three capabilities are `zenos.inference.summarize` (the Ninja and SuperSummary, stage `s`), `zenos.inference.vision` (camera `look` and `scan`, stage `i`) and `zenos.inference.generate` (ZenZork's narrator, stage `i`). Image generation keeps `zenos.media.generate`. `seed_cert_mode` decides what a missing grant does, the same switch as the read certs: in audit, the default, the call goes ahead and the miss is logged; in enforce, the call is refused with `inference_not_granted`, no provider is asked, and nothing falls back to another model. Life-safety and deterministic paths never ask. All three are in the `zenos_agent_background` bundle, so granting it covers the spend.
 
 **Turning a component on asks for its own certs.** Scribe's `enable` lists what the component will need and requests anything missing for the agent that will run it. `zen_dojotools_manifest mode=component_certs` shows every component and what it's still missing.
 
@@ -402,6 +411,15 @@ No phone? The console override stands in for the approval, the same as any other
   - Either way, `prompt_loader` and anything labeled `zen_never_expose` are always removed.
 - **Ectoplasm `entity_expose` always refuses the admin plane,** before it reads any cert, whatever the caller holds. `entity_unexpose` only tightens, so it needs less (`zenos.registry.lifecycle_control` level 1; expose needs level 2).
 - **`zen_dojotools_manifest mode=mcp_sync` answers `critical`** (`forbidden_exposed`) if any admin tool shows up in the agent's tool list.
+
+## 6.8 EXPIRY, RENEWAL AND MAINTENANCE
+
+*(2026.12.0)* A grant has a validity window, and the window is enforced.
+
+- **Expiry is enforced.** An expired or not-yet-valid entry does not count as held, for `cert_held` or for resolving the caller's identity. A date that cannot be read fails closed.
+- **Maintenance** (`cert_maintenance`) always applies. Flynn's sentinel runs it at the boot census, after a new cert index build, and daily. For each agent cabinet it renames flat legacy names to their dotted names, caps a grant above the declared maximum to the maximum, gives an undated legacy grant `not_before` = the day it was migrated and `not_after` = three calendar months later (once), and drops a legacy grant whose valid dotted successor is already held. It never extends or revives a grant. Each cabinet is backed up before the write, read back after it, and restored if the readback fails.
+- **Renewal** is a separate, explicit step. `renewal_status` lists the grants inside the 90 day window. `renewal_apply`, or `renewal_request` from Persona Editor, renews one cert for up to 365 days. It needs the `evidence_ref` from the status call and a person's approval of that cert and term. A grant outside the window cannot be renewed, and an expired grant is not revived. A console override counts as the approval and is recorded as the approver `console_bypass`.
+- **Enforcement cutover.** `enforcement_status` reports whether the read-cert gate is ready, with an `evidence_ref`. `enforcement_apply`, or `enforcement_request` from Persona Editor (cert `zenos.system.enforcement_cutover`), moves `seed_cert_mode` to enforce only with that reference and a fresh approval, and recomputes after the answer. Audit mode stays until it is applied.
 
 ---
 

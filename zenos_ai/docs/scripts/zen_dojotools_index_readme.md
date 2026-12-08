@@ -1,4 +1,6 @@
-# Zen DojoTools Index — 5.5.1
+# Zen DojoTools Index — 5.8.0
+
+> **2026.12.0 (Index 5.6.0 to 5.8.0):** location answers by consent. `person_list` and `inspect` of a person or device tracker answer state, source, trackers and coordinates only by the owner's own consent (`tracking.gps_zone` for state, source and trackers, `tracking.gps_full` for coordinates, each on its own, default none); without it the state reads `consent_required` and the location attributes, including `in_zones`, are gone. The strict Index DSL and its compound children read the same consent-projected state. An entity listed in the household drawer `location_lineage` (a distance, speed, direction or ETA copied from a person or tracker) is answered only when every source has consented; otherwise it keeps its name, icon, unit and device class. Unlisted entities are unchanged, and with no registry nothing changes. `area_info` takes `projection=compact`: name, floor, labels and exact counts, with a bounded handoff to a strict read; `projection=full` is the default. A top-level `domain` in the strict DSL is no longer dropped.
 
 > **2026.12.0 (Index 5.3.1 to 5.3.3):** `mode=display_templates` lists the household Display templates registered KFC providers declare, through [Manifest `display_templates`](zen_dojotools_manifest_readme.md). `host=` is an exact KFC component key and `offset=next_offset` continues a long list. Discovery only: nothing is bound or written. The answer is in Index's own envelope; if the Manifest does not answer, Index returns `manifest_unavailable`.
 

@@ -1,4 +1,6 @@
-# Flynn — Stepgate Sentinel & Bootstrap Engine — 5.5.1
+# Flynn — Stepgate Sentinel & Bootstrap Engine — 5.6.0
+
+> **2026.12.0 (5.6.0):** the Stepgate Sentinel asks CertAdmin for certificate maintenance once per boot census, after each new cert index build, and at least daily. It always applies and never extends or revives a grant; the result is saved in the scratchpad cabinet key `_cert_maint_report`. No new automation. See [expiry, renewal and maintenance](../getting_started/security_certification_manual.md#68-expiry-renewal-and-maintenance). Flynn OOBE 5.6.0 no longer asks for the retired parity bundle: `complete` asks once per stock bundle that holds a missing cert.
 
 > **2026.12.0 (5.5.1):** a reset or restored install registers its components on its own. Flynn creates the `zen_kfc_provider` label with the others (it never did, so after a reset nothing could label a component provider and Oracle, Scribe and the summaries found none), and the component seed also runs when no script carries that label.
 

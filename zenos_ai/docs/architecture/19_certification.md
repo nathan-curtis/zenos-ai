@@ -95,7 +95,7 @@ The seed side is declared rather than granted. A tool lists the read modes a run
 
 > **Not yet built.** The two old lists still work through 2026.11.0 as a bridge, stamped legacy each time they are used, and are removed in 2026.12. All six stages are defined, and a tool can allow any of them. In 2026.11.0 three are checked beyond interactive use: the summarizer's seed step (read certs and a component's minimum level), its emit step, and FileCabinet's live drawers. Two tools allow the live-drawer stage so far, each for its summary: Print Shop and, as of 2026.12, Autovac, so a live drawer can read a certified tool that isn't on FileCabinet's whitelist. SuperSummary and the scheduler still run as they did.
 
-> **Not yet built.** Certifications do not expire at use. Every new grant records `not_after`, one year out, but no check reads it, and nothing consults a revocation list. A grant stays in force until it is revoked explicitly. Enforcing expiry, and the rest of the lifecycle, is design direction.
+**Validity is enforced (2026.12.0).** Every grant records `not_before` and `not_after`, in UTC. An expired or not-yet-valid entry does not count as held, whether the question is `cert_held` or who the caller is, and a date that cannot be read fails closed. Three separate steps keep the window honest. **Maintenance** runs at every boot, after a new cert index build and daily: it renames flat legacy names to dotted ones, caps a grant above the declared maximum, dates an undated legacy grant (a three month window from the day it was migrated, once) and drops a legacy grant whose valid successor is already held. It never extends or revives a grant. **Renewal** is explicit: inside a 90 day window, one cert at a time, for up to 365 days, bound to evidence and a person's approval of that cert and term. **Enforcement cutover** moves the read-cert gate from audit to enforce the same way, with evidence and a fresh approval. Nothing consults a revocation list; a grant stays in force until it expires or is revoked explicitly.
 
 ## 19.5 Scope
 
@@ -116,14 +116,24 @@ The shared `cert_scope_check()` macro in `zen_os_1.jinja` answers one question f
 
 ## 19.6 Bundles
 
-A bundle is a named set of certifications granted together, at one level, with one live acknowledgement instead of one per member. Bundles come from two sources, which `cert_audit` merges into one view:
+A bundle is a named set of certifications granted together, with one live acknowledgement instead of one per member. Bundles come from three sources, which `cert_audit` merges into one view:
 
-1. **Declared:** a `bundle` tag on a certification's own entry in a tool's `certs_required`. Changing it requires a code change.
-2. **Custom:** the household cabinet's `cert_bundles_custom` drawer, editable at runtime through `zen_admintools_certadmin mode=cert_bundle_set`. This is the place for sets that must be editable without a redeploy, such as a recovery set.
+1. **Policy:** Basic, Steward and Advanced are derived from one approved policy (`bundle_policy`). For each member it fixes the level and the stages a bundle grant may give, so a broad request is cut to the member's ceiling and the approval says what was cut. A stage or level already held is never lowered.
+2. **Declared:** a `bundle` tag on a certification's own entry in a tool's `certs_required`. Changing it requires a code change. `zenos_agent_background` is declared this way.
+3. **Custom:** the household cabinet's `cert_bundles_custom` drawer, editable at runtime through `zen_admintools_certadmin mode=cert_bundle_set`, or by an agent that holds `zenos.identity.bundle_manage` through Persona Editor, each edit behind its own live acknowledgement. This is the place for sets that must be editable without a redeploy, such as a recovery set. Names beginning `zenos_agent_` are reserved.
 
-A bundle grant is deliberately simple: uniform level, no per-member scope, no per-member constraints. Anything finer than that is a set of single grants.
+Outside the policy bundles a grant is deliberately simple: uniform level, no per-member scope, no per-member constraints. Anything finer than that is a set of single grants.
 
-Four declared bundles ship. `zenos_agent_basic` is the routine, reversible set (fourteen certifications and the badge) that Flynn requests with one live acknowledgement when onboarding completes. `zenos_agent_steward` (granted at level 1) covers running the house model: Room Manager topology and behavior, label create and update, registry cosmetics, Grocy schema, house settings, profiles, zones and alert policy. `zenos_agent_advanced` covers physical security: locks, the security system, clearing a room out of Paused, and camera alert policy. `zenos_agent_background` (2026.12.0) holds the model-spend and decision certs, twelve in all, so one approval covers background summaries and decisions. Nothing requests steward, advanced or background automatically; a person grants them. A fourth bundle, `zenos_agent_autonomous`, is derived rather than declared: `cert_audit` builds it from every certification whose tool allows the Ninja emit stage, so a tool that later allows it joins on its own. Granting it adds that stage along with interactive use, and it never lowers a level the agent already holds. It is the only bundle that adds a stage by default. Admin certifications are never bundled. Anything else is a custom household definition.
+| Bundle | Certs | What it is |
+|---|---|---|
+| `zenos_agent_basic` | 18, level 1 (to-do at 2), interactive | The backstage pass and routine, reversible control: lights, scenes, covers, climate, water heater, locks, displays, media, helpers and timers, to-do, and the weather and spa reads |
+| `zenos_agent_steward` | 21, level 1 | Running the house: alert and camera alert policy, house settings, profiles, room behavior, zones, sending notifications, and the fourteen read certs the background summaries need |
+| `zenos_agent_advanced` | 5, level 1, interactive | Structure and physical security: registry cosmetics, room topology, Grocy schema, the security system, and clearing a room out of Paused |
+| `zenos_agent_onboarding` | 37 | Basic and Steward together (two reads are in both). What Flynn requests with one live acknowledgement when onboarding starts |
+| `zenos_agent_background` | 12 | The model-spend and decision certs, so one approval covers background summaries and decisions (stages `isc`) |
+| `zenos_agent_autonomous` | derived | Every certification whose tool allows the Ninja emit stage; granting it adds that stage along with interactive use and never lowers a level already held. It is the only bundle that adds the emit stage by default |
+
+Nothing requests advanced or background automatically beyond what the onboarding and seed asks below describe; a person grants them. What the enabled summaries, acts and model spend need is computed from what runs (`seed_requirements`), and the ask goes through the stock bundles, once per bundle that holds a missing cert. Admin certifications are never bundled. Anything else is a custom household definition.
 
 ## 19.7 What a denial looks like
 

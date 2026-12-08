@@ -1,4 +1,6 @@
-# Zen DojoTools History — v5.3.1
+# Zen DojoTools History — v5.5.0
+
+> **2026.12.0 (5.4.0, 5.5.0):** `mode=history` refuses a request that names a person or device tracker whose owner hasn't agreed to share location (`tracking.gps_zone`, default none): the answer is `consent_required` and nothing is read, because a person's state intervals are their location. It also refuses a location-derived entity listed in the household drawer `location_lineage` unless every one of its sources has consented, before any recorder call. A call no user started is unchanged, and with no registry nothing changes.
 
 > **2026.12.0 (5.3.0, 5.3.1):** new `mode=history` returns the state intervals of up to 10 entities over up to 24 hours. It needs Home Assistant 2026.12.0 or later (still in beta). `mode=read` (statistics) is unchanged. See [`history`](#history).
 

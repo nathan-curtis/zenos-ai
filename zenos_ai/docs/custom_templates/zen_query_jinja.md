@@ -1,6 +1,8 @@
 ZenOS-AI Template Engine: Zen Query Engine (ZQ-1) Technical Specification  
-Version: 4.10.0  
+Version: 4.13.0  
 Status: Stable and required for all Zen DojoTools Query flows  
+
+**2026.12.0 (4.11.0 to 4.13.0): state filters read the consent-projected state.** `state_equals`, `include_states`, `exclude_states`, the regex counts, the state sort, the top outputs, `numeric_above`, `numeric_below`, the `numeric` and `stats_eligible` shortcuts, `top_by_numeric`, `bottom_by_numeric` and the `numeric_state` sort act on the state a caller may see: a person or device tracker without the owner's location consent, and an entity listed in the household drawer `location_lineage` whose sources have not all consented, read as `consent_required`. That is not a number, so a protected entity can't be counted, ordered or classified by its raw value. With no registry and no consent flag, nothing changes.
 
 ---
 

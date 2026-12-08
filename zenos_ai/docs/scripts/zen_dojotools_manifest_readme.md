@@ -1,4 +1,6 @@
-# Zen DojoTools Manifest — v6.24.0 (ZenOS-AI 2026.12.0)
+# Zen DojoTools Manifest — v6.29.0 (ZenOS-AI 2026.12.0)
+
+> **2026.12.0 (6.25.0 to 6.29.0): certificate bundles.** `cert_audit` derives `zenos_agent_basic`, `zenos_agent_steward` and `zenos_agent_advanced` from one approved per-member policy (`bundle_policy` in `zen_identity.jinja`) instead of from bundle tags, and `zenos_agent_onboarding` is Basic plus Steward. The parity bundle is retired: `cert_audit` and the saved index return `seed_requirements` (the certs the enabled summaries, acts and model spend need, a computed list nothing grants) and `seed_components` (summary to cert and level), and the asks go through the stock bundles. The answer also names the standard bundles (`bundles_standard`, never the household's custom ones). The saved cert index keeps each cert's allowed stages (`cert_st`), declared maximum level (`cert_max`), the catalog entry of certs declared by Persona Editor and CertAdmin (`catalog_excluded`) and each bundle's member list (`bundle_members`), so readiness, maintenance and delegated bundle edits work from the index without a full scan.
 
 > **2026.12.0 (6.24.0):** each `component_certs` row now carries two separate answers beside the existing `status` and `counts`, which are unchanged. `authority` says what the certs allow: `ok`, `blocks_run` (a stage s cert is missing), `blocks_act` (a stage e cert is missing, so the act is refused) or `audit_gap` (a cert missing only for the audit), with the missing certs. `operational` says what the component is doing: its `state` (`ok`, `off`, `cache`, `never_fires`, `act_broken`), whether it is enabled, its role, whether its triggers are `registered`, `partly_unregistered`, `unregistered` or `registry_unknown`, how its seed is declared (`declared`, `legacy_index` or `none`), and its freshness (`observed` with the age of its last run in minutes, or `unknown`). A component that is off no longer hides a missing cert, and a cert gap no longer hides that a component is off. Nothing is written.
 
@@ -6,7 +8,7 @@
 
 > **2026.12.0 (6.21.0 to 6.22.1):** new read mode `display_templates` lists the household Display templates that registered KFC providers declare (id, owner, audience, scope, the fields each needs), without binding or writing. `host=` is an exact KFC component key, `display_template=` narrows one host to one template, and `offset=next_offset` continues a long list.
 
-> **2026.12.0 (6.20.6):** `cert_audit`'s derived `zenos_agent_parity` bundle now includes the three model-spend certs. The stock bundle `zenos_agent_background` is tagged on the certs themselves, so `cert_audit` needs no change for it.
+> **2026.12.0 (6.20.6):** `cert_audit`'s derived `zenos_agent_parity` bundle (retired in 6.29.0) now includes the three model-spend certs. The stock bundle `zenos_agent_background` is tagged on the certs themselves, so `cert_audit` needs no change for it.
 
 > **2026.12.0 (6.20.5):** `bootstrap_kfc` creates the `zen_kfc_provider` label when it doesn't exist, with no cert. A reset or a new install has none, and `bootstrap_kfc` only tagged providers when the label was already there, so it tagged nothing and answered `label_missing`.
 

@@ -1,6 +1,6 @@
 # ZenOS-AI SpaMaster
 
-**Version:** 5.11.2. 5.11.2: with the hot tub calendar unavailable or its read failing, `recent_log` in `status` and `summary` says the calendar is unreadable instead of showing an empty log; `mode=log` still records everything and answers `calendar_logged: false` with `calendar_log_skipped`. 5.11.1. 5.11.0, 5.11.1: scheduled decisions; with To Do missing, `status` and `summary` carry on and the summary says your notes couldn't be read. 5.10.6: "isn't bad" and "no bad readings" aren't faults; "not reliable" is. 5.10.4: `summary` carries the household's open hot tub notes. 5.10.1, 5.10.2: `consumables` answers with its own result (an unknown-action fallback used to replace it), and `action=repoint` moves catalog entries between Grocy products. 5.9.0 and 5.10.0: an Oracle decision host; see [Decisions (KF6.5)](#decisions-kf65). 5.8.0: `summary` judges chemistry against its day: each reading against its 24-hour mean and 6-hour direction (Recorder history). Out of range now but the day in range and not moving away is `<metric>_blip` (1), likely one reading; a confirmed one keeps its score with the mean and direction; `chlorine_falling` (1) warns early. `chemistry.trends_24h` carries the mean and direction. 5.7.2: 5.7.2: on a spa with no water-temperature sensor, `summary` reads the controller's `current_temperature`; a spa with no cover or chemistry sensors simply skips those rules. 5.7.1: `summary` adds `not_heating` (3) and `cover_open_nobody_home` (3). 5.7.0 (#10702, KF6): `summary`, a scored read (urgency 0 to 5) that seeds the new `spamaster` background summary, with the read cert `zenos.spa.read` (in `zenos_agent_basic`). 5.6.0 (#10698): `zenos.actuation.spa_control` also covers `log` when the entry carries a salt boost, a cover close or a setpoint (those actuate), `setup`, and every `consumables` action except `status`. 5.5.x: the name fallbacks scan only their own domain; the chemistry history baseline query runs. 5.5.0: name outputs carry `entity_name` and `device_name`. 5.4.x: cert names in the `zenos.*` namespace. 5.3.0: onboarding gate (an agent without `zenos.agent.basic` gets help and `tool_manifest` only).
+**Version:** 5.14.0. 5.12.0 to 5.14.0: one manufacturer reference and one evaluator judge every reading (see [Chemistry](#chemistry)); the IQ "salt" sensor is TDS, never NaCl; the monitoring sensor's life is not the salt generator's cartridge; doses are a computed plan with stated assumptions; cross-signal diagnostics; the generator's own telemetry; Display readouts; validated, previewed and read-back `setup`; and a `provision` that books no stock. No re-setup is needed: an existing install keeps working. 5.11.2: with the hot tub calendar unavailable or its read failing, `recent_log` in `status` and `summary` says the calendar is unreadable instead of showing an empty log; `mode=log` still records everything and answers `calendar_logged: false` with `calendar_log_skipped`. 5.11.1. 5.11.0, 5.11.1: scheduled decisions; with To Do missing, `status` and `summary` carry on and the summary says your notes couldn't be read. 5.10.6: "isn't bad" and "no bad readings" aren't faults; "not reliable" is. 5.10.4: `summary` carries the household's open hot tub notes. 5.10.1, 5.10.2: `consumables` answers with its own result (an unknown-action fallback used to replace it), and `action=repoint` moves catalog entries between Grocy products. 5.9.0 and 5.10.0: an Oracle decision host; see [Decisions (KF6.5)](#decisions-kf65). 5.8.0: `summary` judges chemistry against its day: each reading against its 24-hour mean and 6-hour direction (Recorder history). Out of range now but the day in range and not moving away is `<metric>_blip` (1), likely one reading; a confirmed one keeps its score with the mean and direction; `chlorine_falling` (1) warns early. `chemistry.trends_24h` carries the mean and direction. 5.7.2: 5.7.2: on a spa with no water-temperature sensor, `summary` reads the controller's `current_temperature`; a spa with no cover or chemistry sensors simply skips those rules. 5.7.1: `summary` adds `not_heating` (3) and `cover_open_nobody_home` (3). 5.7.0 (#10702, KF6): `summary`, a scored read (urgency 0 to 5) that seeds the new `spamaster` background summary, with the read cert `zenos.spa.read` (in `zenos_agent_basic`). 5.6.0 (#10698): `zenos.actuation.spa_control` also covers `log` when the entry carries a salt boost, a cover close or a setpoint (those actuate), `setup`, and every `consumables` action except `status`. 5.5.x: the name fallbacks scan only their own domain; the chemistry history baseline query runs. 5.5.0: name outputs carry `entity_name` and `device_name`. 5.4.x: cert names in the `zenos.*` namespace. 5.3.0: onboarding gate (an agent without `zenos.agent.basic` gets help and `tool_manifest` only).
 **Script:** `zen_dojotools_spamaster`
 
 ---
@@ -13,7 +13,9 @@ Key capabilities:
 
 * Live spa status with self-bootstrapping (no config required for first read)
 * Jets, lights, audio, cover, and temperature control
-* Water chemistry evaluation against stored or default targets
+* Water chemistry judged against one manufacturer reference, with the owner's own setpoint kept apart and labeled
+* Computed dose plans (with their assumptions) and cross-signal diagnostics, never label doses
+* Salt generator telemetry and Display readouts
 * Named mood scenes (orchestrates ZenLux + Media Manager)
 * Post-soak log with chemistry evaluation, calendar entry, and supply reminders
 * Model preset library for common Watkins Wellness / Caldera / Hot Spring hardware
@@ -129,14 +131,15 @@ Verifies all readings are live. If no cabinet config exists, discover runs inlin
 | `kfc_manifest` | (5.7.0) The `spamaster` KFC definition, consumed by `zen_dojotools_manifest mode=bootstrap_kfc`. |
 | `scene` | Concierge: survey capabilities, define/apply/delete named moods (see Scenes below). |
 | `discover` | Scan device entity map, identify 8 role assignments, report missing. Does not write. |
-| `setup` | Create labels, tag entities, seed spa_config. Safe to re-run. |
+| `setup` | Create labels, tag entities, seed spa_config. Safe to re-run. `config_json` is validated before any label, tag or cabinet write; `preview=true` shows the diff and writes nothing; it applies only with `confirm=true`, then reads the config back (`readback.verified`). See [Commissioning](#commissioning-setup-config_json). |
 | `lights` | `light_state` (on/off), `color`, `zone`, `brightness` (0–100). |
 | `jets` | `jets_state` (on/off), `zone` (all/left/right/waterfall), `speed` (low/high for variable-speed pumps). |
 | `audio` | `audio_state` (on/off), `audio_volume` (0–100), `audio_source`. Also: `treble`, `bass`, `balance`, `subwoofer` (0–100 each, device-dependent). |
 | `temperature` | `target_temperature` in °F (80–104). |
 | `cover` | `cover_action`: `open` | `close`. |
-| `chemistry` | Strip reading evaluation (`salt_ppm`, `free_chlorine_ppm`, `ph`, `alkalinity_ppm`, `hardness_ppm`) against stored targets. Returns guidance per parameter. Pass `include_history=true` for a per-metric recorder-backed history object — see below. |
-| `log` | Post-soak wrap-up: chemistry eval, calendar entry, oxidizer dose calc, optional `close_cover=true`, `set_hold_temp`. Requires `soak_duration_hours` and `soak_persons`. |
+| `chemistry` | Evaluates the live sensors and any strip readings (`salt_ppm`, `free_chlorine_ppm`, `ph`, `alkalinity_ppm`, `hardness_ppm`, `orp_mv`) against the reference. Returns the band, the active range, a dose plan where one can be computed, and the current-reading diagnostics. `hours_since_mps` or `days_since_mps` say how recently MPS was added. Pass `include_history=true` for a per-metric recorder-backed history object — see below. |
+| `log` | Post-soak wrap-up: chemistry eval, calendar entry, chores, optional `close_cover=true`, `set_hold_temp`. Requires `soak_duration_hours` and `soak_persons`. |
+| `display_bind` | (5.13.0) Builds one of the spa's Display readouts (`spa_overview`, `water_chemistry`, `salt_generator`) for Display. Read-only, house scope, behind `zenos.spa.read`. See [Display readouts](#display-readouts). |
 | `consumables` | ERP surface: provision catalog from preset, track stock, add to shopping list, log replacements and purchases. See Consumables below. |
 | `help` | `help_topic`: `index` | `entities` | `chemistry` | `actions` | `models` |
 
@@ -221,42 +224,84 @@ Moods stored in cabinet key `spa_scenes`.
 | `saltwater_ace` | FreshWater ACE (Hot Spring) |
 | `saltwater_iq` | FreshWater IQ with MPS / fairy dust dealer protocol |
 
+### The manufacturer reference
+
+`custom_templates/zenos_ai/zen_spa_chem.jinja` holds every band once, and status, chemistry, summary, history, log, help and the decisions all read it. It names its sources by title, part number, revision and page (the Watkins FreshWater IQ Dealer Service Guide and the owner manual). An owner setpoint is a separate input: it is labeled `owner` and the manufacturer band is always reported beside it.
+
+| Analyte | Green range | Red cut points | Notes |
+|---------|-------------|----------------|-------|
+| IQ TDS (the sensor's "salt") | 1901–2500 ppm | low under 1750, high over 3000; yellow between | Conductivity. Never compared with NaCl. |
+| Free chlorine | 1–5 ppm | low under 0.5, high over 6 | |
+| pH | 7.2–7.8 | low under 7, high over 8 | |
+| Salt (NaCl, test strip) | 1500–2000 ppm | none published | Strip reading only; target 1750. Never derived from TDS: with no strip it is `unknown`. |
+| Total alkalinity | 40–120 ppm | none published | Target 80. |
+| Calcium hardness | 25–75 ppm | none published | Target 50. |
+| Phosphate | 0–300 ppb | none published | Target under 150. |
+| ORP | 600 mV and up | none | A local heuristic, not a manufacturer value. |
+
+A band is `green`, `low_yellow`, `low_red`, `high_yellow`, `high_red`, or just `low` or `high` where the manufacturer gives no severity cut points. A value that is not a number is `unknown`; a missing reading is never read as fine. The green end point wins where ranges overlap. Each reading also carries a quality: `ok`, `unknown`, `offline`, `interference`, and the named but unmodelled `expired`, `init24h` and `stale`. Only `ok` is trusted; a reading that isn't trusted is still judged, and says so.
+
+**The monitoring sensor is not the salt generator.** `iq_hoursleft` is the IQ monitoring sensor's remaining life: `due` (more than 0 hours and at most `monitor_sensor_hours_warn`, default 1440), `expired` (0), `invalid` (negative), `unavailable` or `ok`. A missing, zero or negative reading is never nominal. The generator's own telemetry is a separate block (see [Salt generator](#salt-generator)).
+
+**MPS exposure.** The Watkins manual prohibits MPS with the IQ monitor. While MPS exposure is recent or unknown, the IQ readings for chlorine, TDS, pH and ORP are marked `interference` and are not trusted: no dose is produced from them, the summary marks those rows `unconfirmed`, and the recommendation asks for a strip first. A strip value you supply for an analyte stays trusted. Exposure is resolved once per call: `recent` when `hours_since_mps` is given, `absent` when `days_since_mps` is 7 or more, `unknown` in the `mps_mode` profile with neither, otherwise `not_applicable`. Omit both when MPS is not a suspect.
+
 ### Profiles
 
-**`watkins_recommended`** — manufacturer published targets
-
-| Parameter | Range | Target |
-|-----------|-------|--------|
-| Salt | 1500–2000 ppm | 1750 ppm |
-| Free chlorine | 1–5 ppm | 3 ppm |
-| pH | 7.2–7.8 | 7.4 |
-| Alkalinity | 40–120 ppm | 80 ppm |
-| Calcium hardness | 25–75 ppm | 50 ppm |
-| ORP minimum | 600 mV | — |
+**`watkins_recommended`** — the manufacturer reference above. The profile copy a cabinet may still hold is no longer used as a range.
 
 **`mps_mode`** — dealer / owner MPS (fairy dust) protocol
 
-| Parameter | Range | Notes |
+| Parameter | Value | Notes |
 |-----------|-------|-------|
-| Salt | 2200–2600 ppm | Dealer band, above Watkins published |
+| TDS setpoint | 2200–2600 ppm, target 2400 (`tds_min`, `tds_max`, `tds_target`) | The owner's own setpoint for the IQ conductivity sensor, labeled `owner`. Above the manufacturer green band; no drain unless the panel shows high/red or a strip confirms. |
+| Salt (NaCl) | Manufacturer range | Unchanged. |
 | MPS dose | 0.5 tsp / bather / 30 min | 40% MPS strength assumed |
-| Sensor distrust window | 24 h post-MPS | TDS elevated; reading advisory returned |
+| Sensor distrust | While exposure is recent or unknown | See MPS exposure above |
 | Chloramine warning | 0.4 ppm combined | |
 
-### Correction Guidance
+An existing cabinet keeps working: in `mps_mode`, stored `salt_min`, `salt_max` and `salt_target` are read as the owner's TDS setpoint; in any other profile they are read as NaCl. New `tds_*` and `nacl_*` keys win over the legacy ones, and adopting them is optional. `iq_hours_warn` is replaced by `monitor_sensor_hours_warn`; the old stored value is ignored.
 
-| Problem | Action |
-|---------|--------|
-| pH high | pH Down (sodium bisulfate) to skimmer; retest 30 min |
-| pH low | pH Up (sodium carbonate) to skimmer; retest 30 min |
-| Chlorine low | Check salt system output; granules to boost |
-| Salt low | Add salt directly; 24 h to dissolve |
-| Salt high | Verify panel indicator first; partial drain if confirmed |
-| Alkalinity low | Sodium bicarbonate to skimmer; adjust pH after |
+### Dose plans
+
+SpaMaster computes a plan, never a label dose. Each answer carries the grams, the scoops (from the container data in the preset), a first addition (half), the prediction, the assumptions and the limits, and says `verified: false`.
+
+- **pH** comes from the carbonate equilibrium: total alkalinity, pH, water temperature and volume, with the equilibrium constants corrected for temperature, and the product's purity. A pH amount needs a **measured total alkalinity**; without one the live pH estimate is withheld, the recommendation asks for an alkalinity strip, and the computed figure appears only as `estimates.ph.hypothetical`, marked planning only.
+- **Alkalinity** from sodium bicarbonate equivalents, with the resulting pH solved. When alkalinity is also low it is fixed first and pH is retested.
+- **Chlorine** is ppm × liters / (1000 × the product's available chlorine).
+- **Salt** grams = (target NaCl − measured NaCl) × liters / 1000, only from a strip NaCl and a known volume (the answer reports where the volume came from). Otherwise the amount is withheld with the reason.
+- **Other amounts** need the product, the volume and the label or a verified manufacturer instruction.
+- `bring_chemicals` says whether to bring chemicals out, and a little or a lot, sized by the dose.
+
+The model is closed-system: an open tub outgases CO2, so add in parts and retest. It has no ionic-strength correction, and the numbers are not label doses. Product purity and scoop weight (`products`) come from the preset's container data; anything not given is assumed and flagged in every answer, and `spa_config` `products` overrides them (`setup` accepts and validates the section).
+
+| Problem | Direction |
+|---------|-----------|
+| pH high | pH Down, in parts, retest |
+| pH low | pH Up, in parts, retest |
+| Chlorine low | Check the salt generator; sanitizer to boost |
+| Salt low | Salt grams from a strip NaCl and a known volume |
+| Salt (NaCl) high | Verify with a strip first; the IQ TDS is not NaCl |
+| Alkalinity low | Sodium bicarbonate, then retest pH |
 | Alkalinity high | Aerate with jets; pH Down lowers both |
 | Hardness low | Calcium hardness increaser (foam/etching risk if untreated) |
 
 **Adjustment sequence:** alkalinity first → pH → sanitizer.
+
+### Diagnostics
+
+`mode=summary` adds `diag_*` reasons and `chemistry.diagnostics`; `mode=chemistry` runs the rules that need only the current reading and takes a manual `orp_mv`. The rules are fixed and every finding is "likely", with what supports it and what to check: chlorine ok or high with ORP low (high pH first), chlorine low with ORP ok (MPS aware), both low and falling (sanitizer demand), both in range but falling, ORP rising while chlorine falls, TDS rising while chlorine falls, high pH with low chlorine, and an expired or invalid monitoring sensor. A disagreement the 24 hour mean does not show is a single reading and is not reported.
+
+### Salt generator
+
+(5.13.0) The salt generator's own telemetry (cartridge age, generation hours, module status, fault code, days since the last manual salt test, and the controller's salt level) is discovered on the spa device and carried as one `generator` block in `status`, `summary` and `chemistry`. It is never derived from the monitoring sensor's hours, and units convert from the entity's own unit. Findings: `generator_cartridge_due` (the household's replacement interval, `generator_cartridge_days`, 120 by default), `generator_error`, `salt_strip_test_overdue` (`manual_test_interval_days`, default 14) and `panel_level_differs` (the controller's own level against the reference TDS band). Intervals are the household's, not the manufacturer's. A controller that also reports electrical, runtime and instrumentation telemetry (5.13.3) shows it as `telemetry` in `status` and compact in `summary`; absent entities read `present: false`, and zero is a real reading.
+
+### Display readouts
+
+(5.13.0) SpaMaster declares `spa_overview`, `water_chemistry` and `salt_generator` in its KFC manifest (`display`, requiring `zenos.spa.read` level 1). `mode=display_bind` checks the template, the scope (an area is unsupported) and the read cert, then builds the presentation from the same computation as `summary`, so a readout never disagrees with it. Manifest `display_templates` and Display list and preview them; see [Display](../scripts/zen_dojotools_display_readme.md).
+
+### Commissioning (`setup config_json`)
+
+`mode=setup config_json=...` is validated before anything is written: unknown sections, the volume, temperature, ranges, parts, chem_supplies and products fields. A `sku` is text or null, never invented. `preview=true` shows the diff and writes nothing; a call without `confirm=true` answers `confirm_required`. On apply the stored config is read back and compared (`readback.verified`). The merge is recursive. The cert stays `zenos.actuation.spa_control`.
 
 ---
 
@@ -270,10 +315,10 @@ Required fields:
 
 What it does:
 1. Evaluates current chemistry against profile targets
-2. Calculates MPS oxidizer dose (if mps_mode active)
+2. Calculates the MPS oxidizer dose (if mps_mode active)
 3. Optionally: `boost_chlorine=true`, `close_cover=true`, `set_hold_temp=<°F>`
 4. Creates HA calendar entry with soak summary
-5. Adds supply todos if chemistry correction needed
+5. Creates its chores through Taskmaster `task_create backend=todo ensure=true` (cert gate, bounded writer, no duplicate). It stops at the first busy or unconfirmed write and reports `chores{created, existing, failed, not_attempted, stopped_at}`; `status` is `partial` if any failed. A chore carries no dose text.
 
 ---
 
@@ -287,7 +332,7 @@ For the shared Grocy inventory contract used by SpaMaster and AutoVac, see [Groc
 
 | Action | Description |
 |--------|-------------|
-| `provision` | Builds parts + chem catalog from a model preset using `provision_bom` — handles unit resolution, product create/find, meta update, HA label tagging (`spamaster,spamaster_part` / `spamaster,spamaster_chem`), chore create/find, chore tagging, and stock seed. Two BOM calls: parts + chem supplies. Idempotent — safe to re-run. |
+| `provision` | Builds parts + chem catalog from a model preset using `provision_bom` — handles unit resolution, product create/find, meta update, HA label tagging (`spamaster,spamaster_part` / `spamaster,spamaster_chem`), chore create/find and chore tagging. A new product starts at zero stock; nothing is booked. Two BOM calls: parts + chem supplies. Idempotent — safe to re-run. |
 | `status` | Returns catalog with current stock levels, last-replaced dates, reorder flags. |
 | `add_to_shopping` | Adds flagged items to a Grocy shopping list. |
 | `log_replaced` | If `chore_id` set: executes chore (handles stock internally). If no chore: consumes installed unit from `storage_location_id`. Always: opens next spare via `stock_open_item` — Grocy moves it to the install slot. Requires `part`. |
@@ -312,8 +357,10 @@ mode=consumables  action=provision  model_preset=caldera_utopia_florence_2024
 
 What it does:
 1. Creates a Grocy location matching the HA area name (skips if exists)
-2. Calls `provision_bom` twice (parts + chem supplies separately with different HA label sets) — resolves units, creates/finds products with correct `unit_id` at creation time, applies meta (`move_on_open`, `to_location_id`), tags with `spamaster,spamaster_part` or `spamaster,spamaster_chem`, creates/finds chores, seeds installed stock for new products
-3. Stores the full catalog in cabinet key `spa_consumables`
+2. Calls `provision_bom` twice (parts + chem supplies separately with different HA label sets) — resolves units, creates/finds products with correct `unit_id` at creation time, applies meta (`move_on_open`, `to_location_id`), tags with `spamaster,spamaster_part` or `spamaster,spamaster_chem`, creates/finds chores. A new product starts at zero stock: provision never seeds stock (`stock_seeded` is false)
+3. Merges the catalog it built into the stored one in cabinet key `spa_consumables`: an existing entry keeps its chore and settings, a resolved product replaces a stale id, and entries outside the preset stay. It reads the cabinet back and says `verified` only when the stored catalog equals what was written; if no product resolved, the result is an error and nothing is written
+
+A custom `parts` or `chem_supplies` block in `spa_config` is merged over the preset by key (stock, catalog and mappings untouched). With no `model_preset`, the stored catalog preset is used. Provision stops on an empty bill of materials or an already provisioned catalog instead of overwriting the answer, and Inventory uses a stored product id only if that product still exists. `consumables status` reads each product's Grocy stock amount, so stock held at a location other than the catalog's storage location is not reported as 0.
 
 Re-provision with `force=true` rebuilds the whole catalog: it clears the catalog's chore links and makes new products for any name it doesn't find. **Never use it to move the catalog to another product.**
 

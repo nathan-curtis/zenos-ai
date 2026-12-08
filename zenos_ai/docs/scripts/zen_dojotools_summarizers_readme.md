@@ -337,7 +337,7 @@ Components subscribe to triggers via `trigger_subscriptions` in their Dojo drawe
 | Empty or malformed output | Check inference server logs for context length errors. Models under ~4B parameters are not reliable as summarization backends. |
 | Component not included in SuperSummary | Check `meta.enabled` in its Dojo drawer. Also verify `kata_key` is set and a matching drawer exists in Kata cabinet. |
 | Run stops with `seed_tool_not_authorized` | The seed tool doesn't declare that mode in its `tool_manifest` `seed_modes`. Declare it in the tool (the old seed whitelist only carries a tool that declares none, until 2026.12). |
-| Run stops with `seed_cert_required` | `seed_cert_mode` is enforce and the agent lacks the read cert for this seed (with stage `s`). Grant `zenos_agent_parity`, or the cert named in the message. In audit the run goes on and logs `seed_cert_audit`. |
+| Run stops with `seed_cert_required` | `seed_cert_mode` is enforce and the agent lacks the read cert for this seed (with stage `s`). Grant `zenos_agent_onboarding` (it holds the read certs), or the cert named in the message. In audit the run goes on and logs `seed_cert_audit`. |
 | `act_blocked`: `no_act_declared`, `act_args_invalid` | The act's tool declares no `act`, or the model returned args the declaration doesn't allow (`args_errors` lists them). A target outside `chain_to` is `act_args_invalid` too. |
 | `act_blocked`: `chain_loop`, `chain_depth` | A chained summary tried to start one already on its path, or the chain reached 3. |
 | Run stops with `kfc_cert_required` | The component's `meta.requires` isn't met: the agent doesn't hold the cert, holds it at a lower level, or holds it without stage `s`. The message says which. Grant it with `cert_stages` including `s`. |
