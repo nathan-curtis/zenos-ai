@@ -207,6 +207,8 @@ The script itself is not a general-purpose dojotool — it is surfaced only thro
   "mode": "status",
   "oobe_complete": false,
   "oobe_pending": true,
+  "badge_held": false,
+  "admission": "pending",
   "persona_name": "your AI",
   "ai_cabinet": "sensor.zenos_default_ai_user_cabinet"
 }
@@ -232,7 +234,7 @@ The protocol enforces these constraints on the AI's behavior:
 
 To re-run OOBE on an existing install:
 
-1. Delete the `_oobe_complete` drawer from the AI user cabinet via `zen_dojotools_filecabinet` (`mode: delete`, `key: _oobe_complete`)
+1. Delete the `_oobe_complete` drawer from the AI user cabinet via `zen_dojotools_filecabinet` (`mode: delete`, `path: _oobe_complete`, `volume_entity_id` set to the AI user cabinet)
 2. Restart HA — Flynn Gate 3.5 will detect the missing flag and re-enter the OOBE flow
 
 Or call `zen_flynn_oobe` with `mode: complete` to re-stamp the flag after manual edits without re-running the full protocol.

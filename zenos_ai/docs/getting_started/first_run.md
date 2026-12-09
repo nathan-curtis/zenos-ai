@@ -36,13 +36,13 @@ The moment HA starts with ZenOS-AI installed, an automation called **Flynn Stepg
 
 1. **Labels** — Creates any missing Zen system labels in HA
 2. **Assign** — Attaches those labels to the right cabinet entities
-3. **Cabinets** — Initializes your four core storage cabinets (AI user, household, family, user)
+3. **Cabinets** — Initializes the required storage cabinets (AI user, household, family, user, plus the system, vault, dojo and kata cabinets)
 4. **Bootstrap** — Writes default starting values so the system has something to work with
 
-If everything passes you'll see a **"ZenOS-AI: System Ready"** notification. If the AI persona isn't configured yet you'll see this instead:
+If everything passes and your AI is already named and approved you'll see a **"ZenOS-AI: All green — your agent is ready"** notification. If the AI persona isn't configured yet you'll see this instead:
 
-> *ZenOS-AI: Welcome — Let's name your AI*
-> *Flynn here. Your system is ready but your AI doesn't have a name yet...*
+> *ZenOS-AI: Ready — let's name your agent*
+> *Hey, I'm Flynn. Grid's up, clean, holding steady — but nobody's moved in yet...*
 
 That notification means setup completed successfully. The OOBE (onboarding) step is next.
 
@@ -174,7 +174,7 @@ You don't need to re-run OOBE to change anything. Just ask your AI directly:
 > "My preferred name is Sam"
 > "What's your current profile?"
 
-Your AI uses `zen_dojotools_profile_editor` under the hood. It reads before it writes, patches only what you specify, and never overwrites existing values unless you explicitly ask it to.
+Your AI uses `zen_dojotools_profile_editor` (household, user, family) and `zen_dojotools_persona_editor` (the AI persona) under the hood. It reads before it writes, patches only what you specify, and never overwrites existing values unless you explicitly ask it to.
 
 Fields you can update any time:
 

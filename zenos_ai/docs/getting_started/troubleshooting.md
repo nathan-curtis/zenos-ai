@@ -1,4 +1,4 @@
-# ZenOS-AI Troubleshooting Guide — 2026.9.0 'Steel Magnolia'
+# ZenOS-AI Troubleshooting Guide — 2026.12.0 'Home Alone'
 
 *SystemTools → Gauges → Kill Switches → Repair Tools. Start at the top, work down.*
 
@@ -71,11 +71,14 @@ SystemTools also wraps reload and restart safely:
 | Tool | Use When | Notes |
 |---|---|---|
 | `ha_config_check` | Before restart/reload suspicion | No side effects |
-| `ha_reload_all` | Most YAML/package/template changes | Config-check gated; deferred through Scheduler |
+| `ha_reload_all` | Last resort, when no narrower reload covers the change | Requires `confirm_action: true`; config-check gated; deferred through Scheduler; restart-equivalent (about 2 minutes), with a 180 second cooldown between calls |
 | `ha_reload_scripts` | Script-only changes | Config-check gated; deferred through Scheduler |
 | `ha_reload_automations` | Automation-only changes | Config-check gated; stops in-flight automation actions |
 | `ha_reload_templates` | `custom_templates/` Jinja changes | Config-check gated; takes effect on next render |
+| `ha_reload_template_entities` | `template:` sensors and blueprint instances in packages | Config-check gated |
 | `ha_restart` | Core HA config or integration bootstrap changes | Requires `confirm_action: true`; config-check gated |
+
+Every reload and the restart need the `zenos.system.reload_restart` cert at level 1.
 
 Expose `script.zen_dojotools_systemtools` and `script.zen_dojotools_ha_log_viewer` to Assist. Do **not** expose `script.zen_sutra_ha_api`; it is the internal primitive they call.
 
@@ -90,7 +93,7 @@ Check these in order. A problem at the bottom propagates up.
 ```mermaid
 flowchart LR
   subgraph Inputs["Inputs and Controls"]
-    Resolvers["7 resolver sensors<br/>dojo, kata, system, household, ai_user, user, family"]
+    Resolvers["8 resolver sensors<br/>dojo, kata, system, vault, household, ai_user, user, family"]
     KillSwitches["summarizer kill switches<br/>master, ninja, supersummary"]
     AITask["input_text.zenos_ai_task_entity"]
   end
@@ -164,9 +167,9 @@ flowchart LR
 |---|---|---|
 | `sensor.zen_dojo_cabinet_resolved` | `sensor.zenos_dojo_cabinet` | `unavailable` |
 | `sensor.zen_kata_cabinet_resolved` | `sensor.zenos_kata_cabinet` | `unavailable` |
-| `sensor.zen_system_cabinet_resolved` | `sensor.variables` | `unavailable` |
+| `sensor.zen_system_cabinet_resolved` | `sensor.zenos_system_cabinet` | `unavailable` |
 
-If any resolver shows `unavailable`, Flynn's Gate 3a will stall. Resolvers evaluate on boot, every 15 minutes, and on `zen_resolver_refresh` event.
+If any resolver shows `unavailable`, Flynn's Gate 3a will stall. Resolvers evaluate on boot, re-render once a minute, and are kicked by `zen_resolver_refresh`. The vault resolver (`sensor.zen_vault_cabinet_resolved`) resolves only when exactly one cabinet carries the vault label.
 
 ### Flynn Gate States
 
@@ -179,7 +182,7 @@ If any resolver shows `unavailable`, Flynn's Gate 3a will stall. Resolvers evalu
 | `zen_cabinet_health` | Flynn Gate | What's Needed |
 |---|---|---|
 | `error` / `critical` | Gate 2 (hard stop) | One or more cabinets uninitialized — operator action required |
-| `warn` | Gate 2 (non-blocking) | Legacy schema detected — upgrade available, system fully operational |
+| `warn` | Gate 2 (non-blocking) | A required cabinet is not tagged yet (the vault warns until it is online), a cabinet is still initializing, or a legacy schema was detected; the system stays operational |
 | `ok` but init-state cabs present (post-warmup) | Gate 2.1 (silent, auto) | Virgin cabinets auto-initialized — no action needed |
 | `ok` | Pass | — |
 
@@ -289,7 +292,7 @@ script.zen_dojotools_systemtools
   tool: ha_reload_all
 ```
 
-Use this after package/doc-install YAML changes when you do not need a full restart. SystemTools runs `ha_config_check` first; if the check fails, the reload is blocked and the errors are returned.
+It is a last resort: it takes `confirm_action: true`, behaves like a restart (about 2 minutes) and has a 180 second cooldown, so use a narrower reload below when one covers your change. SystemTools runs `ha_config_check` first; if the check fails, the reload is blocked and the errors are returned.
 
 `ha_reload_all` and `ha_reload_scripts` return immediately because the actual reload is deferred through Scheduler. That is expected. If a reload reports success but sensors still show cold-start `unavailable`, run Step 1 (`zen_resolver_refresh`).
 
@@ -300,6 +303,7 @@ Use narrower reloads only when you know the edit scope:
 | `ha_reload_scripts` | Scripts only |
 | `ha_reload_automations` | Automations only; stops in-flight actions |
 | `ha_reload_templates` | `custom_templates/` Jinja files only |
+| `ha_reload_template_entities` | `template:` sensors and blueprint instances in packages (`ha_reload_templates` does not cover these) |
 
 Use `ha_restart` only for restart-required changes: `auth_providers`, `http:`, `recorder:`, newly bootstrapped integrations, or the `logger:` YAML block.
 
@@ -328,7 +332,7 @@ zen_dojotools_systemtools
 
 Or ask your AI: *"run cabinet schema upgrade"* — it knows this tool.
 
-Toggles `cab_schema_version` in the system cabinet from legacy (0) to mount-aware (1). Idempotent. No data loss.
+Toggles `cab_schema_version` in the system cabinet from legacy (0) to mount-aware (1). Idempotent. No data loss. Needs `zenos.system.cabinet_lifecycle_control` at level 1.
 
 **Use when:** Flynn sends the "one or more cabinets are on a pre-RC2 schema" notification. After it runs, verify with `tool: zen_health_report`.
 
@@ -338,6 +342,7 @@ Toggles `cab_schema_version` in the system cabinet from legacy (0) to mount-awar
 
 ```
 script.zen_admintools_prompt_loader
+  mode: load
   cortex_version: latest
 ```
 
@@ -355,7 +360,7 @@ script.zen_dojotools_labels
   confirm: true
 ```
 
-Wipes all entity assignments from every `zen_` label. Labels survive — only the tagging is cleared. `zen_resolver_refresh` fires automatically. Flynn re-assigns via Gate 1 on the next health sensor change.
+Wipes all entity assignments from every `zen_` label. Labels survive — only the tagging is cleared. Needs `zenos.registry.label_lifecycle_control` at level 2 and asks the household admin to approve every call. `zen_resolver_refresh` fires automatically. Flynn re-assigns via Gate 1 on the next health sensor change.
 
 **Use when:** Labels exist but entities aren't tagged correctly. Resolver sensors are `unavailable` and a `zen_resolver_refresh` didn't fix it.
 
@@ -401,7 +406,9 @@ script.zen_admintools_cabinetadmin   (mode: reset_all, confirm: true)
 
 ⚠️ **Wipes every cabinet and every `zen_` label. No undo.**
 
-**Then run onboarding again:** `zen_flynn_oobe mode=run`. No restart is needed: the trigger registry (`zen_trigger_registry`) rebuilds itself at the next quarter-hour tick.
+Home Assistant restarts itself when the wipe finishes (`restart_ha`, on by default for `scope: all`, off for `scope: core`), after a config check; if the check fails the failure is reported and HA is left running.
+
+**Then run onboarding again:** `zen_flynn_oobe mode=run`. The trigger registry (`zen_trigger_registry`) rebuilds itself at the next quarter-hour tick.
 
 The default `scope: all` is a true fresh start: every cabinet (your user and AI user cabinets, the vault and expansions included) and every `zen_` label on the house, your own included; Flynn recreates only its own labels. It needs the cabinet lifecycle cert, the label delete cert at level 2, and a live household-admin yes. `scope: core` wipes only the 14 Ring-0 cabinets and keeps labels. One call does both; there is no separate label step.
 
@@ -430,7 +437,7 @@ Flynn rebuilds the install as a fresh one, schemas, templates and the FileCabine
 | Labels not assigning | `sensor.zen_label_health` → `missing_label_ids`, `unassigned_label_ids` |
 | Cabinet missing or corrupt | `sensor.zen_cabinet_health` → `missing_cabinets` → Step 6 |
 | Reload did nothing | Run `ha_config_check`; if clean, use `ha_reload_all`, then `zen_resolver_refresh` |
-| `Action script.<x> not found` / `ServiceNotFound` from a dynamically-templated action, but `states.script` shows the entity is fine | Static reference: `script.zen_dojotools_help tool: zen_dojotools_help mode: troubleshooting` — documents the `script:` platform's entity_id/unique_id drift class. Zero live calls, so it still works even when the thing it's diagnosing is broken. |
+| `Action script.<x> not found` / `ServiceNotFound` from a dynamically-templated action, but `states.script` shows the entity is fine | Static reference: `script.zen_dojotools_help mode: troubleshooting` — documents the `script:` platform's entity_id/unique_id drift class. Zero live calls, so it still works even when the thing it's diagnosing is broken. |
 | HA log file missing | Use `script.zen_dojotools_ha_log_viewer`; HA 2025.11+ journal mode is expected and returns guidance |
 | New install stuck — cabinets all in `init`, nothing initializing | Flynn Gate 2.1 handles this post-warmup. Wait ~5 min after HA start. If still stuck → Step 6 (single cabinet reset). |
 | Schema missing / Gate 3 keeps firing | Step 2 (`reset_template`) |

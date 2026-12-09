@@ -47,25 +47,25 @@ Provide a neutral execution environment where brittle elements can be isolated.
 
 FileCabinet cannot do any of this internally — it cannot “listen” for events.
 
-4. The Redirector Is the Only Component Users Must Customize
+4. The Redirector Is Not a Customization Point
 
-By moving the most user-edited section — the cabinet entity IDs — into its own automation:
+The redirector (automation id `zen_dojotools_volume_redirector`, in `packages/zenos_ai/zenos_cabinets.yaml`) routes the 20 canonical Ring-0 cabinets, and the cabinet entity IDs are fixed in that package. Earlier versions asked users to edit a stub of entity IDs. That is no longer needed or supported:
 
-End users only touch a small, clearly marked stub.
+There is no stub to edit.
 
-All sensitive or complex logic stays untouched and safe.
+All the routing logic stays untouched and safe.
 
-The system becomes resilient to updates.
+The system is resilient to updates because nothing in it is user-edited.
 
 
 5. This Architecture Creates a Clean, Stable, and Extensible Path Forward
 
-New cabinets, new agents, and new subsystems can be added by simply:
+New subsystems that need cabinet access simply write through FileCabinet (or the admin door), which fires the legacy events. A new canonical cabinet is a change to the cabinet package:
 
-1. Adding their entity ID to the Redirector stub.
+1. Adding its entity ID to the redirector's recognized volumes.
 
 
-2. Adding a routing block if needed.
+2. Adding a routing block for it.
 
 
 
@@ -83,16 +83,16 @@ set_variable_legacy
 
 remove_variable_legacy
 
-clear_variable_legacy
+clear_variables_legacy
 
 
 …into cabinet‑specific event calls, such as:
 
-set_variable_friday_s_cabinet
+set_variable_zenos_system_cabinet
 
-remove_variable_zen_kata_storage_cabinet
+remove_variable_zenos_kata_cabinet
 
-clear_variable_my_household_cabinet
+clear_variables_zenos_default_household_cabinet
 
 
 Under normal circumstances, we’d simply template the event name and be done. But because HA forbids templated event names, FileCabinet has no way to dynamically dispatch writes.
@@ -145,7 +145,7 @@ set_variable_legacy
 
 remove_variable_legacy
 
-clear_variable_legacy
+clear_variables_legacy
 
 dojo_volume_redirector_probe
 
@@ -163,7 +163,7 @@ Key Responsibilities
 2. Manifest Validation – Ensures the cabinet is known, recognized, and correct.
 
 
-3. Routing – Selects the correct set/remove/clear_variable_<cabinet> event.
+3. Routing – Selects the correct set_variable_<cabinet>, remove_variable_<cabinet> or clear_variables_<cabinet> event.
 
 
 4. Telemetry – Emits detailed result events for debugging.
@@ -186,53 +186,38 @@ Manifest GUID (authoritative)
 Cabinet GUID (advertised by sensor)
 
 
-If they do not match → guid_mismatch = true, which becomes warning or error depending on context.
+If they do not match → guid_mismatch = true. The probe answers `warning` (instead of `ready`) and the routing result reports the mismatch; the mismatch does not by itself stop a routed write.
 
 
 ---
 
 Recognized Volume List
 
-Public-safe examples:
+The 20 canonical Ring-0 cabinets (variable name: entity):
 
-vol_system
-vol_summary
-vol_household
-vol_family
-vol_agent
-vol_user1
-vol_user2
-vol_kata
-vol_history
-vol_agent_history
-vol_dojo
+vol_system: sensor.zenos_system_cabinet
+vol_system_history: sensor.zenos_system_history_cabinet
+vol_dojo: sensor.zenos_dojo_cabinet
+vol_kata: sensor.zenos_kata_cabinet
+vol_history: sensor.zenos_history_cabinet
+vol_scratch: sensor.zenos_scratchpad_cabinet
+vol_household: sensor.zenos_default_household_cabinet
+vol_household_history: sensor.zenos_default_household_history_cabinet
+vol_family: sensor.zenos_default_family_cabinet
+vol_family_history: sensor.zenos_default_family_history_cabinet
+vol_user: sensor.zenos_default_user_cabinet
+vol_user_history: sensor.zenos_default_user_history_cabinet
+vol_ai_user: sensor.zenos_default_ai_user_cabinet
+vol_ai_user_history: sensor.zenos_default_ai_user_history_cabinet
+vol_expansion_1 to vol_expansion_5: sensor.zenos_expansion_cabinet_1 to sensor.zenos_expansion_cabinet_5
+vol_vault: sensor.zenos_vault_cabinet
 
 
 ---
 
 Canonical Volume Name Mapping
 
-When friendly_name isn't sufficient, the redirector falls back to a known map:
-
-ai_summary
-
-household
-
-family
-
-agent_private
-
-user_private
-
-zen_kata
-
-zen_history
-
-agent_history
-
-zen_dojo
-
-unknown
+The volume name reported in telemetry is built from the cabinet's device name and entity name (HA naming, 2026.11), falling back to its `friendly_name`, and finally to the entity ID without the `sensor.` prefix when the name is empty or `unknown`/`unavailable`/`none`/`null`. There is no fixed name map.
 
 
 
@@ -306,9 +291,9 @@ No writes to unknown volumes.
 
 No writes missing keys.
 
-No writes missing manifest entries.
+A manifest entry that is not yet populated is a `volume_missing_from_manifest` warning, and the write is allowed so a fresh install can bootstrap.
 
-Halt on GUID mismatch.
+A GUID mismatch is reported (probe `warning`, `guid_mismatch` in the routing result) and does not itself halt a routed write.
 
 Clear telemetry on every failure.
 
@@ -390,29 +375,28 @@ Useful for development and deep troubleshooting
 
 Setup Requirements
 
-The redirector cannot auto-discover cabinets.
-The user must configure the correct entity IDs and cabinet slugs.
+The redirector does not auto-discover cabinets. It ships with the 20 canonical Ring-0 cabinet entity IDs listed above, and nothing needs to be configured.
 
-1. Insert Your Own Cabinet Entity IDs
+1. Cabinet Entity IDs Are Fixed
 
 Example:
 
-vol_kata: sensor.zen_kata_storage_cabinet
+vol_kata: sensor.zenos_kata_cabinet
 
-Every vol_* entry must match your real HA entity IDs.
+The cabinet sensors in `zenos_cabinets.yaml` use these IDs. A cabinet that is not one of the 20 is answered `volume_not_recognized`.
 
 
 ---
 
 2. Ensure Correct Cabinet Event Handlers Exist
 
-Each cabinet must expose three event handlers, and they must match exactly the trio emitted by your Fes Trigger Sensors:
+Each cabinet must expose three event handlers, and they must match exactly the trio the redirector fires:
 
-set_variable_<cabinet_slug>_cabinet
-remove_variable_<cabinet_slug>_cabinet
-clear_variable_<cabinet_slug>_cabinet
+set_variable_<cabinet_slug>
+remove_variable_<cabinet_slug>
+clear_variables_<cabinet_slug>
 
-These event names are generated by your cabinet’s Fes Trigger Sensor, and the redirector depends on them.
+where the slug is the cabinet's name, for example `zenos_kata_cabinet` or `zenos_expansion_cabinet_1`. These event names are listened for by the cabinet's Fes Trigger Sensor in `zenos_cabinets.yaml`, and the redirector depends on them. A clear is sent with `confirm: true`; an unconfirmed clear is dropped by the cabinet.
 
 If you’re unsure what your cabinet exposes, refer to: Fes Trigger Sensor Documentation → “Cabinet Event Handler Requirements”
 

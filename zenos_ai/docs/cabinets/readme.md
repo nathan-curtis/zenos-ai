@@ -208,7 +208,7 @@ user-private — visible only to that user & System
 system — only backend processes
 
 
-ACLs inside the AI_Cabinet_VolumeInfo header govern access.
+ACLs inside the AI_Cabinet_VolumeInfo header govern access. Since 2026.11 that is ACL v2: each cabinet carries a class (system, vault, dojo, kata, history, household, family, user, ai_user, scratchpad) and an `acls` record with an owner, a prime, partners and one rule per operation (read, write, delete, admin). FileCabinet enforces it on a fresh install and audits it on an upgraded one (the system cabinet's `fc_acl_mode` drawer); structural writes go through the admin door, `zen_admintools_cabinet_writer`. See [FileCabinet Access Control](../scripts/zen_dojotools_filecabinet_readme.md#access-control-acl-v2) and [Cabinet ACL macros](../custom_templates/zenos_cabinets_jinja.md#acl-v2).
 
 
 ---
@@ -225,6 +225,8 @@ mounts:
     - sensor.primary_user
     - sensor.secondary_user
   partner_ai: sensor.friday_cabinet
+
+The example above is conceptual. In a live install the relationships are read from `mount:<GUID>` drawers into the `_zen_relationships` drawer (written by the factory and the admin door), and a mount tree is carried whole: a key under a softlink resolves in the target cabinet.
 
 Mounts let ZenOS understand:
 
@@ -322,7 +324,7 @@ builds new cabinets
 
 attaches mounts
 
-enforces ACLs
+stamps each cabinet's class and ACL v2 record on init (enforcement is FileCabinet's)
 
 
 🔀 Volume Redirector (DojoTools)
@@ -378,7 +380,7 @@ Redirector probe mode
 
 Summarizer staleness markers
 
-Cabinet graph view: use `cabinet_manifest`, the Cabinet Spec, and the Hypergraph Model together. There is not a separate Mount Tree Visualizer tool in this release.
+Cabinet graph view: use CabinetAdmin `inspect` (it returns `cabinet_state` and `cabinet_manifest`), the Cabinet Spec, and the Hypergraph Model together. There is not a separate Mount Tree Visualizer tool in this release.
 
 
 

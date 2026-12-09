@@ -3,7 +3,7 @@
 **Files:** `packages/zenos_ai/plugins/firefly_iii/zen_codex_finance_depreciation.yaml`  
 **Scripts:** `zen_codex_finance_depreciation`, `zen_stack_depreciation`  
 **Entry point:** `zen_dojotools_finance` (MCP-exposed) — all depreciation modes route through here  
-**Version:** 1.0.0  
+**Version:** 1.0.5  
 
 ---
 
@@ -53,6 +53,8 @@ zen_root_firefly          wire protocol — Firefly III REST calls
 | `depreciable_asset_get` | `asset_id` (int or name) | |
 | `depreciable_asset_update` | `asset_id`, `asset_data` (JSON dict of changed fields) | Patches only changed fields. `evidence_refs` in `asset_data` takes precedence over stored value. |
 | `depreciable_asset_list` | — | All assets, summary fields |
+| `depreciable_asset_attach` | `asset_id`, attachment type and id | Stores a reference (not the file) in the `attachment_refs` field. Types: `paperless`, `grocy`. |
+| `depreciable_asset_attachments_get` | `asset_id` | Reads the stored attachment references back |
 
 ### Calculation
 | Mode | Notes |
@@ -61,12 +63,30 @@ zen_root_firefly          wire protocol — Firefly III REST calls
 | `depreciable_asset_book_value` | Current paper value. Reads Firefly transaction history to compute accumulated depreciation. Pass `include_evidence=true` to resolve `evidence_refs` inline. |
 | `depreciable_asset_replacement_plan` | Monthly reserve calculation + risk flag (high/medium/low). |
 | `depreciable_asset_report` | Portfolio summary — all assets, aggregate cost basis, book value, replacement exposure. |
+| `depreciable_asset_report_by_project` | Cost basis, book value and exposure for one `project_id` (required) |
+| `depreciable_asset_report_by_room` | Cost basis, book value and exposure grouped by room |
+| `depreciable_asset_warranty_check` | Classifies active assets as `expired`, `expiring_soon` (within `days_threshold`, default 90) or `ok` from `warranty_expiration` (YYYY-MM-DD) |
+| `depreciable_asset_warranty_report` | The same warranty data formatted for review |
+| `cpa_summary` | Year-end read-only summary for a `year`: per-asset scheduled depreciation, business-use splits, disposals with gain/loss, Firefly category spend totals, and variance (scheduled minus posted) |
+| `depreciable_asset_suggest_business_use` | Suggests a business-use percent for an asset from the household cabinet `room_topology` (`home_office_claimed` rooms against total home area). `confirm=true` writes it to the asset's `business_use_percent`. |
+| `depreciable_asset_reconcile_firefly` | Diffs the local schedule against what Firefly has posted for an asset |
+
+### Business-use allocation
+| Mode | Notes |
+|------|-------|
+| `asset_allocation_create` | Records a business-use percent with an `effective_date`. `depreciable_asset_post_depreciation_period` then splits the period into a household and a business Firefly transaction. |
+| `asset_allocation_get` | Reads the allocation in force for a date |
+| `asset_allocation_list` | Lists allocation rows |
+| `asset_allocation_update` | Changes an allocation row |
 
 ### Posting
 | Mode | Key fields |
 |------|-----------|
 | `depreciable_asset_post_depreciation_period` | `asset_id`, `period` (YYYY-MM), `posting_mode` (`report_only`\|`summary_post`), `confirm=true` to write |
-| `depreciable_asset_dispose` | `asset_id`, `disposal_type`, `disposal_date`, `disposal_proceeds` — marks asset, stops future depreciation, calculates gain/loss |
+| `depreciable_asset_post_due_depreciation` | Posts every due period for all active assets. `posting_mode`, `confirm=true` to write. Also fired by a monthly automation (see [Monthly Scheduler](#monthly-scheduler)). |
+| `depreciable_asset_sync_piggy_reserves` | Updates the Firefly piggy bank targets from the replacement plan calculations |
+| `depreciable_asset_dispose` | `asset_id`, `disposal_type`, `disposal_date`, `disposal_proceeds` — marks asset, stops future depreciation, calculates gain/loss. No Firefly posting. |
+| `depreciable_asset_dispose_with_post` | Same as `dispose`, and also posts the final depreciation and the proceeds to Firefly. Idempotent: an already disposed asset still attempts the Firefly posts. |
 | `compensate` | `idempotency_key` — reverses a prior write |
 
 ---
@@ -140,6 +160,8 @@ All write modes:
 | Method | Behavior |
 |--------|---------|
 | `straight_line` | `(cost_basis - salvage_value) / useful_life_months` per period |
+| `declining_balance` | Book value × (1 / `useful_life_months`) per period. The final period takes the remaining depreciable balance. |
+| `double_declining_balance` | Book value × (2 / `useful_life_months`) per period, switching to straight-line when that is larger for the remaining periods. |
 | `manual_no_post` | Calculates schedule, all periods default `post_status: skipped`. Never posts to Firefly. |
 
 ---
@@ -175,11 +197,6 @@ All write modes:
 
 ---
 
-## Phase 2 Backlog
+## Monthly Scheduler
 
-T9: Monthly scheduler automation  
-T10: Batch post all due periods  
-T11: Piggy bank reserve sync  
-T12/T13: Project/room report views  
-T14: Disposal with Firefly transaction post  
-T15: Reconcile local schedule vs. Firefly  
+The package ships an automation (`zen_depreciation_monthly_post_due`) that runs at 02:00 on the 1st of each month and calls `zen_dojotools_finance` with `case=depreciable_asset_post_due_depreciation`, `confirm=true` and `posting_mode=summary_post`. The batch post, piggy bank reserve sync, project and room reports, disposal with Firefly post, and the schedule-versus-Firefly reconcile (formerly the Phase 2 backlog) are all built.

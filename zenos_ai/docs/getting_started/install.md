@@ -42,7 +42,7 @@ blueprints/template/zenos/room_state.yaml  →  <ha_config>/blueprints/template/
 
 If `packages/`, `custom_templates/`, or `blueprints/template/zenos/` directories don't exist in your HA config yet, create them.
 
-> **Copy the hidden folders too.** Several folders under `packages/zenos_ai/dojotools/` start with a dot (`.spa_presets`, `.autovac_presets`, `.autovac_presets_staged`, `.persona_certs`, `.zenzork_loot`, `.zenzork_quests`), and so does the file `.autovac_hw_codes.yaml`. A file manager or `cp -r *` can skip them. Spa Master, Autovac and ZenZork load their presets and content from there.
+> **Copy the hidden folders too.** Several folders under `packages/zenos_ai/dojotools/` start with a dot (`.spa_presets`, `.autovac_presets`, `.autovac_presets_staged`, `.zenzork_loot`, `.zenzork_quests`), and so does the file `.autovac_hw_codes.yaml`. A file manager or `cp -r *` can skip them. Spa Master, Autovac and ZenZork load their presets and content from there.
 
 ---
 
@@ -278,8 +278,10 @@ A full restart is required for packages and templates to load. A configuration r
 
 After restart, watch the **Notifications** panel. Within a minute you should see one of:
 
-- **"ZenOS-AI: System Ready"** — all gates passed, system initialized
-- **"ZenOS-AI: Welcome — Let's name your AI"** — system initialized, OOBE pending (this is normal on first install)
+- **"ZenOS-AI: Ready — let's name your agent"**: system initialized, OOBE pending (this is normal on first install)
+- **"ZenOS-AI: Your agent is waiting for approval"**: setup is done but the agent has not been approved yet; ask it to run `zen_flynn_oobe mode=run` again
+- **"ZenOS-AI: All green — your agent is ready"** (or **"Agent is ready (settling)"** while the Monastery catches up): all gates passed
+- **"ZenOS-AI: Almost there — restart needed"**: Flynn just created the labels; restart once more
 - Nothing visible yet — check `sensor.zen_agent_health` and `sensor.zen_cabinet_health` in Developer Tools → States
 
 If you see errors in the HA logs related to missing labels or cabinets, wait for Flynn to finish — it runs automatically and is self-correcting.
@@ -294,7 +296,7 @@ Check these sensors in **Developer Tools → States**:
 |---|---|
 | `sensor.zen_label_health` | `ok` |
 | `sensor.zen_cabinet_health` | `ok` |
-| `sensor.zen_agent_health` | `ok` once an agent can boot: the conversation agent from Step 5 is set and available, and the default AI cabinet exists |
+| `sensor.zen_agent_health` | `onboarding_required` once an agent can boot (the conversation agent from Step 5 is set and available, and the default AI cabinet exists) but has not been approved yet; `ok` after you approve it at the start of onboarding |
 | `sensor.zen_monastery_health` | `disabled` on a fresh install. The summarizers ship off and you enable them during first run. |
 
 `sensor.zen_agent_health` answers one question: can an agent boot? It rolls up label health, cabinet health, and the agent checks, and nothing else. The summarizers do not affect it. A disabled or degraded Monastery shows in `sensor.zen_monastery_health` and `sensor.zen_flynn_health`, and in the agent sensor's `reason` attribute as a non-blocking note.
@@ -305,6 +307,8 @@ If `sensor.zen_agent_health` is not `ok`, its `reason` attribute says why:
 |---|---|---|
 | `error` | "Conversation agent not configured or unavailable" | Set `input_text.zenos_conversation_agent` (Step 5) to an available `conversation.*` entity |
 | `error` | "No bootable agent found" | The default AI cabinet is not assigned yet. Let Flynn finish, then run [first run](first_run.md) |
+| `onboarding_required` | The agent can boot but does not hold its backstage pass | Run onboarding and approve the agent ([first run](first_run.md)); `reason` says to run `zen_flynn_oobe mode=run` |
+| `restricted` | A background component was refused for a cert, or identity policy blocks every cert check | Read `reason`; it says whether a grant fixes it or a person has to change the policy |
 | `warn` | A label health problem | Check `sensor.zen_label_health` and its attributes |
 | `critical` | Labels or cabinets in a critical state | Check `sensor.zen_flynn_health`; its `next_step` attribute says what to fix |
 
@@ -340,6 +344,7 @@ Each plugin gets its server URL one of two ways. A few read an `input_text` URL 
 | Grocy | `plugins/grocy/grocy.yaml` | Grocy instance + `input_text.grocy_url` | `grocy_api_key` |
 | Kitchen Sync | `plugins/mealie/kitchen_sync.yaml` | Mealie + Grocy both installed | — |
 | Firefly III | `plugins/firefly_iii/firefly_iii.yaml` | Firefly III instance + `input_text.firefly_url` | `firefly_iii_bearer` |
+| Battery Notes | `plugins/battery_notes/battery_notes.yaml` | The HACS "Battery Notes" integration, installed and configured. See [Battery Notes](../plugins/battery_notes.md). | — |
 
 The rest have no URL helper. Their URL lives in the household cabinet's `integrations_config` drawer, written by a configure call. Your AI can make the MCP-exposed calls for you. Run the internal ones yourself from **Developer Tools → Actions**. Either way, the dojotools configure calls work only once your agent has its backstage pass:
 
@@ -348,7 +353,7 @@ The rest have no URL helper. Their URL lives in the household cabinet's `integra
 | Zammad (Radar) | `plugins/zammad/zammad.yaml` | `zen_dojotools_servicedesk` `mode: configure`, `input_json: {"url": "http://your-zammad-host/"}` | `integrations_config.fulfillment.url` | `zammad_token` |
 | Twenty CRM (Rolodex) | `plugins/twenty/twenty.yaml` | `zen_dojotools_rolodex` `mode: configure`, `config_json: {"url": "https://your-twenty-host"}`. The older `input_text.twenty_url` helper still works as a fallback until you run configure. | `integrations_config.twenty.url` | `twenty_bearer` |
 | Paperless-NGX | `plugins/paperless_ngx/paperless_ngx.yaml` | `zen_dojotools_library` `section: stacks`, `mode: stacks_configure`, `input_json: {"action": "set", "url": "https://your-paperless-host"}` | `integrations_config.paperless_ngx.url` | `paperless_ngx_token` |
-| Wiki.js | `plugins/wiki_js/dojotools_wikijs.yaml` | `script.zen_root_wikijs` `action_type: configure`, `base_url: https://your-wiki-host` (internal, not MCP-exposed) | `integrations_config.wikijs.url` | `wikijs_token_bearer` |
+| Wiki.js | `plugins/wiki_js/dojotools_wikijs.yaml` and `plugins/wiki_js/wiki_js_rest_commands.yaml` | `script.zen_root_wikijs` `action_type: configure`, `base_url: https://your-wiki-host` (internal, not MCP-exposed) | `integrations_config.wikijs.url` | `wikijs_token_bearer` |
 | Portainer | `plugins/portainer/portainer.yaml` | `script.zen_admintools_portainer_acl` `mode: config_set`, `url: https://your-portainer-host:9443`, `confirm: true` (admin, not MCP-exposed). Containers stay uncontrollable until you also set `controllable_containers`. | `integrations_config.portainer.url` | `portainer_token` |
 | Scavio (optional, Kitchen retailer availability) | `plugins/scavio/scavio.yaml` | Nothing to configure. Install it only with `scavio_auth` set; Kitchen authorizes the requests and owns the configured store. See [Mealie](../plugins/mealie.md). | — | `scavio_auth` |
 

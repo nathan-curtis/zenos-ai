@@ -2,7 +2,8 @@
 
 **File:** `packages/zenos_ai/plugins/firefly_iii/firefly_iii.yaml`  
 **Scripts:** `zen_dojotools_finance` (MCP-exposed), `zen_stack_firefly`, `zen_root_firefly`  
-**Version:** 2.5.0  
+**Codex files:** `zen_codex_finance_depreciation.yaml`, `zen_codex_finance_cogs.yaml` (same folder)  
+**Version:** 2.10.2  
 
 ---
 
@@ -10,13 +11,31 @@
 
 ## Overview
 
-Authoritative household ledger tool. All money questions, all Firefly III operations, and all asset depreciation routes through `zen_dojotools_finance`. The LLM never calls `zen_root_firefly` or `zen_stack_firefly` directly.
+Authoritative household ledger tool. All money questions, all Firefly III operations, asset depreciation and COGS routes through `zen_dojotools_finance`. The LLM never calls `zen_root_firefly` or `zen_stack_firefly` directly.
 
 ```
 zen_dojotools_finance    MCP surface (mode=run case=...)
     ├── zen_root_firefly         wire protocol — Firefly III REST
-    └── zen_codex_finance_depreciation   domain logic — asset depreciation
+    ├── zen_codex_finance_depreciation   domain logic — asset depreciation
+    └── zen_codex_finance_cogs           domain logic — cost of goods sold from Grocy stock consumes
 ```
+
+The codices read Grocy only through `zen_dojotools_inventory`, never the Grocy REST layer directly.
+
+---
+
+## Certificates (2026.12.0)
+
+`zen_dojotools_finance` declares these certs in its `tool_manifest` (see the [Security Certification Manual](../getting_started/security_certification_manual.md)):
+
+| Cert | Max level | Gates |
+|------|-----------|-------|
+| `zenos.finance.transaction_write` | 1 | `transaction_add`, `transaction_update` and `transfer` with `confirm=true`. Previews (no `confirm`, or `dry_run`) stay open. A call no user started (boot, schedules) passes. Never part of a default grant. |
+| `zenos.finance.account_control` | 2 | `account_delete` (level 2, plus `confirm=true`) |
+| `zenos.finance.cogs_control` | 1 | `cogs_configure` with an account (listing the accounts stays open). Automatic COGS posting from a stock consume is not gated. Never part of a default grant. |
+| `zenos.finance.read` | 1 | The four seed reads (`budget_summary`, `bills_list`, `net_worth_snapshot`, `finance_rollup`) for the background summary, granted with the Ninja seed stage `s`. Asking in conversation does not need it. |
+
+Finance also sits behind the onboarding gate: an agent without `zenos.agent.basic` gets `help`, `tool_manifest` and `kfc_manifest`, and anything else answers `onboarding_required`.
 
 ---
 
@@ -26,18 +45,20 @@ zen_dojotools_finance    MCP surface (mode=run case=...)
 MCP-exposed. All modes accessed via `mode=run case={case_name}`.
 
 **Read cases:**
-`health`, `catalog`, `account_balance`, `transactions_list`, `transactions_search`, `transaction_get`, `budget_overview`, `bills_list`, `bill_status`, `piggy_banks_list`, `piggybank_status`, `category_spend`, `net_worth_snapshot`, `liability_summary`
+`health`, `catalog`, `summary`, `accounts_list`, `account_get`, `account_balance`, `transactions_list`, `transactions_search`, `transaction_get`, `budget_overview`, `budget_summary`, `bills_list`, `bill_status`, `piggy_banks_list`, `piggybank_status`, `category_spend`, `net_worth_snapshot`, `liability_summary`, `finance_rollup`, `folio_report`
 
-**Write cases** (require `confirm=true`):
-`account_create`, `account_update`, `transaction_add`, `transaction_update`, `transfer`, `budget_limit_set`, `piggybank_update`, `category_create`
+**Write cases** (require `confirm=true`; `transaction_add`, `transaction_update` and `transfer` also need cert `zenos.finance.transaction_write` level 1 to really write):
+`account_create`, `account_update`, `account_delete` (irreversible, cert `zenos.finance.account_control` level 2), `transaction_add`, `transaction_update`, `transfer`, `transaction_link`, `budget_create`, `budget_limit_set`, `piggybank_create`, `piggybank_update`, `bill_create`, `category_create`
 
 **Compound cases:**
 `spend_summary`, `reconcile_prepare`, `transaction_normalize`, `project_account_status`
 
-**Depreciation cases** (routed to `zen_codex_finance_depreciation`):
-`depreciable_asset_create`, `depreciable_asset_get`, `depreciable_asset_update`, `depreciable_asset_list`, `depreciable_asset_calculate_schedule`, `depreciable_asset_book_value`, `depreciable_asset_post_depreciation_period`, `depreciable_asset_replacement_plan`, `depreciable_asset_dispose`, `depreciable_asset_report`, `depreciable_asset_firefly_setup`
+**Depreciation cases** (routed to `zen_codex_finance_depreciation`; the full mode list is on [Asset Depreciation](depreciation.md)):
+`depreciable_asset_create`, `depreciable_asset_get`, `depreciable_asset_update`, `depreciable_asset_list`, `depreciable_asset_calculate_schedule`, `depreciable_asset_book_value`, `depreciable_asset_post_depreciation_period`, `depreciable_asset_replacement_plan`, `depreciable_asset_dispose`, `depreciable_asset_report`, `depreciable_asset_firefly_setup`, plus the posting, allocation, warranty, attachment and reconcile modes and `cpa_summary`
 
-**Special modes:** `mode=help` (case reference), `mode=index` (live capability map), `mode=inspect` (feature health), `mode=bootstrap_codices` (re-register all codices)
+**COGS cases** (routed to `zen_codex_finance_cogs`): `cogs_configure`, `cogs_post`, `cogs_summary`, `cogs_reconcile`, `cogs_report`
+
+**Special modes:** `mode=help` (case reference), `mode=report` (composable CFO dashboard from every registered codex), `mode=tool_manifest`, `mode=kfc_manifest`. `index` (live capability map), `inspect` (feature health) and `bootstrap_codices` (re-register all codices) are cases: `mode=run case=index`, `case=inspect`, `case=bootstrap_codices`.
 
 ### zen_root_firefly
 Internal only. Raw REST dispatcher (GET, POST, PUT, DELETE). Never call directly.
@@ -54,9 +75,11 @@ Lens Bus provider. Not MCP-exposed. Handles `label`, `person`, and `transaction`
 Adding a new codex:
 1. Create the codex script implementing `tool_manifest`, `register`, `help`, and all feature modes
 2. Run `bootstrap_codices` — auto-discovered and registered in `codex_registry`
-3. Add one branch to the catch-all choose block in `firefly_iii.yaml`
+3. Add the script to the `_bc2_known` list in the `bootstrap_codices` case and one branch to the catch-all choose block in `firefly_iii.yaml`
 
-Currently registered codices: `zen_codex_finance_depreciation` (feature_key: `depreciation`)
+Currently registered codices: `zen_codex_finance_depreciation` (feature_key: `depreciation`) and `zen_codex_finance_cogs`
+
+COGS (cost of goods sold) posts Grocy stock consumption as a Firefly expense. A Grocy product tagged `ha_labels=cogs_tracked` posts automatically when `zen_dojotools_inventory mode=stock_consume` consumes it. `cogs_post` needs a real stock entry id and posts nothing when its duplicate lookup cannot answer. `cogs_reconcile` reads Grocy only through `zen_dojotools_inventory`. The single cabinet drawer is the household key `cogs_accounting`.
 
 ---
 
@@ -64,7 +87,7 @@ Currently registered codices: `zen_codex_finance_depreciation` (feature_key: `de
 
 | Field | Notes |
 |-------|-------|
-| `mode` | `run` \| `help` \| `index` \| `inspect` \| `bootstrap_codices` \| `tool_manifest` |
+| `mode` | `run` \| `help` \| `report` \| `tool_manifest` \| `kfc_manifest` |
 | `case` | Case name within `mode=run` |
 | `item_id` | Entity ID for get/update operations (transaction ID, account ID, etc.) |
 | `item` | Search string for search operations |
@@ -80,7 +103,7 @@ Currently registered codices: `zen_codex_finance_depreciation` (feature_key: `de
 ## Firefly III Connection
 
 - URL: `input_text.firefly_url` (e.g. `http://firefly.local:8080`)
-- Auth: `!secret firefly_token`
+- Auth: `!secret firefly_iii_bearer` (the value includes the `Bearer ` prefix)
 - `zen_dojotools_finance mode=run case=health` checks reachability
 
 ---

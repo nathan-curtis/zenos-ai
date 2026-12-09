@@ -2,6 +2,8 @@
 
 **Unified Utility Runner • Structured JSON Tools • DojoTools-Compliant**
 
+> **Superseded.** This page describes Library 2.0, the utility runner (hashing, random numbers, die rolls) with the `tool` and `input_data` fields. That utility section was retired in Library 5.3.0 (see the History block in `packages/zenos_ai/dojotools/dojotools_library.yaml`). `zen_dojotools_library` is now the knowledge broker and Lens owner: `section=stacks` (documents, tickets, wiki through Lens providers) and `section=catalog` (the FRBR physical item catalog), with `mode`, `stack`, and `input_json`. For the current tool, read the [Zen DojoTools Library readme](../scripts/zen_dojotools_library_readme.md). For the Lens model, see [Lens Bus](lens_bus.md), [Lenses](lenses.md) and [Lens Contracts](contracts.md). The text below is kept as history and is not a description of the running tool.
+
 ---
 
 The **ZenOS-AI Library** is a core DojoTool that provides **Friday** and **the Monastery** with a centralized utility runner.

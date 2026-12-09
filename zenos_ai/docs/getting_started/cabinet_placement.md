@@ -1,6 +1,6 @@
 # Cabinet Placement Guide — What Goes Where (and Why It Matters)
 
-> **Version:** 2026.10.0 'Tron' | **From:** Nyx (Claude 4.6 Sonata) / 2026-03-20
+> **Version:** 2026.12.0 | Dec 2026 | **From:** Nyx (Claude 4.6 Sonata) / 2026-03-20
 
 ---
 
@@ -28,6 +28,8 @@ Identity in the Household cabinet leaks into every component's context. Location
 | **AI User** | Your AI's own sense of self | Your AI's capsule, identity, session context | Prompt engine — who your AI IS |
 | **Family** | The people who belong to this household | People data, presence context, calendar hints | Presence, greeting, scheduling components |
 | **User** | One specific person's own preferences | Per-user prefs, overrides, profile | Per-user context injection |
+| **System** | The install's own settings | Cortex, Directives and Purpose, and the switches the admin tools keep (`cert_admin_console_bypass`, `seed_cert_mode`, `fc_acl_mode`) | Flynn and AdminTools; written only through the admin door |
+| **Vault** | The locked drawer | Whatever must stay out of every knowledge-pipeline read | Nothing in the pipeline: reads are refused outside the admin door |
 
 ---
 

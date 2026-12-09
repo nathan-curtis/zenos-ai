@@ -1,7 +1,7 @@
 # ZenOS Plant Codex — EG4 Web Monitor (Solar/Battery)
 
 **Integration:** [`joyfulhouse/eg4_web_monitor`](https://github.com/joyfulhouse/eg4_web_monitor) (HACS custom component)
-**Consumes into:** `zen_dojotools_plant` (Plant Manager) — `mode=electric`'s nested `solar` key
+**Consumes into:** `zen_dojotools_plant` (Plant Manager) — `mode=electric`'s nested `solar` key. Since 2026.12.0 the electrical modes run in the [Plant Electrical Codex](plant_electrical_codex.md) (`zen_codex_plant_electrical`), which Plant dispatches to; without it `electric` answers `not_configured`.
 **Status:** New Plant Manager capability as of v5.7.0 (2026-08-09) — solar/battery had no slot at all before this
 
 ---
