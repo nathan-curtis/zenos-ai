@@ -1,6 +1,6 @@
 # Your First Alert
 
-> **Version:** 2026.10.0 'Tron' | **Last Updated:** Sep 2026
+> **Version:** 2026.12.0 | **Last Updated:** Dec 2026
 
 *The fastest way to prove ZenOS-AI can get your attention.*
 
@@ -267,7 +267,7 @@ Use `clear_all` carefully on a live home, since it clears real alerts too.
 
 Everything above used `notify_target: persistent` deliberately — it proves the pipeline with zero setup. But a persistent HA notification is not enough for what's coming next: **certifications** (locks, covers, alarm, infra, room overrides — see the [Security & Certification manual](security_certification_manual.md)) require a real push notification reaching a real phone, every single time, with no fallback. If you did [Install Step 3.5](install.md#step-35--set-up-your-mobile-notification-path), your phone can already receive a notification — this step connects that to Postman so ZenOS can actually route one to you.
 
-This step runs after your agent is approved (its backstage pass, granted at the start of OOBE): `author_policy` and `resolve` refuse every caller before that, you at Developer Tools included. Until then, approvals go to Postman's default, `notify.admin_devices`.
+This step runs after your agent is approved (its backstage pass, granted at the start of OOBE): `author_policy` and `resolve` refuse every caller before that, you at Developer Tools included. After it they need `zenos.comms.dispatch`, which is a Steward bundle member, so the onboarding approval already covers it. `author_policy` also refuses an empty `channel_definition`, so the seed below carries real settings. Until the agent is approved, approvals go to Postman's default, `notify.admin_devices`.
 
 Seed the minimum needed — your own user profile, with `push_targets` pointing at the notify service from Install Step 3.5:
 
@@ -296,7 +296,10 @@ data:
 |---|---|
 | `Admin Devices` | `notify.admin_devices` |
 | `Default User Phone` | `notify.default_user` |
-| *(anything else)* | `notify.<slugified value>` |
+| `Secondary User Phone` | `notify.secondary_user` |
+| `Family Devices` | `notify.family_devices` |
+| `Family Devices (Verbose)` | `notify.family_devices_verbose` |
+| *(anything else)* | `notify.<value in lowercase, spaces as underscores>` |
 
 If you did Install Step 3.5 item 5, `Admin Devices` already resolves to your phone. Otherwise, set `push_targets` to whatever name resolves to your actual service, such as `Mobile App Johns Iphone` for `notify.mobile_app_johns_iphone`. Postman calls a notify *action*; the Notify Group helper in Settings makes a notify entity, which Postman can't call.
 
@@ -329,7 +332,10 @@ Other targets:
 |---|---|
 | `persistent` | You want an HA persistent notification. Best first test. |
 | `postman` | You have Postman profiles configured and want push, TTS, or Teams routing — see Step 7 above. |
-| `mobile` | Legacy/simple mobile path if supported by your install. |
+| `zen_display` | You want a tap on the notification to open your dashboard (it goes through Postman with `open_dashboard` on). |
+| any notify service name | The name of a notify action, for example `mobile_app_your_phone`, sent straight to that service. |
+
+Separate several targets with commas to send to more than one, for example `postman,zen_display`. `mobile` is not a channel: it would fall through to a service named `notify.mobile`.
 
 If the persistent test works but Postman does not, the problem is in Postman/profile routing, not AlertManager.
 
@@ -380,7 +386,7 @@ automation:
 
 Replace the entity ID before using this. Do not copy a safety automation blindly; test it with a harmless binary sensor first.
 
-The older `alert_manager` KFC and `alert_when_*` labels still describe one summarizer-driven monitoring pattern, but they are not required for the direct AlertManager test in this guide.
+AlertManager also has a summarizer-driven side, the `alert_manager` KFC. It wakes on sensors labeled `zen_smoke` (smoke, carbon monoxide or gas), `zen_leak` and `alert_when_*`, and it isn't required for the direct tests in this guide. It is off on a fresh install, because it sends through Postman: turning it on with `zen_dojotools_scribe mode=enable key=alert_manager artifact_class=kfc` is where `zenos.comms.dispatch` is asked for.
 
 ---
 
