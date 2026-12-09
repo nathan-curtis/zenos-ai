@@ -1,6 +1,7 @@
 ###############################################################################
 # ZenOS-AI DojoTools: SystemTools Package
-# Version: 5.8.2
+# Version: 5.9.0
+# v5.9.0 (#10938): ha_log_viewer 1.4.0: mode=search honors lines=N. Only the first N matching lines, in file order, are sent; match_count comes from the whole buffer before the cut (exact when the scan was complete, unknown when the shell cap or the size cap was hit, as before); returned_count and line_count are the rows sent; truncated is true when there were more than N matches or a cap was hit; match_range stays the observed range before the cut; the message says how many of how many are shown. Coverage, the source-error and no-match answers and every other mode are unchanged.
 # v5.8.2 (#10853): event_emitter reserves the exact kind room_state_changed: the room-state blueprint fires it after a real transition and the Room Manager relay and the scheduler act on it, so an agent must not forge a room transition through the public emitter. The blueprint fires the event directly (not through this tool), so the trusted path is unchanged; summary, ninja forces and free-form logging kinds stay open.
 # v5.8.1 (#10845, #10841): the log timestamp pattern accepts a line with no timezone offset (H's log has none), so coverage and match ranges are no longer empty there.
 # v5.8.0 (#10841): zen_health_report carries log_findings: advisory findings for known recurring log noise (cabinet attributes over the recorder limit, an unconfigured Grocy or Twenty plugin polling a placeholder, oversize service-call events), each with a count over the current log file, first and last time, a plain explanation and the exact fix text, from ONE bounded log scan and a table of fixed signatures. Read only, recomputed every report, never changes the overall verdict, and absent from the limited pre-onboarding report.
@@ -4065,7 +4066,7 @@ script:
 
   zen_dojotools_ha_log_viewer:
     alias: Zen DojoTools HA Log Viewer
-    description: "Zen DojoTools HA Log Viewer PRO (1.2.0)\nLLM Instructions (general-purpose):\n\
+    description: "Zen DojoTools HA Log Viewer PRO (1.4.0)\nLLM Instructions (general-purpose):\n\
       Retrieves Home Assistant core logs using safe, pre-approved shell commands.\n\
       Log file guard detects HA 2025.11+ journal mode automatically: missing log\n\
       file returns structured journal_mode guidance instead of an error.\n\nModes:\n\
@@ -4073,7 +4074,7 @@ script:
       \ (requires \"pattern\")\n  - full:    entire log (auto-truncated)\n  - summary:\
       \ first N lines (uses \"lines\")\n  - page:    return a specific window of the\
       \ log using \"start\" + \"count\"\n\nInputs:\n  - \"pattern\" (search mode only)\n\
-      \  - \"lines\"   (tail + summary)\n  - \"start\"  (page mode)\n  - \"count\"\
+      \  - \"lines\"   (tail, search and summary; search returns the first N matching lines in file order, and match_count is the total found)\n  - \"start\"  (page mode)\n  - \"count\"\
       \   (page mode)\n\nOutput is a structured JSON object with:\n  status, mode,\
       \ pattern, lines_requested, truncated, line_count,\n  message, result (log text)\n\
       \nDo not request file writes, deletes, or privileged ops.\n"
@@ -4190,7 +4191,7 @@ script:
                 summary='Read and search the Home Assistant log',
                 display_name='HA Log Viewer - Core Log Inspector',
                 tier='dojotools',
-                version='1.3.0',
+                version='1.4.0',
                 health={'configured': true, 'status': 'ok', 'notes': []},
                 required_labels=['dojotools'],
                 optional_labels=[],
@@ -4361,8 +4362,17 @@ script:
             _shell_capped: "{{ (stdout | length) >= 190000 }}"
             _ts_re: '(?m)^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[+-]\d{2}:\d{2})?)'
             _ts_re_hit: '(?m)^\d+:(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[+-]\d{2}:\d{2})?)'
+        # #10938: search honors lines=N. _rows_all is the whole pre-slice buffer, in
+        # file order; match_count and match_range read it. _rows_out is what is sent:
+        # the first n rows for search, every row for the other modes.
         - variables:
-            returned_count: "{{ (_out_text.splitlines() | length) if _out_text != '' else 0 }}"
+            _rows_all: "{{ _out_text.splitlines() if _out_text != '' else [] }}"
+        - variables:
+            _rows_out: "{{ _rows_all[:n] if m == 'search' else _rows_all }}"
+            _row_truncated: "{{ m == 'search' and (_rows_all | length) > n }}"
+        - variables:
+            _search_safe: "{{ (_rows_out | join('\n')) ~ (('\n' ~ _stderr_text) if _stderr_text != '' else '') }}"
+            returned_count: "{{ _rows_out | length }}"
             match_state: >-
               {%- if _out_text == '' and _stderr_text != '' -%}source_error
               {%- elif m == 'search' and _out_text == '' -%}no_matches
@@ -4378,11 +4388,11 @@ script:
               mode: '{{ m }}'
               pattern: '{{ p }}'
               lines_requested: '{{ n }}'
-              truncated: '{{ truncated or _shell_capped }}'
+              truncated: '{{ truncated or _shell_capped or _row_truncated }}'
               line_count: '{{ returned_count }}'
               returned_count: '{{ returned_count }}'
               match_state: '{{ match_state }}'
-              match_count: "{{ (returned_count if not (truncated or _shell_capped) else none) if (m == 'search' and match_state != 'source_error') else none }}"
+              match_count: "{{ ((_rows_all | length) if not (truncated or _shell_capped) else none) if (m == 'search' and match_state != 'source_error') else none }}"
               match_range: "{{ {'first': (_hit_ts | first | default(none)), 'last': (_hit_ts | last | default(none))} if m == 'search' else none }}"
               coverage: >-
                 {{ {'source': 'home-assistant.log (current file only)',
@@ -4394,9 +4404,10 @@ script:
                 {%- if match_state == 'source_error' -%}The log source reported an error; nothing was read. See result.
                 {%- elif match_state == 'no_matches' -%}No matching lines in the current log file. This is not proof the event never happened: check coverage for the range the file holds.
                 {%- elif _shell_capped or truncated -%}HA logs returned ({{ m }} mode), but the output was cut at the size cap, so more may exist (match_count is unknown).
+                {%- elif _row_truncated -%}Showing the first {{ n }} of {{ _rows_all | length }} matching lines (lines={{ n }}), in file order; match_count is the total found. Raise lines to see more.
                 {%- else -%}HA logs returned ({{ m }} mode)
                 {%- endif -%}
-              result: "{{ _stderr_text if match_state == 'source_error' else safe }}"
+              result: "{{ _stderr_text if match_state == 'source_error' else (_search_safe if m == 'search' else safe) }}"
               caller_token: '{{ caller_token }}'
     - stop: done
       response_variable: response

@@ -1,6 +1,8 @@
 ###############################################################################
 # ZenOS-AI Plugin: Grocy ERP Integration
-# Version: 5.18.4
+# Version: 5.18.6
+# v5.18.6 (#101008): catalog_find_product with an explicit product_id (with or without an item name; the id wins) answers exactly that product with resolution resolved, an unknown id answers [] with resolution not_found, and a failed or malformed read is the same guarded refusal as the name path; it reads objects/products by that one id (the same validated list read as the name path), read only. A find with several name matches no longer carries the first candidate as its resolved product id (the trace no longer implies a selection). Name and variant behavior, every other mode and the no-write boundary are unchanged.
+# v5.18.5 (#101008): the product resolver no longer answers a blank pseudo-match. With no match grocy_product is none, so catalog_find_product answers [] (it answered [""]). The read-only find answers several matches with the candidate list instead of an error; every other mode still refuses an ambiguous name. A new result key resolution (find only) says resolved, ambiguous, not_found or invalid, with the count and up to ten candidate references (id, name, active). The product read is validated (a list of mappings that carry an id): a failed or malformed read is the typed refusal "guarded: the Grocy product read returned an unusable answer", never silently "no match". Nothing is written from an unresolved or ambiguous name, as before.
 # v5.18.4 (#10932, #10934): provision_bom no longer books a one-unit purchase for every new product: a product starts with no stock unless the BOM sets seed_stock true (new products only) or reseed true. Phantom stock was seeded on H for a monitor sensor and four chemicals that were never bought or counted. AutoVac asks for seed_stock explicitly so its installed-set catalog is unchanged; the answer says seeded true only when it seeded.
 # v5.18.3 (#101007, #101010): the sutra plain read trims each product to a few fields, so catalog_audit saw no qu_id_stock or parent on any product (every product was a false no_unit finding), and stock_bbd_audit and stock_waste_expired saw a 0-day default on every product (so every entry whose best-before equals its purchase date looked like a false date). Those three now read products with read_page and a keep list of exactly the fields they check (qu_id_stock, parent_product_id, location_id, ha_labels, homeassistant_area; default_best_before_days). A whole-location read now drops the description, the created timestamp and empty userfields, and the name resolvers keep only id and name: 561 locations were 244035 characters, just over the 240000 answer guard, so locations_add refused on a healthy list; they are now about 87500. The sutra product trim also keeps the media_role and media_formats userfields.
 # v5.18.2 (#101004, #101005): a Grocy read that gets no answer at all (the request failed) is a structured error, never a raw exception or a success with a null result, for the caller-paged reads as well as read_all.
@@ -897,7 +899,7 @@ script:
   zen_dojotools_inventory:
     alias: Zen DojoTools Inventory
     description: >-
-      Household inventory (5.18.4): full ERP stack. Stock, shopping, catalog, locations,
+      Household inventory (5.18.6): full ERP stack. Stock, shopping, catalog, locations,
       chores, tasks, recipes, units, batteries, userentities, userobjects, userfields CRUD.
       102 operations. Names resolve to IDs.
       mode=help returns a structured cases dict: CONTRACT for tool-to-tool calls.
@@ -1596,7 +1598,7 @@ script:
     # early on every path, so the gate is the first step and stops here.
     # Automations, the scheduler and Flynn's lens registration (no user) pass.
     - variables:
-        tool_version: '5.18.4'
+        tool_version: '5.18.6'
         _inv_gate: >-
           {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
           {{ OS.entry_gate((context.user_id if context is defined else '') or '', 'zen_dojotools_inventory', (mode | default('', true) | string | trim | lower) or 'help') | from_json({'pass': false, 'reason': 'guarded: the onboarding gate could not be read'}) }}
@@ -1876,7 +1878,7 @@ script:
             intent: Find a product by name (catalog lookup).
             needs:
             - item
-            does: GET /objects/products + local name match
+            does: "GET /objects/products + local name match, or the one product for an explicit product_id (the id wins; unknown id answers [] not_found). No match answers [] (never a blank row); several matches answer the candidate list; the answer carries resolution {state resolved/ambiguous/not_found/invalid, count, candidates with id, name, active}. A failed or malformed product read is a guarded error, not no-match."
             example: "{'mode':'catalog_find_product','item':'coffee'}"
           catalog_add_product:
             intent: Create a 0-stock catalog entry for a product not yet owned.
@@ -3580,6 +3582,10 @@ script:
         purchase_unit_id_resolved: '{{ purchase_uid_in }}'
         grocy_product: '{{ none }}'
         product_matches: '{{ [] }}'
+        # #101008: top-scope defaults for the product resolver's verdict, so the values set
+        # inside the Resolve Product branch are visible to the guards and the response.
+        _prod_resolution: '{{ none }}'
+        _prod_read_invalid: '{{ false }}'
     - alias: Resolve Locations
       choose:
       - conditions:
@@ -3764,8 +3770,14 @@ script:
             action_type: read
             endpoint: objects/products?query%5B%5D=name={{ item_norm }}
             read_all: true
+        # #101008: the product read must come back as a list of products (mappings that carry
+        # an id). A failed or malformed answer is not "no match": it sets _prod_read_invalid, and
+        # a row that is not a mapping with an id is never a candidate.
         - variables:
-            exact_matches: "{{ products_exact['result']['content'] if products_exact is mapping and 'result' in products_exact else [] }}"
+            _exact_raw: "{{ products_exact['result']['content'] if (products_exact is mapping and products_exact.get('result') is mapping and 'content' in products_exact['result']) else none }}"
+        - variables:
+            exact_matches: "{{ (_exact_raw | select('mapping') | selectattr('id', 'defined') | rejectattr('id', 'none') | list) if (_exact_raw is sequence and _exact_raw is not string and _exact_raw is not mapping) else [] }}"
+            _prod_read_invalid: "{{ not (_exact_raw is sequence and _exact_raw is not string and _exact_raw is not mapping) }}"
         - choose:
           - conditions:
             - condition: template
@@ -3779,17 +3791,61 @@ script:
                 endpoint: objects/products?query%5B%5D=name~{{ item_norm }}
                 read_all: true
             - variables:
-                product_matches: "{{ products_like['result']['content'] if products_like is mapping and 'result' in products_like else [] }}"
+                _like_raw: "{{ products_like['result']['content'] if (products_like is mapping and products_like.get('result') is mapping and 'content' in products_like['result']) else none }}"
+            - variables:
+                product_matches: "{{ (_like_raw | select('mapping') | selectattr('id', 'defined') | rejectattr('id', 'none') | list) if (_like_raw is sequence and _like_raw is not string and _like_raw is not mapping) else [] }}"
+                _prod_read_invalid: "{{ not (_like_raw is sequence and _like_raw is not string and _like_raw is not mapping) }}"
           - conditions:
             - condition: template
               value_template: '{{ exact_matches | length > 0 }}'
             sequence:
             - variables:
                 product_matches: '{{ exact_matches }}'
+        # #101008: with no match, grocy_product is none. It used to be the first of an empty
+        # list, which renders as an empty string, and the find answer wrapped that as [""].
         - variables:
-            grocy_product: '{{ product_matches | first }}'
-            product_id_resolved: '{{ grocy_product.id | default(product_id_resolved)
-              }}'
+            grocy_product: '{{ (product_matches | first) if (product_matches | length > 0) else none }}'
+            # #101008: the read-only find with several matches selects nothing, so it must not
+            # carry the first candidate's id as if it had been chosen.
+            product_id_resolved: '{{ (grocy_product.id | default(product_id_resolved)) if (mode_norm != ''catalog_find_product'' or product_matches | length == 1) else product_id_resolved }}'
+            _prod_resolution: >-
+              {%- set n = product_matches | length -%}
+              {%- set ns = namespace(c=[]) -%}
+              {%- for p in (product_matches | sort(attribute='name'))[:10] -%}
+                {%- set ns.c = ns.c + [{'id': p.id, 'name': p.get('name'), 'active': ((p.get('active', 1) | string | trim | lower) not in ['0', 'false'])}] -%}
+              {%- endfor -%}
+              {{ {'state': ('invalid' if (n == 0 and _prod_read_invalid) else ('not_found' if n == 0 else ('resolved' if n == 1 else 'ambiguous'))), 'count': n, 'candidates': ns.c} }}
+      # #101008: an explicit product id (with or without an item name, the id wins) on the
+      # read-only find. The same validated list read as the name path, filtered to exactly that
+      # id: one row is resolved, an empty list is not_found, and a failed or malformed read is
+      # invalid (the guard below refuses it). Read only; nothing is written.
+      - conditions:
+        - alias: Resolve Product by id (find)
+          condition: template
+          value_template: "{{ mode_norm == 'catalog_find_product' and product_id_resolved is not none }}"
+        sequence:
+        - action: script.zen_sutra_grocy
+          response_variable: products_by_id
+          data:
+            action_type: read
+            endpoint: objects/products?query%5B%5D=id={{ product_id_resolved | int(0) }}
+            read_all: true
+        - variables:
+            _id_raw: "{{ products_by_id['result']['content'] if (products_by_id is mapping and products_by_id.get('result') is mapping and 'content' in products_by_id['result']) else none }}"
+        - variables:
+            _id_ok: "{{ _id_raw is sequence and _id_raw is not string and _id_raw is not mapping }}"
+        - variables:
+            product_matches: "{{ (_id_raw | select('mapping') | selectattr('id', 'defined') | rejectattr('id', 'none') | selectattr('id', 'in', [product_id_resolved | int(0), product_id_resolved | string]) | list) if _id_ok else [] }}"
+            _prod_read_invalid: "{{ not _id_ok }}"
+        - variables:
+            grocy_product: '{{ (product_matches | first) if (product_matches | length > 0) else none }}'
+            _prod_resolution: >-
+              {%- set n = product_matches | length -%}
+              {%- set ns = namespace(c=[]) -%}
+              {%- for p in product_matches[:10] -%}
+                {%- set ns.c = ns.c + [{'id': p.id, 'name': p.get('name'), 'active': ((p.get('active', 1) | string | trim | lower) not in ['0', 'false'])}] -%}
+              {%- endfor -%}
+              {{ {'state': ('invalid' if (n == 0 and _prod_read_invalid) else ('not_found' if n == 0 else ('resolved' if n == 1 else 'ambiguous'))), 'count': n, 'candidates': ns.c} }}
     - alias: Resolve Recipe
       choose:
       - conditions:
@@ -3813,10 +3869,33 @@ script:
               \       | first)\n    )\n  | default(none)\n}}"
     - alias: Pre Auto-Change Case Guards
       choose:
+      # #101008: a product read that failed or came back malformed (and left no usable
+      # candidate) is not "no match". Every mode that resolves a product name, the read-only
+      # find included, stops here with a typed refusal. Nothing was changed.
+      - conditions:
+        - condition: template
+          value_template: "{{ _prod_resolution is mapping and _prod_resolution.get('state') == 'invalid' }}"
+          alias: 'Guard: unusable product read'
+        sequence:
+        - variables:
+            final_response:
+              status: error
+              reason: "guarded: the Grocy product read returned an unusable answer, so nothing was resolved"
+              message: The product lookup did not return a list of products. Nothing was changed.
+              mode: '{{ mode_norm }}'
+              details:
+                item: '{{ item_norm }}'
+              coaching:
+              - Nothing was changed
+              - Check that Grocy is answering, then retry
+        - stop: Product Read Unusable
+          response_variable: final_response
+      # #101008: catalog_find_product is a read, so several matches are its answer (the
+      # candidate list), not an error. Every other mode still refuses an ambiguous name.
       - conditions:
         - condition: template
           value_template: "{{ product_matches is defined\n   and product_matches | length
-            > 1 }}"
+            > 1\n   and mode_norm != 'catalog_find_product' }}"
           alias: 'Guard: ambiguous product match'
         sequence:
         - variables:
@@ -13785,7 +13864,7 @@ script:
           inventory_report is defined\n        else none\n      )\n    }\n  }}\n{% else\n          %}\n  {{ none }}\n{% endif %}"
         final_response: "{{\n  {\n    \"status\": (\"error\" if is_error else (\"partial\" if (mode_norm == 'products_merge' and not (_mv_src_state in ['absent', 'inactive', 'retired'] and _mv_tgt_ok)) else \"success\")),\n
           \   \"tool\": tool_name,\n    \"version\": tool_version,\n    \"case\": mode_norm,\n\n
-          \   \"result\": (none if is_error else result_payload),\n    \"error\": (error_result
+          \   \"result\": (none if is_error else result_payload),\n    \"resolution\": (_prod_resolution if (mode_norm == 'catalog_find_product' and _prod_resolution is mapping) else none),\n    \"error\": (error_result
           if is_error else none),\n\n    \"report\": (\n      inventory_report\n      if
           (not is_error)\n      and mode_norm == 'stock_buy_product'\n      and inventory_report
           is defined\n      else none\n    ),\n\n    \"pagination\": (\n      {\n        \"supported\": true,\n        \"applied\": true,\n        \"page\": page_effective | default(none),\n        \"per_page\": limit | default(none),\n        \"offset\": offset | default(none),\n        \"source\": (\"user\" if (page_in is number or per_page_in is number) else \"default\"),\n        \"has_more\": (result_payload | length == limit) if (limit is not none and result_payload is not none and result_payload is sequence and result_payload is not string) else none\n      }\n      if (supports_pagination | default(false)) and limit is not none and offset is not none\n      else {\"supported\": supports_pagination | default(false), \"applied\": false}\n    ),\n\n    \"truncation\": ({\"total\": grocy_response.result.total, \"returned\": grocy_response.result.returned, \"truncated\": grocy_response.result.truncated} if (grocy_response is defined and grocy_response is mapping and grocy_response.get(\"result\") is mapping and \"truncated\" in grocy_response.get(\"result\")) else none),\n\n    \"endpoint\": final_endpoint
