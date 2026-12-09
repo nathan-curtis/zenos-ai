@@ -482,7 +482,7 @@ Oracle is off until you turn on decision mode, which no agent can reach. After t
 
 ### Flynn and the Cortex
 
-- **Load the new prompt once:** run `zen_admintools_prompt_loader mode=load` after updating to move Friday to Cortex 49 'True North'. An install keeps the prompt it last loaded until you do, or until you turn on the optional automatic Cortex upgrades.
+- **Load the new prompt once:** run `zen_admintools_prompt_loader mode=load` after updating to move Friday to Cortex 50 'True North'. An install keeps the prompt it last loaded until you do, or until you turn on the optional automatic Cortex upgrades.
 
 ---
 
