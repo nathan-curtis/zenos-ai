@@ -388,11 +388,21 @@ What the house does while the Boss is out. Each one is off until you turn it on,
 
 ## The Coffee Bin
 
-The house buys its coffee in one-pound bags and grinds from a bin. The bin weighs the same every time, so it's the tare. Weigh the bin, take the bin away, and what's left is coffee, counted in grams. Stock is the sealed bags at 454 g each, plus whatever is in the bin.
+It starts with the coffee. The house buys it in one-pound bags and grinds from a bin. The bin weighs the same every time, so it's the tare. Weigh the bin, take the bin away, and what's left is coffee, counted in grams. Stock is the sealed bags at 454 g each, plus whatever is in the bin.
 
 Grocy handles tare weights, but it expects every stock write as the total on the scale, and ZenOS was sending "bought one bag". A purchase was refused, a use was read as a new total, and a count left out the container. Friday hit it first.
 
-2026.11.1 taught Inventory to set up a tare-weight product. It also made `amount` the net quantity in every stock write, so you say what you bought or used and ZenOS does the arithmetic Grocy expects. That's the shape of this release: the capability first, then the tools that use it.
+2026.11.1 taught Inventory to set up a tare-weight product. It also made `amount` the net quantity in every stock write, so you say what you bought or used and ZenOS does the arithmetic Grocy expects. That's the shape of this release: the capability first, then the tools that use it. Here's what the same plumbing does for a house now.
+
+**The shop.** You come home with the groceries and a receipt. [`receipt_intake`](../plugins/grocy.md#receipt_intake) books the whole receipt in one call: the lines, the discounts, the coupons and the tax, checked to the cent before anything is written, and safe to run twice. If you'd rather book a list, `bulk_stock_add` checks every line first. A line it can't resolve stops the call, or you pass `hold_invalid` to book the clean lines and hold the rest.
+
+**The robot.** Autovac was set up from its own model: it suggests the model from the code your vacuum reports, you confirm it, and a catalog of 99 more models provisions the same way as the shipped presets. It seeds the parts that are installed and buys nothing, so stock is what's really in the house. Weeks later a part wears past its threshold and Autovac tells you once, when it crosses, and not again until it has recovered. With a spare on hand it says so. With none, it puts the part on the shopping list and raises the urgency. You fit the new one and say so (`log_replaced`), and the next spare moves into the install slot. Buy filters by the pack and say `packs=2`; Autovac does the pieces and answers ok only when Inventory recorded it. When you replace the robot itself, `swap_robot` takes the maintenance records with it. See [Autovac](../components/autovac.md#wear-monitoring).
+
+**The hot tub.** Spa Master builds its catalog the same way, parts and chemicals as products with chores, from a preset, or from JSON for a model that has none. It books no stock you didn't ask for: a new product starts at zero, so the numbers are what you counted. When the monitoring sensor's hours run down the summary says so, and the salt generator's cartridge has its own chore. After a soak, `log` records it and can add the chemistry you need to the supplies list. See [Spa Master](../components/spamaster.md#consumables).
+
+**The clean-up.** `stock_bbd_audit` finds the entries whose best-before date is just the day they were bought, dates that were never real. `stock_waste_expired` lists what has really expired, entry by entry, and wastes only the entries you approve, reading each one back. A product can't be saved without a real unit any more, and `product_unit_audit` and `product_unit_repair` fix the ones that were. Your dishwasher shows up as an installed appliance, not as spare stock to restock.
+
+It's one Grocy, and the coffee in the bin, the brush on the robot and the sensor in the tub are all products in it. Where a write matters, ZenOS reads it back from Grocy before it says it worked, and says so when Grocy refused. See [Inventory](../plugins/grocy.md).
 
 ---
 
