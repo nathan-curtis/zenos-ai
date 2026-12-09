@@ -602,7 +602,6 @@ updated (that gap is exactly what prompted this rewrite).
 | `presence` | `zen_stack_presence` | `person`, `area_id` | `presence_evidence` |
 | `taskmaster` | `zen_dojotools_taskmaster` | `area_id`, `label`, `person`, `company` | `task_evidence` |
 | `timer` | `zen_stack_timer` | `label` | `timer_evidence` |
-| `webdav` | (registered directly, no `zen_stack_*` wrapper) | `label`, `concept`, `person`, `document`, `area_id` | — |
 | `wiki_js` | `zen_sutra_wikijs` | `label`, `concept`, `area_id`, `zone`, `person` | `article_evidence` |
 
 Paperless-NGX remains the canonical worked example below since its lens
