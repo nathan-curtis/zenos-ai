@@ -132,53 +132,34 @@ input_select:
 
 template:
   - trigger:
-      # CABINET-BACKED — trigger on the household cabinet sensor itself
-      # (any drawer write fires this; template recompute is cheap) instead
-      # of a dedicated input_text helper. This pattern is identical across
-      # every room, copy verbatim, only the room slug/display name change.
       - trigger: state
         entity_id: sensor.zenos_default_household_cabinet
       - trigger: homeassistant
         event: start
     select:
-      - name: "<Room Display Name> Control Manager"
-        # ROOM-MANAGER-OWNED control surface — separate, non-colliding
-        # parallel system alongside any legacy input_select.<room>_control.
-        # Persistence lives in the household cabinet's room_control_manager
-        # drawer (single dict, keyed by room), not a per-room helper.
-        # select_option does nothing but fire room_control_request —
-        # zen_room_manager_dispatch.yaml's listener is the sole writer.
+      - name: "<Room Title> Control Manager"
         unique_id: <room>_control_manager_cab_select
         icon: mdi:tune
         state: >-
-          {%- set _rcm_vars = state_attr('sensor.zenos_default_household_cabinet', 'variables') | default({}, true) -%}
-          {%- set _rcm_entry = _rcm_vars.get('room_control_manager', {}) if _rcm_vars is mapping else {} -%}
-          {%- set _rcm_raw = _rcm_entry.get('value') if _rcm_entry is mapping else none -%}
-          {%- set _rcm = (_rcm_raw | from_json) if (_rcm_raw is string and _rcm_raw not in ['', none]) else (_rcm_raw if _rcm_raw is mapping else {}) -%}
-          {{ (_rcm.get('<room>') | default('Auto', true)) if _rcm is mapping else 'Auto' }}
+          {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+          {%- set _hh = label_entities('Zen Household Cabinet') | select('match', 'sensor\\.') | list | first | default('', true) -%}
+          {{ CABS.cabinet_drawer_value_mounted(_hh, 'room_control/<room>', 'Auto') | from_json if _hh != '' else 'Auto' }}
         options: >-
-          {%- set _rcm_vars = state_attr('sensor.zenos_default_household_cabinet', 'variables') | default({}, true) -%}
-          {%- set _rcm_entry = _rcm_vars.get('room_control_manager', {}) if _rcm_vars is mapping else {} -%}
-          {%- set _rcm_raw = _rcm_entry.get('value') if _rcm_entry is mapping else none -%}
-          {%- set _rcm = (_rcm_raw | from_json) if (_rcm_raw is string and _rcm_raw not in ['', none]) else (_rcm_raw if _rcm_raw is mapping else {}) -%}
-          {%- set _rcm_cur = (_rcm.get('<room>') | default('Auto', true)) if _rcm is mapping else 'Auto' -%}
+          {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+          {%- set _hh = label_entities('Zen Household Cabinet') | select('match', 'sensor\\.') | list | first | default('', true) -%}
+          {%- set _rcm_cur = CABS.cabinet_drawer_value_mounted(_hh, 'room_control/<room>', 'Auto') | from_json if _hh != '' else 'Auto' -%}
           {%- if _rcm_cur == 'Hold' -%}
             {{ ['Hold', 'Auto', 'Vacant', 'Paused', 'Asleep'] }}
           {%- else -%}
             {{ ['Auto', 'Vacant', 'Occupied', 'Engaged', 'Asleep', 'Hold', 'Paused', 'Automation', 'Cleaning'] }}
           {%- endif -%}
         select_option:
-          - action: script.zen_dojotools_event_emitter
+          - action: script.zen_dojotools_room_manager
             data:
-              mode: emit
-              component: room_manager
-              kind: room_control_request
-              severity: info
-              summary: "<room> control set to {{ option }}"
-              metadata:
-                room: <room>
-                requested: "{{ option }}"
-                source: human
+              mode: room_control_set
+              area: <room>
+              room_control_state: "{{ option }}"
+              caller_token: "<room>_control_manager_select"
   - use_blueprint:
       path: zenos/room_state.yaml
       input:

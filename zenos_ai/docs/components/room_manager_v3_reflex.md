@@ -94,40 +94,46 @@ never requires touching either file.
    declaration** — it's a template `select`, not an `input_select` helper
    like the legacy `room_control` it replaced (see §22 "Full Disconnect"
    for why the swap happened). Its state comes from the household
-   cabinet, not from HA's own entity storage — picking an option doesn't
-   set the state directly, it fires an event and the dispatch script
-   does the actual write, so validation (e.g. Hold's restricted exit
-   list) lives in exactly one place instead of being duplicated wherever
-   something wants to change a room's control value:
+   cabinet (found by its `Zen Household Cabinet` label), not from HA's own
+   entity storage, and picking an option doesn't set the state directly: it
+   calls `room_control_set`, which does the write. The `template:` item has
+   its own trigger, so the select re-reads whenever the household cabinet
+   changes or Home Assistant starts. The options list is where the "Hold can
+   only exit to these five values" rule is enforced: while the current value
+   is `Hold` the select offers only Hold, Auto, Vacant, Paused and Asleep.
+   `room_control_set` itself only checks that the value is one of the nine
+   valid states:
    ```yaml
    template:
-     - select:
-         - name: "<Room> Control Manager"
-           unique_id: <room>_control_manager_cab
-           options:
-             - Auto
-             - Vacant
-             - Occupied
-             - Engaged
-             - Asleep
-             - Hold
-             - Paused
-             - Automation
-             - Cleaning
+     - trigger:
+         - trigger: state
+           entity_id: sensor.zenos_default_household_cabinet
+         - trigger: homeassistant
+           event: start
+       select:
+         - name: "<Room Title> Control Manager"
+           unique_id: <room>_control_manager_cab_select
+           icon: mdi:tune
            state: >-
              {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
-             {%- set hh = (label_entities('Zen Household Cabinet') | select('match', 'sensor\\.') | list | first) | default('', true) -%}
-             {%- set drawer = CABS.cabinet_drawer_value_mounted(hh, 'room_control_manager', {}) | from_json({}) -%}
-             {{ drawer.get('<room>', 'Auto') }}
+             {%- set _hh = label_entities('Zen Household Cabinet') | select('match', 'sensor\\.') | list | first | default('', true) -%}
+             {{ CABS.cabinet_drawer_value_mounted(_hh, 'room_control/<room>', 'Auto') | from_json if _hh != '' else 'Auto' }}
+           options: >-
+             {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+             {%- set _hh = label_entities('Zen Household Cabinet') | select('match', 'sensor\\.') | list | first | default('', true) -%}
+             {%- set _rcm_cur = CABS.cabinet_drawer_value_mounted(_hh, 'room_control/<room>', 'Auto') | from_json if _hh != '' else 'Auto' -%}
+             {%- if _rcm_cur == 'Hold' -%}
+               {{ ['Hold', 'Auto', 'Vacant', 'Paused', 'Asleep'] }}
+             {%- else -%}
+               {{ ['Auto', 'Vacant', 'Occupied', 'Engaged', 'Asleep', 'Hold', 'Paused', 'Automation', 'Cleaning'] }}
+             {%- endif -%}
            select_option:
-             - event: zen_event
-               event_data:
-                 event:
-                   kind: room_control_request
-                   metadata:
-                     room: <room>
-                     requested: "{{ option }}"
-                     source: manual
+             - action: script.zen_dojotools_room_manager
+               data:
+                 mode: room_control_set
+                 area: <room>
+                 room_control_state: "{{ option }}"
+                 caller_token: "<room>_control_manager_select"
    ```
    Then tag the entity itself with two labels: `room_control_manager` and
    the room's own label (same as everything else in this system). The
