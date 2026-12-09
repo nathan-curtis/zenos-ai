@@ -148,24 +148,28 @@ never requires touching either file.
    sequenceDiagram
        participant You as Human / AI
        participant Select as select.<room>_control_manager
-       participant Bus as zen_event bus
-       participant Dispatch as zen_room_manager_dispatch
-       participant Cabinet as Household Cabinet<br/>drawer: room_control_manager
+       participant RM as zen_dojotools_room_manager<br/>mode=room_control_set
+       participant Cabinet as Household Cabinet<br/>key: room_control/<area>
        participant Sensor as sensor.<room>_state
 
        You->>Select: pick "Asleep"
-       Select->>Bus: fire zen_event<br/>kind=room_control_request<br/>{room, requested: Asleep}
-       Bus->>Dispatch: reflex_event trigger
-       Dispatch->>Dispatch: validate against allowed<br/>exits for current value
-       Dispatch->>Cabinet: upsert {<room>: Asleep}
-       Cabinet-->>Select: state: template re-reads drawer
-       Select-->>Sensor: states(room_control_manager select) = Asleep
+       Select->>RM: select_option calls room_control_set<br/>{area, room_control_state}
+       RM->>RM: validate the value, check the cert,<br/>live ack to clear Paused
+       RM->>Cabinet: write the room's own key
+       RM->>Sensor: zen_room_refresh {room}
        Sensor-->>Sensor: manual override tier wins,<br/>state = asleep
    ```
    The select never writes its own state — it only ever asks. Everything
-   that actually changes state goes through the dispatch script, which
-   is what keeps the "Hold can only exit to these five values" rule
-   (Architecture §25.7) enforced in one place instead of every caller having to know it.
+   that actually changes state goes through
+   `zen_dojotools_room_manager mode=room_control_set`, the one choke point.
+   It validates the value, and it requires `zenos.room.behavior_control` for
+   every write of a value other than Paused. Clearing a room out of Paused
+   additionally needs a live acknowledgement and `zenos.room.control_override`;
+   both are required. It writes the room's own `room_control/<area>` key (a
+   per-room key, so two writes never race over one shared drawer) and then
+   fires `zen_room_refresh` so the sensor recomputes at once. The older
+   path, a `zen_event` of kind `room_control_request` handled by the dispatch
+   automation, is no longer what shipped room files use.
 
 2. **Deploy the state sensor** via the shared template blueprint:
    ```yaml
@@ -179,11 +183,18 @@ never requires touching either file.
            trigger_entities:
              - <every entity this room's cascade reads — see below>
    ```
-   `trigger_entities` is the authoritative live-reactivity list — anything
-   tagged for this room but missing from here will not cause the sensor to
-   re-evaluate when it changes. Include every signal entity, every timer,
-   every latch, the `room_control_manager` select, and every duration
-   input_number you declared in step 1.
+   Signals of the covered classes (`motion`, `occupied`, `bed_occupancy`,
+   `engaged`, `wasp_door`, `window`, `garage_door` and window coverings) are
+   matched automatically: the sensor has purpose triggers scoped by the
+   room's own label, so they need no entry here. `trigger_entities` is the
+   list for everything else, and a class outside the covered set will not
+   cause the sensor to re-evaluate unless it is listed: `asleep`,
+   `asleep_hold`, `hold`, the latches, `hvac_vent`, `vent_temperature`,
+   `zone_presence`, the room timer, the control select, `entertaining_hold`,
+   `guest_hold`, `autosleep_schedule`, and every duration input_number you
+   declared in step 1. (Home Assistant's state trigger cannot take a label,
+   which is why those still need a literal list.) `zen_dojotools_room_manager
+   mode=trigger_audit` shows which is which for a room.
 
 3. **Apply labels.** This is the entire "configuration" surface:
 
@@ -355,9 +366,10 @@ whole-home rollup) and both advisory-only — neither ever auto-applies
 anything, `confirm_action` has no effect on either:
 
 **`trigger_audit`** — per-class `tagged_wired` vs `tagged_gap`. Separates
-classes covered by a purpose-trigger platform (motion/door/lock/media/
-window/garage_door/cover — matched automatically via `target: label_id`,
-no explicit listing needed) from classes that still require the entity to
+classes covered by a purpose-trigger platform (motion, occupied,
+bed_occupancy, engaged, wasp_door, window, garage_door and window
+coverings — matched automatically via `target: label_id`, no explicit
+listing needed) from classes that still require the entity to
 be listed in `trigger_entities` by hand for the sensor to react to it.
 
 **`coverage_map`** — the unified room-readiness view: `label_discover`'s
@@ -420,10 +432,14 @@ on `reflex_wire`'s own candidate-scan read side.
 ## Troubleshooting
 
 **"Room sensor never leaves vacant"**
-Check `trigger_entities` on the room's `room_state.yaml` blueprint call —
-if the signal entity isn't listed there, the sensor won't re-evaluate when
-it changes. A bare label retag is not enough; the entity must be in the
-trigger list.
+Check the signal's class. A covered class (`motion`, `occupied`,
+`bed_occupancy`, `engaged`, `wasp_door`, `window`, `garage_door`, window
+coverings) needs only its class label and the room's own label; the sensor
+reacts through its purpose triggers. Any other class also has to be listed in
+`trigger_entities` on the room's `room_state.yaml` blueprint call, because a
+label alone can't wake the sensor for it. Run
+`zen_dojotools_room_manager mode=trigger_audit area=<room>` to see
+`tagged_wired` against `tagged_gap` per class.
 
 **"Room control resets itself after I set it to Automation"**
 That's `control_burnout` doing its job — a burnout timer tagged for this

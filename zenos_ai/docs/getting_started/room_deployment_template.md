@@ -53,7 +53,12 @@ covers the one-time part that isn't.
    nothing else. See the operator's manual §6/§8 worked examples for what
    real rooms actually keep vs. drop.
 5. **Fill in `trigger_entities:`** — every real sensor/media_player/timer/
-   helper you want this room's state to react to. Run
+   helper you want this room's state to react to. Signals of the classes
+   `motion`, `occupied`, `bed_occupancy`, `engaged`, `wasp_door`, `window`,
+   `garage_door` and window coverings also wake the sensor through
+   label-scoped purpose triggers, but everything else (timers, latches,
+   `hold`, `asleep_hold`, the control select, and so on) is reached only
+   through this list, so keep it complete. Run
    `mode=label_discover area=<room>` first to find real candidates rather
    than guessing entity_ids.
 6. **If you added `child_rooms:`**, list the child's own state sensor
