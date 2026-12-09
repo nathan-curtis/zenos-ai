@@ -133,7 +133,7 @@ Reads the `zen_identity_manifest` drawer from the household cabinet. Returns the
 
 Returns the canonical `{status, mode, tool, result, system_message, caller_token}` shape, separating execution outcome (`status` — did the call itself succeed, always `success` or `error`) from domain-level state (which lives inside `result`, unchanged from whatever the tool itself computed).
 
-**Adoption:** as of 2026.10.0 most DojoTools/AdminTools scripts and plugin tools return this shape from their single exit (the cadillac single-exit pass). Not yet enveloped: `zen_dojotools_query`/`inspect`/`index`, `zen_dojotools_identity`, `zen_dojotools_filecabinet`, `zen_dojotools_ha_log_viewer`, `zen_dojotools_event_emitter`, `zen_admintools_toolscan`, `zen_dojotools_inventory`, `zen_dojotools_kitchen`, `zen_dojotools_rolodex`, `zen_codex_finance_depreciation`, and the `zen_stack_battery`/`crm`/`depreciation`/`firefly`/`media`/`paperless`/`radar` providers. Sutras (`zen_sutra_*`) are internal adapters and stay exempt. Check a tool's own reference page before assuming either shape. **Callers that read a tool's response through `response_variable` must read domain fields from `.result`**, not the top level. A tool that forwards another tool's response as its own (e.g. `persona_editor` delegating to `certadmin`, `zen_dojotools_kitchen case=sync_now` delegating to `kitchen_sync`) unwraps `.result` first, so its own callers never see a double envelope.
+**Adoption:** as of 2026.10.0 most DojoTools/AdminTools scripts and plugin tools return this shape from their single exit (the cadillac single-exit pass). Not yet enveloped: `zen_dojotools_query`/`inspect`/`index`, `zen_dojotools_identity`, `zen_dojotools_filecabinet`, `zen_dojotools_ha_log_viewer`, `zen_dojotools_event_emitter`, `zen_dojotools_scheduler`, `zen_dojotools_act_emitter`, `zen_admintools_cabinet_writer`, `zen_admintools_toolscan`, `zen_dojotools_inventory`, `zen_dojotools_kitchen`, `zen_dojotools_rolodex`, `zen_codex_finance_depreciation`, and the `zen_stack_battery`/`crm`/`depreciation`/`firefly`/`media`/`paperless`/`radar` providers. Sutras (`zen_sutra_*`) are internal adapters and stay exempt. Check a tool's own reference page before assuming either shape. **Callers that read a tool's response through `response_variable` must read domain fields from `.result`**, not the top level. A tool that forwards another tool's response as its own (e.g. `persona_editor` delegating to `certadmin`, `zen_dojotools_kitchen case=sync_now` delegating to `kitchen_sync`) unwraps `.result` first, so its own callers never see a double envelope.
 
 Lives in `zen_os_1.jinja` deliberately, not a standalone macro file — this file is already a hard dependency for the prompt itself and for Flynn, so importing it for the envelope shape adds zero *new* failure edge for R0/debug tools. This matters because a broken or missing `{% import %}` target in HA Jinja is **not soft** — it raises a raw exception that kills the entire MCP call outright (`TemplateNotFound`, not a JSON `status: error` response), and config-check does not catch this at deploy time.
 
@@ -149,6 +149,22 @@ Lives in `zen_os_1.jinja` deliberately, not a standalone macro file — this fil
   "caller_token": ""
 }
 ```
+
+### entry_gate(user_id, tool, mode) — The Onboarding Gate
+
+*(2026.11.0)* The gate at the top of every agent-facing tool. An agent that does not hold `zenos.agent.basic` (a human approved it at the start of Flynn's onboarding) can only say it is here: `help`, `tool_manifest`, `kfc_manifest`, onboarding itself, and the path a cert request travels. A call no user started (boot, Flynn's bootstrap, automations: `context.user_id` empty) is internal and passes, the same rule the admin door uses.
+
+| Argument | Meaning |
+|---|---|
+| `user_id` | `context.user_id` of the call (`''` when none) |
+| `tool` | The script name, for example `zen_dojotools_filecabinet` |
+| `mode` | The resolved mode, after the tool's own defaulting |
+
+It returns JSON `{pass, reason, next_step, log}`. `log` is the fixed line the tool writes to `system_log` (logger `zen_entry_gate`) when it refuses: it carries no timestamp, so repeats group into one entry with a count. See [the backstage pass](../getting_started/security_certification_manual.md#25-the-backstage-pass-zenosagentbasic).
+
+### os_version() — Release Marker
+
+Returns JSON `{version, tag, tag_number}`, for example `{"version": "2026.12.0", "tag": "rc", "tag_number": 1}`. It is the one place the release badge lives; the prompt header and the health report read it.
 
 ### resolve_identity_fields(raw) — Shared Identity Extractor
 
@@ -288,7 +304,7 @@ All drawer reads use `zenos_cabinets.jinja` macros internally — `CABS.cabinet_
 
 | Import | Alias | Purpose |
 |--------|-------|---------|
-| `zenos_ai/command_interpreter.jinja` | `command_interpreter` | `~COMMANDS~` dispatch engine — **retired** in 4.5.5; replaced by `zen_dojotools_library` + KFC. Import retained for compatibility only. |
+| `zenos_ai/command_interpreter.jinja` | `command_interpreter` | `~COMMANDS~` dispatch engine — **retired** in 4.5.5 and the file is gone; replaced by `zen_dojotools_library` + KFC. Nothing imports it. |
 | `zenos_ai/flynn_onboarding.jinja` | `flynn` | Flynn persistent notification surface |
 | `zenos_ai/zenos_cabinets.jinja` | `CABS` | All cabinet drawer I/O — the canonical safe-read layer |
 
@@ -477,6 +493,10 @@ trust
 
 
 The template engine is the bridge between raw sensor state and a living agentic persona.
+
+**Other macros in this file.** `zen_os_1.jinja` also defines `agent_context_loader`, `agent_queue_inject`, `classify`, `compact_overview`, `console_check_bridge`, `dojo_kungfu_meta`, `dojo_loader`, `essence_defaults`, `identity_cab_to_id_card`, `identity_redact`, `index_loader`, `logon_prompt`, `priority_inject_message`, `prompt_header`, `render_wake_from_essence`, `root_index`, `system_cabinet_drawers_raw`, `zen_drawer`, `zen_health_block` and `zen_health_status`. They are not described on this page yet; read the macro in the file.
+
+---
 
 If essence is the soul,
 the cabinet is the brain,

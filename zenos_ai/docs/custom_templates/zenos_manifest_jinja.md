@@ -238,6 +238,17 @@ Lens fields (`consumes`, `returns`, `failure_policy`, etc.) are only present whe
 
 ---
 
+## `MF.tool_roots_reply(manifest_json, about)` — Bare-Call Answer
+
+A tool's answer to a bare call (no mode, no input). It reuses the tool's own `tool_manifest`: the question-word keys of its `modes` map (`who`, `what`, `when`, `where`, `where_room`, `route`, `emergency`, `why`, `how`, `relate`, `labels`, `belongs`, `may`, `knowledge`, `read`, `find`) are its roots, each mapped to a real mode (a key whose value is a description rather than a mode name is its own mode). Small on purpose: the global question-word map is on the agent's Roots line, so it isn't repeated here.
+
+- **A tool that declares roots** answers `{status: ok, mode: roots, tool, about, roots, more}`, where `more` points to `mode=help` for every mode and its fields.
+- **Any other tool** answers `{status: help, mode: help, tool, about, modes, more}`: help, never an action. Nothing runs without a mode.
+
+`about` is a short label for the answer; when empty the manifest's `display_name` is used for the help form.
+
+---
+
 ## Usage Example
 
 Minimal Level 1 call from a tool's `tool_manifest` mode branch:

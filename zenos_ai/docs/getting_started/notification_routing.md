@@ -1,6 +1,6 @@
 # ZenOS-AI: Notification Routing Guide
 
-> **Version:** 2026.10.0 'Tron' | **Last Updated:** Sep 2026
+> **Version:** 2026.12.0 | **Last Updated:** Dec 2026
 
 ---
 
@@ -123,7 +123,7 @@ zen_dojotools_postman
 
 Check the notification arrives on your target device. If it doesn't:
 
-1. Run `mode: resolve` first — it returns what would happen without dispatching. Check `tier`, `channels`, `push_targets`, and `resolved_push_service`.
+1. Run `mode: resolve` first — it returns what would happen without dispatching. Check `would_dispatch`, `blocked_by` (it says which gate stopped it, such as `house_sleep_gate`), `tier`, `channels` and `target`.
 2. Verify `notify.admin_devices` (or your target service) works via Developer Tools → Actions directly.
 3. Check `sensor.zen_default_user_cabinet_resolved` has a `postman_profile` drawer with `push_targets` set.
 

@@ -1,6 +1,6 @@
 # Concepts — The Words You'll Keep Seeing
 
-> **Version:** 2026.10.0 'Tron'
+> **Version:** 2026.12.0
 
 *A plain-language reference for the recurring cast of names and terms in these docs. Read it straight through once, or jump back to it whenever a doc says "see Concepts."*
 
@@ -39,6 +39,14 @@ A **Kata** is a short, structured summary the system writes about something that
 ## Room Manager v3 and REFLEX
 
 The map above only tells the system *where* things are — it doesn't say what's happening in them. **Room Manager v3** is a separate, always-running layer that tracks each room's actual live status (Vacant, Occupied, Engaged, Asleep, or Hold) from real signals like motion, doors, and media playing, updated continuously rather than on a fixed schedule. **REFLEX** watches those status changes and reacts to them automatically — firing the right lighting scene, for example — without your AI needing to actively decide anything each time. See the [Room Manager v3 & REFLEX manual](room_manager_operators_manual.md) for the full picture; OOBE sets this up but doesn't walk you through it conversationally.
+
+## Certifications and the backstage pass
+
+A **certification** (a "cert") is a permission your AI holds for one kind of action: turning on lights, changing a schedule, reading private data for a background summary. Everyday ones are granted in a few bundles; the sensitive ones ask you for a yes on your phone, every time. Certs also expire and are renewed on purpose, with your approval. The very first one is the **backstage pass** (`zenos.agent.basic`): until you approve your agent for it at the start of onboarding, its tools answer only with help. See the [Security & Certification manual](security_certification_manual.md).
+
+## Oracle
+
+**Oracle** answers small yes-or-no questions about the house ("has the forecast changed enough to matter?") so ZenOS doesn't have to write a whole new summary every time. It judges and never acts, and it's off until you turn on decision mode, which your AI can't reach. See the [Oracle readme](../scripts/zen_dojotools_oracle_readme.md).
 
 ## CabCeption
 

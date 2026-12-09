@@ -53,9 +53,9 @@ All macros return a **JSON string**. Chain with `| from_json()` to get a native 
 
 | Macro | Returns | Description |
 |-------|---------|-------------|
-| `cabinet_list_from_label(label)` | JSON array of entity IDs | All `sensor.*` entities with the given HA label |
-| `cabinet_id_from_label(label, default='')` | String entity ID | First `sensor.*` entity for the label, or `default` |
-| `cabinet_id_from_slot(slot, default='')` | String entity ID | Resolves a ZenOS slot name (`dojo`, `kata`, `household`, etc.) to an entity ID via `zenos_health.jinja` |
+| `cabinet_list_from_label(cabinet_label)` | JSON array of entity IDs | All `sensor.*` entities with the given HA label |
+| `cabinet_id_from_label(cabinet_label, default_return='')` | String entity ID | First `sensor.*` entity for the label, or `default_return` |
+| `cabinet_id_from_slot(cabinet_slot, default_return='')` | String entity ID | Resolves a ZenOS slot name (`dojo`, `kata`, `household`, etc.) to an entity ID via `zenos_health.jinja` |
 
 ---
 
@@ -64,7 +64,7 @@ All macros return a **JSON string**. Chain with `| from_json()` to get a native 
 | Macro | Returns | Description |
 |-------|---------|-------------|
 | `cabinet_variables(entity_id, fallback={})` | JSON object | Full `variables` attribute dict from the cabinet. Safe — returns `fallback` if entity is unavailable or `variables` is not a mapping |
-| `cabinet_variables_from_label(label)` | JSON object | Resolves label → entity, then returns `cabinet_variables()` |
+| `cabinet_variables_from_label(cabinet_label)` | JSON object | Resolves label → entity, then returns `cabinet_variables()` |
 
 **Example:**
 ```jinja
