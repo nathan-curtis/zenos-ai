@@ -1,8 +1,8 @@
 # ZenOS-AI Media Manager (NyxMau5)
 
-**Version:** 6.7.0
+**Version:** 6.8.0
 
-> **2026.12.0 (6.6.6 to 6.7.0):** `resolve_debug` and the whole-home `discover` say what each player is and flag role conflicts, and a request for one room can no longer wake an AVR zone on another floor. See [Role diagnostics](#role-diagnostics) and [Zone-safe routing](#zone-safe-routing).
+> **2026.12.0 (6.6.6 to 6.8.0):** `resolve_debug` and the whole-home `discover` say what each player is and flag role conflicts, and a request for one room can no longer wake an AVR zone on another floor. See [Role diagnostics](#role-diagnostics) and [Zone-safe routing](#zone-safe-routing). When a request names an `intent` (listen, watch, announce) with no `entity_id` and no player in the room carries that intent label, the call still works through the room's fallback chain and also returns a `commissioning_advisory`: what it resolved to and how, what still works, and the safe next read (`resolve_debug` for that room and intent). It is read only and labels nothing.
 **Script:** `zen_dojotools_media_manager`
 **Codename:** NyxMau5
 

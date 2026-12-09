@@ -1,6 +1,6 @@
-# Zen DojoTools Oracle — v1.0.0
+# Zen DojoTools Oracle — v1.0.1
 
-> **2026.12.0 (0.18.0 to 1.0.0):** the decision service is feature complete for 2026.12. [Compose](#compose) short-circuits, a decision can take earlier decisions as [context](#decisions-as-context), a component you author can carry a [plan](#plan-templates) instead of questions and run it unattended, plans share one [hourly call budget](#the-call-budget), a choice can take its options from its host ([host options](#host-options)), and `mode=ports` lists what each template takes and gives ([ports](#ports)).
+> **2026.12.0 (0.18.0 to 1.0.1):** the decision service is feature complete for 2026.12. [Compose](#compose) short-circuits, a decision can take earlier decisions as [context](#decisions-as-context), a component you author can carry a [plan](#plan-templates) instead of questions and run it unattended, plans share one [hourly call budget](#the-call-budget), a choice can take its options from its host ([host options](#host-options)), and `mode=ports` lists what each template takes and gives ([ports](#ports)). The `zenos.oracle` counter line ends with `usage_basis`: `estimated` (the evaluator model answered and the token count is an estimate), `unknown` (the evaluator call was dispatched but gave no usable answer, so `tokens=0` is a placeholder, not a measurement) or `not_attempted` (no call was made: a switch, cert or config refusal before dispatch, or a deterministic or cached answer).
 
 > **2026.12.0 (0.17.2):** `mode=help` lists `compose` with its grammar, the check-versus-execute split, the level 3 gate and the limits.
 

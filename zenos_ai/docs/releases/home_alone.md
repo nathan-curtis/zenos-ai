@@ -310,11 +310,11 @@ What the house does while the Boss is out. Each one is off until you turn it on,
 
 ### Inventory (Grocy plugin)
 
-- **Inventory 5.10.0 to 5.18.4 (Grocy plugin):** `receipt_intake`; `bulk_stock_add` checks every line before it writes; `stock_bbd_audit` and `stock_waste_expired` (paged); `product_unit_audit` and `product_unit_repair`; `bulk_location_move` reads each product back and reports moved, failed or unverified; paged reads for large inventories; and `provision_bom` books no stock unless you ask for it (`seed_stock`). See [Inventory](../plugins/grocy.md).
+- **Inventory 5.10.0 to 5.18.6 (Grocy plugin):** `receipt_intake`; `bulk_stock_add` checks every line before it writes; `stock_bbd_audit` and `stock_waste_expired` (paged); `product_unit_audit` and `product_unit_repair`; `bulk_location_move` reads each product back and reports moved, failed or unverified; paged reads for large inventories; and `provision_bom` books no stock unless you ask for it (`seed_stock`). `catalog_find_product` answers `[]` for no match and the candidate list for several, with a `resolution` key that says which. See [Inventory](../plugins/grocy.md).
 
 ### Media Manager and Timekeeper
 
-- **Media Manager 6.7.0:** a request for one room can no longer wake an AVR zone on another floor (`zone_unsafe`; `allow_cross_zone` or an `entity_id` overrides), `zone_plan` shows the plan, and `resolve_debug` and `discover` flag mis-labelled rooms. See [Media Manager](../components/media_manager.md#zone-safe-routing).
+- **Media Manager 6.7.0 to 6.8.0:** a request for one room can no longer wake an AVR zone on another floor (`zone_unsafe`; `allow_cross_zone` or an `entity_id` overrides), `zone_plan` shows the plan, and `resolve_debug` and `discover` flag mis-labelled rooms. A request that names an intent in a room with no player labelled for it still works and now returns a `commissioning_advisory` with the safe next read. See [Media Manager](../components/media_manager.md#zone-safe-routing).
 - **Timekeeper 1.6.1 to 1.7.0:** native satellite timer lists (`name=timer_list.<entity>`) on Home Assistant 2026.12 or later. Helper timers are unchanged, and a running timer's countdown is worked out from when it finishes instead of read from an attribute Home Assistant leaves at the full duration.
 
 ### Postman
@@ -338,7 +338,7 @@ What the house does while the Boss is out. Each one is off until you turn it on,
 
 ### Oracle, Scribe and acts
 
-- **Oracle 1.0.0 (new, preview, off by default):** typed judgments through Home Assistant's `ai_task.evaluate`. 35 templates across eight components (Room Manager, Weather, Spa Master, Service Desk, Taskmaster, Autovac, and Plant's water and electrical), each naming its own outcomes, plus `ask` for an agent's own questions. One question can tell you whether a room is occupied, whether something is wrong and who is likely there. The same question about an unchanged room uses no model, every decision is logged with how it was answered, and an oracle-lens lookup lists what you can ask. `compose` checks, costs and runs a plan that combines decisions with Index's own set grammar. Oracle judges and never acts itself. It sits behind the operator's decision switch, `zenos.decision.use` and each component's decision cert (`zenos.decision.component.<component>`). See [Oracle](../scripts/zen_dojotools_oracle_readme.md#the-hosts) and [the story](#an-oracle-in-a-pear-tree).
+- **Oracle 1.0.1 (new, preview, off by default):** typed judgments through Home Assistant's `ai_task.evaluate`. 35 templates across eight components (Room Manager, Weather, Spa Master, Service Desk, Taskmaster, Autovac, and Plant's water and electrical), each naming its own outcomes, plus `ask` for an agent's own questions. One question can tell you whether a room is occupied, whether something is wrong and who is likely there. The same question about an unchanged room uses no model, every decision is logged with how it was answered, and an oracle-lens lookup lists what you can ask. `compose` checks, costs and runs a plan that combines decisions with Index's own set grammar. Oracle judges and never acts itself. It sits behind the operator's decision switch, `zenos.decision.use` and each component's decision cert (`zenos.decision.component.<component>`). See [Oracle](../scripts/zen_dojotools_oracle_readme.md#the-hosts) and [the story](#an-oracle-in-a-pear-tree).
 - **Decisions you author (Scribe 5.17.0 to 5.23.0):** a component can carry a decision. It starts off, enabling it is your approval (and asks for its certs), the Scheduler asks it before the component's summary, and any edit turns it off until you approve again. See [Scribe](../scripts/zen_dojotools_scribe_readme.md#decision-v5170).
 - **Plans that run on their own (Oracle 1.0.0, Scribe 5.23.0):** a component you author can carry a plan of decisions instead of questions. The stored, approved plan runs unattended under the agent that approved it, and its answer can hand an act to the gated act path, which previews unless you turned live acts on. Plans share one hourly call budget (`compose_calls_per_hour`, 60 by default), stop asking once the answer is settled, and `mode=ports` lists what each decision takes and gives. See [Oracle](../scripts/zen_dojotools_oracle_readme.md#plan-templates).
 - **Decision-picked acts (Act Emitter 1.0.0, Ninja 5.12.0, Autovac act):** an approved decision can pick one room for the vacuum to clean. It goes through the same gates as a summary's act and is a preview until you turn live acts on for that component, on your phone. The Ninja's own direct acts now go through the same [act emitter](../scripts/zen_dojotools_act_emitter_readme.md).
@@ -373,10 +373,10 @@ What the house does while the Boss is out. Each one is off until you turn it on,
 
 ### SystemTools
 
-- **SystemTools 5.4.3 to 5.8.2:**
+- **SystemTools 5.4.3 to 5.9.0:**
   - the health report tells a Spook that failed to load from one that isn't installed;
   - it names the security watchers and any disabled automation, and lists advisory `log_findings` for known recurring log noise;
-  - `ha_log_viewer` says whether it matched, how many lines and over what range, and that rotated logs aren't searched.
+  - `ha_log_viewer` says whether it matched, how many lines and over what range, and that rotated logs aren't searched, and `mode=search` honors `lines=N`.
 
   See [SystemTools](../scripts/zen_dojotools_systemtools_readme.md).
 
