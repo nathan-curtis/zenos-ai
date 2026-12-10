@@ -1,6 +1,6 @@
 # ZenOS-AI Firefly III Finance Component
 
-**Version:** 2.10.4 (`zen_dojotools_finance`)  
+**Version:** 2.10.5 (`zen_dojotools_finance`)  
 
 > **2026.12.0 (2.10.0 to 2.10.3):** `transaction_add`, `transaction_update` and `transfer` that really write (`confirm=true`, no `dry_run`) need `zenos.finance.transaction_write` level 1. Previews stay open, and a call no user started passes. `transaction_update` and `transfer` preview first (`confirm_required`) and refuse before any write when there is nothing to change or a category or account doesn't resolve; an update with only a category that doesn't resolve says so. `transfer` and `transaction_update` read the transaction back and answer `transaction_id`, `verified` and a plain verification line; a failed read-back is `unverified` and is never retried. The cert is in no standard bundle.
 

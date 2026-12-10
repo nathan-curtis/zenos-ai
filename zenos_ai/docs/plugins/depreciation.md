@@ -3,7 +3,7 @@
 **Files:** `packages/zenos_ai/plugins/firefly_iii/zen_codex_finance_depreciation.yaml`  
 **Scripts:** `zen_codex_finance_depreciation`, `zen_stack_depreciation`  
 **Entry point:** `zen_dojotools_finance` (MCP-exposed) — all depreciation modes route through here  
-**Version:** 1.0.5  
+**Version:** 1.0.6  
 
 ---
 
