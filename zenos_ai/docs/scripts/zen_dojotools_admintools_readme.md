@@ -1,6 +1,6 @@
 # Zen DojoTools AdminTools
 
-**Script versions** (per-script `tool_manifest`, canonical): `reset_template` 5.2.0 · `reset_labels` 1.1.0 · `cabinetadmin` 4.10.0 · `cabinetadmin_factory` 1.1.0 · `prompt_loader` 50.0 (5.21.3) · `run_repair` 5.2.0.
+**Script versions** (per-script `tool_manifest`, canonical): `reset_template` 5.2.1 · `reset_labels` 1.1.1 · `cabinetadmin` 4.10.1 · `cabinetadmin_factory` 1.1.1 · `prompt_loader` 50.0 (5.21.4) · `run_repair` 5.2.1.
 
 *Ring-2 administrative tools: component registration, cabinet repair, template management, and prompt configuration*
 
@@ -425,6 +425,7 @@ Run when a cabinet fails identity's ACL schema check (identity answers `acl_sche
 
 | Version | Change |
 |---------|--------|
+| v5.21.4 | The dependency list of each tool in this file now matches the tools it really calls (Cabinet Admin, Cabinet Admin factory, Reset Template, Reset Labels, Run Repair and the Prompt Loader). Manifest report only. |
 | v5.21.3 | `codex_registry` refuses a mode another script already claims (`mode_claimed:<case>:<key>`), except the shared housekeeping modes. |
 | v5.21.2 | The Prompt Loader reports its own script version as 50.0 in its `tool_manifest` (it still said 48.0). Report string only. |
 | v5.21.1 | `mode=versions` reads the installed Cortex however it is stored, so the check no longer answers `unreadable` for a healthy install. |

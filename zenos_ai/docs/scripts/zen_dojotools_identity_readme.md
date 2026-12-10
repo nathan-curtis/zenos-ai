@@ -1,4 +1,4 @@
-# Zen DojoTools Identity — v5.18.0
+# Zen DojoTools Identity — v5.18.1
 
 > **2026.12.0 (5.17.0 to 5.18.0):** the household and family wiring modes need a cert. `adds`, `provision` and `set_default_family` need `zenos.identity.household_admin` at level 1; `removes`, `set_principal`, `link_partners` and `unlink_partners` need it at level 2 plus a live acknowledgement; an `acl_migrate` that writes needs `zenos.system.cabinet_admin` level 1. `provision_member` checks both authorities (`household_admin` and `zenos.system.cabinet_lifecycle_control`, level 1, each against the chosen slot) before it provisions anything, so a refusal can't leave an allocated, unwired cabinet. A call no user started (boot, Flynn, automations) passes, and `confirm_action` and `force_action` are never a gate. Identity resolution only counts a held cert that is inside its validity window, so an expired grant stops satisfying a check; an entry with no dates is valid, and an unreadable date is not.
 

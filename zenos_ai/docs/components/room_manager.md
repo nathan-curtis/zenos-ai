@@ -1,6 +1,6 @@
 # ZenOS-AI Room Manager (RoomReg)
 
-**Version:** 5.35.4
+**Version:** 5.35.6
 
 > **2026.12.0 (5.32.0 to 5.35.4):** Room Manager publishes household-safe Display readouts: `room_overview` for one registered area, `rooms_overview` for one to eight areas, `room_setup_status` (the coverage map and switch status, read-only) and a house-scoped `home_overview` that leads with the v3 room states and the timer at capture, then the last fired scene. A house with no registered rooms answers `no_rooms`. See [Display](../scripts/zen_dojotools_display_readme.md). The safety-product stock read goes through Inventory.
 

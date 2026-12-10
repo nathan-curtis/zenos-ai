@@ -1,4 +1,4 @@
-# Zen DojoTool Dispatcher — v5.6.19
+# Zen DojoTool Dispatcher — v5.6.20
 
 > **2026.12.0 (5.6.18, 5.6.19):** a dispatched `zen_dojotools_filecabinet` call with `action_type` `clone` is refused (`admin_only`), because the dispatcher runs with no user behind it and the tool's own check can't see who asked. A message in a dispatched Postman or Announce call that isn't text is passed on as empty, so the tool refuses it cleanly.
 

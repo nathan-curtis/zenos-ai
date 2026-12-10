@@ -1,4 +1,4 @@
-# Zen DojoTools Camera — v5.6.0
+# Zen DojoTools Camera — v5.6.1
 
 > **2026.12.0 (5.6.0):** `look` and `scan` ask for the model-spend capability `zenos.inference.vision` before the model call. It is logged until `seed_cert_mode` is on enforce, then the call is refused with `inference_not_granted`. See the [certification manual](../getting_started/security_certification_manual.md).
 

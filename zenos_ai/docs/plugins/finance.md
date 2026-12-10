@@ -3,7 +3,7 @@
 **File:** `packages/zenos_ai/plugins/firefly_iii/firefly_iii.yaml`  
 **Scripts:** `zen_dojotools_finance` (MCP-exposed), `zen_stack_firefly`, `zen_root_firefly`  
 **Codex files:** `zen_codex_finance_depreciation.yaml`, `zen_codex_finance_cogs.yaml` (same folder)  
-**Version:** 2.10.3  
+**Version:** 2.10.4  
 
 ---
 

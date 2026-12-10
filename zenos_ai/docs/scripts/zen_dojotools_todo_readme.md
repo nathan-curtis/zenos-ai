@@ -1,4 +1,4 @@
-# Zen DojoTools ToDo — v5.6.2
+# Zen DojoTools ToDo — v5.6.3
 
 > **2026.12.0 (5.6.2):** the generic reads (every list under a label, and one list with a wildcard) ask Home Assistant for both open and completed items and filter afterwards, so a read for status `completed` no longer comes back empty. This fixes the wrapper only; the Microsoft To Do integration itself reports its own completion state.
 

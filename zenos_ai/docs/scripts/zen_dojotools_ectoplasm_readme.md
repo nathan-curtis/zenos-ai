@@ -1,4 +1,4 @@
-# Zen DojoTools Ectoplasm — v6.8.2
+# Zen DojoTools Ectoplasm — v6.8.3
 
 > **2026.12.0 (6.8.2):** `repair_remove` reads the real repair list. It matches an id exactly or as a repair this tool created, answers `not_found` for an unknown id (it used to say success) and reads the result back (`removed: true`, or error `not_removed`). A repair another integration raised on its own can't be removed this way: it answers `not_removable` and says to fix the cause or ignore it in the UI.
 

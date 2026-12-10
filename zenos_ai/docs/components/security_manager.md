@@ -1,6 +1,6 @@
 # ZenOS-AI Security Manager
 
-**Version:** 5.34.3
+**Version:** 5.34.4
 
 > **2026.12.0 (5.34.3):** indoor motion and presence sensors that read on are occupancy, not openings. The rollup counts them as `open_while_armed` only when the panel is `armed_away` or `armed_vacation`; in `armed_home` and `disarmed` they are dropped from the attention rows (readiness still lists them for arming). Every other open sensor, a triggered or pending panel, and any sensor whose type isn't known to be motion or presence still alert. The Ninja prompt carries the same rule.
 
