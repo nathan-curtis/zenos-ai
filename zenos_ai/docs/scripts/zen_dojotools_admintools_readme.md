@@ -1,6 +1,6 @@
 # Zen DojoTools AdminTools
 
-**Script versions** (per-script `tool_manifest`, canonical): `reset_template` 5.2.0 · `reset_labels` 1.1.0 · `cabinetadmin` 4.10.0 · `cabinetadmin_factory` 1.1.0 · `prompt_loader` 50.0 (5.21.1) · `run_repair` 5.2.0.
+**Script versions** (per-script `tool_manifest`, canonical): `reset_template` 5.2.0 · `reset_labels` 1.1.0 · `cabinetadmin` 4.10.0 · `cabinetadmin_factory` 1.1.0 · `prompt_loader` 50.0 (5.21.2) · `run_repair` 5.2.0.
 
 *Ring-2 administrative tools: component registration, cabinet repair, template management, and prompt configuration*
 
@@ -425,6 +425,7 @@ Run when a cabinet fails identity's ACL schema check (identity answers `acl_sche
 
 | Version | Change |
 |---------|--------|
+| v5.21.2 | The Prompt Loader reports its own script version as 50.0 in its `tool_manifest` (it still said 48.0). Report string only. |
 | v5.21.1 | `mode=versions` reads the installed Cortex however it is stored, so the check no longer answers `unreadable` for a healthy install. |
 | v5.21.0 | prompt_loader 50.0: cortex 50 (True North) is cortex 49 with the `GetLiveContext` guidance rewritten (see the version table). Slots 50, 49 and 48 (46 retired). |
 | v5.20.0 | `prompt_loader mode=seed_cert_mode` reads `seed_requirements` and `seed_components` from `cert_audit`; the `zenos_agent_parity` bundle is retired. `enforce` asks once per stock bundle that holds a missing cert: onboarding (read certs, stages `is`), background (model spend, `isc`), autonomous (emit, `ise`). Status and apply answers use `seed_certs`, `seed_missing`, `seed_asked` and `seed_asks`. |
