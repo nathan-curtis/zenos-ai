@@ -1,8 +1,8 @@
 # ZenOS-AI Firefly III Finance Component
 
-**Version:** 2.10.2 (`zen_dojotools_finance`)  
+**Version:** 2.10.3 (`zen_dojotools_finance`)  
 
-> **2026.12.0 (2.10.0 to 2.10.2):** `transaction_add`, `transaction_update` and `transfer` that really write (`confirm=true`, no `dry_run`) need `zenos.finance.transaction_write` level 1. Previews stay open, and a call no user started passes. `transaction_update` and `transfer` preview first (`confirm_required`) and refuse before any write when there is nothing to change or a category or account doesn't resolve; an update with only a category that doesn't resolve says so. `transfer` and `transaction_update` read the transaction back and answer `transaction_id`, `verified` and a plain verification line; a failed read-back is `unverified` and is never retried. The cert is in no standard bundle.
+> **2026.12.0 (2.10.0 to 2.10.3):** `transaction_add`, `transaction_update` and `transfer` that really write (`confirm=true`, no `dry_run`) need `zenos.finance.transaction_write` level 1. Previews stay open, and a call no user started passes. `transaction_update` and `transfer` preview first (`confirm_required`) and refuse before any write when there is nothing to change or a category or account doesn't resolve; an update with only a category that doesn't resolve says so. `transfer` and `transaction_update` read the transaction back and answer `transaction_id`, `verified` and a plain verification line; a failed read-back is `unverified` and is never retried. The cert is in no standard bundle.
 
 **Package:** `packages/zenos_ai/plugins/firefly_iii/firefly_iii.yaml`  
 **Primary script:** `zen_dojotools_finance`  
@@ -140,6 +140,8 @@ zen_dojotools_finance:
 Beyond the core cases above, `zen_dojotools_finance` supports **codices** — optional domain-logic modules that plug into the finance tool without living inside `firefly_iii.yaml` itself. A codex is its own sibling YAML file, registered into the household cabinet's `codex_registry` drawer, and dispatched by `zen_dojotools_finance` the same way a core case is.
 
 **Why codices exist:** `firefly_iii.yaml` covers the generic ledger surface (accounts, transactions, budgets, bills). Depreciation and COGS tracking are domain-specific enough that they don't belong in the generic file, but still need to feel like native `zen_dojotools_finance` cases to a caller. The codex pattern gets both: a clean split at the file level, and one unified entry point at the call level.
+
+A codex must not list a case another codex owns: the router answers `codex_case_ambiguous` (the case and the scripts) and runs nothing, and `codex_registry` refuses to register such a codex (`mode_claimed:<case>:<key>`). The shared housekeeping modes every codex answers (`tool_manifest`, `health`, `help`, `register`, `unregister`) are exempt.
 
 **Registering a codex:** run `zen_dojotools_finance mode=run case=bootstrap_codices` after adding a new `zen_codex_finance_*` script. It scans the known list of codex scripts and writes/updates their `codex_registry` entries. Use `case=index` to see everything currently registered, `case=inspect` to health-check Firefly plus every registered codex, and `case=report` for a composed dashboard that automatically includes any codex mode ending in `_report`.
 
@@ -281,6 +283,7 @@ The YAML notes a planned n8n integration for bank feed → Firefly sync. n8n pus
 
 | Version | Change |
 |---------|--------|
+| v2.10.3 | 2026.12.0: a case claimed by two codices is refused with `codex_case_ambiguous` instead of going to whichever registered last. |
 | v2.9.1 | 2026.11.0: a reply that isn't JSON (an HTML gateway error) is a structured error, not a script failure; transaction search by `tags=` keeps the tags. |
 | v2.9.0 | 2026.11.0: the four seed cases (`run:budget_summary`, `run:bills_list`, `run:net_worth_snapshot`, `run:finance_rollup`) carry the read cert `zenos.finance.read` (level 1, stages `is`). Under `seed_cert_mode` enforce, the finance summaries need it with stage `s`. See [Read certs and parity](../getting_started/security_certification_manual.md#66-read-certs-and-parity). |
 | v2.6.1 | 2026.10.1: `transaction_add` refuses a named source or destination account that matches no Firefly account (`status: error`, `reason: guarded: ...`) before any preview or post. |

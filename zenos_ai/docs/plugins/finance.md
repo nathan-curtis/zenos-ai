@@ -3,7 +3,7 @@
 **File:** `packages/zenos_ai/plugins/firefly_iii/firefly_iii.yaml`  
 **Scripts:** `zen_dojotools_finance` (MCP-exposed), `zen_stack_firefly`, `zen_root_firefly`  
 **Codex files:** `zen_codex_finance_depreciation.yaml`, `zen_codex_finance_cogs.yaml` (same folder)  
-**Version:** 2.10.2  
+**Version:** 2.10.3  
 
 ---
 
@@ -76,6 +76,8 @@ Adding a new codex:
 1. Create the codex script implementing `tool_manifest`, `register`, `help`, and all feature modes
 2. Run `bootstrap_codices` — auto-discovered and registered in `codex_registry`
 3. Add the script to the `_bc2_known` list in the `bootstrap_codices` case and one branch to the catch-all choose block in `firefly_iii.yaml`
+
+A codex must not list a case another codex owns: the router answers `codex_case_ambiguous` (the case and the scripts) and runs nothing, and `codex_registry` refuses to register such a codex (`mode_claimed:<case>:<key>`). The shared housekeeping modes every codex answers (`tool_manifest`, `health`, `help`, `register`, `unregister`) are exempt.
 
 Currently registered codices: `zen_codex_finance_depreciation` (feature_key: `depreciation`) and `zen_codex_finance_cogs`
 

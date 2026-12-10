@@ -1,6 +1,7 @@
 ###############################################################################
 # ZenOS-AI Plugin: Firefly III — Finance
-# Version: 2.10.2
+# Version: 2.10.3
+# v2.10.3 (#101060): a case claimed by more than one different codex in codex_registry is refused (code codex_case_ambiguous, naming the case and the scripts, nothing dispatched) instead of going to whichever codex registered last. The shared housekeeping modes every codex answers (tool_manifest, health, help, register, unregister) keep the old answer; a case claimed by one codex, or by none, behaves as before.
 # v2.10.2 (#10846): transfer and transaction_update read the transaction back from Firefly and answer transaction_id, verified and a plain verification line; a failed read-back is reported as unverified and never retried.
 # v2.10.1 (#10846): transaction_update with only a category that does not resolve says so (it said nothing to change).
 # v2.10.0 (#10846): transaction_add, transaction_update and transfer that really write (confirm=true, no dry_run) need cert zenos.finance.transaction_write level 1 (previews stay open; a call no user started passes). transaction_update and transfer now preview first (confirm_required) and refuse before any write when there is nothing to change, a category or account does not resolve, the two accounts are the same, or the amount is not positive. cogs_configure with an account needs zenos.finance.cogs_control level 1. Automatic COGS posting from a stock consume is not gated.
@@ -1011,7 +1012,7 @@ script:
                 summary='Money: accounts, bills, budgets, and asset value',
                 display_name='Finance',
                 tier='dojotools',
-                version='2.10.2',
+                version='2.10.3',
                 health={'configured': true, 'status': 'ok', 'notes': []},
                 required_labels=['firefly'],
                 optional_labels=['finance', 'banking'],
@@ -1046,7 +1047,7 @@ script:
             ]}) }}
     - variables:
         tool_name: Zen DojoTools Finance
-        tool_version: 2.10.2
+        tool_version: 2.10.3
         mode_norm: '{{ mode | default("help") | string | trim | lower }}'
         case_norm: '{{ case | default("") | string | trim | lower }}'
         item_norm: '{{ item | default("") | string | trim }}'
@@ -5281,14 +5282,21 @@ script:
               {%- set val = raw.get('value', {}) -%}
               {%- set parsed = val | from_json if val is string else val -%}
               {{ parsed if parsed is mapping else {} }}
-            _cr_target: >-
-              {%- set ns = namespace(found=none) -%}
+            _cr_claimants: >-
+              {%- set ns = namespace(s=[]) -%}
               {%- for key, entry in _cr_registry.items() if entry is mapping -%}
-                {%- if case_norm in (entry.get('modes') or []) -%}
-                  {%- set ns.found = entry.get('script') -%}
+                {%- if case_norm in (entry.get('modes') or []) and entry.get('script') and entry.get('script') not in ns.s -%}
+                  {%- set ns.s = ns.s + [entry.get('script')] -%}
                 {%- endif -%}
               {%- endfor -%}
-              {{ ns.found }}
+              {{ ns.s }}
+            # One distinct script claims the case: route to it. Several different scripts claim it:
+            # '__ambiguous__' (refused below, nothing dispatched). The shared housekeeping modes every
+            # codex answers keep the old last-entry-wins answer.
+            _cr_target: >-
+              {%- if (_cr_claimants | length) == 0 -%}{{ none }}
+              {%- elif (_cr_claimants | length) == 1 or case_norm in ['tool_manifest', 'health', 'help', 'register', 'unregister'] -%}{{ _cr_claimants | last }}
+              {%- else -%}__ambiguous__{%- endif -%}
         # Static inline choose — one branch per registered codex.
         # NOT templated action names (silently swallows failures — wrong for required codex responses).
         # NOT event-bus (adds timeout risk — wrong for synchronous LLM-facing calls).
@@ -5341,6 +5349,22 @@ script:
                 _cr_raw: "{{ _cr_raw.get('result', _cr_raw) if _cr_raw is mapping else _cr_raw }}"
             - variables:
                 final_response: '{{ _cr_raw }}'
+          - conditions:
+            - condition: template
+              value_template: "{{ _cr_target == '__ambiguous__' }}"
+            sequence:
+            - variables:
+                final_response:
+                  status: error
+                  tool: '{{ tool_name }}'
+                  version: '{{ tool_version }}'
+                  code: codex_case_ambiguous
+                  case: '{{ case_norm }}'
+                  scripts: '{{ _cr_claimants }}'
+                  message: >-
+                    Case '{{ case_norm }}' is claimed by more than one codex ({{ _cr_claimants | join(', ') }}),
+                    so nothing was run. Fix the duplicate in codex_registry
+                    (prompt_loader mode=codex_registry action_type=list) so one codex owns the case.
           # Add new codex branches here when registered (also add to _bc2_known above)
           default:
           - choose:
