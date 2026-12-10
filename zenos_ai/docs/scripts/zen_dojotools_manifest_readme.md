@@ -1,4 +1,4 @@
-# Zen DojoTools Manifest — v6.29.2 (ZenOS-AI 2026.12.0)
+# Zen DojoTools Manifest — v6.29.3 (ZenOS-AI 2026.12.0)
 
 > **2026.12.0 (6.25.0 to 6.29.0): certificate bundles.** `cert_audit` derives `zenos_agent_basic`, `zenos_agent_steward` and `zenos_agent_advanced` from one approved per-member policy (`bundle_policy` in `zen_identity.jinja`) instead of from bundle tags, and `zenos_agent_onboarding` is Basic plus Steward. The parity bundle is retired: `cert_audit` and the saved index return `seed_requirements` (the certs the enabled summaries, acts and model spend need, a computed list nothing grants) and `seed_components` (summary to cert and level), and the asks go through the stock bundles. The answer also names the standard bundles (`bundles_standard`, never the household's custom ones). The saved cert index keeps each cert's allowed stages (`cert_st`), declared maximum level (`cert_max`), the catalog entry of certs declared by Persona Editor and CertAdmin (`catalog_excluded`) and each bundle's member list (`bundle_members`), so readiness, maintenance and delegated bundle edits work from the index without a full scan.
 

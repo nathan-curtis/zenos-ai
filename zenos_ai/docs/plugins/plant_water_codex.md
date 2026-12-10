@@ -1,10 +1,11 @@
 # ZenOS Plant Codex: Water
 
-**Script:** `zen_codex_plant_water` (v1.0.2)
+**Script:** `zen_codex_plant_water` (v1.0.3)
 **File:** `packages/zenos_ai/dojotools/zen_codex_plant_water.yaml`
 **Reached through:** [`zen_dojotools_plant`](../components/plant_manager.md) (`mode=water_summary`, `mode=water_inspect`)
 **Component:** `water`, behind `zenos.water.read`
-**Since:** 2026.12.0
+**Since:** 2026.12.0  
+**Manifest:** answers `mode=tool_manifest` (tier codex, domain plant, its modes, and a `health` block: configured when at least one labelled source exists), so the ToolMap reads it.
 
 ---
 

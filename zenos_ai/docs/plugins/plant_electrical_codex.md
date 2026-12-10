@@ -1,10 +1,11 @@
 # ZenOS Plant Codex: Electrical
 
-**Script:** `zen_codex_plant_electrical` (v1.0.1)
+**Script:** `zen_codex_plant_electrical` (v1.0.2)
 **File:** `packages/zenos_ai/dojotools/zen_codex_plant_electrical.yaml`
 **Reached through:** [`zen_dojotools_plant`](../components/plant_manager.md) (`electric`, `circuits`, `circuit_draw`, `electrical_summary`, `electrical_inspect`, and the electric block `overview` and `validate` read)
 **Component:** `electrical`, behind `zenos.electrical.read`
-**Since:** 2026.12.0
+**Since:** 2026.12.0  
+**Manifest:** answers `mode=tool_manifest` (tier codex, domain plant, its modes, and a `health` block: configured when at least one labelled source exists), so the ToolMap reads it.
 
 ---
 
