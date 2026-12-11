@@ -258,27 +258,46 @@ Response variable: `result` (containing `system_manifest`).
 
 ## `mode=toolmap` — the dependency map
 
-`mode=toolmap` draws the map of which tool calls which. Every tool lists the tools it calls in its `tool_manifest` (`dependencies`, each with the tool, a `required` flag and a `uses` sentence saying what the caller loses without it). The map reads those lists and sets each edge against the health the same scan collected. It is a read, and one scan, with no second round of live calls.
+`mode=toolmap` draws the map of which tool calls which. A tool that calls other tools lists them in its `tool_manifest` (`dependencies`, each with the tool, a `required` flag and a `uses` sentence saying what the call is for and, in most lists, what the caller loses without it). A tool with no list has not declared one; that is not proof it calls nothing. The map reads those lists and sets each edge against the health the same scan collected. It is a read and one scan: the scanner asks each tool in scope for its `tool_manifest` once, and the map adds no calls of its own.
 
 What it shows is declared, not observed: a coupling that runs over the event bus instead of a direct call is not shown, and the `zen_root_*` REST wrappers have no `tool_manifest`, so they are not nodes and carry no edges.
+
+The scan covers the scripts named `zen_dojotools_*`, `zen_admintools_*`, `zen_stack_*`, `zen_sutra_*` and `zen_codex_*`. The Manifest itself is left out of the scan (a script cannot call itself), so an edge to it reads `excluded` and never degrades a caller.
 
 | Field | Meaning |
 |---|---|
 | `target` | The tool to scope the scan to. Omit it, or pass `full=true`, for the whole system. |
-| `depth` | Hops to follow through the declared dependencies. Default 1, the tool and its direct dependencies. |
+| `depth` | Hops to follow through the declared dependencies, 0 to 10. Default 1, the tool and its direct dependencies. 0 scans only the tool: it lists the tool's declared edges, but every dependency reads `missing`. |
 
 Each node carries an `operational` rollup:
 
 | Rollup | Meaning |
 |---|---|
-| `green` | The tool reports itself configured and `ok`, and every required dependency is `ok` in the same scan. |
-| `degraded` | The tool is unhealthy, or a required dependency is missing from the scan or unhealthy. `reasons` says which. |
+| `green` | The tool reports itself configured and `ok`, has at least one declared dependency, and every required dependency is `ok`, `unknown` or `excluded` in the same scan. |
+| `degraded` | The tool reports itself not configured, warned, disabled or unavailable (a tool that does not answer `tool_manifest` reads `unavailable`), or a required dependency is missing from the scan or unhealthy. `reasons` says which. |
 | `self_contained` | The tool declares no dependencies and is healthy. It is a leaf, or has not declared its calls yet. |
-| `unknown` | The tool's `tool_manifest` answers `ok` but carries no `health` block, so nothing is known either way. It is not treated as unhealthy, and an unknown dependency never degrades the tool that calls it. |
+| `unknown` | The tool's `tool_manifest` answers `ok` but carries no `health` block, so nothing is known either way. It is not treated as unhealthy, and an unknown dependency never degrades the tool that calls it. A tool with unknown health and a failing required dependency still reads `degraded`. |
 
-Each edge carries `from`, `to`, `required`, `uses` and an `edge_status`: `ok`, `unhealthy`, `unknown`, `missing` (the dependency is outside the scan) or `excluded`. A scan of one tool at `depth=0` or `depth=1` lists dependencies beyond its reach as `missing`, so read a dependency's own health from a scan that targets it. The `summary` counts the nodes in each rollup.
+Each node also carries `tool`, `health`, `mcp_exposed`, `kfc_active`, `dependency_count`, `operational` and `reasons`. The answer adds `scanned` (the number of nodes), `scope` (the target and depth), `generated_at` and a `note`.
 
-Optional dependencies add edges but never degrade a caller: a tool that works without one and only loses a feature declares it with `required: false`.
+Each edge carries `from`, `to`, `required`, `uses` and an `edge_status`: `ok`, `unhealthy`, `unknown`, `missing` (the dependency is outside the scan) or `excluded` (the dependency is the Manifest, which the scan leaves out). A scan of one tool lists dependencies outside the scan as `missing`. At `depth=0` every dependency is `missing`, so a tool with required dependencies reads `degraded` there; use it to read the declared edge list. At `depth=1` the direct dependencies are scanned, but their own dependencies are not, so a neighbour can read `degraded` for that reason alone. Read a dependency's own health from a scan that targets it. The `summary` counts the nodes in each rollup.
+
+Optional dependencies add edges but never degrade a caller: a tool that works without one and only loses a feature declares it with `required: false`. Their edge still reads `unhealthy`, `unknown` or `missing`; it just does not change the caller's rollup.
+
+A trimmed answer for `mode=toolmap target=zen_dojotools_timekeeper depth=0`: both edges read `missing` at depth 0, and the tool still reads `green` because both are optional.
+
+```yaml
+edges:
+  - {from: zen_dojotools_timekeeper, to: zen_dojotools_identity, required: false, edge_status: missing,
+     uses: "resolve_caller_identity gates timer and alarm changes; without it those changes refuse and the time reads still work."}
+  - {from: zen_dojotools_timekeeper, to: zen_sutra_ha_api, required: false, edge_status: missing,
+     uses: "Calls Home Assistant timer services through the API sutra; without it timers cannot be started or changed."}
+nodes:
+  - {tool: zen_dojotools_timekeeper, health: {configured: true, status: ok}, dependency_count: 2, operational: green, reasons: []}
+scanned: 1
+scope: "target=zen_dojotools_timekeeper depth=0"
+summary: {green: 1, degraded: 0, self_contained: 0, unknown: 0}
+```
 
 ## Cabinet Scanning (`mode=cabinets`)
 
