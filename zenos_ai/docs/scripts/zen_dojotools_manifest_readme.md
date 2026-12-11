@@ -84,6 +84,7 @@ The `mode` field routes the broker to the appropriate subsystem. Default is `cab
 | `bootstrap_kfc` | Auto-registers KFC self-declaring tools. Calls `kfc_manifest` on each provider, writes live drawer mounts into the dojo cabinet, including each component's declared `pipeline_tier` (default `keeper`). A changed tier, or a changed `meta.requires` (6.9.0), triggers a rewrite; only `requires` is compared in `meta`, so a component disabled through Scribe stays disabled. Finds providers by the `zen_kfc_provider` label or by a `tool_manifest` that declares `kfc_manifest` (via Toolscan), tags any that lack the label, and registers the union; the result reports `labeled_now` and `label_missing`. Fires on `homeassistant_start` + daily `00:01`. See [Building a KFC — KF6](../kung_fu/building_a_kfc.md#kf6-two-ways-in-one-contract). |
 | `health_refresh` | Runs a full per-tool compliance scan and caches the result to the `_health_report` cabinet drawer. `mode=health` reads this cache first, falling back to a live check only if the cache is absent. |
 | `domains` | Live tool/domain/peers graph — which tool owns which domain and what else shares that domain. |
+| `toolmap` | The declared dependency graph of the tools: one node per tool with a rollup (`green`, `degraded`, `self_contained` or `unknown`) and one edge per declared dependency. Read. See [`mode=toolmap`](#modetoolmap--the-dependency-map). |
 | `audit_help` | Scans every discovered `zen_*` tool against the help standard (reference: `dojotools_locks.yaml`). Compliant requires **both** `mode=help` returning `{status: help, message: <non-empty string>}` (envelope-aware — unwraps `.result`; `zen_dojotools_index`'s composite help is a documented passthru exception) **and** `mode=tool_manifest` returning a complete manifest (`tool`, `version`, `display_name`, `required_labels`, `health`). `gap_detail` reports `[tool, help_ok, manifest_ok]` so you can see which half failed. Internal-only `zen_sutra_*`/`zen_stack_*`/`zen_codex_*` tools aren't agent-callable (each is fronted by a compliant `zen_dojotools_*` host), so they're skipped without live calls and reported under `exempt`/`exempt_tools`, never `gap`/`gap_tools` — a fully compliant page reports `gap: 0`. Paged via `page`/`page_size`. |
 | `label_audit` | Read-only gap scan: calls `tool_manifest` on every discovered `zen_*` tool, aggregates `missing_required_labels`/`missing_optional_labels` (`include_optional` default `true`). Reports gaps, creates nothing. Scans the full tool roster including `admintools` (see below). |
 | `cert_audit` (`my_certs` included) | Same fan-out shape as `label_audit`, for KFC certifications instead of labels — calls `tool_manifest` on every discovered tool (full roster including `admintools`) and aggregates whatever each one self-declares in its own `certs_required` field into `catalog: {cert_name: {declared_by: [tools], display_name, description, detail, max_level, gates, live_ack_required_for, grant_via}}`. `description` is the short plain line the approval prompt shows; `detail` is the long form. A short-form entry (`{cert, level, modes}`) is filled in with its gates, description and `max_level`. `exclude=` adds tools to skip, which certadmin uses so a grant doesn't recurse. This is the live replacement for a hand-maintained cert catalog file — `zen_dojotools_persona_editor`'s `cert_grant`/`cert_revoke` read this to validate a cert name isn't a flat typo before the real gate (a live household-admin ack) fires. Catalog membership is a spell-check, never the security boundary — a tool can self-declare whatever it wants here; what actually validates the claim is the live ack, unchanged. `status: issues_found` plus a populated `conflicts` array is the one real authoring bug this catches without an external file to typo-check against: the same cert name declared by two or more tools with a mismatched `max_level`. A tool declaring `certs_required` needs no separate registration step anywhere else — calculated fresh on every call, nothing to keep in sync. `my_certs` cross-references the catalog against `target=`'s actual holdings — held/level/scope per cert — read through `zen_admintools_certadmin mode=cert_list`, the same path `persona_editor` uses. `target=` optional, defaults to the default AI user. One call now answers both "what cert types exist" (`catalog`) and "what do I hold" (`my_certs`); `my_certs_note` is populated if the certadmin read fails, and the response still returns `catalog` alone in that case. |
@@ -254,6 +255,30 @@ color: blue
 Response variable: `result` (containing `system_manifest`).
 
 ---
+
+## `mode=toolmap` — the dependency map
+
+`mode=toolmap` draws the map of which tool calls which. Every tool lists the tools it calls in its `tool_manifest` (`dependencies`, each with the tool, a `required` flag and a `uses` sentence saying what the caller loses without it). The map reads those lists and sets each edge against the health the same scan collected. It is a read, and one scan, with no second round of live calls.
+
+What it shows is declared, not observed: a coupling that runs over the event bus instead of a direct call is not shown, and the `zen_root_*` REST wrappers have no `tool_manifest`, so they are not nodes and carry no edges.
+
+| Field | Meaning |
+|---|---|
+| `target` | The tool to scope the scan to. Omit it, or pass `full=true`, for the whole system. |
+| `depth` | Hops to follow through the declared dependencies. Default 1, the tool and its direct dependencies. |
+
+Each node carries an `operational` rollup:
+
+| Rollup | Meaning |
+|---|---|
+| `green` | The tool reports itself configured and `ok`, and every required dependency is `ok` in the same scan. |
+| `degraded` | The tool is unhealthy, or a required dependency is missing from the scan or unhealthy. `reasons` says which. |
+| `self_contained` | The tool declares no dependencies and is healthy. It is a leaf, or has not declared its calls yet. |
+| `unknown` | The tool's `tool_manifest` answers `ok` but carries no `health` block, so nothing is known either way. It is not treated as unhealthy, and an unknown dependency never degrades the tool that calls it. |
+
+Each edge carries `from`, `to`, `required`, `uses` and an `edge_status`: `ok`, `unhealthy`, `unknown`, `missing` (the dependency is outside the scan) or `excluded`. A scan of one tool at `depth=0` or `depth=1` lists dependencies beyond its reach as `missing`, so read a dependency's own health from a scan that targets it. The `summary` counts the nodes in each rollup.
+
+Optional dependencies add edges but never degrade a caller: a tool that works without one and only loses a feature declares it with `required: false`.
 
 ## Cabinet Scanning (`mode=cabinets`)
 
