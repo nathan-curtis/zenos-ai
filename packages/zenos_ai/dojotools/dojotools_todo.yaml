@@ -1,6 +1,7 @@
 ###############################################################################
 # ZenOS-AI DojoTools: ToDo
-# Version: 5.6.3
+# Version: 5.7.0
+# v5.7.0 (#101074): a hung list write can no longer block every later write. (1) The writer takes a small queue (up to 5 writes waiting) instead of refusing the second one; a sixth is refused backend_busy with the queue depth. (2) Each write carries the time its caller will stop waiting; a queued write that reaches the front after that time is refused expired and never written late (certain: nothing was written). (3) A caller whose receipt does not arrive in time and finds the writer still running stops it, which ends the hung call and clears the queue behind it, and says so (writer_flushed true); its own write is still reported uncertain and nothing is ever retried. The call limit stays 30 s, the wait for one write is now up to 20 s (was 10 s) so a write behind others can finish. No new script, entity or automation.
 # v5.6.3 (#101059): the todo tool_manifest declares its real direct tool calls as dependencies (it declared none, so the toolmap reported it self_contained). Required: todo_writer, identity. Optional: none. Manifest report only; no mode, gate, read or write behavior changed.
 # v5.6.2 (#10927): the two generic reads (every list under a label, and one list read with a wildcard) called todo.get_items with no status, so Home Assistant returned only open items and a read for status completed always came back empty. Both now ask for needs_action and completed and filter to the requested status afterwards. This fixes the wrapper only: the Microsoft To Do integration itself reports zero completed items on Household Chores (its per-list show completed option, to be checked by the operator), which no wrapper change can fix.
 # v5.6.1 (#10927): a delete, update or remove of an item that is not on the list is write_rejected (item_not_found), found by looking the target up (open and completed, by id or name) before anything is sent, instead of an unanswered write that waited 14 s and read as write_unconfirmed. A Microsoft delete reads open and completed items, so a completed item is resolved to its id and deleted by id; the native remove by name does not match a completed item. The 250 ms receipt margin stays: it is a mitigation (the caller's listener is up well before the first event), not a proof of synchronization, and true two-caller admission is still untested.
@@ -300,7 +301,7 @@ script:
                   summary='To-do and shopping lists',
                   display_name='ToDo',
                   tier='dojotools',
-                  version='5.6.3',
+                  version='5.7.0',
                   dependencies=[
                       {'tool': 'zen_sutra_todo_writer', 'required': true,
                        'uses': 'Every list write goes through the private single-instance writer; without it creates, updates and deletes are refused (reads still work).'},
@@ -770,6 +771,7 @@ script:
           _td_not_attempted: []
           _td_uncertain: []
           _td_rejected: []
+          _td_flushed: false
       - repeat:
           for_each: "{{ _td_queue }}"
           sequence:
@@ -780,10 +782,14 @@ script:
             else:
             - variables:
                 _td_token: "{{ context.id }}_{{ repeat.index }}_{{ (as_timestamp(now()) * 1000) | int }}"
-                _td_left: "{{ [10, [0, (_td_deadline | float(0)) - as_timestamp(now())] | max] | min }}"
+                _td_left: "{{ [20, [0, (_td_deadline | float(0)) - as_timestamp(now())] | max] | min }}"
+                _td_expires: "{{ as_timestamp(now()) + (_td_left | float(0)) }}"
                 _td_t0: "{{ as_timestamp(now()) }}"
                 _td_wr_missing: "{{ states('script.zen_sutra_todo_writer') in ['unavailable', 'unknown'] }}"
-                _td_wr_busy: "{{ is_state('script.zen_sutra_todo_writer', 'on') or (state_attr('script.zen_sutra_todo_writer', 'current') | int(0)) > 0 }}"
+                # #101074: the writer queues; it is full at 5 writes running or waiting (the script
+                # itself allows 6, so this refusal always comes first and nothing is dropped silently).
+                _td_q_depth: "{{ state_attr('script.zen_sutra_todo_writer', 'current') | int(0) }}"
+                _td_wr_busy: "{{ (state_attr('script.zen_sutra_todo_writer', 'current') | int(0)) >= 5 }}"
             - choose:
               - conditions: "{{ _td_wr_missing }}"
                 sequence:
@@ -813,6 +819,7 @@ script:
                     mode: "{{ repeat.item.get('op') }}"
                     entity_id: "{{ todo_list_entity }}"
                     data: "{{ repeat.item.get('data') }}"
+                    expires_at: "{{ _td_expires }}"
               - wait_for_trigger:
                 - trigger: event
                   event_type: zen_todo_write_done
@@ -839,6 +846,17 @@ script:
                       _td_halt: write_unconfirmed
                       _td_halt_token: "{{ _td_token }}"
                       _td_uncertain: "{{ _td_uncertain + [repeat.item.get('label', '')] }}"
+                  # #101074: the writer is still on after this write's wait, so a list call is hung. Stop
+                  # it (this ends the hung call and clears the queue behind it); this write stays
+                  # uncertain and nothing is retried.
+                  - if: "{{ is_state('script.zen_sutra_todo_writer', 'on') }}"
+                    then:
+                    - action: script.turn_off
+                      continue_on_error: true
+                      target:
+                        entity_id: script.zen_sutra_todo_writer
+                    - variables:
+                        _td_flushed: true
                   - action: system_log.write
                     continue_on_error: true
                     data:
@@ -850,6 +868,15 @@ script:
                     _td_halt: dispatch_unconfirmed
                     _td_halt_token: "{{ _td_token }}"
                     _td_uncertain: "{{ _td_uncertain + [repeat.item.get('label', '')] }}"
+                # #101074: a write that never started behind a hung one: stop the writer so the queue clears.
+                - if: "{{ is_state('script.zen_sutra_todo_writer', 'on') }}"
+                  then:
+                  - action: script.turn_off
+                    continue_on_error: true
+                    target:
+                      entity_id: script.zen_sutra_todo_writer
+                  - variables:
+                      _td_flushed: true
                 - action: system_log.write
                   continue_on_error: true
                   data:
@@ -864,7 +891,7 @@ script:
               error: "{{ _td_halt }}"
               message: >-
                 {%- if _td_halt == 'backend_busy' -%}
-                  The list writer is busy with another write, so this call did not start. Nothing was changed. Try again shortly.
+                  The list writer queue is full ({{ _td_q_depth }} writes running or waiting), so this call did not start. Nothing was changed. Try again shortly.
                 {%- elif _td_halt == 'writer_unavailable' -%}
                   The list writer is not available. Nothing was changed.
                 {%- elif _td_halt == 'deadline_reached' -%}
@@ -872,15 +899,16 @@ script:
                 {%- elif _td_halt == 'write_rejected' -%}
                   The writer refused the write ({{ _td_rejected | map(attribute='reason') | join(', ') }}). Done: {{ _td_applied | join(', ') or 'none' }}. Not attempted: {{ _td_not_attempted | join(', ') or 'none' }}.
                 {%- elif _td_halt == 'dispatch_unconfirmed' -%}
-                  The writer showed no start for {{ _td_uncertain | join(', ') }}, so it may or may not have run. It was not retried.
+                  The writer showed no start for {{ _td_uncertain | join(', ') }}, so it may or may not have run. It was not retried.{{ ' The writer was stopped, which cleared its queue; writes waiting behind it did not run.' if _td_flushed else '' }}
                 {%- else -%}
-                  The writer started {{ _td_uncertain | join(', ') }} but did not confirm it in time. It may still land. It was not retried.
+                  The writer started {{ _td_uncertain | join(', ') }} but did not confirm it in time. It may still land. It was not retried.{{ ' The writer was stopped, which cleared its queue; writes waiting behind it did not run.' if _td_flushed else '' }}
                 {%- endif -%}
               applied: "{{ _td_applied }}"
               uncertain: "{{ _td_uncertain }}"
               unconfirmed: "{{ _td_uncertain }}"
               not_attempted: "{{ _td_not_attempted }}"
               rejected: "{{ _td_rejected }}"
+              writer_flushed: "{{ _td_flushed }}"
               correlation: "{{ _td_halt_token }}"
               next_step: >-
                 {%- if _td_uncertain | count > 0 -%}Read '{{ list_name }}' to see what landed before any retry; do not repeat the write blindly.
@@ -1034,10 +1062,19 @@ script:
       Internal: the single-instance write path for to-do lists, started only by
       zen_dojotools_todo after its gates. One write at a time, validated, receipted by
       event. Not for direct use.
-    mode: single
+    # #101074: queued, not single: one write runs, up to 4 more wait (the caller refuses a sixth at 5,
+    # so this limit of 6 is never what drops a write). A queued write that reaches the front after its
+    # caller stopped waiting (expires_at) is refused, never written late.
+    mode: queued
+    max: 6
     max_exceeded: warning
     icon: mdi:playlist-edit
     fields:
+      expires_at:
+        description: "Unix time after which the caller no longer waits; a write that starts later is refused expired. Omit for none."
+        required: false
+        selector:
+          text:
       mode:
         description: "add, ms_new, update, remove, ms_delete (a write) or tool_manifest."
         required: true
@@ -1094,7 +1131,7 @@ script:
               summary='Internal: single-instance write path for to-do lists',
               display_name='ToDo Writer Sutra (Internal)',
               tier='sutra',
-              version='1.0.0',
+              version='1.1.0',
               health={'configured': true, 'status': 'ok', 'notes': []},
               required_labels=['dojotools'],
               optional_labels=['todo'],
@@ -1112,7 +1149,9 @@ script:
             {%- set _sf = (state_attr(_w_entity, 'supported_features') | int(0)) -%}
             {%- set _due = (_w_data.get('due_date') | string | trim) if _w_data.get('due_date') else '' -%}
             {%- set _desc = (_w_data.get('description') | string | trim) if _w_data.get('description') else '' -%}
-            {%- if _w_mode not in _w_allowed -%}unknown_operation
+            {%- set _exp = (expires_at | default(0, true) | float(0)) -%}
+            {%- if _exp > 0 and as_timestamp(now()) > _exp -%}expired
+            {%- elif _w_mode not in _w_allowed -%}unknown_operation
             {%- elif _w_token == '' -%}missing_token
             {%- elif _w_entity is not match('^todo[.][a-z0-9_]+$') -%}bad_list
             {%- elif _w_entity not in (states.todo | map(attribute='entity_id') | list) -%}unknown_list
