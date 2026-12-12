@@ -1,6 +1,8 @@
-# Zen DojoTools ToDo — v5.6.3
+# Zen DojoTools ToDo — v5.7.0
 
 > **2026.12.0 (5.6.2):** the generic reads (every list under a label, and one list with a wildcard) ask Home Assistant for both open and completed items and filter afterwards, so a read for status `completed` no longer comes back empty. This fixes the wrapper only; the Microsoft To Do integration itself reports its own completion state.
+
+> **2026.12.0 (5.7.0):** the private writer is a queue, so a list write that hangs no longer blocks every later write. The tool refuses a sixth write while five are running or waiting (`backend_busy`, which now means the writer queue is full and names the depth). Each write carries the time its caller stops waiting, at most 20 seconds inside the 30 second call limit. A queued write that reaches the front after that time is refused `expired` (nothing was written) and is never written late. If a write's receipt does not arrive in time and the writer is still running, the caller stops the writer: that ends the hung call and clears the queue behind it, and the answer carries `writer_flushed: true` and says the writes waiting behind it did not run. The caller's own write stays uncertain (`write_unconfirmed`, or `dispatch_unconfirmed` when it never started) and is not retried; a request already on its way to the list service may still land, so read the list before any retry. A healthy but slow write that outlasts its caller's wait is cut off the same way.
 
 > **2026.12.0 (5.6.0):** list writes go through one private writer that takes one write at a time, so a list service that doesn't answer can no longer pile up stuck runs. If the writer is busy the call answers `backend_busy` at once and changes nothing. A write that never started is `dispatch_unconfirmed`, and one that started but wasn't confirmed is `write_unconfirmed`. Neither is retried. The answer names what was done, what is uncertain and what was not attempted, with a `correlation` id and a `next_step`. Read the list before repeating an uncertain write.
 
@@ -130,7 +132,8 @@ items:
 | `list_not_found` | `list_name` doesn't match any `todo.*` entity | Check spelling; wildcard read returns all valid names |
 | `auth_failure` | Integration token expired (401) | Re-authenticate via Settings → Integrations; verify list after write |
 | `bulk_complex` | Bulk update with multi-field edit attempted | Send one item at a time for multi-field edits |
-| `backend_busy` | The list writer was busy with another write. Nothing was changed | Try again shortly |
+| `backend_busy` | The writer queue is full (the answer names how many writes are running or waiting). Nothing was changed | Try again shortly |
+| `expired` | A queued write reached the front after its caller had stopped waiting. Nothing was written | Try again |
 | `dispatch_unconfirmed` / `write_unconfirmed` | The write did not start, or started and was not confirmed in time. It may still land and is not retried | Read the list first; the answer carries `uncertain`, `not_attempted` and a `correlation` id |
 | `write_rejected` | The writer refused the write (`reason` says why, for example `list_does_not_support_due_date` when the list cannot hold a due date, or `item_not_found` when an update or delete names an item that is not on the list, open or completed). Nothing was sent or changed for that item | Fix the request |
 | `ambiguous_item` | An `update` or `delete` named an item by a name more than one item on the list carries. Nothing was changed; the error lists each matching `uid` and its due date | Send the one you mean as `{uid: <uid>}` |
@@ -141,6 +144,7 @@ items:
 
 | Version | Change |
 |---------|--------|
+| v5.7.0 | 2026.12.0: the writer `zen_sutra_todo_writer` (1.1.0) is a queue; `backend_busy` means the queue is full, a late queued write is refused `expired`, and a write that does not confirm in time stops the writer and clears the queue (`writer_flushed`). The wait for one write is 20 seconds inside the unchanged 30 second limit. |
 | v5.6.1 | 2026.12.0: an update or delete of an item that is not on the list is `write_rejected` (`item_not_found`), found before anything is sent; a Microsoft delete reads open and completed items so a completed item is deleted by its id (#10927). |
 | v5.6.0 | 2026.12.0: list writes go through the private single-instance writer `zen_sutra_todo_writer`; `backend_busy`, `dispatch_unconfirmed`, `write_unconfirmed` and `write_rejected` with a `correlation` id, nothing retried (#10927). |
 | v5.4.3 | 2026.11.1: `update` and `delete` take `{uid: <uid>}` to name one item exactly, and refuse a name more than one item carries (`ambiguous_item`, with the matching uids) instead of picking one. Delete still needs `todo_control` level 2. |

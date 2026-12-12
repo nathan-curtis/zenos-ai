@@ -306,7 +306,7 @@ What the house does while the Boss is out. Each one is off until you turn it on,
 ### Taskmaster and ToDo
 
 - **Taskmaster 0.10.0 to 1.3.3:** briefing and almanac read the Weather tool: the next 24 hours' high and low, and hazards with when they start. It's also an Oracle host (never medications). See [Taskmaster](../kung_fu/taskmaster.md).
-- **List writes are bounded and say what happened (ToDo 5.6.2, Taskmaster 1.3.3):** every write goes through one private writer, and the answer says whether it was applied, rejected, or may still land. A write is never retried. See [ToDo](../scripts/zen_dojotools_todo_readme.md).
+- **List writes are bounded and say what happened (ToDo 5.7.0, Taskmaster 1.3.3):** every write goes through one private writer, and the answer says whether it was applied, rejected, or may still land. A write is never retried, and a to-do write that hangs no longer blocks every later change: the tool stops it and says what is uncertain. See [ToDo](../scripts/zen_dojotools_todo_readme.md).
 
 ### Inventory (Grocy plugin)
 
