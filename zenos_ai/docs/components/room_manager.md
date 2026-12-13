@@ -1,6 +1,6 @@
 # ZenOS-AI Room Manager (RoomReg)
 
-**Version:** 5.35.6
+**Version:** 5.35.7
 
 > **2026.12.0 (5.32.0 to 5.35.4):** Room Manager publishes household-safe Display readouts: `room_overview` for one registered area, `rooms_overview` for one to eight areas, `room_setup_status` (the coverage map and switch status, read-only) and a house-scoped `home_overview` that leads with the v3 room states and the timer at capture, then the last fired scene. A house with no registered rooms answers `no_rooms`. See [Display](../scripts/zen_dojotools_display_readme.md). The safety-product stock read goes through Inventory.
 
@@ -545,6 +545,9 @@ Person-keyed dict, one entry per person who resolves to a real HA
 | `confidence` | `high` / `medium` / `low` |
 | `source` | `bayesian` (a live Bayesian sensor cleared threshold) or `last_confident_fallback` (no sensor currently confident — falling back to the last known room) |
 | `entity` | The underlying `zen_presence_room`-labeled sensor |
+| `reason`, `input_room`, `sub_zone` | (5.35.7) Read from the sensor's own attributes when it carries them, `unknown` when it doesn't. `sub_zone` is the finer position inside the room. |
+
+**Reported, not confirmed (5.35.7).** A presence sensor whose own state is unknown or unavailable, but whose `input_room` attribute names a room and whose `input_reason` is `active`, gives that room a `presence_reported` entry in its room evidence: confidence `reported`, a `reason` and a `sub_zone`, and no names. It is evidence only. The occupancy shortcut still needs a live Bayesian source at high confidence, so a reported room settles nothing by itself. Without those attributes nothing new appears.
 
 Untracked people (no `person.*` entity) and tracked-but-away people are
 simply **absent** from the dict — not shown with a null/unknown entry.
@@ -552,7 +555,7 @@ simply **absent** from the dict — not shown with a null/unknown entry.
 This field is deliberately opaque to whatever implementation populates
 the `zen_presence_room`-labeled sensors it reads — any install
 satisfying the label contract (state = room slug, `attributes.confidence`,
-`attributes.source`) is picked up automatically, no code change needed
+`attributes.source`; optionally `reason`, `input_room`, `input_reason` and `sub_zone`) is picked up automatically, no code change needed
 here. Same data is also available reverse
 (who's in room X) via the Lens Bus `presence` provider's `area_id` anchor
 — see `library/lenses.md`.

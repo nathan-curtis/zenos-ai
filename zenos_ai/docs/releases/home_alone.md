@@ -290,12 +290,13 @@ What the house does while the Boss is out. Each one is off until you turn it on,
 ### Room Manager
 
 - **Room Manager `state_sensor_areas`:** fills the area of each room-state sensor so area questions find the room. Run it after adding a room.
-- **Room Manager 5.19.2 to 5.35.4:**
+- **Room Manager 5.19.2 to 5.35.7:**
   - `home_overview` and `summary` carry a temporary security override;
   - `summary` reports a room occupied while armed Away;
   - `hvac_coverage`;
   - household-safe [Display readouts](../scripts/zen_dojotools_display_readme.md): a room, up to eight rooms, a room's setup coverage, and a house overview led by room states;
-  - an Oracle host: `resummary_warranted`, `event_disposition`, and per room `room_occupancy`, `room_status`, `hold_review`, `disturbance` and `guest_ready`, behind `zenos.decision.component.room_manager`.
+  - an Oracle host: `resummary_warranted`, `event_disposition`, and per room `room_occupancy`, `room_status`, `hold_review`, `disturbance` and `guest_ready`, behind `zenos.decision.component.room_manager`;
+  - a room can show presence a sensor reports but hasn't confirmed (`presence_reported`), with the finer position in the room (`sub_zone`).
 
   See [Room Manager](../components/room_manager.md).
 
