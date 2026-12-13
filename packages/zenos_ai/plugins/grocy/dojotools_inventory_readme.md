@@ -171,6 +171,48 @@ All `item`, `location`, `to_location`, `store`, and `unit` fields resolve from n
 
 ---
 
+### Shelf-life profiles (5.19.0)
+
+A shelf-life profile is a short, named rule for how long a kind of product keeps: days from purchase, days after opening, and whether the date is a quality date (best before) or a safety date (use by). Profiles live in Grocy itself (the `shelf_life_profile` user entity). A product points at one profile; the effective values are written into the product's own default best-before fields, so every way of buying the product (the Grocy screen, the barcode scanner, Inventory) gets the right date. **Stock entries are never touched** by profiles.
+
+**You do not set this up.** The tool creates the schema and the profiles itself: on HA start and daily, and on the first shelf-life call that finds something missing (a missing profile is created inside that call, which then carries on; missing schema runs the schema repair and answers with what it created, then call again). A release that ships a new profile reaches an existing install on its next call. A profile you edit is never overwritten; a profile you delete comes back, so to retire one, edit it.
+
+**Values.** A day value is empty (unknown), `-1` (never expires) or `1` or more. Grocy cannot hold a real zero, so `0` and anything below `-1` is refused. Empty writes Grocy's own `0`, which `bulk_stock_add` and the Grocy screens read as "no default", never as a guess.
+
+**The shipped profiles** (household fallback review windows, not a safety assurance; a package or manufacturer date beats them; an opening never extends a safety date):
+
+| Profile | Purchase / after open | Due type | For |
+|---|---|---|---|
+| `canned_shelf_stable` | 365 / 3 | best before | commercially canned goods |
+| `fridge_1_day` | 1 / 1 | expiration | raw poultry, ground meat, raw seafood |
+| `fridge_3_day` | 3 / 2 | expiration | cut meat, prepared food, leafy greens |
+| `fridge_eggs` | 21 / empty | best before | eggs in the shell |
+| `pantry_dry` | 365 / empty | best before | pasta, rice, dry staples |
+| `pantry_cooking_oil` | 180 / 90 | best before | cooking oil |
+| `never_expires` | -1 / -1 | best before | plain spirits, durables with no manufacturer date |
+| `review_needed` | empty / empty | none | unknown dates, medications, supplements, specialty alcohol (a person must read the label) |
+
+Dairy, frozen products, bread and non-leafy produce have no profile yet; they stay unclassified and are held for review.
+
+**Exceptions ("not these").** A product can override any single value without leaving its profile: `bulk_product_meta_update` with `shelf_ovr_days_purchase`, `shelf_ovr_days_after_open`, `shelf_ovr_days_after_freeze`, `shelf_ovr_days_after_thaw`, `shelf_ovr_due_type` and `shelf_ovr_note` (who, when, why). An override wins over the profile and survives a profile revision. Send the value empty to clear it.
+
+| Mode | What it does |
+|---|---|
+| `shelf_profile_list`, `shelf_profile_get` | Read the profiles. |
+| `shelf_profile_set` | Create or change one profile from `values_json`. Every change bumps its revision; products on an older revision show as stale in `shelf_audit`. Needs `confirm_action` and `zenos.knowledge.inventory_schema_edit`. |
+| `shelf_profile_seed` | Creates the shipped profiles that are missing; fills a classification hint an existing profile has none of; never overwrites. Runs by itself; calling it only previews. |
+| `shelf_classify` | Preview which profile fits each product, from the product name (whole words), its product group and its storage location together. A location alone never suggests a profile; a tie, a specialty word (cream, liqueur, wine, sake, vermouth, sherry, home canned) or no match is **held** with the reason. `scope=catalog` counts every unassigned product and lists the product groups no profile covers. |
+| `shelf_apply` | Applies one profile to a LIST of products (`product_ids`, `profile_key`) or re-applies each product's assigned profile. On a first assignment a default that is already set is kept and reported (`kept_existing`) unless `overwrite_existing=true`. |
+| `shelf_audit` | Read-only check of the whole catalog: unassigned, pointing at a profile that does not exist, invalid values, drifted (the product's defaults differ from what its profile and overrides say), stale revision. Run it before any mass change. |
+| `bulk_product_meta_update` | Change default best-before days, due type, product group, minimum stock and the overrides for a list of products. |
+| `bulk_stock_entry_update` | Correct the best-before date on a list of stock entries (see below). |
+
+**How the bulk modes behave.** Every write is a preview unless you pass `dry_run=false` and `confirm_action=true`. Each row is checked before anything is written (`hold_invalid=true` writes the valid rows and holds the rest). Each call handles up to `per_page` rows (default 25, at most 100) inside about 40 seconds and returns `remaining_product_ids` / `remaining_entry_ids` to send next. Every row is written, then read back from Grocy, and reported `applied`, `already_applied`, `skipped` (with the reason), `failed` or `unverified`. A row already at its target is `already_applied`, so a retry or a resumed call never writes twice.
+
+**Correcting stock dates.** `bulk_stock_entry_update` takes rows of `{entry_id, best_before_date, estimated}`. Only the best-before date changes (and, when `estimated` is true, a marker is appended to the entry note: an estimate, not a verified date). Amount, location, price and purchase date are carried over and verified unchanged, and the person's own note text is kept. By default an entry is changed only if its best-before equals its purchase date (the stocktake placeholder `stock_bbd_audit` finds); `allow_non_suspect=true` overrides. An estimate is refused on a use-by product, so is 2999-12-31, and no date may precede the purchase date. The caller supplies every date; nothing is invented.
+
+**Migration and recovery.** Nothing is migrated automatically except the schema and the shipped profiles. To bring existing products in: `shelf_audit`, then `shelf_classify` (scope=catalog to size it), then `shelf_apply` in chunks per profile. To undo a product: `shelf_apply` it to another profile, or `bulk_product_meta_update` its defaults back (the receipt of every write lists the before-values). To remove a profile nobody uses, delete its user object (needs `inventory_asset_edit` level 2).
+
 ## Field Reference
 
 | Field | Type | Description |

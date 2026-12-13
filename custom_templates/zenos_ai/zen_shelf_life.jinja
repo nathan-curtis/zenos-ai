@@ -1,0 +1,197 @@
+{#
+  zen_shelf_life.jinja (#101086): the shelf-life resolver used by Inventory
+  (shelf_apply, shelf_audit, shelf_classify, bulk_product_meta_update).
+
+  effective(profile, uf, native) -> JSON string
+    profile: the shelf_life_profile values (days_purchase, days_after_open,
+             days_after_freeze, days_after_thaw, due_type)
+    uf:      the product's userfields (shelf_ovr_* overrides)
+    native:  not read; kept so a caller can pass the product row for later use
+
+  Result: {"native": {...native product default fields...},
+           "overrides": [override userfield names that won],
+           "invalid": "text, empty when valid"}
+
+  Precedence per field: explicit product override > profile value > unknown.
+  Unknown (empty) writes native 0, which Grocy and bulk_stock_add read as "no
+  default / unknown". A value must be -1 (never expires) or 1 or more: Grocy
+  cannot hold a real zero, so 0 and below -1 are invalid here.
+  due_type is only written when the override or profile names one.
+#}
+{% macro effective(profile, uf, native) -%}
+{%- set ns = namespace(out={}, ovr=[], bad='') -%}
+{%- set fields = [
+  ['days_purchase', 'shelf_ovr_days_purchase', 'default_best_before_days'],
+  ['days_after_open', 'shelf_ovr_days_after_open', 'default_best_before_days_after_open'],
+  ['days_after_freeze', 'shelf_ovr_days_after_freeze', 'default_best_before_days_after_freezing'],
+  ['days_after_thaw', 'shelf_ovr_days_after_thaw', 'default_best_before_days_after_thawing']
+] -%}
+{%- for pk, ok, nk in fields -%}
+  {%- set o = uf.get(ok) if uf is mapping else none -%}
+  {%- set pv = profile.get(pk) if profile is mapping else none -%}
+  {%- set o_set = o is not none and (o | string | trim) != '' -%}
+  {%- set p_set = pv is not none and (pv | string | trim) != '' -%}
+  {%- set v = (o | int(0)) if o_set else ((pv | int(0)) if p_set else none) -%}
+  {%- if o_set -%}{%- set ns.ovr = ns.ovr + [ok] -%}{%- endif -%}
+  {%- if v is not none and v != -1 and v < 1 -%}
+    {%- set ns.bad = ns.bad ~ pk ~ ' must be -1 or 1 or more (Grocy cannot hold a real zero); ' -%}
+  {%- endif -%}
+  {%- set ns.out = dict(ns.out, **{nk: (v if v is not none else 0)}) -%}
+{%- endfor -%}
+{%- set dt_o = ((uf.get('shelf_ovr_due_type') if uf is mapping else '') or '') | string | trim -%}
+{%- set dt_p = ((profile.get('due_type') if profile is mapping else '') or '') | string | trim -%}
+{%- set dt = dt_o if dt_o != '' else dt_p -%}
+{%- if dt_o != '' -%}{%- set ns.ovr = ns.ovr + ['shelf_ovr_due_type'] -%}{%- endif -%}
+{%- if dt == 'best_before' -%}{%- set ns.out = dict(ns.out, due_type=1) -%}
+{%- elif dt == 'expiration' -%}{%- set ns.out = dict(ns.out, due_type=2) -%}
+{%- elif dt != '' -%}{%- set ns.bad = ns.bad ~ 'due_type must be best_before or expiration; ' -%}
+{%- endif -%}
+{{ {'native': ns.out, 'overrides': ns.ovr, 'invalid': ns.bad | trim} | tojson }}
+{%- endmacro %}
+
+{#
+  parse_ids(raw) -> JSON list of unique positive integers from a JSON list, a
+  comma list or a native list. No |split: digits are found by regex.
+#}
+{% macro parse_ids(raw) -%}
+{{ (raw | string | regex_findall('\\d+') | map('int') | select('gt', 0) | unique | list) | tojson }}
+{%- endmacro %}
+
+{#
+  score(name, terms_csv) -> number of comma separated terms found in the name
+  (case insensitive, whole text match). Used by shelf_classify.
+#}
+{% macro score(name, terms_csv) -%}
+{%- set ns = namespace(n=0) -%}
+{%- set nm = (name or '') | string | lower -%}
+{%- for t in ((terms_csv or '') | string | lower | regex_findall('[^,]+')) -%}
+  {%- set tt = t | trim -%}
+  {%- if tt != '' and tt in nm -%}{%- set ns.n = ns.n + 1 -%}{%- endif -%}
+{%- endfor -%}
+{{ ns.n }}
+{%- endmacro %}
+
+{#
+  seed_table() -> JSON list: the canonical shelf-life profiles that ship with
+  Inventory (Veronica seed table v0.2). Used by
+  inventory mode=shelf_profile_seed, which creates the ones that are missing and
+  never overwrites a profile that exists. days: empty = unknown, -1 = never
+  expires, 1 or more = days (Grocy cannot hold a real zero). These are household
+  fallback REVIEW windows, not verified remaining life or a safety assurance.
+  Match terms are suggestions only; only the canned profile has any (the others
+  wait on the group + location + name classifier).
+#}
+{% macro seed_table() -%}
+{%- set base = 'Veronica seed table v0.2. ' -%}
+{%- set chart = 'foodsafety.gov cold food storage chart https://www.foodsafety.gov/food-safety-charts/cold-food-storage-charts ; FDA safe food handling https://www.fda.gov/food/buy-store-serve-safe-food/safe-food-handling' -%}
+{%- set rule = ' Household fallback review window, not verified remaining life or a safety assurance. A package or manufacturer date beats it. Never extend a safety date on opening.' -%}
+{{ [
+  {'profile_key': 'canned_shelf_stable', 'match_groups': 'Canned Goods', 'match_locations': 'pantry', 'exclude_terms': 'home canned,homemade,refrigerated,cream of coconut,sweetened', 'display_name': 'Canned, shelf-stable (all commercially canned)',
+   'storage_class': 'Commercially canned, intact, shelf-stable; cool dry pantry unopened; covered and refrigerated at or below 40 F after opening',
+   'days_purchase': 365, 'days_after_open': 3, 'due_type': 'best_before', 'unknown_policy': 'hold_for_review',
+   'source_ref': base ~ 'consolidating v0.1 canned rows. USDA FSIS canned goods quality windows https://ask.fsis.usda.gov/article/How-long-can-you-keep-canned-goods ; Univ. of Nebraska Extension Home Food Storage https://food.unl.edu/free-resource/food-storage/ ; NMSU Extension canned coconut milk https://pubs.nmsu.edu/_e/E118/ . A package or manufacturer date beats this fallback.',
+   'match_terms': 'canned,canned beans,canned corn,canned peas,canned carrots,canned tuna,canned chicken,canned broth,canned tomatoes,canned pineapple,canned peaches,fruit cocktail,sauerkraut,canned coconut milk,canned coconut cream',
+   'notes': 'Household fallback review window, not verified remaining life or a safety assurance. Longer supported windows (low-acid cans, manufacturer-specific coconut milk) take a per-product override. Never extend a safety date on opening. Home-canned, refrigerated cans and shelf-stable ham need review. Coconut cream needs label confirmation; sweetened cocktail cream of coconut is not a match. Match terms are suggestions only: hold ambiguous cases.'},
+  {'profile_key': 'fridge_1_day', 'match_terms': 'raw chicken,raw turkey,chicken breast,chicken thighs,chicken wings,ground beef,ground pork,ground turkey,ground chicken,shrimp,salmon,tilapia,cod,raw fish', 'match_groups': 'Fish', 'match_locations': 'fridge,refrigerator', 'exclude_terms': 'cooked,smoked,cured,canned,frozen,jerky,fried', 'display_name': 'Refrigerated, 1 day (raw poultry, ground meat, raw seafood)',
+   'storage_class': 'Refrigerated at or below 40 F',
+   'days_purchase': 1, 'days_after_open': 1, 'due_type': 'expiration', 'unknown_policy': 'hold_for_review',
+   'source_ref': base ~ chart,
+   'notes': 'Safety window: counts from the package or purchase date.' ~ rule},
+  {'profile_key': 'fridge_3_day', 'match_terms': 'lettuce,romaine,spinach,kale,arugula,salad greens,leftovers,rotisserie chicken,sliced turkey,sliced ham,deli', 'match_groups': 'Deli', 'match_locations': 'fridge,refrigerator', 'exclude_terms': 'canned,frozen,dried', 'display_name': 'Refrigerated, 3 days (cut meat, prepared food, leafy greens)',
+   'storage_class': 'Refrigerated at or below 40 F',
+   'days_purchase': 3, 'days_after_open': 2, 'due_type': 'expiration', 'unknown_policy': 'hold_for_review',
+   'source_ref': base ~ chart ~ ' ; NDSU food safety basics https://www.ndsu.edu/agriculture/extension/publications/food-safety-basics-reference-guide-foodservice-operators',
+   'notes': 'Prepared food counts from the day it was prepared or opened, not from an arbitrary purchase date.' ~ rule},
+  {'profile_key': 'fridge_eggs', 'match_terms': 'eggs,egg carton,dozen eggs', 'match_groups': '', 'match_locations': 'fridge,refrigerator', 'exclude_terms': 'candy,chocolate,easter,noodles', 'display_name': 'Refrigerated eggs (in shell)',
+   'storage_class': 'Refrigerated at or below 40 F, in the carton',
+   'days_purchase': 21, 'days_after_open': none, 'due_type': 'best_before', 'unknown_policy': 'hold_for_review',
+   'source_ref': base ~ chart,
+   'notes': 'Counts from the carton date.' ~ rule},
+  {'profile_key': 'pantry_dry', 'match_terms': 'pasta,spaghetti,penne,macaroni,fettuccine,rice,flour,oats,rolled oats,quinoa,lentils', 'match_groups': 'Grains,Cereal,Baking,Bulk Goods,Spices', 'match_locations': 'pantry', 'exclude_terms': 'cooked,leftover,frozen,canned', 'display_name': 'Dry pantry (pasta, rice, dry staples)',
+   'storage_class': 'Cool dry pantry, sealed or covered',
+   'days_purchase': 365, 'days_after_open': none, 'due_type': 'best_before', 'unknown_policy': 'hold_for_review',
+   'source_ref': base ~ 'Penn State Extension, storing staple ingredients https://extension.psu.edu/storing-staple-ingredients-in-the-kitchen ; McCormick spice guidance https://www.mccormick.com/blogs/how-to/how-long-do-spices-last ; USDA FSIS spices https://ask.fsis.usda.gov/article/Will-spices-used-beyond-their-expiration-date-be-safe',
+   'notes': 'Longer-lived items (white rice, ground and whole spices) take a per-product override.' ~ rule},
+  {'profile_key': 'pantry_cooking_oil', 'match_terms': 'olive oil,vegetable oil,canola oil,cooking oil,avocado oil,sesame oil,coconut oil,sunflower oil', 'match_groups': '', 'match_locations': 'pantry', 'exclude_terms': 'spray,essential,sunscreen', 'display_name': 'Cooking oil',
+   'storage_class': 'Cool dark pantry, capped',
+   'days_purchase': 180, 'days_after_open': 90, 'due_type': 'best_before', 'unknown_policy': 'hold_for_review',
+   'source_ref': base ~ 'Penn State Extension, storing staple ingredients https://extension.psu.edu/storing-staple-ingredients-in-the-kitchen . USDA oil guidance differs from Penn State range.',
+   'notes': 'Quality review window; subtype and label review is still open.' ~ rule},
+  {'profile_key': 'never_expires', 'match_terms': 'vodka,whiskey,whisky,bourbon,scotch,gin,rum,tequila,brandy,cognac,mezcal', 'match_groups': '', 'match_locations': '', 'exclude_terms': 'cream,liqueur,wine,sake,vermouth,sherry,port,cocktail,cider,beer,mixer,tonic,punch', 'display_name': 'Never expires (plain spirits, durables with no manufacturer date)',
+   'storage_class': 'Shelf-stable',
+   'days_purchase': -1, 'days_after_open': -1, 'due_type': 'best_before', 'unknown_policy': 'hold_for_review',
+   'source_ref': base,
+   'notes': 'Plain shelf-stable high-proof distilled spirits and durable products with no manufacturer expiry. Not for cream liqueurs, wine, sake, vermouth or cocktails, and no blanket assumption for a durable that carries a manufacturer expiry: those take review_needed or an override.'},
+  {'profile_key': 'review_needed', 'match_terms': 'medication,supplement,vitamin,prescription,wine,sake,vermouth,sherry,liqueur,cream liqueur,port', 'match_groups': 'Pharmacy,Health Food,Liquor', 'match_locations': '', 'exclude_terms': '', 'display_name': 'Needs review (unknown date or manufacturer date required)',
+   'storage_class': 'Unclassified',
+   'days_purchase': none, 'days_after_open': none, 'due_type': none, 'unknown_policy': 'label_required',
+   'source_ref': base,
+   'notes': 'Holds a product for a person: no days are assumed. Covers unknown dates and mandatory manufacturer dates (medications and supplements need label evidence). Record which in the product override note.'}
+] | tojson }}
+{%- endmacro %}
+
+{#
+  norm(s) -> ' lower case words ' : letters and digits only, one space between
+  words, a space at each end, so a term can be tested as a WHOLE WORD or phrase
+  with ' term ' in the text ("rum" is not found inside "rumchata").
+#}
+{% macro norm(s) -%}
+{{ ' ' ~ ((s or '') | string | lower | regex_replace('[^a-z0-9]+', ' ') | trim) ~ ' ' }}
+{%- endmacro %}
+
+{#
+  classify(name, group, location, profiles) -> JSON
+    {suggested, confidence (high|medium|none), hold (reason or ''), evidence}
+  Evidence kinds: a profile's match_terms found as whole words in the product NAME,
+  the product GROUP name listed in the profile's match_groups, and the storage
+  LOCATION name containing one of match_locations. Rules (Veronica v0.2):
+    - a LOCATION alone never suggests a profile, and never raises it past medium;
+    - a name match beats a group-only match; two profiles tied at the top = hold;
+    - a profile's exclude_terms found in the name drop that profile (specialty
+      items: cream, liqueur, wine, home canned ...); if that leaves nothing, hold;
+    - confidence is high only when name AND group agree on the same profile;
+    - nothing found = hold, with the group named so a gap in the table is visible.
+  A suggestion is only ever a PREVIEW; nothing is written from here.
+#}
+{% macro classify(name, group, location, profiles) -%}
+{%- set nm = norm(name) | string -%}
+{%- set gp = ((group or '') | string | lower | trim) -%}
+{%- set lc = ((location or '') | string | lower) -%}
+{%- set ns = namespace(c=[], dropped=[]) -%}
+{%- for key, p in profiles.items() -%}
+  {%- set h = namespace(n=0, t=[], x=[], g=false, l=false) -%}
+  {%- for t in ((p.get('match_terms') or '') | string | lower | regex_findall('[^,]+')) -%}
+    {%- set tt = (t | trim | regex_replace('[^a-z0-9]+', ' ') | trim) -%}
+    {%- if tt != '' and (' ' ~ tt ~ ' ') in nm -%}{%- set h.n = h.n + 1 -%}{%- set h.t = h.t + [tt] -%}{%- endif -%}
+  {%- endfor -%}
+  {%- for t in ((p.get('exclude_terms') or '') | string | lower | regex_findall('[^,]+')) -%}
+    {%- set tt = (t | trim | regex_replace('[^a-z0-9]+', ' ') | trim) -%}
+    {%- if tt != '' and (' ' ~ tt ~ ' ') in nm -%}{%- set h.x = h.x + [tt] -%}{%- endif -%}
+  {%- endfor -%}
+  {%- if gp != '' -%}
+    {%- for g in ((p.get('match_groups') or '') | string | lower | regex_findall('[^,]+')) -%}
+      {%- if (g | trim) == gp -%}{%- set h.g = true -%}{%- endif -%}
+    {%- endfor -%}
+  {%- endif -%}
+  {%- for l in ((p.get('match_locations') or '') | string | lower | regex_findall('[^,]+')) -%}
+    {%- if (l | trim) != '' and (l | trim) in lc -%}{%- set h.l = true -%}{%- endif -%}
+  {%- endfor -%}
+  {%- if h.n > 0 or h.g -%}
+    {%- if h.x | length > 0 -%}{%- set ns.dropped = ns.dropped + [{'profile': key, 'excluded_by': h.x}] -%}
+    {%- else -%}{%- set ns.c = ns.c + [{'profile': key, 'name_hits': h.n, 'terms': h.t, 'group': h.g, 'location': h.l, 'score': (h.n * 3 + (2 if h.g else 0) + (1 if h.l else 0))}] -%}{%- endif -%}
+  {%- endif -%}
+{%- endfor -%}
+{%- set named = ns.c | selectattr('name_hits', 'gt', 0) | list | sort(attribute='score', reverse=true) -%}
+{%- set pool = named if named | length > 0 else (ns.c | sort(attribute='score', reverse=true) | list) -%}
+{%- set out = namespace(r={'suggested': none, 'confidence': 'none', 'hold': '', 'evidence': {}}) -%}
+{%- if pool | length == 0 -%}
+  {%- if ns.dropped | length > 0 -%}{%- set out.r = dict(out.r, hold='excluded: ' ~ (ns.dropped | map(attribute='excluded_by') | map('join', ', ') | join('; ')), evidence={'excluded': ns.dropped}) -%}
+  {%- else -%}{%- set out.r = dict(out.r, hold='no_match' ~ ((' (group ' ~ gp ~ ' has no profile)') if gp != '' else ''), evidence={'group': gp}) -%}{%- endif -%}
+{%- elif pool | length > 1 and pool[0].score == pool[1].score -%}
+  {%- set out.r = dict(out.r, hold='ambiguous: ' ~ (pool | selectattr('score', 'eq', pool[0].score) | map(attribute='profile') | join(' or ')), evidence={'candidates': pool}) -%}
+{%- else -%}
+  {%- set b = pool[0] -%}
+  {%- set out.r = dict(out.r, suggested=b.profile, confidence=('high' if (b.name_hits > 0 and b.group) else 'medium'), evidence=b) -%}
+{%- endif -%}
+{{ out.r | tojson }}
+{%- endmacro %}

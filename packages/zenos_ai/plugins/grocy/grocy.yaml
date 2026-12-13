@@ -1,6 +1,7 @@
 ###############################################################################
 # ZenOS-AI Plugin: Grocy ERP Integration
-# Version: 5.18.7
+# Version: 5.19.0
+# v5.19.0 (#101086): shelf-life profiles. Schema 1.6.0 (userfields_deploy; 1.6.0 adds the profile fields match_groups, match_locations and exclude_terms, and shelf_classify now weighs the product group and the storage location with the name: whole words only, a location never suggests alone, a tie or specialty word is held, scope=catalog counts the catalog and the groups no profile covers; the seed fills those hints into an existing profile that has none, never overwriting) adds the shelf_life_profile user entity and the product fields that point at a profile and hold per-field overrides. New modes: shelf_profile_list, shelf_profile_get, shelf_profile_set, shelf_profile_seed (creates the canonical profiles from the seed table in zen_shelf_life.jinja that are missing, never overwrites one that exists; it needs no cert and no person: the HA start and daily schema self-heal run it, a shelf-life call that finds a canonical profile missing creates it inside that call and carries on (so a release that ships a new profile reaches existing installs), and one that finds the schema missing runs the schema repair itself and answers with what it created, call again) (dry_run default, revision bump), shelf_audit (read only, whole catalog), shelf_classify (preview from each profile's match_terms), shelf_apply (applies one profile to a LIST of products: assigns it and writes the effective override > profile > unknown values into the product's own default best-before fields and due type; dry_run default; rows checked first; each product written and read back; a repeat reports already_applied) and bulk_product_meta_update (partial default fields for a list of products, same contract). A first assignment keeps a native default that is already set (reported as kept_existing) unless overwrite_existing=true. bulk_product_meta_update also sets and clears the per-product shelf_ovr_* overrides. Stock entries are never touched. The resolver is zenos_ai/zen_shelf_life.jinja. A day value is empty, -1 or 1 or more: Grocy cannot hold a real zero.
 # v5.18.7 (#101031): the Inventory tool_manifest now declares its real direct tool calls as dependencies (it declared none, so the toolmap reported Inventory self_contained with no edges). Required: the Grocy sutra, Identity (cert checks on gated writes) and the FileCabinet sutra. Optional: Kitchen, Room Manager, Spa Manager, Rolodex, Finance and the Prompt Loader, all called behind a presence check or continue_on_error. Manifest report only; no mode, gate, read or write behavior changed.
 # v5.18.6 (#101008): catalog_find_product with an explicit product_id (with or without an item name; the id wins) answers exactly that product with resolution resolved, an unknown id answers [] with resolution not_found, and a failed or malformed read is the same guarded refusal as the name path; it reads objects/products by that one id (the same validated list read as the name path), read only. A find with several name matches no longer carries the first candidate as its resolved product id (the trace no longer implies a selection). Name and variant behavior, every other mode and the no-write boundary are unchanged.
 # v5.18.5 (#101008): the product resolver no longer answers a blank pseudo-match. With no match grocy_product is none, so catalog_find_product answers [] (it answered [""]). The read-only find answers several matches with the candidate list instead of an error; every other mode still refuses an ambiguous name. A new result key resolution (find only) says resolved, ambiguous, not_found or invalid, with the count and up to ten candidate references (id, name, active). The product read is validated (a list of mappings that carry an id): a failed or malformed read is the typed refusal "guarded: the Grocy product read returned an unusable answer", never silently "no match". Nothing is written from an unresolved or ambiguous name, as before.
@@ -1049,6 +1050,15 @@ script:
             - battery_replace
             - stock_audit_perishable
             - stock_bbd_audit
+            - shelf_profile_list
+            - shelf_profile_get
+            - shelf_profile_set
+            - shelf_audit
+            - shelf_classify
+            - shelf_apply
+            - bulk_product_meta_update
+            - shelf_profile_seed
+            - bulk_stock_entry_update
             - stock_waste_expired
             - receipt_intake
             - userfields_list
@@ -1575,6 +1585,37 @@ script:
           text:
             multiline: true
 
+      overwrite_existing:
+        name: Overwrite Existing
+        description: shelf_apply only. On a product's FIRST assignment of a profile, a native default that is already set (not 0) is kept and reported as kept_existing. true replaces it with the profile value. A product that already carries the profile is always re-applied.
+        selector:
+          boolean:
+      scope:
+        name: Scope
+        description: shelf_classify only. catalog = count every unassigned product by what would be suggested, what is held and why, and the product groups no profile covers (read only, no rows).
+        selector:
+          text:
+      allow_non_suspect:
+        name: Allow Non-Suspect
+        description: bulk_stock_entry_update only. By default an entry is changed only if its best-before equals its purchase date (a stocktake placeholder). true lets a row change an entry whose best-before already differs.
+        selector:
+          boolean:
+      product_ids:
+        name: Product IDs
+        description: shelf_apply, shelf_classify - the Grocy product ids to work on, as a JSON list or a comma list (for example [718,719]). One call handles up to per_page (default 25, at most 100) of them and returns remaining_product_ids to send next.
+        selector:
+          text:
+      profile_key:
+        name: Profile Key
+        description: shelf_profile_get, shelf_profile_set, shelf_apply - the shelf_life_profile key (snake_case). shelf_apply assigns it to every product in product_ids; omit it to re-apply each product's assigned profile.
+        selector:
+          text:
+      rows:
+        name: Rows
+        description: 'bulk_product_meta_update - a JSON list of {product_id, default_best_before_days, default_best_before_days_after_open, default_best_before_days_after_freezing, default_best_before_days_after_thawing, due_type (1 best before, 2 expiration), product_group_id, min_stock_amount, and the product override fields shelf_ovr_days_purchase, shelf_ovr_days_after_open, shelf_ovr_days_after_freeze, shelf_ovr_days_after_thaw (-1 or 1 or more), shelf_ovr_due_type (best_before|expiration), shelf_ovr_note; an override sent empty clears it}. Send only the fields to change.'
+        selector:
+          text:
+            multiline: true
       ref_type:
         name: Ref Type
         description: Reference type - ticket or doc. For product_ref_add/remove.
@@ -1599,7 +1640,7 @@ script:
     # early on every path, so the gate is the first step and stops here.
     # Automations, the scheduler and Flynn's lens registration (no user) pass.
     - variables:
-        tool_version: '5.18.7'
+        tool_version: '5.19.0'
         _inv_gate: >-
           {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
           {{ OS.entry_gate((context.user_id if context is defined else '') or '', 'zen_dojotools_inventory', (mode | default('', true) | string | trim | lower) or 'help') | from_json({'pass': false, 'reason': 'guarded: the onboarding gate could not be read'}) }}
@@ -1725,6 +1766,15 @@ script:
                 mode: userfields_repair
                 dry_run: false
                 caller_token: inventory_schema_selfheal
+          - action: script.turn_on
+            continue_on_error: true
+            target:
+              entity_id: script.zen_dojotools_inventory
+            data:
+              variables:
+                mode: shelf_profile_seed
+                dry_run: false
+                caller_token: inventory_schema_selfheal
       - variables:
           result:
             status: "{{ 'success' if _inv_reg_write is mapping and _inv_reg_write.get('status', '') == 'success' else 'error' }}"
@@ -1759,7 +1809,7 @@ script:
     - variables:
         show_trace: '{{ show_trace | default(false) }}'
         tool_name: Zen DojoTools Inventory
-        schema_version: "1.4.0"
+        schema_version: "1.6.0"
     # ─── CASE AUTHORING CHECKLIST ────────────────────────────────────────────────
     # When adding a new mode/case to this script, update ALL of the following:
     #  1. fields: mode: enum        — add the mode name to the selector options list
@@ -2674,6 +2724,51 @@ script:
             intent: "Read only (#10778). Stock whose best-before equals its purchase date on a product with a 0-day default shelf life: what a missing best-before left behind. Suspects, not verdicts. Fix one with stock_entry_update entry_id=<id> best_before_date=<real date> after a person confirms it."
             needs: []
             example: "{'mode':'stock_bbd_audit'}"
+          shelf_profile_list:
+            intent: "List the shelf-life profiles (#101086): key, display name, storage class, due type, days from purchase / after open / after freeze / after thaw, unknown policy, revision. Read only."
+            needs: []
+            example: "{'mode':'shelf_profile_list'}"
+          shelf_profile_get:
+            intent: "One shelf-life profile by key, all fields."
+            needs: [profile_key]
+          shelf_profile_set:
+            intent: "Create or update one shelf-life profile from values_json (display_name, storage_class, days_purchase, days_after_open, days_after_freeze, days_after_thaw, due_type best_before|expiration, unknown_policy hold_for_review|label_required, source_ref, match_terms, notes). A day value is empty (unknown), -1 (never expires) or 1 or more: Grocy cannot hold a real zero. dry_run is the default and shows the field changes and the new revision. Writing needs dry_run=false and confirm_action=true; every change bumps the revision, which shelf_audit then shows as stale on products that use it."
+            needs: [profile_key, values_json]
+            optional: [dry_run (default true), confirm_action]
+            cert: zenos.knowledge.inventory_schema_edit level 1
+            example: "{'mode':'shelf_profile_set','profile_key':'canned_low_acid','values_json':'{\"display_name\":\"Canned low-acid\",\"due_type\":\"best_before\"}'}"
+          shelf_profile_seed:
+            intent: "Creates the canonical shelf-life profiles that ship with Inventory (the approved seed table: canned_shelf_stable, fridge_1_day, fridge_3_day, fridge_eggs, pantry_dry, pantry_cooking_oil, never_expires, review_needed) when they are missing. It never overwrites a profile that exists: one a person edited is reported as exists_differs and left alone. dry_run is the default and lists what would be created; writing needs dry_run=false and confirm_action=true. Nobody needs to run it: the schema self-heal (HA start, daily) and a shelf-life call that finds a canonical profile missing runs it inside that call and carries on (a call that finds the schema missing runs the schema repair itself and answers with what it created: call again). Each profile is created, then read back."
+            needs: []
+            optional: [dry_run (default true; the automatic runs pass false)]
+            cert: none (fixed shipped rows, create-missing only, like userfields_deploy)
+            example: "{'mode':'shelf_profile_seed'}"
+          bulk_stock_entry_update:
+            intent: "Corrects the best-before date on a LIST of stock entries (#101086). rows is a JSON list of {entry_id, best_before_date (YYYY-MM-DD), estimated (true when the date is an authorized estimate, not read off the package)}; entry ids come from stock_bbd_audit or stock_entries_for_item. Only the best-before date changes, plus an estimate marker appended to the entry note when estimated=true (the person's own note text is kept); amount, location, price and purchase date are carried over and verified unchanged. Guards: an entry must look like a stocktake placeholder (best-before equals its purchase date) unless allow_non_suspect=true; an estimate is refused on a use-by/expiration product, and so is 2999-12-31; no date before the purchase date; the caller supplies every date, nothing is invented. dry_run is the default; writing needs dry_run=false and confirm_action=true. Same contract as the other bulk modes: every row checked first, hold_invalid, bounded chunk (per_page, default 25) with remaining_entry_ids, each entry written then read back, already_applied on a retry."
+            needs: [rows]
+            optional: [allow_non_suspect, dry_run (default true), confirm_action, hold_invalid, per_page]
+            cert: zenos.knowledge.inventory_asset_edit level 1
+            example: "{'mode':'bulk_stock_entry_update','rows':'[{\"entry_id\":1322,\"best_before_date\":\"2027-12-06\",\"estimated\":true}]'}"
+          shelf_audit:
+            intent: "Read only audit of the whole catalog against the profiles: assigned and unassigned products, products pointing at a profile that does not exist, profiles whose values are invalid, drifted (the product's own defaults differ from what its profile and overrides say), stale revision, and profiles with unknown days. Lists are capped at 100 each. Run before any mass classification."
+            needs: []
+            example: "{'mode':'shelf_audit'}"
+          shelf_classify:
+            intent: "Preview which profile fits each product from three kinds of evidence together: whole-word match_terms in the product name, the product group in match_groups, the storage location in match_locations. A location alone never suggests a profile; a tie, an excluded specialty word (exclude_terms) or no match is HELD for a person with the reason. product_ids, or item for a name search (up to per_page). scope=catalog counts every unassigned product instead (suggested, held by reason, product groups no profile covers). Nothing is written; assign with shelf_apply."
+            needs: [product_ids OR item]
+            optional: [per_page]
+          shelf_apply:
+            intent: "Apply a shelf-life policy to a LIST of products: with profile_key it assigns that profile to every product in product_ids, and in the same pass writes the effective values (product override > profile > unknown) into each product's own default best-before fields and due type, so every purchase path uses them. Without profile_key it re-applies each product's assigned profile. Stock entries are never touched. Explicit overrides are kept and reported. On a first assignment a native default that is already set is kept (kept_existing) unless overwrite_existing=true. dry_run is the default (before/after per product). Writing needs dry_run=false and confirm_action=true. Rows are checked first (an invalid row stops the write unless hold_invalid=true), each product is written and read back, and a row already at its target is already_applied, so a retry never double-writes. One call does up to per_page products (default 25, at most 100) within about 40 seconds and returns remaining_product_ids to send next."
+            needs: [product_ids]
+            optional: [profile_key, overwrite_existing, dry_run (default true), confirm_action, hold_invalid, per_page]
+            cert: zenos.knowledge.inventory_asset_edit level 1
+            example: "{'mode':'shelf_apply','profile_key':'canned_low_acid','product_ids':'[718]'}"
+          bulk_product_meta_update:
+            intent: "Change product defaults for a LIST of products in one call, partial fields per row: default_best_before_days, _after_open, _after_freezing, _after_thawing (-1 never expires, 0 unknown), due_type (1 best before, 2 expiration), product_group_id, min_stock_amount, and the per-product shelf-life overrides shelf_ovr_days_purchase|_after_open|_after_freeze|_after_thaw, shelf_ovr_due_type, shelf_ovr_note (an empty value clears one). Same contract as shelf_apply: dry_run default, every row checked first, hold_invalid, bounded chunks with remaining_product_ids, write then read back, already_applied on a retry. No quantity, location, price, unit or note fields are accepted, and stock entries are never touched."
+            needs: [rows]
+            optional: [dry_run (default true), confirm_action, hold_invalid, per_page]
+            cert: zenos.knowledge.inventory_asset_edit level 1
+            example: "{'mode':'bulk_product_meta_update','rows':'[{\"product_id\":718,\"default_best_before_days\":730}]'}"
           stock_waste_expired:
             intent: "Expired stock by stock entry (#10762). dry_run (default true) lists each expired entry: product, entry_id, amount, best-before, location, days expired; an entry that looks like a false date (stock_bbd_audit) is excluded and never wasted. To waste: dry_run=false, confirm_action=true, entry_ids=[the approved entries]; only those, still expired and eligible, are consumed as spoiled from their own entry (newer batches stay), each read back."
             optional: [item or product_id (one product), location or location_id (one place), entry_ids, dry_run, confirm_action]
@@ -4480,6 +4575,41 @@ script:
         offset: "{% if limit is not none and page_effective is not none %}\n  {{ (page_effective
           - 1) * limit }}\n{% else %}\n  {{ none }}\n{% endif %}"
     # userfields schema CRUD -- short-circuit before endpoint builder
+    # Self setup (#101086), no person involved: a shelf-life call that finds the schema behind
+    # (the user entity is not in Grocy) becomes the schema repair right here: this call runs
+    # userfields_repair, which creates the entity and every missing field, and answers with
+    # what it created. The next shelf-life call finds the schema and creates any missing
+    # canonical profile inside itself (see shelf_profile_seed in the shelf_life block).
+    - if: "{{ mode_norm in ['shelf_profile_list', 'shelf_profile_get', 'shelf_profile_set', 'shelf_audit', 'shelf_classify', 'shelf_apply', 'bulk_product_meta_update'] }}"
+      then:
+      - action: script.zen_sutra_grocy
+        response_variable: _sl_pre_raw
+        continue_on_error: true
+        data:
+          action_type: read
+          endpoint: /objects/userentities
+      - variables:
+          _sl_pre_list: >-
+            {{ _sl_pre_raw['result']['content']
+               if _sl_pre_raw is mapping and _sl_pre_raw['result'] is mapping
+                  and _sl_pre_raw['result']['content'] is sequence
+               else [] }}
+      # The stored schema version too: a release that adds fields (not only an entity) must
+      # have them before a call writes to them.
+      - variables:
+          _sl_pre_ver: >-
+            {%- from 'zenos_ai/zenos_cabinets.jinja' import cabinet_drawer_value with context -%}
+            {%- set hh = states('sensor.zen_default_household_cabinet_resolved') -%}
+            {%- if hh not in ['', 'unknown', 'unavailable'] -%}
+              {%- set gs = cabinet_drawer_value(hh, 'grocy_schema') | from_json -%}
+              {{ gs.get('schema_version', 'undeployed') if gs is mapping else 'undeployed' }}
+            {%- else -%}{{ 'unknown' }}{%- endif -%}
+      - if: "{{ _sl_pre_list | length > 0 and ((_sl_pre_list | selectattr('name', 'eq', 'shelf_life_profile') | list | length) == 0 or (_sl_pre_ver not in ['unknown', schema_version | string])) }}"
+        then:
+        - variables:
+            mode_norm: userfields_repair
+            dry_run: false
+            _sl_self_setup: true
     - if: "{{ mode_norm in ['userfields_list','userfields_deploy','userfields_repair','userfields_delete','userfields_create'] }}"
       then:
         - variables:
@@ -4648,7 +4778,33 @@ script:
                 {'entity':'userentity-receipt_line','name':'reason','caption':'Why held or failed','type':'text-multi-line','show_as_column_in_tables':0},
                 {'entity':'userentity-receipt_line','name':'booking_ids','caption':'Grocy booking ids (JSON array)','type':'text-single-line','show_as_column_in_tables':0},
                 {'entity':'userentity-receipt_line','name':'stock_ids','caption':'Grocy stock ids (JSON array)','type':'text-single-line','show_as_column_in_tables':0},
-                {'entity':'userentity-receipt_line','name':'updated_at','caption':'Last update (ISO)','type':'text-single-line','show_as_column_in_tables':0}
+                {'entity':'userentity-receipt_line','name':'updated_at','caption':'Last update (ISO)','type':'text-single-line','show_as_column_in_tables':0},
+                {'entity':'products','name':'shelf_profile','caption':'Shelf-life profile key (shelf_life_profile.profile_key)','type':'text-single-line','show_as_column_in_tables':1},
+                {'entity':'products','name':'shelf_profile_rev','caption':'Revision of the profile last applied','type':'number-integer','show_as_column_in_tables':0},
+                {'entity':'products','name':'shelf_assigned','caption':'Who, when and how the profile was assigned','type':'text-single-line','show_as_column_in_tables':0},
+                {'entity':'products','name':'shelf_ovr_days_purchase','caption':'Override: days from purchase (empty = use profile)','type':'number-integer','show_as_column_in_tables':0},
+                {'entity':'products','name':'shelf_ovr_days_after_open','caption':'Override: days after opening (empty = use profile)','type':'number-integer','show_as_column_in_tables':0},
+                {'entity':'products','name':'shelf_ovr_days_after_freeze','caption':'Override: days after freezing (empty = use profile)','type':'number-integer','show_as_column_in_tables':0},
+                {'entity':'products','name':'shelf_ovr_days_after_thaw','caption':'Override: days after thawing (empty = use profile)','type':'number-integer','show_as_column_in_tables':0},
+                {'entity':'products','name':'shelf_ovr_due_type','caption':'Override: best_before|expiration (empty = use profile)','type':'text-single-line','show_as_column_in_tables':0},
+                {'entity':'products','name':'shelf_ovr_note','caption':'Override: who, when and why','type':'text-single-line','show_as_column_in_tables':0},
+                {'entity':'userentity-shelf_life_profile','name':'profile_key','caption':'Stable profile key (snake_case, unique)','type':'text-single-line','show_as_column_in_tables':1},
+                {'entity':'userentity-shelf_life_profile','name':'display_name','caption':'Display name','type':'text-single-line','show_as_column_in_tables':1},
+                {'entity':'userentity-shelf_life_profile','name':'storage_class','caption':'Storage class and conditions','type':'text-single-line','show_as_column_in_tables':1},
+                {'entity':'userentity-shelf_life_profile','name':'days_purchase','caption':'Days from purchase (empty = unknown, -1 = no expiry)','type':'number-integer','show_as_column_in_tables':1},
+                {'entity':'userentity-shelf_life_profile','name':'days_after_open','caption':'Days after opening (empty = unknown, -1 = no expiry)','type':'number-integer','show_as_column_in_tables':0},
+                {'entity':'userentity-shelf_life_profile','name':'days_after_freeze','caption':'Days after freezing (empty = unknown, -1 = no expiry)','type':'number-integer','show_as_column_in_tables':0},
+                {'entity':'userentity-shelf_life_profile','name':'days_after_thaw','caption':'Days after thawing (empty = unknown)','type':'number-integer','show_as_column_in_tables':0},
+                {'entity':'userentity-shelf_life_profile','name':'due_type','caption':'best_before|expiration','type':'text-single-line','show_as_column_in_tables':1},
+                {'entity':'userentity-shelf_life_profile','name':'unknown_policy','caption':'hold_for_review|label_required','type':'text-single-line','show_as_column_in_tables':0},
+                {'entity':'userentity-shelf_life_profile','name':'source_ref','caption':'Source and reference for the durations','type':'text-single-line','show_as_column_in_tables':0},
+                {'entity':'userentity-shelf_life_profile','name':'revision','caption':'Revision, bumped on every change','type':'number-integer','show_as_column_in_tables':1},
+                {'entity':'userentity-shelf_life_profile','name':'match_terms','caption':'Comma separated words that suggest this profile (shelf_classify)','type':'text-single-line','show_as_column_in_tables':0},
+                {'entity':'userentity-shelf_life_profile','name':'match_groups','caption':'Comma separated product group names that suggest this profile (shelf_classify)','type':'text-single-line','show_as_column_in_tables':0},
+                {'entity':'userentity-shelf_life_profile','name':'match_locations','caption':'Comma separated storage location words that support this profile (never enough alone)','type':'text-single-line','show_as_column_in_tables':0},
+                {'entity':'userentity-shelf_life_profile','name':'exclude_terms','caption':'Comma separated words that rule this profile out (specialty items)','type':'text-single-line','show_as_column_in_tables':0},
+                {'entity':'userentity-shelf_life_profile','name':'notes','caption':'Notes','type':'text-multi-line','show_as_column_in_tables':0},
+                {'entity':'userentity-shelf_life_profile','name':'updated_at','caption':'Last update (ISO)','type':'text-single-line','show_as_column_in_tables':0}
               ] -%}
               {{ _c }}
             _ue_existing: >-
@@ -4682,6 +4838,11 @@ script:
                 description: "One line of a receipt: what was printed, what it resolved to, and how it was booked (booking and stock ids) or why it was held."
                 show_in_sidebar_menu: 0
                 icon_css_class: "fas fa-list"
+              - name: shelf_life_profile
+                caption: Shelf-Life Profile
+                description: "A shelf-life and storage profile: durations from purchase, after opening, freezing and thawing, due type, unknown policy, source and revision. Products point at one by profile_key; inventory mode=shelf_apply copies the effective values into the product's own defaults."
+                show_in_sidebar_menu: 0
+                icon_css_class: "fas fa-hourglass-half"
 
         # mode=userfields_list
         - if: "{{ mode_norm == 'userfields_list' }}"
@@ -6091,7 +6252,7 @@ script:
       - conditions:
         - alias: 'Error: Endpoint not Resolved'
           condition: template
-          value_template: "{{\n  (final_endpoint is none)\n  and mode_norm not in ['catalog_find_product', 'catalog_search', 'catalog_add_product', 'catalog_delete_product', 'catalog_audit', 'locations_reparent_bulk', 'locations_delete_safe', 'stock_list_by_location', 'locations_hierarchy_rebuild', 'stock_register_asset', 'stock_area_summary', 'stock_area_volatile', 'stock_area_inventory', 'chores_by_area', 'chores_due', 'room_brief', 'chores_add', 'chores_tag', 'products_tag', 'catalog_find_by_tag', 'object_lens', 'chores_delete', 'chores_edit', 'tasks_add', 'tasks_tag', 'update_product_meta', 'provision_bom', 'catalog_import_bom', 'product_refs_get', 'product_ref_add', 'product_ref_remove', 'bulk_tag', 'bulk_location_move', 'bulk_label_add', 'bulk_label_remove', 'bulk_stock_add', 'bulk_stock_reconcile_recent', 'bulk_product_ref_add', 'catalog_find_by_barcode', 'by_anchor', 'batteries_due', 'battery_status', 'battery_overdue', 'battery_replace', 'stock_audit_perishable', 'stock_bbd_audit', 'product_unit_repair', 'product_unit_audit', 'stock_waste_expired', 'receipt_intake']\n}}\n"
+          value_template: "{{\n  (final_endpoint is none)\n  and mode_norm not in ['catalog_find_product', 'catalog_search', 'catalog_add_product', 'catalog_delete_product', 'catalog_audit', 'locations_reparent_bulk', 'locations_delete_safe', 'stock_list_by_location', 'locations_hierarchy_rebuild', 'stock_register_asset', 'stock_area_summary', 'stock_area_volatile', 'stock_area_inventory', 'chores_by_area', 'chores_due', 'room_brief', 'chores_add', 'chores_tag', 'products_tag', 'catalog_find_by_tag', 'object_lens', 'chores_delete', 'chores_edit', 'tasks_add', 'tasks_tag', 'update_product_meta', 'provision_bom', 'catalog_import_bom', 'product_refs_get', 'product_ref_add', 'product_ref_remove', 'bulk_tag', 'bulk_location_move', 'bulk_label_add', 'bulk_label_remove', 'bulk_stock_add', 'bulk_stock_reconcile_recent', 'bulk_product_ref_add', 'catalog_find_by_barcode', 'by_anchor', 'batteries_due', 'battery_status', 'battery_overdue', 'battery_replace', 'stock_audit_perishable', 'stock_bbd_audit', 'shelf_profile_list', 'shelf_profile_get', 'shelf_profile_set', 'shelf_audit', 'shelf_classify', 'shelf_apply', 'bulk_product_meta_update', 'shelf_profile_seed', 'bulk_stock_entry_update', 'product_unit_repair', 'product_unit_audit', 'stock_waste_expired', 'receipt_intake']\n}}\n"
         sequence:
         - variables:
             final_response:
@@ -7302,6 +7463,1288 @@ script:
         - stop: product_unit_repair done
           response_variable: final_response
 
+    # --- shelf_life (#101086): shelf-life profiles, inherited product defaults, bulk apply.
+    #     Profiles are Grocy user objects (user entity shelf_life_profile). A product points at
+    #     one by the text userfield shelf_profile; overrides are shelf_ovr_* userfields. The
+    #     effective values (override > profile > unknown) are written into the product's own
+    #     default best-before fields, so every purchase path benefits. Stock entries are never
+    #     touched here. Every write mode is dry_run by default, validates before writing,
+    #     reads each row back, and a retry is safe because a row already at its target is
+    #     reported already_applied. The resolver lives in zenos_ai/zen_shelf_life.jinja.
+    - alias: shelf_life — profile registry, audit, classify, apply, bulk meta
+      choose:
+      - conditions:
+        - condition: template
+          value_template: "{{ mode_norm in ['shelf_profile_list', 'shelf_profile_get', 'shelf_profile_set', 'shelf_profile_seed', 'shelf_audit', 'shelf_classify', 'shelf_apply', 'bulk_product_meta_update', 'bulk_stock_entry_update'] }}"
+        sequence:
+        - variables:
+            _sl_dry: "{{ true if dry_run is not defined or dry_run is none else (dry_run | bool(true)) }}"
+            _sl_confirm: "{{ (confirm_action | default(false)) | bool(false) }}"
+            _sl_hold: "{{ (hold_invalid | default(false)) | bool(false) }}"
+            _sl_overwrite: "{{ (overwrite_existing | default(false)) | bool(false) }}"
+            _sl_key_in: "{{ (profile_key | default('', true)) | string | trim | lower }}"
+            _sl_cap: "{{ [[(per_page | default(25, true)) | int(25), 1] | max, 100] | min }}"
+            _sl_t0: "{{ as_timestamp(now()) }}"
+            _sl_is_write: "{{ mode_norm in ['shelf_profile_set', 'shelf_apply', 'bulk_product_meta_update', 'bulk_stock_entry_update'] }}"
+            _sl_cert: "{{ 'zenos.knowledge.inventory_schema_edit' if mode_norm == 'shelf_profile_set' else 'zenos.knowledge.inventory_asset_edit' }}"
+        # Writes need confirm_action and the cert. A preview needs neither.
+        - if: "{{ _sl_is_write and not _sl_dry and not _sl_confirm }}"
+          then:
+          - variables:
+              final_response:
+                status: error
+                mode: "{{ mode_norm }}"
+                message: "confirm_action=true is required to write. Without it, pass dry_run=true (the default) to preview."
+                tool: "{{ tool_name }}"
+                version: "{{ tool_version }}"
+          - stop: shelf_life confirm required
+            response_variable: final_response
+        - if: "{{ _sl_is_write and not _sl_dry }}"
+          then:
+          - action: script.zen_dojotools_identity
+            response_variable: _sl_id_raw
+            continue_on_error: true
+            data:
+              mode: resolve_caller_identity
+              required_cert: "{{ _sl_cert }}"
+              required_cert_level: 1
+              caller_token: "{{ caller_token | default('') }}"
+          - variables:
+              _sl_id_fields: >-
+                {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+                {%- set _raw = OS.resolve_identity_fields(_sl_id_raw) -%}
+                {{- (_raw | from_json) if _raw is string else _raw -}}
+          - if: "{{ _sl_id_fields.policy_status != 'allowed' or not _sl_id_fields.authorized }}"
+            then:
+            - variables:
+                _sl_cd_raw: >-
+                  {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+                  {{ OS.cert_denial(_sl_id_fields.policy_status, _sl_id_fields.authorized, _sl_id_fields.cert_level, _sl_cert, 1, mode_norm, _sl_id_fields.block_reason) -}}
+            - variables:
+                final_response: >-
+                  {{ ((_sl_cd_raw | from_json) if _sl_cd_raw is string else _sl_cd_raw) | combine({'tool': 'zen_dojotools_inventory', 'mode': mode_norm}) }}
+            - stop: shelf_life cert denied
+              response_variable: final_response
+        # ---- bulk_product_meta_update has no profile registry; everything else loads it.
+        - variables:
+            _sl_profiles: {}
+            _sl_ue_id: 0
+        - if: "{{ mode_norm not in ['bulk_product_meta_update', 'bulk_stock_entry_update'] }}"
+          then:
+          - action: script.zen_sutra_grocy
+            response_variable: _sl_ue_raw
+            continue_on_error: true
+            data:
+              action_type: read
+              endpoint: /objects/userentities
+          - variables:
+              _sl_ue_list: >-
+                {{ _sl_ue_raw['result']['content']
+                   if _sl_ue_raw is mapping and _sl_ue_raw['result'] is mapping
+                      and _sl_ue_raw['result']['content'] is sequence
+                   else [] }}
+              _sl_ue_id: "{{ (_sl_ue_list | selectattr('name', 'eq', 'shelf_life_profile') | map(attribute='id') | list | first | default(0)) | int(0) }}"
+          # Self setup, no person involved: a shelf-life call that finds the schema missing
+          # starts the schema repair and then the profile seed (both queued behind this
+          # call), and answers that setup is under way. Nothing here is written by this call.
+          - if: "{{ _sl_ue_id == 0 }}"
+            then:
+            - action: script.turn_on
+              continue_on_error: true
+              target:
+                entity_id: script.zen_dojotools_inventory
+              data:
+                variables:
+                  mode: userfields_repair
+                  dry_run: false
+                  caller_token: inventory_schema_selfheal
+            - action: script.turn_on
+              continue_on_error: true
+              target:
+                entity_id: script.zen_dojotools_inventory
+              data:
+                variables:
+                  mode: shelf_profile_seed
+                  dry_run: false
+                  caller_token: inventory_schema_selfheal
+            - variables:
+                final_response:
+                  status: initializing
+                  mode: "{{ mode_norm }}"
+                  message: "The shelf-life schema is being set up automatically (schema repair, then the canonical profiles). Retry in about a minute. Nothing was written by this call."
+                  tool: "{{ tool_name }}"
+                  version: "{{ tool_version }}"
+            - stop: shelf_life schema setup started
+              response_variable: final_response
+          - action: script.zen_sutra_grocy
+            response_variable: _sl_uo_raw
+            continue_on_error: true
+            data:
+              action_type: read
+              endpoint: "/objects/userobjects?query[]=userentity_id={{ _sl_ue_id }}&limit=500"
+          - variables:
+              _sl_obj_ids: >-
+                {%- set c = _sl_uo_raw['result']['content'] if _sl_uo_raw is mapping and _sl_uo_raw['result'] is mapping else [] -%}
+                {{ (c | selectattr('userentity_id', 'defined') | selectattr('userentity_id', 'eq', _sl_ue_id) | map(attribute='id') | list) if c is sequence and c is not string else [] }}
+          - repeat:
+              for_each: "{{ _sl_obj_ids }}"
+              sequence:
+              - action: script.zen_sutra_grocy
+                response_variable: _sl_pv_raw
+                continue_on_error: true
+                data:
+                  action_type: read
+                  endpoint: "/userfields/userentity-shelf_life_profile/{{ repeat.item }}"
+              - variables:
+                  _sl_pv: >-
+                    {%- set c = _sl_pv_raw['result']['content'] if _sl_pv_raw is mapping and _sl_pv_raw['result'] is mapping else none -%}
+                    {{ c if c is mapping else {} }}
+              - variables:
+                  _sl_profiles: >-
+                    {%- set k = ((_sl_pv.get('profile_key') or '') | string | trim | lower) -%}
+                    {{ dict(_sl_profiles, **{k: dict(_sl_pv, object_id=repeat.item)}) if k != '' else _sl_profiles }}
+        # Self setup, no person involved: the schema exists but a canonical profile does not
+        # (a fresh install, or an update that ships a new profile). The seed below creates the
+        # missing canonical profiles inside THIS call, then the call carries on and sees them.
+        # bulk_product_meta_update reads no profile.
+        - variables:
+            _sl_seed_raw: >-
+              {%- import 'zenos_ai/zen_shelf_life.jinja' as SL -%}
+              {{ SL.seed_table() }}
+        - variables:
+            _sl_seed_all: "{{ _sl_seed_raw if (_sl_seed_raw is sequence and _sl_seed_raw is not string) else (_sl_seed_raw | from_json) }}"
+        - variables:
+            _sl_seed_missing: >-
+              {%- set ns = namespace(w=[]) -%}
+              {%- for s in _sl_seed_all -%}
+                {%- set ex = _sl_profiles.get(s.profile_key) -%}
+                {%- if ex is none -%}{%- set ns.w = ns.w + [s.profile_key] -%}
+                {%- else -%}
+                  {%- for f in ['match_terms', 'match_groups', 'match_locations', 'exclude_terms'] if (s.get(f) or '') | string | trim != '' and (ex.get(f) or '') | string | trim == '' -%}
+                    {%- if s.profile_key not in ns.w -%}{%- set ns.w = ns.w + [s.profile_key] -%}{%- endif -%}
+                  {%- endfor -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ ns.w }}
+        - variables:
+            _sl_autoseed: "{{ _sl_seed_missing | length > 0 and mode_norm not in ['shelf_profile_seed', 'bulk_product_meta_update', 'bulk_stock_entry_update'] }}"
+        - variables:
+            _sl_sd_dry: "{{ _sl_dry and not _sl_autoseed }}"
+        # ================= shelf_profile_seed =================
+        # Creates the canonical profiles (zen_shelf_life.jinja seed_table) that are missing.
+        # It never overwrites a profile that exists: one a person edited is reported as
+        # exists_differs and left alone, and a profile a person deleted is only brought back
+        # when this mode is run again on purpose. Writing needs the same cert as
+        # shelf_profile_set (inventory_schema_edit level 1) and confirm_action.
+        - if: "{{ mode_norm == 'shelf_profile_seed' or _sl_autoseed }}"
+          then:
+          - variables:
+              _sl_sd_raw: >-
+                {%- import 'zenos_ai/zen_shelf_life.jinja' as SL -%}
+                {{ SL.seed_table() }}
+          - variables:
+              _sl_seed: "{{ _sl_sd_raw if (_sl_sd_raw is sequence and _sl_sd_raw is not string) else (_sl_sd_raw | from_json) }}"
+          - variables:
+              _sl_sd_plan: >-
+                {%- set ns = namespace(o=[]) -%}
+                {%- for s in _sl_seed -%}
+                  {%- set ex = _sl_profiles.get(s.profile_key) -%}
+                  {%- if ex is none -%}{%- set ns.o = ns.o + [{'profile_key': s.profile_key, 'plan': 'create'}] -%}
+                  {%- else -%}
+                    {%- set d = namespace(l=[]) -%}
+                    {%- for f in ['days_purchase', 'days_after_open', 'due_type', 'unknown_policy'] -%}
+                      {%- set a = s.get(f) -%}{%- set b = ex.get(f) -%}
+                      {%- if ((a if a is not none else '') | string) != ((b if b is not none else '') | string) -%}{%- set d.l = d.l + [f] -%}{%- endif -%}
+                    {%- endfor -%}
+                    {%- set bf = namespace(d={}) -%}
+                    {%- for f in ['match_terms', 'match_groups', 'match_locations', 'exclude_terms'] if (s.get(f) or '') | string | trim != '' and (ex.get(f) or '') | string | trim == '' -%}
+                      {%- set bf.d = dict(bf.d, **{f: s.get(f)}) -%}
+                    {%- endfor -%}
+                    {%- set ns.o = ns.o + [{'profile_key': s.profile_key, 'plan': ('backfill' if (d.l | length == 0 and bf.d | length > 0) else ('exists' if d.l | length == 0 else 'exists_differs')), 'differs': d.l, 'backfill': bf.d}] -%}
+                  {%- endif -%}
+                {%- endfor -%}
+                {{ ns.o }}
+          - variables:
+              _sl_sd_todo: "{{ _sl_sd_plan | selectattr('plan', 'eq', 'create') | map(attribute='profile_key') | list }}"
+              _sl_sd_fill: "{{ _sl_sd_plan | selectattr('backfill', 'defined') | rejectattr('backfill', 'eq', {}) | list }}"
+          - if: "{{ _sl_sd_dry or (_sl_sd_todo | length == 0 and _sl_sd_fill | length == 0) }}"
+            then:
+            - variables:
+                final_response:
+                  status: "{{ 'preview' if (_sl_sd_dry and (_sl_sd_todo | length > 0 or _sl_sd_fill | length > 0)) else 'success' }}"
+                  mode: shelf_profile_seed
+                  dry_run: "{{ _sl_sd_dry }}"
+                  written: false
+                  would_create: "{{ _sl_sd_todo }}"
+                  would_backfill: "{{ _sl_sd_fill | map(attribute='profile_key') | list }}"
+                  plan: "{{ _sl_sd_plan }}"
+                  note: "Only missing profiles are created; an existing one is never overwritten (exists_differs lists what a person changed). dry_run=false confirm_action=true writes."
+                  tool: "{{ tool_name }}"
+                  version: "{{ tool_version }}"
+            - stop: shelf_profile_seed preview
+              response_variable: final_response
+          - variables:
+              _sl_sd_rc: []
+          - repeat:
+              for_each: "{{ _sl_sd_todo }}"
+              sequence:
+              - variables:
+                  _sl_sd_e: "{{ _sl_seed | selectattr('profile_key', 'eq', repeat.item) | list | first }}"
+              - action: script.zen_sutra_grocy
+                response_variable: _sl_sd_oc
+                continue_on_error: true
+                data:
+                  action_type: create
+                  endpoint: /objects/userobjects
+                  payload: "{{ {'userentity_id': _sl_ue_id | int} | tojson }}"
+              - variables:
+                  _sl_sd_occ: "{{ _sl_sd_oc['result']['content'] if _sl_sd_oc is mapping and _sl_sd_oc['result'] is mapping else none }}"
+              - variables:
+                  _sl_sd_oid: "{{ (_sl_sd_occ.get('created_object_id') | int(none)) if _sl_sd_occ is mapping else none }}"
+                  _sl_sd_pl: >-
+                    {%- set ns = namespace(p={'revision': 1}) -%}
+                    {%- for k, v in _sl_sd_e.items() if v is not none -%}{%- set ns.p = dict(ns.p, **{k: v}) -%}{%- endfor -%}
+                    {{ ns.p | tojson }}
+              - choose:
+                - conditions: "{{ _sl_sd_oid is none }}"
+                  sequence:
+                  - variables:
+                      _sl_sd_rc: "{{ _sl_sd_rc + [{'profile_key': repeat.item, 'status': 'failed', 'reason': 'Grocy did not create the object'}] }}"
+                default:
+                - action: script.zen_sutra_grocy
+                  response_variable: _sl_sd_pw
+                  continue_on_error: true
+                  data:
+                    action_type: update
+                    endpoint: "/userfields/userentity-shelf_life_profile/{{ _sl_sd_oid }}"
+                    payload: "{{ _sl_sd_pl }}"
+                - action: script.zen_sutra_grocy
+                  response_variable: _sl_sd_rb
+                  continue_on_error: true
+                  data:
+                    action_type: read
+                    endpoint: "/userfields/userentity-shelf_life_profile/{{ _sl_sd_oid }}"
+                - variables:
+                    _sl_sd_got: >-
+                      {%- set c = _sl_sd_rb['result']['content'] if _sl_sd_rb is mapping and _sl_sd_rb['result'] is mapping else none -%}
+                      {{ c if c is mapping else {} }}
+                    _sl_sd_pd: "{{ _sl_sd_pl if _sl_sd_pl is mapping else (_sl_sd_pl | from_json) }}"
+                - variables:
+                    _sl_sd_mis: >-
+                      {%- set ns = namespace(m=[]) -%}
+                      {%- for k, v in _sl_sd_pd.items() if ((_sl_sd_got.get(k) if _sl_sd_got.get(k) is not none else '') | string) != (v | string) -%}{%- set ns.m = ns.m + [k] -%}{%- endfor -%}
+                      {{ ns.m }}
+                # A profile that did not take its key would sit as an empty object and be tried
+                # again on the next call: remove the empty object this run just created.
+                - if: "{{ 'profile_key' in _sl_sd_mis }}"
+                  then:
+                  - action: script.zen_sutra_grocy
+                    continue_on_error: true
+                    data:
+                      action_type: delete
+                      endpoint: "/objects/userobjects/{{ _sl_sd_oid }}"
+                      payload: "{}"
+                - variables:
+                    _sl_sd_rc: "{{ _sl_sd_rc + [{'profile_key': repeat.item, 'object_id': _sl_sd_oid, 'status': ('created' if _sl_sd_mis | length == 0 else ('failed' if 'profile_key' in _sl_sd_mis else 'unverified')), 'mismatched': _sl_sd_mis}] }}"
+          # Fill-only backfill: an existing profile gets a classification hint it has none of
+          # (match_terms, match_groups, match_locations, exclude_terms). A value a person
+          # already set is never touched, and no day value or revision changes.
+          - variables:
+              _sl_sd_fc: []
+          - repeat:
+              for_each: "{{ _sl_sd_fill }}"
+              sequence:
+              - variables:
+                  _sl_sd_f: "{{ repeat.item }}"
+                  _sl_sd_fo: "{{ (_sl_profiles.get(repeat.item.profile_key) or {}).get('object_id') }}"
+              - if: "{{ _sl_sd_fo is not none }}"
+                then:
+                - action: script.zen_sutra_grocy
+                  continue_on_error: true
+                  data:
+                    action_type: update
+                    endpoint: "/userfields/userentity-shelf_life_profile/{{ _sl_sd_fo }}"
+                    payload: "{{ _sl_sd_f.backfill | tojson }}"
+                - action: script.zen_sutra_grocy
+                  response_variable: _sl_sd_frb
+                  continue_on_error: true
+                  data:
+                    action_type: read
+                    endpoint: "/userfields/userentity-shelf_life_profile/{{ _sl_sd_fo }}"
+                - variables:
+                    _sl_sd_fgot: >-
+                      {%- set c = _sl_sd_frb['result']['content'] if _sl_sd_frb is mapping and _sl_sd_frb['result'] is mapping else none -%}
+                      {{ c if c is mapping else {} }}
+                - variables:
+                    _sl_sd_fmis: >-
+                      {%- set ns = namespace(m=[]) -%}
+                      {%- for k, v in _sl_sd_f.backfill.items() if ((_sl_sd_fgot.get(k) if _sl_sd_fgot.get(k) is not none else '') | string) != (v | string) -%}{%- set ns.m = ns.m + [k] -%}{%- endfor -%}
+                      {{ ns.m }}
+                - variables:
+                    _sl_sd_fc: "{{ _sl_sd_fc + [{'profile_key': _sl_sd_f.profile_key, 'filled': (_sl_sd_f.backfill.keys() | list), 'status': ('backfilled' if _sl_sd_fmis | length == 0 else 'unverified'), 'mismatched': _sl_sd_fmis}] }}"
+                    _sl_profiles: >-
+                      {%- set cur = _sl_profiles.get(_sl_sd_f.profile_key) or {} -%}
+                      {{ dict(_sl_profiles, **{_sl_sd_f.profile_key: dict(cur, **_sl_sd_f.backfill)}) if _sl_sd_fmis | length == 0 else _sl_profiles }}
+          # Run by hand or by the schema self-heal: report and stop. Run automatically by a
+          # shelf-life call that found no profiles: carry on into the call that was asked for,
+          # with the profiles just created.
+          - if: "{{ not _sl_autoseed }}"
+            then:
+            - variables:
+                final_response:
+                  status: "{{ 'success' if (_sl_sd_rc | selectattr('status', 'ne', 'created') | list | length) == 0 else 'partial' }}"
+                  mode: shelf_profile_seed
+                  dry_run: false
+                  written: true
+                  created: "{{ _sl_sd_rc | selectattr('status', 'eq', 'created') | map(attribute='profile_key') | list }}"
+                  backfilled: "{{ _sl_sd_fc | selectattr('status', 'eq', 'backfilled') | map(attribute='profile_key') | list }}"
+                  receipts: "{{ _sl_sd_rc }}"
+                  left_alone: "{{ _sl_sd_plan | rejectattr('plan', 'eq', 'create') | list }}"
+                  tool: "{{ tool_name }}"
+                  version: "{{ tool_version }}"
+            - stop: shelf_profile_seed done
+              response_variable: final_response
+          - variables:
+              _sl_profiles: >-
+                {%- set ns = namespace(p=_sl_profiles) -%}
+                {%- for r in _sl_sd_rc if r.status == 'created' -%}
+                  {%- set e = (_sl_seed | selectattr('profile_key', 'eq', r.profile_key) | list | first) -%}
+                  {%- set ns.p = dict(ns.p, **{r.profile_key: dict(e, revision=1, object_id=r.object_id)}) -%}
+                {%- endfor -%}
+                {{ ns.p }}
+          - if: "{{ _sl_profiles | length == 0 }}"
+            then:
+            - variables:
+                final_response:
+                  status: error
+                  mode: "{{ mode_norm }}"
+                  message: "No shelf-life profiles exist and the automatic setup could not create them. Nothing was changed by this call; the next schema self-heal retries."
+                  receipts: "{{ _sl_sd_rc }}"
+                  tool: "{{ tool_name }}"
+                  version: "{{ tool_version }}"
+            - stop: shelf_life automatic seed failed
+              response_variable: final_response
+        # ================= shelf_profile_list =================
+        - if: "{{ mode_norm == 'shelf_profile_list' }}"
+          then:
+          - variables:
+              final_response:
+                status: success
+                mode: shelf_profile_list
+                read_only: true
+                count: "{{ _sl_profiles | length }}"
+                profiles: >-
+                  {%- set ns = namespace(o=[]) -%}
+                  {%- for k in (_sl_profiles.keys() | list | sort) -%}
+                    {%- set p = _sl_profiles[k] -%}
+                    {%- set ns.o = ns.o + [{'profile_key': k, 'display_name': p.get('display_name'), 'storage_class': p.get('storage_class'), 'due_type': p.get('due_type'), 'days_purchase': p.get('days_purchase'), 'days_after_open': p.get('days_after_open'), 'days_after_freeze': p.get('days_after_freeze'), 'days_after_thaw': p.get('days_after_thaw'), 'unknown_policy': p.get('unknown_policy'), 'revision': p.get('revision'), 'object_id': p.get('object_id')}] -%}
+                  {%- endfor -%}
+                  {{ ns.o }}
+                tool: "{{ tool_name }}"
+                version: "{{ tool_version }}"
+          - stop: shelf_profile_list done
+            response_variable: final_response
+        # ================= shelf_profile_get =================
+        - if: "{{ mode_norm == 'shelf_profile_get' }}"
+          then:
+          - variables:
+              final_response:
+                status: "{{ 'success' if _sl_key_in in _sl_profiles else 'error' }}"
+                mode: shelf_profile_get
+                read_only: true
+                profile_key: "{{ _sl_key_in }}"
+                profile: "{{ _sl_profiles.get(_sl_key_in) }}"
+                message: "{{ '' if _sl_key_in in _sl_profiles else ('profile_key is required' if _sl_key_in == '' else 'no profile with that key; mode=shelf_profile_list shows them') }}"
+                tool: "{{ tool_name }}"
+                version: "{{ tool_version }}"
+          - stop: shelf_profile_get done
+            response_variable: final_response
+        # ================= shelf_profile_set (create or update one profile) =================
+        - if: "{{ mode_norm == 'shelf_profile_set' }}"
+          then:
+          - variables:
+              _sl_vals: >-
+                {%- set r = values_json | default('', true) -%}
+                {{ r if r is mapping else ((r | from_json(none)) if (r | string | trim) not in ['', 'none', 'null'] else none) }}
+              _sl_existing: "{{ _sl_profiles.get(_sl_key_in) }}"
+          - variables:
+              _sl_set_bad: >-
+                {%- set ns = namespace(b=[]) -%}
+                {%- if _sl_key_in == '' or not (_sl_key_in | regex_match('^[a-z][a-z0-9_]{1,63}$')) -%}{%- set ns.b = ns.b + ['profile_key must be snake_case, 2 to 64 characters'] -%}{%- endif -%}
+                {%- if _sl_vals is not mapping -%}{%- set ns.b = ns.b + ['values_json must be a JSON object of profile fields'] -%}
+                {%- else -%}
+                  {%- for f in ['days_purchase', 'days_after_open', 'days_after_freeze', 'days_after_thaw'] if f in _sl_vals -%}
+                    {%- set v = _sl_vals.get(f) -%}
+                    {%- if v is not none and (v | string | trim) != '' and not ((v | int(0)) == -1 or (v | int(0)) >= 1) -%}{%- set ns.b = ns.b + [f ~ ' must be empty, -1 or 1 or more'] -%}{%- endif -%}
+                  {%- endfor -%}
+                  {%- if 'due_type' in _sl_vals and (_sl_vals.get('due_type') or '') not in ['best_before', 'expiration'] -%}{%- set ns.b = ns.b + ['due_type must be best_before or expiration'] -%}{%- endif -%}
+                  {%- if 'unknown_policy' in _sl_vals and (_sl_vals.get('unknown_policy') or '') not in ['hold_for_review', 'label_required'] -%}{%- set ns.b = ns.b + ['unknown_policy must be hold_for_review or label_required'] -%}{%- endif -%}
+                  {%- if _sl_existing is none and ((_sl_vals.get('display_name') or '') | string | trim) == '' -%}{%- set ns.b = ns.b + ['a new profile needs display_name'] -%}{%- endif -%}
+                {%- endif -%}
+                {{ ns.b }}
+          - if: "{{ _sl_set_bad | length > 0 }}"
+            then:
+            - variables:
+                final_response:
+                  status: error
+                  mode: shelf_profile_set
+                  problems: "{{ _sl_set_bad }}"
+                  tool: "{{ tool_name }}"
+                  version: "{{ tool_version }}"
+            - stop: shelf_profile_set invalid
+              response_variable: final_response
+          - variables:
+              _sl_set_fields: ['display_name', 'storage_class', 'days_purchase', 'days_after_open', 'days_after_freeze', 'days_after_thaw', 'due_type', 'unknown_policy', 'source_ref', 'match_terms', 'match_groups', 'match_locations', 'exclude_terms', 'notes']
+          - variables:
+              _sl_set_changes: >-
+                {%- set ns = namespace(c={}) -%}
+                {%- for f in _sl_set_fields if f in _sl_vals -%}
+                  {%- set nv = _sl_vals.get(f) -%}
+                  {%- set nv = none if (nv is none or (nv | string | trim) == '') else nv -%}
+                  {%- set ov = _sl_existing.get(f) if _sl_existing is mapping else none -%}
+                  {%- set ov = none if (ov is none or (ov | string | trim) == '') else ov -%}
+                  {%- if (nv | string) != (ov | string) -%}{%- set ns.c = dict(ns.c, **{f: [ov, nv]}) -%}{%- endif -%}
+                {%- endfor -%}
+                {{ ns.c }}
+              _sl_set_rev: "{{ ((_sl_existing.get('revision') | int(0)) + (1 if _sl_set_changes | length > 0 else 0)) if _sl_existing is mapping else 1 }}"
+          - if: "{{ _sl_set_changes | length == 0 and _sl_existing is mapping }}"
+            then:
+            - variables:
+                final_response:
+                  status: success
+                  mode: shelf_profile_set
+                  result: already_applied
+                  profile_key: "{{ _sl_key_in }}"
+                  revision: "{{ _sl_existing.get('revision') }}"
+                  tool: "{{ tool_name }}"
+                  version: "{{ tool_version }}"
+            - stop: shelf_profile_set unchanged
+              response_variable: final_response
+          - if: "{{ _sl_dry }}"
+            then:
+            - variables:
+                final_response:
+                  status: preview
+                  mode: shelf_profile_set
+                  action: "{{ 'create' if _sl_existing is none else 'update' }}"
+                  profile_key: "{{ _sl_key_in }}"
+                  changes: "{{ _sl_set_changes }}"
+                  revision_after: "{{ _sl_set_rev }}"
+                  note: "A revision bump marks every product that points at this profile as stale in mode=shelf_audit. Re-apply them with shelf_apply (overrides are kept). Pass dry_run=false and confirm_action=true to write."
+                  tool: "{{ tool_name }}"
+                  version: "{{ tool_version }}"
+            - stop: shelf_profile_set preview
+              response_variable: final_response
+          - variables:
+              _sl_obj_id: "{{ _sl_existing.get('object_id') if _sl_existing is mapping else none }}"
+          - if: "{{ _sl_obj_id is none }}"
+            then:
+            - action: script.zen_sutra_grocy
+              response_variable: _sl_oc_raw
+              continue_on_error: true
+              data:
+                action_type: create
+                endpoint: /objects/userobjects
+                payload: "{{ {'userentity_id': _sl_ue_id | int} | tojson }}"
+            - variables:
+                _sl_oc_c: "{{ _sl_oc_raw['result']['content'] if _sl_oc_raw is mapping and _sl_oc_raw['result'] is mapping else none }}"
+                _sl_obj_id: "{{ (_sl_oc_c.get('created_object_id') | int(none)) if _sl_oc_c is mapping else none }}"
+            - if: "{{ _sl_obj_id is none }}"
+              then:
+              - variables:
+                  final_response:
+                    status: error
+                    mode: shelf_profile_set
+                    message: "Grocy did not create the profile object. Nothing else was written."
+                    tool: "{{ tool_name }}"
+                    version: "{{ tool_version }}"
+              - stop: shelf_profile_set create failed
+                response_variable: final_response
+          - variables:
+              _sl_payload: >-
+                {%- set ns = namespace(p={'profile_key': _sl_key_in, 'revision': _sl_set_rev}) -%}
+                {%- for f, pair in _sl_set_changes.items() -%}{%- set ns.p = dict(ns.p, **{f: pair[1]}) -%}{%- endfor -%}
+                {{ ns.p | tojson }}
+          - action: script.zen_sutra_grocy
+            response_variable: _sl_ps_raw
+            continue_on_error: true
+            data:
+              action_type: update
+              endpoint: "/userfields/userentity-shelf_life_profile/{{ _sl_obj_id }}"
+              payload: "{{ _sl_payload }}"
+          - action: script.zen_sutra_grocy
+            response_variable: _sl_rb_raw
+            continue_on_error: true
+            data:
+              action_type: read
+              endpoint: "/userfields/userentity-shelf_life_profile/{{ _sl_obj_id }}"
+          - variables:
+              _sl_rb: >-
+                {%- set c = _sl_rb_raw['result']['content'] if _sl_rb_raw is mapping and _sl_rb_raw['result'] is mapping else none -%}
+                {{ c if c is mapping else {} }}
+              _sl_rb_bad: >-
+                {%- set ns = namespace(b=[]) -%}
+                {%- for f, pair in _sl_set_changes.items() -%}
+                  {%- set got = _sl_rb.get(f) -%}
+                  {%- set got = none if (got is none or (got | string | trim) == '') else got -%}
+                  {%- if (got | string) != (pair[1] | string) -%}{%- set ns.b = ns.b + [f] -%}{%- endif -%}
+                {%- endfor -%}
+                {%- if (_sl_rb.get('revision') | string) != (_sl_set_rev | string) -%}{%- set ns.b = ns.b + ['revision'] -%}{%- endif -%}
+                {{ ns.b }}
+          - variables:
+              final_response:
+                status: "{{ 'success' if _sl_rb_bad | length == 0 else 'error' }}"
+                mode: shelf_profile_set
+                result: "{{ ('created' if _sl_existing is none else 'updated') if _sl_rb_bad | length == 0 else 'unverified' }}"
+                profile_key: "{{ _sl_key_in }}"
+                object_id: "{{ _sl_obj_id }}"
+                revision: "{{ _sl_set_rev }}"
+                changed: "{{ _sl_set_changes }}"
+                mismatched_after_readback: "{{ _sl_rb_bad }}"
+                tool: "{{ tool_name }}"
+                version: "{{ tool_version }}"
+          - stop: shelf_profile_set done
+            response_variable: final_response
+        # ================= shelf_audit (read only, whole catalog, compacted) =================
+        - if: "{{ mode_norm == 'shelf_audit' }}"
+          then:
+          - variables:
+              _sl_a_pg: 1
+              _sl_a_done: false
+              _sl_a_err: ''
+              _sl_a_n: 0
+              _sl_a_assigned: 0
+              _sl_a_unknown_key: []
+              _sl_a_drift: []
+              _sl_a_stale: []
+              _sl_a_label_req: 0
+              _sl_a_invalid: []
+          - repeat:
+              while: "{{ not _sl_a_done and _sl_a_err == '' and _sl_a_pg <= 12 }}"
+              sequence:
+              - action: script.zen_sutra_grocy
+                response_variable: _sl_a_raw
+                continue_on_error: true
+                data:
+                  action_type: read
+                  endpoint: /objects/products
+                  read_page: "{{ _sl_a_pg }}"
+                  read_per_page: 250
+                  keep: ['id', 'name', 'active', 'default_best_before_days', 'default_best_before_days_after_open', 'default_best_before_days_after_freezing', 'default_best_before_days_after_thawing', 'due_type', 'userfields.shelf_profile', 'userfields.shelf_profile_rev', 'userfields.shelf_ovr_days_purchase', 'userfields.shelf_ovr_days_after_open', 'userfields.shelf_ovr_days_after_freeze', 'userfields.shelf_ovr_days_after_thaw', 'userfields.shelf_ovr_due_type']
+              - variables:
+                  _sl_a_items: >-
+                    {%- set c = _sl_a_raw['result']['content'] if _sl_a_raw is mapping and _sl_a_raw['result'] is mapping else none -%}
+                    {{ c if (c is sequence and c is not string and c is not mapping) else none }}
+              - variables:
+                  _sl_a_err: "{{ ('the products read failed at page ' ~ _sl_a_pg) if _sl_a_items is none else '' }}"
+                  _sl_a_n: "{{ _sl_a_n + ((_sl_a_items | length) if _sl_a_items is not none else 0) }}"
+                  _sl_a_done: "{{ _sl_a_items is not none and (_sl_a_items | length) < 250 }}"
+                  _sl_a_pg: "{{ _sl_a_pg + 1 }}"
+                  _sl_a_acc: >-
+                    {%- import 'zenos_ai/zen_shelf_life.jinja' as SL -%}
+                    {%- set ns = namespace(assigned=_sl_a_assigned, unk=_sl_a_unknown_key, drift=_sl_a_drift, stale=_sl_a_stale, lbl=_sl_a_label_req, inv=_sl_a_invalid) -%}
+                    {%- for p in (_sl_a_items if _sl_a_items is not none else []) if p is mapping and (p.get('active') | int(1)) == 1 -%}
+                      {%- set uf = p.get('userfields') if p.get('userfields') is mapping else {} -%}
+                      {%- set key = ((uf.get('shelf_profile') or '') | string | trim | lower) -%}
+                      {%- if key != '' -%}
+                        {%- set ns.assigned = ns.assigned + 1 -%}
+                        {%- if key not in _sl_profiles -%}
+                          {%- if ns.unk | length < 100 -%}{%- set ns.unk = ns.unk + [{'product_id': p.get('id'), 'product': p.get('name'), 'profile': key}] -%}{%- endif -%}
+                        {%- else -%}
+                          {%- set prof = _sl_profiles[key] -%}
+                          {%- set eff = SL.effective(prof, uf, p) | from_json -%}
+                          {%- if (prof.get('days_purchase') is none or (prof.get('days_purchase') | string | trim) == '') -%}{%- set ns.lbl = ns.lbl + 1 -%}{%- endif -%}
+                          {%- if eff.invalid != '' -%}
+                            {%- if ns.inv | length < 100 -%}{%- set ns.inv = ns.inv + [{'product_id': p.get('id'), 'product': p.get('name'), 'profile': key, 'invalid': eff.invalid}] -%}{%- endif -%}
+                          {%- else -%}
+                            {%- set dr = namespace(d={}) -%}
+                            {%- for nk, nv in eff.native.items() if (p.get(nk) | int(0)) != (nv | int(0)) -%}{%- set dr.d = dict(dr.d, **{nk: [p.get(nk), nv]}) -%}{%- endfor -%}
+                            {%- if dr.d | length > 0 and ns.drift | length < 100 -%}{%- set ns.drift = ns.drift + [{'product_id': p.get('id'), 'product': p.get('name'), 'profile': key, 'native_vs_effective': dr.d}] -%}{%- endif -%}
+                          {%- endif -%}
+                          {%- if (uf.get('shelf_profile_rev') | int(0)) != (prof.get('revision') | int(0)) and ns.stale | length < 100 -%}
+                            {%- set ns.stale = ns.stale + [{'product_id': p.get('id'), 'product': p.get('name'), 'profile': key, 'applied_rev': uf.get('shelf_profile_rev'), 'profile_rev': prof.get('revision')}] -%}
+                          {%- endif -%}
+                        {%- endif -%}
+                      {%- endif -%}
+                    {%- endfor -%}
+                    {{ {'assigned': ns.assigned, 'unk': ns.unk, 'drift': ns.drift, 'stale': ns.stale, 'lbl': ns.lbl, 'inv': ns.inv} | tojson }}
+              - variables:
+                  _sl_a_accd: "{{ _sl_a_acc if _sl_a_acc is mapping else (_sl_a_acc | from_json) }}"
+              - variables:
+                  _sl_a_assigned: "{{ _sl_a_accd.assigned }}"
+                  _sl_a_unknown_key: "{{ _sl_a_accd.unk }}"
+                  _sl_a_drift: "{{ _sl_a_accd.drift }}"
+                  _sl_a_stale: "{{ _sl_a_accd.stale }}"
+                  _sl_a_label_req: "{{ _sl_a_accd.lbl }}"
+                  _sl_a_invalid: "{{ _sl_a_accd.inv }}"
+          - variables:
+              final_response:
+                status: "{{ 'success' if _sl_a_done and _sl_a_err == '' else 'partial' }}"
+                mode: shelf_audit
+                read_only: true
+                complete: "{{ _sl_a_done and _sl_a_err == '' }}"
+                reason: "{{ _sl_a_err if _sl_a_err != '' else ('' if _sl_a_done else 'stopped at the page limit') }}"
+                products_scanned: "{{ _sl_a_n }}"
+                profiles: "{{ _sl_profiles | length }}"
+                assigned: "{{ _sl_a_assigned }}"
+                unassigned_active: "{{ [_sl_a_n - _sl_a_assigned, 0] | max }}"
+                assigned_to_unknown_profile: "{{ _sl_a_unknown_key }}"
+                invalid_effective_values: "{{ _sl_a_invalid }}"
+                drifted: "{{ _sl_a_drift }}"
+                stale_revision: "{{ _sl_a_stale }}"
+                profile_has_unknown_days: "{{ _sl_a_label_req }}"
+                lists_capped_at: 100
+                fix: "drifted and stale_revision: shelf_apply product_ids=[...] (preview first). unassigned: shelf_classify then shelf_apply profile_key=<key>."
+                tool: "{{ tool_name }}"
+                version: "{{ tool_version }}"
+          - stop: shelf_audit done
+            response_variable: final_response
+        # ================= shelf_classify (preview only) =================
+        # Evidence per product: whole-word match_terms in the NAME, the product GROUP name
+        # in match_groups, the storage LOCATION name in match_locations (zen_shelf_life.jinja
+        # classify). A location alone never suggests anything; a tie, an excluded specialty
+        # word or no match is HELD for a person, with the reason. Nothing is written.
+        # scope=catalog returns counts for every unassigned product instead of rows: what
+        # would be suggested, what is held and why, and the product groups no profile covers.
+        - if: "{{ mode_norm == 'shelf_classify' }}"
+          then:
+          - variables:
+              _sl_c_ids: >-
+                {{ (product_ids | default('', true)) | string | regex_findall('\\d+') | map('int') | select('gt', 0) | unique | list }}
+              _sl_c_q: "{{ (item | default('', true)) | string | trim | lower }}"
+              _sl_c_catalog: "{{ ((scope | default('', true)) | string | trim | lower) == 'catalog' }}"
+          # Product group and location names, once.
+          - action: script.zen_sutra_grocy
+            response_variable: _sl_cg_raw
+            continue_on_error: true
+            data:
+              action_type: read
+              endpoint: /objects/product_groups
+              read_page: 1
+              read_per_page: 250
+              keep: ['id', 'name']
+          - variables:
+              _sl_gmap: >-
+                {%- set c = _sl_cg_raw['result']['content'] if _sl_cg_raw is mapping and _sl_cg_raw['result'] is mapping else [] -%}
+                {%- set ns = namespace(m={}) -%}
+                {%- for g in (c if (c is sequence and c is not string) else []) if g is mapping -%}{%- set ns.m = dict(ns.m, **{(g.get('id') | string): g.get('name')}) -%}{%- endfor -%}
+                {{ ns.m }}
+              _sl_lmap: {}
+              _sl_l_pg: 1
+              _sl_l_done: false
+          - repeat:
+              while: "{{ not _sl_l_done and _sl_l_pg <= 8 }}"
+              sequence:
+              - action: script.zen_sutra_grocy
+                response_variable: _sl_cl_raw
+                continue_on_error: true
+                data:
+                  action_type: read
+                  endpoint: /objects/locations
+                  read_page: "{{ _sl_l_pg }}"
+                  read_per_page: 250
+                  keep: ['id', 'name']
+              - variables:
+                  _sl_cl_items: >-
+                    {%- set c = _sl_cl_raw['result']['content'] if _sl_cl_raw is mapping and _sl_cl_raw['result'] is mapping else none -%}
+                    {{ c if (c is sequence and c is not string and c is not mapping) else none }}
+              - variables:
+                  _sl_lmap: >-
+                    {%- set ns = namespace(m=_sl_lmap) -%}
+                    {%- for l in (_sl_cl_items if _sl_cl_items is not none else []) if l is mapping -%}{%- set ns.m = dict(ns.m, **{(l.get('id') | string): l.get('name')}) -%}{%- endfor -%}
+                    {{ ns.m }}
+                  _sl_l_done: "{{ _sl_cl_items is none or (_sl_cl_items | length) < 250 }}"
+                  _sl_l_pg: "{{ _sl_l_pg + 1 }}"
+          # ---- scope=catalog: counts only ----
+          - if: "{{ _sl_c_catalog }}"
+            then:
+            - variables:
+                _sl_k_pg: 1
+                _sl_k_done: false
+                _sl_k_err: ''
+                _sl_k_scanned: 0
+                _sl_k_assigned: 0
+                _sl_k_sug: {}
+                _sl_k_hold: {}
+                _sl_k_unc: {}
+            - repeat:
+                while: "{{ not _sl_k_done and _sl_k_err == '' and _sl_k_pg <= 12 }}"
+                sequence:
+                - action: script.zen_sutra_grocy
+                  response_variable: _sl_k_raw
+                  continue_on_error: true
+                  data:
+                    action_type: read
+                    endpoint: /objects/products
+                    read_page: "{{ _sl_k_pg }}"
+                    read_per_page: 250
+                    keep: ['id', 'name', 'active', 'product_group_id', 'location_id', 'userfields.shelf_profile']
+                - variables:
+                    _sl_k_items: >-
+                      {%- set c = _sl_k_raw['result']['content'] if _sl_k_raw is mapping and _sl_k_raw['result'] is mapping else none -%}
+                      {{ c if (c is sequence and c is not string and c is not mapping) else none }}
+                - variables:
+                    _sl_k_err: "{{ ('the products read failed at page ' ~ _sl_k_pg) if _sl_k_items is none else '' }}"
+                    _sl_k_done: "{{ _sl_k_items is not none and (_sl_k_items | length) < 250 }}"
+                    _sl_k_pg: "{{ _sl_k_pg + 1 }}"
+                    _sl_k_acc: >-
+                      {%- import 'zenos_ai/zen_shelf_life.jinja' as SL -%}
+                      {%- set ns = namespace(n=0, a=_sl_k_assigned, s=_sl_k_sug, h=_sl_k_hold, u=_sl_k_unc) -%}
+                      {%- for p in (_sl_k_items if _sl_k_items is not none else []) if p is mapping and (p.get('active') | int(1)) == 1 -%}
+                        {%- set ns.n = ns.n + 1 -%}
+                        {%- if ((p.get('userfields') or {}).get('shelf_profile') or '') | string | trim != '' -%}{%- set ns.a = ns.a + 1 -%}
+                        {%- else -%}
+                          {%- set gname = _sl_gmap.get((p.get('product_group_id') | string)) -%}
+                          {%- set r = SL.classify(p.get('name'), gname, _sl_lmap.get((p.get('location_id') | string)), _sl_profiles) | from_json -%}
+                          {%- if r.suggested -%}
+                            {%- set k = r.suggested ~ '|' ~ r.confidence -%}
+                            {%- set ns.s = dict(ns.s, **{k: (ns.s.get(k) or 0) + 1}) -%}
+                          {%- elif r.hold.startswith('no_match') -%}
+                            {%- set k = gname or 'no group' -%}
+                            {%- set ns.u = dict(ns.u, **{k: (ns.u.get(k) or 0) + 1}) -%}
+                          {%- else -%}
+                            {%- set k = r.hold.split(':')[0] -%}
+                            {%- set ns.h = dict(ns.h, **{k: (ns.h.get(k) or 0) + 1}) -%}
+                          {%- endif -%}
+                        {%- endif -%}
+                      {%- endfor -%}
+                      {{ {'n': ns.n, 'a': ns.a, 's': ns.s, 'h': ns.h, 'u': ns.u} | tojson }}
+                - variables:
+                    _sl_k_accd: "{{ _sl_k_acc if _sl_k_acc is mapping else (_sl_k_acc | from_json) }}"
+                - variables:
+                    _sl_k_scanned: "{{ _sl_k_scanned + _sl_k_accd.n }}"
+                    _sl_k_assigned: "{{ _sl_k_accd.a }}"
+                    _sl_k_sug: "{{ _sl_k_accd.s }}"
+                    _sl_k_hold: "{{ _sl_k_accd.h }}"
+                    _sl_k_unc: "{{ _sl_k_accd.u }}"
+            - variables:
+                final_response:
+                  status: "{{ 'success' if _sl_k_done and _sl_k_err == '' else 'partial' }}"
+                  mode: shelf_classify
+                  scope: catalog
+                  read_only: true
+                  complete: "{{ _sl_k_done and _sl_k_err == '' }}"
+                  reason: "{{ _sl_k_err }}"
+                  active_products_scanned: "{{ _sl_k_scanned }}"
+                  already_assigned: "{{ _sl_k_assigned }}"
+                  would_suggest: "{{ _sl_k_sug }}"
+                  held_by_reason: "{{ _sl_k_hold }}"
+                  no_profile_for_group: "{{ _sl_k_unc }}"
+                  note: "Counts only; nothing is written. would_suggest is profile|confidence. no_profile_for_group counts unassigned products whose name and group match no profile: the groups the profile table does not cover yet (for example dairy, frozen, bread). held_by_reason: a tie, or a specialty word that rules a profile out."
+                  tool: "{{ tool_name }}"
+                  version: "{{ tool_version }}"
+            - stop: shelf_classify catalog done
+              response_variable: final_response
+          # ---- rows for given products or a name search ----
+          - variables:
+              _sl_c_pick: []
+          - if: "{{ _sl_c_ids | length == 0 and _sl_c_q != '' }}"
+            then:
+            - action: script.zen_sutra_grocy
+              response_variable: _sl_c_raw
+              continue_on_error: true
+              data:
+                action_type: read
+                endpoint: /objects/products
+                read_page: 1
+                read_per_page: 500
+                keep: ['id', 'name', 'active']
+            - variables:
+                _sl_c_pick: >-
+                  {%- set c = _sl_c_raw['result']['content'] if _sl_c_raw is mapping and _sl_c_raw['result'] is mapping else [] -%}
+                  {%- set ns = namespace(o=[]) -%}
+                  {%- for p in (c if c is sequence and c is not string else []) if p is mapping and (p.get('active') | int(1)) == 1 and _sl_c_q in ((p.get('name') or '') | string | lower) and ns.o | length < 100 -%}
+                    {%- set ns.o = ns.o + [p.get('id') | int(0)] -%}
+                  {%- endfor -%}
+                  {{ ns.o }}
+          - variables:
+              _sl_c_all: "{{ (_sl_c_ids if _sl_c_ids | length > 0 else _sl_c_pick)[:_sl_cap] }}"
+              _sl_c_rows: []
+          - repeat:
+              for_each: "{{ _sl_c_all }}"
+              sequence:
+              - action: script.zen_sutra_grocy
+                response_variable: _sl_cp_raw
+                continue_on_error: true
+                data:
+                  action_type: read
+                  endpoint: "/objects/products/{{ repeat.item }}"
+              - variables:
+                  _sl_cp: >-
+                    {%- set c = _sl_cp_raw['result']['content'] if _sl_cp_raw is mapping and _sl_cp_raw['result'] is mapping else none -%}
+                    {{ c if c is mapping else {} }}
+              - variables:
+                  _sl_c_rows: >-
+                    {%- import 'zenos_ai/zen_shelf_life.jinja' as SL -%}
+                    {%- set gname = _sl_gmap.get((_sl_cp.get('product_group_id') | string)) -%}
+                    {%- set lname = _sl_lmap.get((_sl_cp.get('location_id') | string)) -%}
+                    {%- set cur = ((_sl_cp.get('userfields') or {}).get('shelf_profile') or '') | string | trim | lower -%}
+                    {%- set r = SL.classify(_sl_cp.get('name'), gname, lname, _sl_profiles) | from_json -%}
+                    {{ _sl_c_rows + [{'product_id': repeat.item, 'product': _sl_cp.get('name'), 'group': gname, 'location': lname,
+                                      'current_profile': cur if cur != '' else none,
+                                      'suggested_profile': r.suggested, 'confidence': r.confidence, 'hold': r.hold, 'evidence': r.evidence}] }}
+          - variables:
+              final_response:
+                status: success
+                mode: shelf_classify
+                read_only: true
+                count: "{{ _sl_c_rows | length }}"
+                suggestions: "{{ _sl_c_rows }}"
+                note: "Preview only. Evidence is whole-word terms in the name, the product group and the storage location together; a location alone never suggests a profile, and a tie, a specialty word or no match is held for a person (hold). Assign with shelf_apply profile_key=<key> product_ids=[...]."
+                tool: "{{ tool_name }}"
+                version: "{{ tool_version }}"
+          - stop: shelf_classify done
+            response_variable: final_response
+        # ================= bulk_stock_entry_update =================
+        # Corrects the best-before date on a LIST of stock entries. Only the best-before date
+        # changes, plus a marker appended to the entry note when the date is an estimate.
+        # Amount, location, price, purchase date and the person's own note text are carried
+        # over untouched. Guards (the ticket's rules):
+        #  - an entry must look like a stocktake placeholder (best-before equals its purchase
+        #    date) unless allow_non_suspect=true;
+        #  - a date that is an ESTIMATE (estimated=true) is never allowed on a product whose
+        #    due type is use-by/expiration, and the entry note then says it is an estimate;
+        #  - no date earlier than the purchase date; 2999-12-31 (never expires) never on a
+        #    use-by product;
+        #  - nothing is invented: the caller supplies every date.
+        - if: "{{ mode_norm == 'bulk_stock_entry_update' }}"
+          then:
+          - variables:
+              _se_rows_in: >-
+                {%- set r = rows | default('', true) -%}
+                {%- set l = r if (r is sequence and r is not string and r is not mapping) else ((r | from_json(none)) if (r | string | trim) not in ['', 'none', 'null'] else none) -%}
+                {{ l if l is sequence and l is not string else none }}
+              _se_nonsuspect: "{{ (allow_non_suspect | default(false)) | bool(false) }}"
+          - if: "{{ _se_rows_in is none or _se_rows_in | length == 0 }}"
+            then:
+            - variables:
+                final_response:
+                  status: error
+                  mode: bulk_stock_entry_update
+                  message: "rows is required: a JSON list of {entry_id, best_before_date (YYYY-MM-DD), estimated (true when the date is an authorized estimate, not a date read off the package)}. Entry ids come from stock_bbd_audit or stock_entries_for_item."
+                  tool: "{{ tool_name }}"
+                  version: "{{ tool_version }}"
+            - stop: bulk_stock_entry_update no rows
+              response_variable: final_response
+          - variables:
+              _se_chunk: "{{ _se_rows_in[:_sl_cap] }}"
+              _se_rest: "{{ _se_rows_in[_sl_cap:] }}"
+              _se_plan: []
+          - repeat:
+              for_each: "{{ _se_chunk }}"
+              sequence:
+              - variables:
+                  _se_eid: "{{ (repeat.item.get('entry_id') if repeat.item is mapping else none) | int(0) }}"
+              - action: script.zen_sutra_grocy
+                response_variable: _se_raw
+                continue_on_error: true
+                data:
+                  action_type: read
+                  endpoint: "objects/stock?query[]=id={{ _se_eid }}"
+              - variables:
+                  _se_cur: >-
+                    {%- set c = _se_raw['result']['content'] if _se_raw is mapping and _se_raw['result'] is mapping else none -%}
+                    {%- set m = (c | selectattr('id', 'eq', _se_eid) | list | first) if (c is sequence and c is not string and _se_eid > 0) else none -%}
+                    {{ m if m is mapping else none }}
+              - action: script.zen_sutra_grocy
+                response_variable: _se_praw
+                continue_on_error: true
+                data:
+                  action_type: read
+                  endpoint: "/objects/products/{{ (_se_cur.get('product_id') if _se_cur is mapping else 0) | int(0) }}"
+              - variables:
+                  _se_prod: >-
+                    {%- set c = _se_praw['result']['content'] if _se_praw is mapping and _se_praw['result'] is mapping else none -%}
+                    {{ c if (c is mapping and _se_cur is mapping) else none }}
+              - variables:
+                  _se_plan: >-
+                    {%- set row = repeat.item -%}
+                    {%- set ns = namespace(r={'entry_id': _se_eid, 'product': (_se_prod.get('name') if _se_prod is mapping else none), 'plan': 'invalid', 'reason': ''}) -%}
+                    {%- set nd = ((row.get('best_before_date') if row is mapping else '') or '') | string | trim -%}
+                    {%- set est = (row.get('estimated') if row is mapping else false) | bool(false) -%}
+                    {%- if _se_eid == 0 -%}{%- set ns.r = dict(ns.r, reason='entry_id missing or not a number') -%}
+                    {%- elif _se_cur is none -%}{%- set ns.r = dict(ns.r, reason='entry_not_found') -%}
+                    {%- elif not (nd | regex_match('^\\d{4}-\\d{2}-\\d{2}$')) or (as_timestamp(nd, none) is none) -%}{%- set ns.r = dict(ns.r, reason='best_before_date must be a real date, YYYY-MM-DD') -%}
+                    {%- elif (_se_cur.get('amount') | float(0)) <= 0 -%}{%- set ns.r = dict(ns.r, reason='entry has no stock left') -%}
+                    {%- elif nd < ((_se_cur.get('purchased_date') or '') | string)[:10] -%}{%- set ns.r = dict(ns.r, reason='best_before_date is before the purchase date') -%}
+                    {%- elif est and (_se_prod.get('due_type') | int(1)) == 2 -%}{%- set ns.r = dict(ns.r, reason='estimate_not_allowed: the product is use-by/expiration, a person must read the real date off the package') -%}
+                    {%- elif nd[:4] == '2999' and (_se_prod.get('due_type') | int(1)) == 2 -%}{%- set ns.r = dict(ns.r, reason='never_expires_not_allowed: the product is use-by/expiration') -%}
+                    {%- elif nd == ((_se_cur.get('best_before_date') or '') | string)[:10] -%}{%- set ns.r = dict(ns.r, plan='already_applied', before=(_se_cur.get('best_before_date') or '') | string, after=nd) -%}
+                    {%- elif not _se_nonsuspect and ((_se_cur.get('best_before_date') or '') | string)[:10] != ((_se_cur.get('purchased_date') or '') | string)[:10] -%}{%- set ns.r = dict(ns.r, reason='not_a_suspect: the best-before differs from the purchase date, so it does not look like a stocktake placeholder (allow_non_suspect=true overrides)') -%}
+                    {%- else -%}
+                      {%- set marker = 'Estimated review date set ' ~ nd ~ ' on ' ~ now().strftime('%Y-%m-%d') ~ ' (authorized estimate): not a verified expiration date. Check the package date.' -%}
+                      {%- set oldnote = (_se_cur.get('note') or '') | string -%}
+                      {%- set newnote = (oldnote ~ ((' ' if oldnote != '' else '') ~ marker)) if est else oldnote -%}
+                      {%- set ns.r = dict(ns.r, plan='apply', before=(_se_cur.get('best_before_date') or '') | string, after=nd, estimated=est, note_after=newnote, note_changes=(newnote != oldnote)) -%}
+                    {%- endif -%}
+                    {{ _se_plan + [ns.r] }}
+          - variables:
+              _se_n_invalid: "{{ _se_plan | selectattr('plan', 'eq', 'invalid') | list | length }}"
+              _se_n_apply: "{{ _se_plan | selectattr('plan', 'eq', 'apply') | list | length }}"
+          - if: "{{ _sl_dry or (_se_n_invalid > 0 and not _sl_hold) }}"
+            then:
+            - variables:
+                final_response:
+                  status: "{{ 'preview' if _sl_dry else 'error' }}"
+                  mode: bulk_stock_entry_update
+                  dry_run: "{{ _sl_dry }}"
+                  written: false
+                  message: "{{ '' if _sl_dry else 'Some rows are invalid and hold_invalid is false, so nothing was written.' }}"
+                  would_apply: "{{ _se_n_apply }}"
+                  invalid: "{{ _se_n_invalid }}"
+                  rows: "{{ _se_plan }}"
+                  remaining_rows: "{{ _se_rest | length }}"
+                  remaining_entry_ids: "{{ _se_rest | map(attribute='entry_id') | list if _se_rest | length > 0 else [] }}"
+                  note: "Only the best-before date (and the estimate marker on the note) changes. dry_run=false confirm_action=true writes the rows marked apply."
+                  tool: "{{ tool_name }}"
+                  version: "{{ tool_version }}"
+            - stop: bulk_stock_entry_update preview
+              response_variable: final_response
+          - variables:
+              _se_receipts: []
+              _se_deferred: []
+          - repeat:
+              for_each: "{{ _se_plan }}"
+              sequence:
+              - variables:
+                  _se_row: "{{ repeat.item }}"
+                  _se_in_time: "{{ (as_timestamp(now()) - _sl_t0) < 40 }}"
+              - choose:
+                - conditions: "{{ _se_row.plan == 'invalid' }}"
+                  sequence:
+                  - variables:
+                      _se_receipts: "{{ _se_receipts + [{'entry_id': _se_row.entry_id, 'product': _se_row.product, 'status': 'skipped', 'reason': _se_row.reason}] }}"
+                - conditions: "{{ _se_row.plan == 'already_applied' }}"
+                  sequence:
+                  - variables:
+                      _se_receipts: "{{ _se_receipts + [{'entry_id': _se_row.entry_id, 'product': _se_row.product, 'status': 'already_applied'}] }}"
+                - conditions: "{{ not _se_in_time }}"
+                  sequence:
+                  - variables:
+                      _se_deferred: "{{ _se_deferred + [_se_row.entry_id] }}"
+                default:
+                - action: script.zen_sutra_grocy
+                  response_variable: _se_wraw
+                  continue_on_error: true
+                  data:
+                    action_type: read
+                    endpoint: "objects/stock?query[]=id={{ _se_row.entry_id }}"
+                - variables:
+                    _se_wcur: >-
+                      {%- set c = _se_wraw['result']['content'] if _se_wraw is mapping and _se_wraw['result'] is mapping else none -%}
+                      {%- set m = (c | selectattr('id', 'eq', _se_row.entry_id) | list | first) if (c is sequence and c is not string) else none -%}
+                      {{ m if m is mapping else none }}
+                - choose:
+                  - conditions: "{{ _se_wcur is none }}"
+                    sequence:
+                    - variables:
+                        _se_receipts: "{{ _se_receipts + [{'entry_id': _se_row.entry_id, 'product': _se_row.product, 'status': 'failed', 'reason': 'the entry could not be read before writing'}] }}"
+                  default:
+                  - action: script.zen_sutra_grocy
+                    response_variable: _se_put
+                    continue_on_error: true
+                    data:
+                      action_type: update
+                      endpoint: "/stock/entry/{{ _se_row.entry_id }}"
+                      payload: >-
+                        {{ {'amount': _se_wcur.get('amount'), 'best_before_date': _se_row.after, 'purchased_date': _se_wcur.get('purchased_date'),
+                            'location_id': _se_wcur.get('location_id'), 'shopping_location_id': _se_wcur.get('shopping_location_id'),
+                            'price': _se_wcur.get('price'), 'open': _se_wcur.get('open', 0),
+                            'note': (_se_row.note_after if _se_row.note_changes else _se_wcur.get('note'))} | tojson }}
+                  - action: script.zen_sutra_grocy
+                    response_variable: _se_rb
+                    continue_on_error: true
+                    data:
+                      action_type: read
+                      endpoint: "objects/stock?query[]=id={{ _se_row.entry_id }}"
+                  - variables:
+                      _se_got: >-
+                        {%- set c = _se_rb['result']['content'] if _se_rb is mapping and _se_rb['result'] is mapping else none -%}
+                        {%- set m = (c | selectattr('id', 'eq', _se_row.entry_id) | list | first) if (c is sequence and c is not string) else none -%}
+                        {{ m if m is mapping else none }}
+                      _se_mis: >-
+                        {%- set ns = namespace(m=[]) -%}
+                        {%- if _se_got is none -%}{%- set ns.m = ['readback_failed'] -%}
+                        {%- else -%}
+                          {%- if ((_se_got.get('best_before_date') or '') | string)[:10] != _se_row.after -%}{%- set ns.m = ns.m + ['best_before_date'] -%}{%- endif -%}
+                          {%- if (_se_got.get('amount') | float(0)) != (_se_wcur.get('amount') | float(0)) -%}{%- set ns.m = ns.m + ['amount_changed'] -%}{%- endif -%}
+                          {%- if ((_se_got.get('purchased_date') or '') | string)[:10] != ((_se_wcur.get('purchased_date') or '') | string)[:10] -%}{%- set ns.m = ns.m + ['purchased_date_changed'] -%}{%- endif -%}
+                          {%- if (_se_got.get('location_id') | int(0)) != (_se_wcur.get('location_id') | int(0)) -%}{%- set ns.m = ns.m + ['location_changed'] -%}{%- endif -%}
+                          {%- if _se_row.note_changes and ((_se_got.get('note') or '') | string) != _se_row.note_after -%}{%- set ns.m = ns.m + ['note'] -%}{%- endif -%}
+                        {%- endif -%}
+                        {{ ns.m }}
+                  - variables:
+                      _se_receipts: >-
+                        {{ _se_receipts + [{'entry_id': _se_row.entry_id, 'product': _se_row.product,
+                                            'status': ('applied' if _se_mis | length == 0 else ('unverified' if _se_mis == ['readback_failed'] else 'failed')),
+                                            'best_before_date': [_se_row.before, _se_row.after], 'estimated': _se_row.estimated, 'mismatched': _se_mis}] }}
+          - variables:
+              _se_n_bad: "{{ _se_receipts | selectattr('status', 'in', ['failed', 'unverified']) | list | length }}"
+              _se_left: "{{ _se_deferred + (_se_rest | map(attribute='entry_id') | list) }}"
+          - variables:
+              final_response:
+                status: "{{ 'success' if _se_n_bad == 0 and _se_left | length == 0 and _se_n_invalid == 0 else 'partial' }}"
+                mode: bulk_stock_entry_update
+                dry_run: false
+                written: true
+                applied: "{{ _se_receipts | selectattr('status', 'eq', 'applied') | list | length }}"
+                already_applied: "{{ _se_receipts | selectattr('status', 'eq', 'already_applied') | list | length }}"
+                skipped: "{{ _se_receipts | selectattr('status', 'eq', 'skipped') | list | length }}"
+                failed_or_unverified: "{{ _se_n_bad }}"
+                receipts: "{{ _se_receipts }}"
+                remaining_entry_ids: "{{ _se_left }}"
+                continue: "{{ 'call again with the remaining rows; an entry already at its date reports already_applied, so a repeat never double-writes' if _se_left | length > 0 else '' }}"
+                only_changed: "best-before date (and the estimate marker on the note); amount, location, price and purchase date are verified unchanged"
+                tool: "{{ tool_name }}"
+                version: "{{ tool_version }}"
+          - stop: bulk_stock_entry_update done
+            response_variable: final_response
+        # ================= shelf_apply and bulk_product_meta_update: plan, validate, write, verify =================
+        - variables:
+            _sl_rows_in: >-
+              {%- if mode_norm == 'shelf_apply' -%}
+                {%- set ids = (product_ids | default('', true)) | string | regex_findall('\\d+') | map('int') | select('gt', 0) | unique | list -%}
+                {%- set ns = namespace(l=[]) -%}
+                {%- for i in ids -%}{%- set ns.l = ns.l + [{'product_id': i}] -%}{%- endfor -%}
+                {{ ns.l }}
+              {%- else -%}
+                {%- set r = rows | default('', true) -%}
+                {%- set l = r if (r is sequence and r is not string and r is not mapping) else ((r | from_json(none)) if (r | string | trim) not in ['', 'none', 'null'] else none) -%}
+                {{ l if l is sequence and l is not string else none }}
+              {%- endif -%}
+        - if: "{{ _sl_rows_in is none or _sl_rows_in | length == 0 }}"
+          then:
+          - variables:
+              final_response:
+                status: error
+                mode: "{{ mode_norm }}"
+                message: "{{ 'product_ids is required (a JSON list or comma list of Grocy product ids).' if mode_norm == 'shelf_apply' else 'rows is required: a JSON list of {product_id, default_best_before_days, default_best_before_days_after_open, default_best_before_days_after_freezing, default_best_before_days_after_thawing, due_type (1 best before, 2 expiration), product_group_id, min_stock_amount}; send only the fields to change.' }}"
+                tool: "{{ tool_name }}"
+                version: "{{ tool_version }}"
+          - stop: shelf_life no rows
+            response_variable: final_response
+        - if: "{{ mode_norm == 'shelf_apply' and _sl_key_in != '' and _sl_key_in not in _sl_profiles }}"
+          then:
+          - variables:
+              final_response:
+                status: error
+                mode: shelf_apply
+                message: "profile_key '{{ _sl_key_in }}' is not a profile. mode=shelf_profile_list shows them. Nothing was written."
+                tool: "{{ tool_name }}"
+                version: "{{ tool_version }}"
+          - stop: shelf_apply unknown profile
+            response_variable: final_response
+        - variables:
+            _sl_chunk: "{{ _sl_rows_in[:_sl_cap] }}"
+            _sl_rest: "{{ _sl_rows_in[_sl_cap:] }}"
+            _sl_plan: []
+            _sl_whitelist: ['default_best_before_days', 'default_best_before_days_after_open', 'default_best_before_days_after_freezing', 'default_best_before_days_after_thawing', 'due_type', 'product_group_id', 'min_stock_amount']
+        - repeat:
+            for_each: "{{ _sl_chunk }}"
+            sequence:
+            - variables:
+                _sl_pid: "{{ (repeat.item.get('product_id') if repeat.item is mapping else none) | int(0) }}"
+            - action: script.zen_sutra_grocy
+              response_variable: _sl_p_raw
+              continue_on_error: true
+              data:
+                action_type: read
+                endpoint: "/objects/products/{{ _sl_pid }}"
+            - variables:
+                _sl_prod: >-
+                  {%- set c = _sl_p_raw['result']['content'] if _sl_p_raw is mapping and _sl_p_raw['result'] is mapping else none -%}
+                  {{ c if (c is mapping and c.get('id') is not none) else none }}
+            - variables:
+                _sl_plan: >-
+                  {%- import 'zenos_ai/zen_shelf_life.jinja' as SL -%}
+                  {%- set row = repeat.item -%}
+                  {%- set ns = namespace(r={'product_id': _sl_pid, 'product': none, 'plan': 'invalid', 'reason': '', 'native': {}, 'userfields': {}, 'preserved_overrides': []}) -%}
+                  {%- if _sl_pid == 0 -%}{%- set ns.r = dict(ns.r, reason='product_id missing or not a number') -%}
+                  {%- elif _sl_prod is none -%}{%- set ns.r = dict(ns.r, reason='product_not_found') -%}
+                  {%- else -%}
+                    {%- set uf = _sl_prod.get('userfields') if _sl_prod.get('userfields') is mapping else {} -%}
+                    {%- set ns.r = dict(ns.r, product=_sl_prod.get('name')) -%}
+                    {%- if mode_norm == 'shelf_apply' -%}
+                      {%- set key = _sl_key_in if _sl_key_in != '' else ((uf.get('shelf_profile') or '') | string | trim | lower) -%}
+                      {%- if key == '' -%}{%- set ns.r = dict(ns.r, reason='no_profile: pass profile_key or assign one first') -%}
+                      {%- elif key not in _sl_profiles -%}{%- set ns.r = dict(ns.r, reason='profile_unknown: ' ~ key) -%}
+                      {%- else -%}
+                        {%- set prof = _sl_profiles[key] -%}
+                        {%- set eff = SL.effective(prof, uf, _sl_prod) | from_json -%}
+                        {%- if eff.invalid != '' -%}{%- set ns.r = dict(ns.r, reason='profile_invalid: ' ~ eff.invalid) -%}
+                        {%- else -%}
+                          {%- set nat = namespace(d={}, kept={}) -%}
+                          {%- set first_assign = ((uf.get('shelf_profile') or '') | string | trim) == '' -%}
+                          {%- for nk, nv in eff.native.items() if (_sl_prod.get(nk) | int(0)) != (nv | int(0)) -%}
+                            {%- if first_assign and not _sl_overwrite and (_sl_prod.get(nk) | int(0)) != 0 -%}{%- set nat.kept = dict(nat.kept, **{nk: [_sl_prod.get(nk), nv]}) -%}
+                            {%- else -%}{%- set nat.d = dict(nat.d, **{nk: [_sl_prod.get(nk), nv]}) -%}{%- endif -%}
+                          {%- endfor -%}
+                          {%- set ufd = {} -%}
+                          {%- if ((uf.get('shelf_profile') or '') | string | trim | lower) != key or (uf.get('shelf_profile_rev') | int(0)) != (prof.get('revision') | int(0)) -%}
+                            {%- set ufd = {'shelf_profile': key, 'shelf_profile_rev': (prof.get('revision') | int(0)), 'shelf_assigned': 'shelf_apply ' ~ now().strftime('%Y-%m-%d')} -%}
+                          {%- endif -%}
+                          {%- set ns.r = dict(ns.r, plan=('apply' if (nat.d | length > 0 or ufd | length > 0) else 'already_applied'), native=nat.d, userfields=ufd, preserved_overrides=eff.overrides, kept_existing=nat.kept, profile=key) -%}
+                        {%- endif -%}
+                      {%- endif -%}
+                    {%- else -%}
+                      {%- set bad = namespace(m='') -%}
+                      {%- set nat = namespace(d={}) -%}
+                      {%- set ufs = namespace(d={}) -%}
+                      {%- for k in (row.keys() | list) if k != 'product_id' -%}
+                        {%- if k in ['shelf_ovr_days_purchase', 'shelf_ovr_days_after_open', 'shelf_ovr_days_after_freeze', 'shelf_ovr_days_after_thaw', 'shelf_ovr_due_type', 'shelf_ovr_note'] -%}
+                          {%- set v = row.get(k) -%}
+                          {%- set empty = v is none or (v | string | trim) == '' -%}
+                          {%- set cur = uf.get(k) -%}
+                          {%- set cur_empty = cur is none or (cur | string | trim) == '' -%}
+                          {%- if k.startswith('shelf_ovr_days_') and not empty and not ((v | float(none)) is not none and ((v | int(0)) == -1 or (v | int(0)) >= 1)) -%}{%- set bad.m = bad.m ~ k ~ ' must be empty, -1 or 1 or more; ' -%}
+                          {%- elif k == 'shelf_ovr_due_type' and not empty and (v | string | trim) not in ['best_before', 'expiration'] -%}{%- set bad.m = bad.m ~ 'shelf_ovr_due_type must be best_before or expiration; ' -%}
+                          {%- elif k == 'shelf_ovr_note' and not empty and (v | string | length) > 250 -%}{%- set bad.m = bad.m ~ 'shelf_ovr_note is at most 250 characters; ' -%}
+                          {%- elif empty and not cur_empty -%}{%- set ufs.d = dict(ufs.d, **{k: none}) -%}
+                          {%- elif not empty and (cur_empty or (cur | string) != (v | string | trim)) -%}{%- set ufs.d = dict(ufs.d, **{k: ((v | int(0)) if k.startswith('shelf_ovr_days_') else (v | string | trim))}) -%}{%- endif -%}
+                        {%- elif k not in _sl_whitelist -%}{%- set bad.m = bad.m ~ k ~ ' is not an allowed field; ' -%}
+                        {%- else -%}
+                          {%- set v = row.get(k) -%}
+                          {%- if v is none or (v | string | trim) == '' or (v | float(none)) is none -%}{%- set bad.m = bad.m ~ k ~ ' must be a number; ' -%}
+                          {%- elif k == 'due_type' and (v | int(0)) not in [1, 2] -%}{%- set bad.m = bad.m ~ 'due_type must be 1 or 2; ' -%}
+                          {%- elif k.startswith('default_best_before_days') and (v | int(0)) < -1 -%}{%- set bad.m = bad.m ~ k ~ ' must be -1 or more; ' -%}
+                          {%- elif (_sl_prod.get(k) | float(0)) != (v | float(0)) -%}{%- set nat.d = dict(nat.d, **{k: [_sl_prod.get(k), (v | float(0)) if k == 'min_stock_amount' else (v | int(0))]}) -%}{%- endif -%}
+                        {%- endif -%}
+                      {%- endfor -%}
+                      {%- if (row.keys() | list | reject('eq', 'product_id') | list | length) == 0 -%}{%- set bad.m = bad.m ~ 'no fields to change; ' -%}{%- endif -%}
+                      {%- if bad.m != '' -%}{%- set ns.r = dict(ns.r, reason=bad.m | trim) -%}
+                      {%- else -%}{%- set ns.r = dict(ns.r, plan=('apply' if (nat.d | length > 0 or ufs.d | length > 0) else 'already_applied'), native=nat.d, userfields=ufs.d) -%}{%- endif -%}
+                    {%- endif -%}
+                  {%- endif -%}
+                  {{ _sl_plan + [ns.r] }}
+        - variables:
+            _sl_n_invalid: "{{ _sl_plan | selectattr('plan', 'eq', 'invalid') | list | length }}"
+            _sl_n_apply: "{{ _sl_plan | selectattr('plan', 'eq', 'apply') | list | length }}"
+            _sl_n_same: "{{ _sl_plan | selectattr('plan', 'eq', 'already_applied') | list | length }}"
+        - if: "{{ _sl_dry or (_sl_n_invalid > 0 and not _sl_hold) }}"
+          then:
+          - variables:
+              final_response:
+                status: "{{ 'preview' if _sl_dry else 'error' }}"
+                mode: "{{ mode_norm }}"
+                dry_run: "{{ _sl_dry }}"
+                written: false
+                message: "{{ '' if _sl_dry else 'Some rows are invalid and hold_invalid is false, so nothing was written.' }}"
+                would_apply: "{{ _sl_n_apply }}"
+                already_applied: "{{ _sl_n_same }}"
+                invalid: "{{ _sl_n_invalid }}"
+                rows: "{{ _sl_plan }}"
+                remaining_product_ids: "{{ _sl_rest | map(attribute='product_id') | list if _sl_rest | length > 0 else [] }}"
+                next: "{{ 'call again with the remaining ids to see the next chunk' if _sl_rest | length > 0 else 'dry_run=false confirm_action=true writes the rows marked apply' }}"
+                tool: "{{ tool_name }}"
+                version: "{{ tool_version }}"
+          - stop: shelf_life preview
+            response_variable: final_response
+        # ---- write, then read back every row ----
+        - variables:
+            _sl_receipts: []
+            _sl_deferred: []
+        - repeat:
+            for_each: "{{ _sl_plan }}"
+            sequence:
+            - variables:
+                _sl_row: "{{ repeat.item }}"
+                _sl_in_time: "{{ (as_timestamp(now()) - _sl_t0) < 40 }}"
+            - choose:
+              - conditions: "{{ _sl_row.plan == 'invalid' }}"
+                sequence:
+                - variables:
+                    _sl_receipts: "{{ _sl_receipts + [{'product_id': _sl_row.product_id, 'product': _sl_row.product, 'status': 'skipped', 'reason': _sl_row.reason}] }}"
+              - conditions: "{{ _sl_row.plan == 'already_applied' }}"
+                sequence:
+                - variables:
+                    _sl_receipts: "{{ _sl_receipts + [{'product_id': _sl_row.product_id, 'product': _sl_row.product, 'status': 'already_applied'}] }}"
+              - conditions: "{{ not _sl_in_time }}"
+                sequence:
+                - variables:
+                    _sl_deferred: "{{ _sl_deferred + [_sl_row.product_id] }}"
+              default:
+              - action: script.zen_sutra_grocy
+                response_variable: _sl_w_raw
+                continue_on_error: true
+                data:
+                  action_type: read
+                  endpoint: "/objects/products/{{ _sl_row.product_id }}"
+              - variables:
+                  _sl_w_prod: >-
+                    {%- set c = _sl_w_raw['result']['content'] if _sl_w_raw is mapping and _sl_w_raw['result'] is mapping else none -%}
+                    {{ c if c is mapping else none }}
+                  _sl_w_payload: >-
+                    {%- set ns = namespace(p={}) -%}
+                    {%- for k, v in (_sl_w_prod.items() if _sl_w_prod is mapping else []) if k not in ['userfields', 'row_created_timestamp'] -%}
+                      {%- if not (k in ['qu_id_stock', 'qu_id_purchase', 'qu_id_consume', 'qu_id_price'] and (v is none or (v | string | trim) == '')) -%}{%- set ns.p = dict(ns.p, **{k: v}) -%}{%- endif -%}
+                    {%- endfor -%}
+                    {%- for k, pair in _sl_row.native.items() -%}{%- set ns.p = dict(ns.p, **{k: pair[1]}) -%}{%- endfor -%}
+                    {{ ns.p | tojson }}
+              - if: "{{ _sl_w_prod is none }}"
+                then:
+                - variables:
+                    _sl_receipts: "{{ _sl_receipts + [{'product_id': _sl_row.product_id, 'product': _sl_row.product, 'status': 'failed', 'reason': 'the product could not be read before writing'}] }}"
+                else:
+                - if: "{{ _sl_row.native | length > 0 }}"
+                  then:
+                  - action: script.zen_sutra_grocy
+                    response_variable: _sl_put_raw
+                    continue_on_error: true
+                    data:
+                      action_type: update
+                      endpoint: "/objects/products/{{ _sl_row.product_id }}"
+                      payload: "{{ _sl_w_payload }}"
+                - if: "{{ _sl_row.userfields | length > 0 }}"
+                  then:
+                  - action: script.zen_sutra_grocy
+                    response_variable: _sl_ufp_raw
+                    continue_on_error: true
+                    data:
+                      action_type: update
+                      endpoint: "/userfields/products/{{ _sl_row.product_id }}"
+                      payload: "{{ _sl_row.userfields | tojson }}"
+                - action: script.zen_sutra_grocy
+                  response_variable: _sl_rb2_raw
+                  continue_on_error: true
+                  data:
+                    action_type: read
+                    endpoint: "/objects/products/{{ _sl_row.product_id }}"
+                - variables:
+                    _sl_rb2: >-
+                      {%- set c = _sl_rb2_raw['result']['content'] if _sl_rb2_raw is mapping and _sl_rb2_raw['result'] is mapping else none -%}
+                      {{ c if c is mapping else none }}
+                    _sl_mis: >-
+                      {%- set ns = namespace(m=[]) -%}
+                      {%- set got = _sl_rb2 if _sl_rb2 is mapping else {} -%}
+                      {%- for k, pair in _sl_row.native.items() if ((got.get(k) | float(-9999)) != (pair[1] | float(0))) -%}{%- set ns.m = ns.m + [k] -%}{%- endfor -%}
+                      {%- set guf = got.get('userfields') if got.get('userfields') is mapping else {} -%}
+                      {%- for k, v in _sl_row.userfields.items() if ((guf.get(k) if guf.get(k) is not none else '') | string) != ((v if v is not none else '') | string) -%}{%- set ns.m = ns.m + [k] -%}{%- endfor -%}
+                      {{ ns.m if _sl_rb2 is mapping else ['readback_failed'] }}
+                - variables:
+                    _sl_receipts: >-
+                      {{ _sl_receipts + [{'product_id': _sl_row.product_id, 'product': _sl_row.product, 'status': ('applied' if _sl_mis | length == 0 else ('unverified' if _sl_mis == ['readback_failed'] else 'failed')),
+                                          'changed': _sl_row.native, 'assigned': _sl_row.userfields, 'preserved_overrides': _sl_row.preserved_overrides, 'mismatched': _sl_mis}] }}
+        - variables:
+            _sl_n_ok: "{{ _sl_receipts | selectattr('status', 'in', ['applied', 'already_applied']) | list | length }}"
+            _sl_n_bad: "{{ _sl_receipts | selectattr('status', 'in', ['failed', 'unverified']) | list | length }}"
+            _sl_left: "{{ (_sl_deferred + (_sl_rest | map(attribute='product_id') | list)) }}"
+        - variables:
+            final_response:
+              status: "{{ 'success' if _sl_n_bad == 0 and _sl_left | length == 0 and _sl_n_invalid == 0 else 'partial' }}"
+              mode: "{{ mode_norm }}"
+              dry_run: false
+              written: true
+              applied_or_already: "{{ _sl_n_ok }}"
+              failed_or_unverified: "{{ _sl_n_bad }}"
+              skipped: "{{ _sl_receipts | selectattr('status', 'eq', 'skipped') | list | length }}"
+              receipts: "{{ _sl_receipts }}"
+              remaining_product_ids: "{{ _sl_left }}"
+              continue: "{{ 'call again with product_ids=remaining_product_ids; rows already at their target report already_applied, so a repeat never double-writes' if _sl_left | length > 0 else '' }}"
+              no_stock_touched: true
+              tool: "{{ tool_name }}"
+              version: "{{ tool_version }}"
+        - stop: shelf_life write done
+          response_variable: final_response
     # --- stock_bbd_audit (#10778): read only. Stock whose best-before is its purchase
     #     date on a product whose default shelf life is 0 days: the pattern a missing
     #     best-before left behind (Grocy books "0 days" as expiring the day it was bought).
@@ -7744,7 +9187,7 @@ script:
       choose:
       - conditions:
         - condition: template
-          value_template: '{{ mode_norm not in [''catalog_find_product'', ''catalog_search'', ''catalog_add_product'', ''catalog_delete_product'', ''locations_reparent_bulk'', ''locations_delete_safe'', ''stock_list_by_location'', ''locations_hierarchy_rebuild'', ''stock_register_asset'', ''stock_area_summary'', ''stock_area_volatile'', ''stock_area_inventory'', ''chores_by_area'', ''room_brief'', ''chores_add'', ''chores_tag'', ''products_tag'', ''catalog_find_by_tag'', ''object_lens'', ''chores_delete'', ''chores_edit'', ''tasks_add'', ''tasks_tag'', ''update_product_meta'', ''provision_bom'', ''product_refs_get'', ''product_ref_add'', ''product_ref_remove'', ''catalog_find_by_barcode'', ''by_anchor'', ''batteries_due'', ''battery_status'', ''battery_overdue'', ''battery_replace'', ''stock_audit_perishable'', ''stock_bbd_audit'', ''product_unit_repair'', ''product_unit_audit'', ''stock_waste_expired'', ''receipt_intake''] }}'
+          value_template: '{{ mode_norm not in [''catalog_find_product'', ''catalog_search'', ''catalog_add_product'', ''catalog_delete_product'', ''locations_reparent_bulk'', ''locations_delete_safe'', ''stock_list_by_location'', ''locations_hierarchy_rebuild'', ''stock_register_asset'', ''stock_area_summary'', ''stock_area_volatile'', ''stock_area_inventory'', ''chores_by_area'', ''room_brief'', ''chores_add'', ''chores_tag'', ''products_tag'', ''catalog_find_by_tag'', ''object_lens'', ''chores_delete'', ''chores_edit'', ''tasks_add'', ''tasks_tag'', ''update_product_meta'', ''provision_bom'', ''product_refs_get'', ''product_ref_add'', ''product_ref_remove'', ''catalog_find_by_barcode'', ''by_anchor'', ''batteries_due'', ''battery_status'', ''battery_overdue'', ''battery_replace'', ''stock_audit_perishable'', ''stock_bbd_audit'', ''shelf_profile_list'', ''shelf_profile_get'', ''shelf_profile_set'', ''shelf_audit'', ''shelf_classify'', ''shelf_apply'', ''bulk_product_meta_update'', ''shelf_profile_seed'', ''bulk_stock_entry_update'', ''product_unit_repair'', ''product_unit_audit'', ''stock_waste_expired'', ''receipt_intake''] }}'
           alias: Not 'catalog_find_product'
         sequence:
         - action: script.zen_sutra_grocy
