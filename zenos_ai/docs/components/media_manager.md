@@ -1,8 +1,8 @@
 # ZenOS-AI Media Manager (NyxMau5)
 
-**Version:** 6.8.1
+**Version:** 6.9.0
 
-> **2026.12.0 (6.6.6 to 6.8.0):** `resolve_debug` and the whole-home `discover` say what each player is and flag role conflicts, and a request for one room can no longer wake an AVR zone on another floor. See [Role diagnostics](#role-diagnostics) and [Zone-safe routing](#zone-safe-routing). When a request names an `intent` (listen, watch, announce) with no `entity_id` and no player in the room carries that intent label, the call still works through the room's fallback chain and also returns a `commissioning_advisory`: what it resolved to and how, what still works, and the safe next read (`resolve_debug` for that room and intent). It is read only and labels nothing.
+> **2026.12.0 (6.6.6 to 6.9.0):** `resolve_debug` and the whole-home `discover` say what each player is and flag role conflicts, and a request for one room can no longer wake an AVR zone on another floor. See [Role diagnostics](#role-diagnostics) and [Zone-safe routing](#zone-safe-routing). When a request names an `intent` (listen, watch, announce) with no `entity_id` and no player in the room carries that intent label, the call still works through the room's fallback chain and also returns a `commissioning_advisory`: what it resolved to and how, what still works, and the safe next read (`resolve_debug` for that room and intent). It is read only and labels nothing.
 **Script:** `zen_dojotools_media_manager`
 **Codename:** NyxMau5
 
@@ -115,6 +115,8 @@ Stored in household cabinet as `media_prefs` (or `media_prefs_<person_slug>` for
 
 Room Manager calls `mode=now_playing` as part of the `+media` context slice. Full playback block — including provider, `search_metadata`, and `lyrics_hint` — lands in the room context dict. This replaces the old thin state-read (entity + title + volume only).
 
+When the resolved player is a Universal Media Player whose active child is a `zen_mm_metadata_provider` entity, the answer also carries `metadata`: `provider_entity`, `provider_state`, `source_app` and `position_updated_at`. It is `none` otherwise. The playback fields (title, artist, artwork, position) come from the UMP as usual, so Room Manager `+media` inherits them with no extra call.
+
 Guard pattern:
 ```jinja
 {% if states('script.zen_dojotools_media_manager') not in ['unavailable', 'unknown'] %}
@@ -198,6 +200,7 @@ Apply one of these per device. `mode=setup` creates the definitions; you apply t
 | `zen_mm_speaker_group` | Grouped speaker entity (`group_size` > 1). | — |
 | `zen_mm_music_assistant` | Music Assistant proxy entity. | — |
 | `zen_mm_voice_assistant` | Voice interface (Alexa, Google Home). Companion only — not primary AV. | — |
+| `zen_mm_metadata_provider` | Supplemental app or session metadata source (for example a YouTube-on-TV entity). A UMP's `active_child_template` may select it for the title; the TV stays the control. Never a default target, an engagement signal or a co-playing player. | — |
 
 ### Intent / Capability Labels
 

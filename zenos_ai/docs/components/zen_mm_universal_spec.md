@@ -1,5 +1,5 @@
 # ZenOS Universal Media Player Spec
-**Contract version:** 1.1.0  
+**Contract version:** 1.2.0  
 **Owned by:** zen_dojotools_media_manager  
 **Status:** Required for activity system participation
 
@@ -270,6 +270,23 @@ ZenOS does not prescribe which child wins when multiple are active. Design it fo
 - Example: the voice assistant's AUX input wins first, then the TV over ARC, then Music Assistant
 
 There is no wrong answer — just document your priority order in a comment.
+
+### App-aware children (metadata providers)
+
+A child can supply the title and artwork while another entity stays the control. The usual case is a streaming app on a TV: the TV integration reports the source (`YouTube (FireTV)`) but no title, and a second integration for that app reports the title, channel, position and artwork.
+
+Label the second entity `zen_mm_metadata_provider`. ZenOS treats it as supplemental: it is never a default target, never an independent engagement signal, never counted as a second player, and it does not show as unlabeled in `mode=discover`.
+
+Make it a conditional child in `active_child_template`, and select it only when all of these hold:
+
+- the TV is on an exact configured source string (compare the full string, never a loose name match),
+- the provider is `playing` or `paused`,
+- the provider's `media_title` is not blank,
+- no higher-priority route (music, voice) is active.
+
+Otherwise return the TV as before. Never include the provider in an unconditional fallback. When the app changes, the TV turns off or the provider goes unavailable, the conditions fail and the title clears with them.
+
+Send transport (play, pause, stop, next, previous) to the TV, not the provider: the provider supplies metadata, the TV stays the control. Power, volume and `source` do not change. `mode=now_playing` on the UMP then carries a `metadata` block naming the provider entity, its state, the TV source (app) and when its position was last updated. It is `none` when the active child is not a provider.
 
 ---
 
