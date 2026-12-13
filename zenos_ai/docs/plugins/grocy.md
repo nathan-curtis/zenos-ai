@@ -1,7 +1,9 @@
 # ZenOS-AI Grocy Inventory Component
 
-**Version:** 5.18.7  
+**Version:** 5.19.0  
 
+> **2027.1.0 (5.19.0):** shelf-life profiles. A product points at one named rule for how long its kind keeps, and the effective best-before values are written into the product's own defaults, so every purchase path gets them. Eight profiles ship and the tool sets them (and the schema) up itself. New modes `shelf_profile_list`, `shelf_profile_get`, `shelf_profile_set`, `shelf_profile_seed`, `shelf_audit`, `shelf_classify`, `shelf_apply`, `bulk_product_meta_update` and `bulk_stock_entry_update`. See [Shelf-life profiles](../../../packages/zenos_ai/plugins/grocy/dojotools_inventory_readme.md#shelf-life-profiles-5190).
+>
 > **2026.12.0 (5.17.0 to 5.18.7):** `bulk_location_move` sends only the location, reads the Grocy HTTP status as an integer (a missing or malformed reply is a failure), reads the product back and reports each item as `moved`, `failed` or `unverified`, with a `success`, `partial` or `error` status. `locations_add` with a note writes it to the location description, and a failed write is an error. The plain read takes `read_page` and `read_per_page` (one chosen page, with `has_more` and `next_page`) and `read_all` (every page, 500 rows at a time, up to 40 pages); a read that gets no answer at all is a structured error. `catalog_audit`, `stock_bbd_audit` and `stock_waste_expired` read the fields they need, so a product is no longer a false `no_unit` finding and a best-before equal to the purchase date is no longer a false date; the two stock audits page their answers. `provision_bom` books no stock unless the bill sets `seed_stock: true` (new products only) or `reseed: true`. `catalog_find_product` answers typed results: no match is `[]` (not `[""]`), several matches answer the candidate list instead of an error (every other mode still refuses an ambiguous name), and a `resolution` key gives `state` (`resolved`, `ambiguous`, `not_found`, `invalid`), `count` and up to ten `candidates` with an `active` flag. An explicit `product_id` wins over the name and answers exactly that product, or `[]` with `not_found`. A failed or malformed Grocy read is a refusal, never treated as no match. Inventory declares the tools it calls as dependencies (Grocy sutra, Identity and FileCabinet required; Kitchen, Room Manager, Spa Manager, Rolodex, Finance and the Prompt Loader optional), so the toolmap shows them.
 
 **Package:** `packages/zenos_ai/plugins/grocy/grocy.yaml`  
@@ -17,7 +19,7 @@
 > - A product can no longer be saved without a real unit. [`product_unit_audit` and `product_unit_repair`](#product-unit-repair) fix the ones that were.
 > - `stock_bbd_audit` and `stock_waste_expired` find and waste expired stock, never a false date.
 > - The Grocy Sutra reports a POST or DELETE that fails as an error; it used to report success.
-> - The userfield schema is 1.4.0: run `userfields_deploy`. New fields reach an MCP client after a restart.
+> - The userfield schema is 1.6.0 (shelf-life profiles). The tool repairs its own schema on Home Assistant start, daily and when a shelf-life call finds it behind; `userfields_deploy` does the same on demand. New fields reach an MCP client after a restart.
 
 > **2026.12.0 (5.16.0):** the last tools that wrote to Grocy directly now go through Inventory.
 > - `link_field_set` stores one integration link id on a Grocy record and reads it back: the robot entity on a product (`ha_entity_id`, needs `zenos.autovac.setup`), the Mealie food on a product (`mealie_ingredient_id`, needs `zenos.knowledge.kitchen_catalog_edit`) and the CRM company on a shopping list or shopping location (`crm_company_id`, needs `zenos.knowledge.inventory_asset_edit` until Rolodex has its own write cert). Any other pair is refused. AutoVac, the Mealie sync and Twenty `vendor_link` call it, so nothing outside this plugin calls the Grocy Sutra.
@@ -590,7 +592,7 @@ Battery KFC was deliberately moved out of this file to `zen_stack_battery` (see 
 
 ## Userfields Schema Management
 
-ZenOS uses Grocy userfields to bind inventory objects to HA topology. The canonical schema is version **1.4.0**. 1.3.0 defined **108 userfields**, and 1.4.0 adds the `receipt` and `receipt_line` user entities and their fields for [receipt_intake](#receipt_intake):
+ZenOS uses Grocy userfields to bind inventory objects to HA topology. The canonical schema is version **1.6.0**, **163 userfields** in all. 1.3.0 defined **108**, 1.4.0 added the `receipt` and `receipt_line` user entities and their fields for [receipt_intake](#receipt_intake), 1.5.0 added the `shelf_life_profile` user entity and nine product fields for shelf-life profiles, and 1.6.0 adds three profile fields (`match_groups`, `match_locations`, `exclude_terms`) for the classifier. The 1.3.0 layout:
 
 - **33 on Grocy's own objects:** products (20), locations (8), chores (2), tasks (1), shopping lists (1), shopping locations (1).
 - **75 on three ZenOS user entities** that `userfields_deploy` also creates: `depreciable_asset` (42, the finance depreciation codex), `catalog_item` (21, Library's physical items) and `asset_allocation` (12).
@@ -606,7 +608,7 @@ zen_dojotools_inventory:
   mode: userfields_deploy
 ```
 
-Idempotent — safe to re-run. Creates any missing fields, skips existing ones, stamps `schema_version: "1.4.0"` to the household cabinet under `grocy_schema`. **Run it before using any area-scoped inventory mode** (`chores_by_area`, `locations_get_by_area`, `room_brief`); without the schema, locations carry no `homeassistant_area` and those modes return nothing.
+Idempotent — safe to re-run. Creates any missing fields, skips existing ones, stamps `schema_version: "1.6.0"` to the household cabinet under `grocy_schema`. **Run it before using any area-scoped inventory mode** (`chores_by_area`, `locations_get_by_area`, `room_brief`); without the schema, locations carry no `homeassistant_area` and those modes return nothing.
 
 ### Auditing the Schema
 

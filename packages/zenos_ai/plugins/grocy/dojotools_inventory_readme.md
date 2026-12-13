@@ -1,4 +1,4 @@
-# Zen DojoTools Inventory — v4.44.0
+# Zen DojoTools Inventory — v5.19.0
 
 **File:** `packages/zenos_ai/plugins/grocy/grocy.yaml`
 **Script:** `zen_dojotools_inventory`
