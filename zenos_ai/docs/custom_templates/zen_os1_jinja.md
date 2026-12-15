@@ -494,7 +494,46 @@ trust
 
 The template engine is the bridge between raw sensor state and a living agentic persona.
 
-**Other macros in this file.** `zen_os_1.jinja` also defines `agent_context_loader`, `agent_queue_inject`, `classify`, `compact_overview`, `console_check_bridge`, `dojo_kungfu_meta`, `dojo_loader`, `essence_defaults`, `identity_cab_to_id_card`, `identity_redact`, `index_loader`, `logon_prompt`, `priority_inject_message`, `prompt_header`, `render_wake_from_essence`, `root_index`, `system_cabinet_drawers_raw`, `zen_drawer`, `zen_health_block` and `zen_health_status`. They are not described on this page yet; read the macro in the file.
+### The other macros
+
+These are the remaining macros in `zen_os_1.jinja`. `render_prompt` calls most of them to build the boot prompt. Every one returns text, and the ones that return data return JSON text, so a caller reads it with `from_json`.
+
+**Prompt sections** (called by `render_prompt`)
+
+| Macro | What it returns |
+|---|---|
+| `prompt_header(ai_user, identity_block)` | The header: `aiuser`, `OS` (the OS version, release tag and Cortex), the three health states, and the live `Model`, `Provider` and `Integration` from `agent_context_loader`. `SUPER_Mode` and `NANO_Mode` are fixed at `off`. With no `ai_user` it returns the anonymous lobby header instead. When an identity block is passed, only its name, entity id, guid and cabinet are carried. |
+| `agent_context_loader()` | The conversation or AI Task entity named in `input_text.zenos_conversation_agent`, as `entity_id`, `integration`, `model` and `provider`. Anything Home Assistant can't tell it comes back as `unspecified`. |
+| `root_index()` | The compact label index, read from the `_compact_index` drawer of the household cabinet. It gives the label slugs (minus the ones in `compact_index_exclude`) and `stale: true` when the index is older than 600 seconds. If the index has never been built it falls back to the raw label list with `mode: fallback` and says to run `zen_dojotools_index mode=build_compact_index`. It can't rebuild the index itself. |
+| `index_loader()` | A shim that calls `root_index()`, kept for old callers. Use `root_index()`. |
+| `dojo_loader()` | The Dojo section: one row per component drawer, each with its Kata signal (see `zen_drawer`), plus the Dojo's `kung_fu` branch and version when it knows them and the `zen_summary` digest with its age (`stale` after 180 minutes) and the `home_overview` block. A component that is turned off, or whose `meta.requires` certification the responsible agent doesn't hold, stays out. System-reserved drawers are skipped. A label description shared by several drawers is stated once. |
+| `zen_drawer(drawer, value, kata_cab, desc, kata_ts)` | One `dojo_loader` row: the drawer `id` and its `kata` signal (`urgency`, and `attention`, which collapses to `nominal` below urgency 4). A drawer with no Kata yet carries `unobserved: true`, and a Kata older than 24 hours carries `stale_h`. `enabled`, `friendly_name`, `label` and `description` appear only when they add something to the id. |
+| `dojo_kungfu_meta(dojo)` | `version` and `branch` from the Dojo's `kung_fu` drawer, or `unknown` for both. |
+| `compact_overview()` | The lean house snapshot: `home_mode` and the security, guest, entertainment, vacation, quiet-hours and work-hours flags, plus the per-room states, all read from `sensor.home_overview`. Full per-room depth stays in Room Manager. |
+| `agent_queue_inject()` | The AGENT QUEUE block: tickets waiting for the active persona in the household cabinet's `_zen_agent_queue_<name>` drawer, with the calls to read, acknowledge one or acknowledge all. It renders nothing when the queue is empty or missing. |
+| `console_check_bridge(idcard)` | One line in the persona's voice that glances at their console and reports how many alerts are flagged and how many queue items wait. It renders nothing when both are zero. |
+| `priority_inject_message()` | The most urgent unexpired entry from the `_zen_priority_inject` drawer whose `display` is `tool_response` or `both`, as `class`, `message` and `urgency`, or `None`. An entry with a missing or timezone-less `expires` is skipped, never an error. Use it as a bare leaf (`system_message: "{{ priority_inject_message() }}"`), not through `{% set %}`. |
+| `system_cabinet_drawers_raw()` | The System Cabinet's `purpose`, `directives` and `cortex` drawers as `system_prompt`, `system_directives` and `system_cortex`, with `status` `ok` or `missing_system_cabinet`. |
+
+**Identity and wake**
+
+| Macro | What it returns |
+|---|---|
+| `identity_cab_to_id_card(cabinet)` | The id card for an AI user cabinet (a mapping or its JSON): `identity` (name, entity id, guid, cabinet, `type: ai_persona`, labels, identity hash), the cabinet and its essence, the ACL, and the `squirrel` flag from `input_boolean.zen_squirrel`. Errors come back as `invalid_input`, `invalid_cabinet` or `identity_unresolvable` (the cabinet's owner can't be turned into a person entity). |
+| `identity_redact(identity_block, squirrel_mode)` | The identity block as JSON, with the guid, identity hash and cabinet set to null when `squirrel_mode` is true. Nothing in this repository calls it yet. |
+| `classify(my_labels)` | The cabinet type for a list of labels: `ai_user`, `user`, `default_family`, `default_household`, `family`, `household`, `system`, `dojo`, `history`, `kata`, `scratchpad`, `prime`, `head_of_household`, `root`, or `unknown`. The first match wins, in that order. |
+| `essence_defaults()` | The default essence (the legacy schema) as JSON: a calm, warm persona with a favorite chair, lo-fi music and a companion. Flynn and `normalize_essence` start from it. |
+| `render_wake_from_essence(essence)` | The wake narrative. A three-layer essence (`core` and `jacket`) gets a scene built from its name, title, appearance, companion, environment and first lineage line, with pronouns from `persona_pronouns`. A legacy essence goes through `normalize_essence` and the default story. |
+| `logon_prompt(ai_entity)` | The login banner: `<persona>@<household>:\> ~LOGIN~`, the handshake line with the ZenOS version, then `~WAKE~`. The names come from the household's `household_name` drawer and `input_text.zenos_persona_name`, lowercase with spaces removed. |
+
+**Health**
+
+| Macro | What it returns |
+|---|---|
+| `zen_health_block()` | The label, cabinet and Monastery health states, found by their `zen_health` label. Nothing in this repository calls it. |
+| `zen_health_status()` | `healthy` or `unhealthy` from the same three states. Nothing in this repository calls it. |
+
+`zen_health_block` renders its answer as a Python dictionary, not JSON, so `zen_health_status` can't parse it. Use `prompt_header`'s three health fields or the health sensors directly.
 
 ---
 
