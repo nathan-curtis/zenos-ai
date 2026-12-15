@@ -5,17 +5,6 @@
 **Branch:** `feat/2026.12.0`
 **Base:** 2026.11.2 (patch on 2026.11.0 'This Is Spinal Tap')
 
-### Betas
-
-- **Beta 1** (2026-11-18): the release as first published.
-- **Beta 2** (2026-11-25): Cortex 48 'True North', Autovac's `swap_robot`, mounts that carry their whole tree, the Plant summaries, the Abbot's new shape, stale summaries flagged, and the Oracle preview.
-- **Beta 3** (2026-12-02): decision mode starts working in the background, and you can author your own decisions and plans. Safer arming: the night arm checks the house first, and the doors lock before the panel arms. Autovac advises on which room to clean. Act discovery and model-spend certs. Taskmaster 1.0 and a much faster room summary. ZenOS loads on Home Assistant 2026.10.4 again, and there are fixes across Autovac, rooms, covers, recipes and inventory.
-
-### Release candidates
-
-- **RC1** (2026-12-08): certificates get a lifecycle (expiry is enforced, renewal, maintenance, bundles from one policy), location-derived sensors keep their source's consent, Spa Master judges water against one manufacturer reference, and list writes are bounded and report what happened. Fixes across Inventory, Autovac, Security Manager, Display and the tool contract.
-- **RC2** (2026-12-15): lights come on the moment you open a door, and a room that stays occupied through a change of time of day switches to the new lighting by itself. A paused room stays paused until you change it. Room Manager can ignore areas such as virtual ones, and can show presence a sensor reports but hasn't confirmed. Media Manager shows a streaming app's own title. Inventory converts a receipt's units to the ones you stock, and keeps the note and best-before date on an adjustment. Spa Master remembers when MPS was last added. The To Do tool queues its writes instead of dropping them. Teams and Mail take `mode`. The service desk says so when a search uses a field it doesn't have. Home Assistant 2026.8.0 is the minimum, and 2026.12.2 is recommended.
-
 ---
 
 ## Summary
@@ -23,6 +12,8 @@
 Spinal Tap put locks on the cabinets and a pass in every agent's hand. It was the unglamorous release: certs, stages, who may read what. Home Alone is where that pays off. For the first time, the house does useful things while nobody's home, and every one of them runs on grants you approved, through gates you can read.
 
 **The house looks after itself.** Security Manager grows from a panel reader into the house's security. It tells you whether the house is ready to arm and what's in the way, lists every opening it reads, keeps a record of what it did on its own, and locks the doors before it arms. Once you turn them on, it also lights the house at dusk, lights the way in when you get home after dark, watches the garage doors, steps the alarm aside for the vacuum, and tells you when the range is on with nobody home. Climate learns which rooms each air handler serves and offers to pause the HVAC when a window's left open. A new Weather tool gives every other tool the forecast, and Autovac learns to advise on which room is worth cleaning, and when.
+
+**A home has to be quick.** It's Home Alone, so the house can't dawdle when nobody's there to wait for it. Room Manager does less work and does it sooner. A room's summary no longer gathers what only the home overview reports, so it comes back much faster. Occupancy questions your sensors already answer are answered from the sensors, with no model involved. Lights come on the moment you open a door instead of after a short wait, with a two-second lockout so a burst of requests can't pile up. Room timers expire on their own labels, not on Home Assistant's event for every timer in the house. And a room that stays occupied through a change of time of day switches to the new lighting by itself.
 
 **The gates get a lifecycle.** Spinal Tap's certificates now expire. Grants are renewed on purpose, inside their last 90 days and with your approval; the bundles come from one policy; and a nightly pass tidies old names without ever extending a grant. Location is shared only with its owner's consent, and a sensor derived from a person's location answers only when every source has agreed.
 
@@ -329,6 +320,8 @@ What the house does while the Boss is out. Each one is off until you turn it on,
 - **Labels 5.11.0 to 5.14.0:** tagging or untagging through the tool re-arms the watchers that read that label (labeling in the Home Assistant UI still needs the watcher turned off and on), and `area_assign` places devices, including vacuums, and reports where each one landed. See [Labels](../scripts/zen_dojotools_labels_readme.md#area_assign).
 
 ### Display
+
+The Display dashboard is held for the next release. What ships here are the readouts below.
 
 - **Display readouts (beta):** an owner tool can publish a household-safe readout to the shared Display panel, and `mode=templates` finds them. Room Manager, AutoVac and Spa Master publish theirs; the panel needs no cast target to preview one. See [Display](../scripts/zen_dojotools_display_readme.md).
 

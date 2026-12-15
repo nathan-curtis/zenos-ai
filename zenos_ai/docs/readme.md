@@ -14,7 +14,7 @@
 
 | Release | Notes |
 |---|---|
-| 2026.12.0 'Home Alone' (beta) | [Release notes](releases/home_alone.md) · [Read this before upgrading](releases/home_alone.md#read-this-before-upgrading) |
+| 2026.12.0 'Home Alone' (release candidate) | [Release notes](releases/home_alone.md) · [Read this before upgrading](releases/home_alone.md#read-this-before-upgrading) |
 | 2026.11.0 'This Is Spinal Tap' | [Release notes](releases/spinal_tap.md) · [Read this before upgrading](releases/spinal_tap.md#read-this-before-upgrading) |
 | 2026.10 'Tron' (10.0, 10.1, 10.2) | [Release notes](releases/tron.md) |
 | 2026.9 'Steel Magnolia' (9.0, 9.1) | [Release notes](releases/steel_magnolia.md) |
