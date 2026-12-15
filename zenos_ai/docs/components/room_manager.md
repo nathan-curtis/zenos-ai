@@ -1,6 +1,6 @@
 # ZenOS-AI Room Manager (RoomReg)
 
-**Version:** 5.35.7
+**Version:** 5.35.9
 
 > **2026.12.0 (5.32.0 to 5.35.4):** Room Manager publishes household-safe Display readouts: `room_overview` for one registered area, `rooms_overview` for one to eight areas, `room_setup_status` (the coverage map and switch status, read-only) and a house-scoped `home_overview` that leads with the v3 room states and the timer at capture, then the last fired scene. A house with no registered rooms answers `no_rooms`. See [Display](../scripts/zen_dojotools_display_readme.md). The safety-product stock read goes through Inventory.
 
@@ -134,7 +134,7 @@ Room state is **off until you turn it on**. Nothing in setup, onboarding, or an 
 | `boundary_link` | Non-passable shared boundary (drywall, partition, floor/ceiling). Writes both sides. Requires `boundary_link_sound_tx` and `boundary_link_light_tx`. |
 | `boundary_unlink` | Remove boundary link between two areas. |
 | `emergency` | Crisis snapshot for the whole home or a specific room. `scenario=fire\|burglar\|weather\|medical\|general`. Returns `guidance{action,advisory}`, `exits[]`, `shelter{primary/secondary/avoid}` (floor-tagged), `safety_equipment[]`, `hazards[]`, `likely_occupied[]`, `location{name,address,zip_code,gps}`, `rally_point`. Pass `area=` to add `from_room{room_exits,adjacent_exits,nearest_shelter}`. |
-| `setup_coverage` | Read-only report of how much of the house Room Manager knows: per area registered, layout, managed, floor and exits, plus the household address and rally point. Returns a color (green, yellow, red), `incomplete[]` and a `next_step`. Same definition as `sensor.zen_room_manager_health`. Informational only; nothing is gated on it. |
+| `setup_coverage` | Read-only report of how much of the house Room Manager knows: per area registered, layout, managed, floor and exits, plus the household address and rally point. Returns a color (green, yellow, red), `incomplete[]` and a `next_step`. Same definition as `sensor.zen_room_manager_health`. Informational only; nothing is gated on it. An area labeled `zen_rm_ignore` is left out of the counts and the list and appears under `ignored` (area_id, name) with `ignored_count`. |
 | `hvac_coverage` | Which areas each air handler serves and what is not covered; `hvac_coverage_notice_enabled` turns the optional overview line on or off. See the 5.20.0 note. |
 | `home_overview` | Whole-house snapshot: `signal{}`, `alerts{}`, `domain_summaries{}`, `floors[]`, `weather{}`, `plant{}`, `home_mode`, `utility_index{}`. Optional: `include_notices=true`, `include_presence=true`. No `area=` needed. |
 | `area_create` | Create a new HA area, apply `room_layout` label, and optionally init topology in one call. `area_name_new=` required (5.23.0; it was `area_name`, which crashed every call). `floor_id_new=`, `description=`, `walls=` optional. Pre-flight guard: if the area already exists, returns clean `{status: error}` with a "use area_update or mode=set" hint — no exception, chat survives. Invalid `floor_id_new` also returns clean error with valid floor list. |
@@ -573,6 +573,8 @@ Tag any entity with `zen_rm_ignore` to suppress it from all `home_overview` disc
 Useful for entities that exist and are functional but should not appear in whole-home rollups — test sensors, duplicate meters, auxiliary devices that would skew aggregates.
 
 The ignore list is read once at `home_overview` start and applied uniformly via `reject('in', _rm_ignored)` filters.
+
+**Areas too (5.35.9).** The same label on an AREA tells Room Manager to leave that area out of `setup_coverage`: the counts, `areas_total`, the `incomplete` list, the color and `next_step`. Use it for virtual areas and anywhere that will never be a managed room. The areas are listed under `ignored` (area_id, name) with `ignored_count`, in `setup_coverage`, the `home_overview` health block and `sensor.zen_room_manager_health`. Home Assistant's own area and entity visibility is untouched, and an unlabeled incomplete area is still flagged. The label must exist in Home Assistant; remove it from an area and the area counts again.
 
 ---
 

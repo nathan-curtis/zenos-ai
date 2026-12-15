@@ -1,4 +1,6 @@
-# Zen DojoTools Office — Teams v1.3.2 · Mail v5.3.3
+# Zen DojoTools Office — Teams v1.3.2 · Mail v5.3.5
+
+> **2026.12.0 (5.3.5):** `mode` is the operation selector for Teams and Mail, as in every other tool. `action_type` still works as a deprecated alias and is no longer required; if both are given, `mode` wins. The tables below name the operation as `action_type` and read the same with `mode`.
 
 > **2026.12.0 (Mail 5.3.3):** `list` and `read` answer `status: mail_unavailable` when the inbox can't be read, instead of an empty success or `not_found`. The reason is `no_mailbox` (no sensor carries both the `default` and `e_mail` labels) or `mailbox_unavailable` (the inbox sensor is unavailable or unknown), and the message says it is not an empty inbox. A readable inbox answers as before, and a healthy empty inbox is still a success with a count of 0.
 

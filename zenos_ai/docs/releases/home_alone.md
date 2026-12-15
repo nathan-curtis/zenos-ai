@@ -290,7 +290,7 @@ What the house does while the Boss is out. Each one is off until you turn it on,
 ### Room Manager
 
 - **Room Manager `state_sensor_areas`:** fills the area of each room-state sensor so area questions find the room. Run it after adding a room.
-- **Room Manager 5.19.2 to 5.35.8:**
+- **Room Manager 5.19.2 to 5.35.9:**
   - `home_overview` and `summary` carry a temporary security override;
   - `summary` reports a room occupied while armed Away;
   - `hvac_coverage`;
@@ -298,7 +298,8 @@ What the house does while the Boss is out. Each one is off until you turn it on,
   - an Oracle host: `resummary_warranted`, `event_disposition`, and per room `room_occupancy`, `room_status`, `hold_review`, `disturbance` and `guest_ready`, behind `zenos.decision.component.room_manager`;
   - a room can show presence a sensor reports but hasn't confirmed (`presence_reported`), with the finer position in the room (`sub_zone`);
   - lights come on at once when you open a door instead of after a short wait, with a two-second lockout so a burst of requests can't pile up, and a room that stays occupied through a time-of-day change switches to the new time-of-day lighting by itself.
-  - a paused room stays paused until you change it yourself.
+  - a paused room stays paused until you change it yourself;
+  - you can mark areas Room Manager should ignore, such as virtual areas, so they stop showing as incomplete setup.
 
   See [Room Manager](../components/room_manager.md).
 
@@ -313,7 +314,7 @@ What the house does while the Boss is out. Each one is off until you turn it on,
 
 ### Inventory (Grocy plugin)
 
-- **Inventory 5.10.0 to 5.18.8 (Grocy plugin):** `receipt_intake`; `bulk_stock_add` checks every line before it writes; `stock_bbd_audit` and `stock_waste_expired` (paged); `product_unit_audit` and `product_unit_repair`; `bulk_location_move` reads each product back and reports moved, failed or unverified; paged reads for large inventories; and `provision_bom` books no stock unless you ask for it (`seed_stock`). `catalog_find_product` answers `[]` for no match and the candidate list for several, with a `resolution` key that says which. `receipt_intake` books a receipt line printed in a different unit than the product stocks (a pound of coffee into a gram product) through the product's own Grocy conversion instead of holding it, and handles products Grocy weighs with the container. See [Inventory](../plugins/grocy.md).
+- **Inventory 5.10.0 to 5.18.9 (Grocy plugin):** `receipt_intake`; `bulk_stock_add` checks every line before it writes; `stock_bbd_audit` and `stock_waste_expired` (paged); `product_unit_audit` and `product_unit_repair`; `bulk_location_move` reads each product back and reports moved, failed or unverified; paged reads for large inventories; and `provision_bom` books no stock unless you ask for it (`seed_stock`). `catalog_find_product` answers `[]` for no match and the candidate list for several, with a `resolution` key that says which. `receipt_intake` books a receipt line printed in a different unit than the product stocks (a pound of coffee into a gram product) through the product's own Grocy conversion instead of holding it, and handles products Grocy weighs with the container. A stock adjustment now keeps the note and best-before date you give it. See [Inventory](../plugins/grocy.md).
 
 ### Media Manager and Timekeeper
 
@@ -623,6 +624,8 @@ Oracle is off until you turn on decision mode, which no agent can reach. After t
 
 - **A calendar that can't be read is no longer shown as empty.** Calendar, Spa Manager, Room Manager's calendar slice, Taskmaster's almanac, Twenty and Teams now say it is unreadable, with a reason, and carry on with the rest. A write to an unavailable calendar writes nothing.
 - **Mail reports an unavailable inbox.** If the Microsoft 365 inbox is missing or unavailable, `list` and `read` now say the mailbox is unavailable instead of reporting zero messages or not found.
+
+- **Teams and Mail take `mode` like every other tool.** `action_type` still works as a deprecated alias.
 
 ### Rolodex (Twenty plugin)
 
