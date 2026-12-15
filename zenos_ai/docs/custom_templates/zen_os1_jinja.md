@@ -530,10 +530,10 @@ These are the remaining macros in `zen_os_1.jinja`. `render_prompt` calls most o
 
 | Macro | What it returns |
 |---|---|
-| `zen_health_block()` | The label, cabinet and Monastery health states, found by their `zen_health` label. Nothing in this repository calls it. |
+| `zen_health_block()` | The label, cabinet and Monastery health states as JSON, found by their `zen_health` label. Nothing in this repository calls it. |
 | `zen_health_status()` | `healthy` or `unhealthy` from the same three states. Nothing in this repository calls it. |
 
-`zen_health_block` renders its answer as a Python dictionary, not JSON, so `zen_health_status` can't parse it. Use `prompt_header`'s three health fields or the health sensors directly.
+`zen_health_block` returns JSON, so `zen_health_status` can parse it. Both are kept but nothing calls them yet; `prompt_header` reads the same three states inline.
 
 ---
 
