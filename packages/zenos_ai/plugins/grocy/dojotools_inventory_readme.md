@@ -58,7 +58,7 @@ All `item`, `location`, `to_location`, `store`, and `unit` fields resolve from n
 | `stock_buy_product` | Create product if missing, then purchase into inventory |
 | `stock_consume` | Consume units from stock |
 | `stock_open_item` | Mark a product as opened |
-| `stock_inventory_adjust` | Reconcile inventory to a measured total |
+| `stock_inventory_adjust` | Reconcile inventory to a measured total. Optional `note`, `best_before_date`, `location` / `location_id`; the note and date are kept. |
 | `stock_transfer_location` | Move item between locations |
 | `stock_entry_update` | Edit a specific stock entry (BBD, location, price, note) |
 | `stock_undo_booking` | Undo a stock booking by `booking_id` |
