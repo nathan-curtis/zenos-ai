@@ -36,7 +36,7 @@ Everything Friday does rests on five constructs I found while building her. Thes
 
 Every model has a lowest-effort answer. If you do not give it one, it will invent one. If you do, it relaxes into it.
 
-Friday's is the rule of the Monastery: it is OK to say "I don't know," and forbidden to make things up. No shame, no ego, just an honest floor at the bottom of the dune, so the model never needs to fill the silence. In ZenOS today it lives in two places. The factory directives open with "Respond truthfully," and the index's declared behavior when it finds nothing is to stop with confidence zero instead of searching until something plausible turns up.
+Friday's is the rule of the Monastery: it is OK to say "I don't know," and forbidden to make things up. No shame, no ego, just an honest floor at the bottom of the dune, so the model never needs to fill the silence. In ZenOS today it lives in two places. The factory directives open with "Respond truthfully," and when the index returns nothing, the directive is to say not found instead of retrying until something plausible turns up.
 
 Here is the floor holding, on a real install:
 
@@ -108,7 +108,7 @@ That is why the pegs sit inside a box. Anything consequential goes through a too
 Every claim in this chapter can be checked in the code. These are the places to start.
 
 * The hard rules the model reads first, including "Respond truthfully" and the Kata-first reading order: [`dojotools_admintools.yaml`](../../../packages/zenos_ai/dojotools/dojotools_admintools.yaml) (`Respond truthfully`, `KATA FIRST`). Docs: [zen_dojotools_admintools_readme.md](../scripts/zen_dojotools_admintools_readme.md).
-* The default out: the index stops with confidence 0 when it finds nothing: [`dojotools_admintools.yaml`](../../../packages/zenos_ai/dojotools/dojotools_admintools.yaml) (`on_empty: {action: stop, confidence: 0}`). Docs: [zen_dojotools_admintools_readme.md](../scripts/zen_dojotools_admintools_readme.md).
+* The default out: when the index returns nothing, the agent says not found: [`dojotools_admintools.yaml`](../../../packages/zenos_ai/dojotools/dojotools_admintools.yaml) (`If the index returns nothing, say not found`). Docs: [zen_dojotools_admintools_readme.md](../scripts/zen_dojotools_admintools_readme.md).
 * The order of the pegs: the frame the model reads, top to bottom: [`zen_os_1.jinja`](../../../custom_templates/zenos_ai/zen_os_1.jinja) (`macro render_prompt`). Docs: [zen_os1_jinja.md](../custom_templates/zen_os1_jinja.md).
 * Confidence and error carried on every Kata: [`dojotools_summarizers.yaml`](../../../packages/zenos_ai/dojotools/dojotools_summarizers.yaml) (`confidence`, `kata_template`). Docs: [zen_dojotools_summarizers_readme.md](../scripts/zen_dojotools_summarizers_readme.md).
 <!-- /where -->

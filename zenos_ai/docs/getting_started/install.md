@@ -10,7 +10,7 @@
 
 ## Prerequisites
 
-- **Home Assistant** 2025.x or newer
+- **Home Assistant** 2026.8.0 or newer (the oldest release Spook 5.1 supports), and **2026.12.2 or newer is strongly recommended** for its patch. If you use Nabu Casa to reach your install from outside your home, 2026.12.2 is required.
 - **Spook Integration** Installable through HACS. [Spook Install instructions](https://spook.boo/installation/)
   > **On Home Assistant 2026.11, install Spook 5.12.0.** It's tested with ZenOS on 2026.11. Avoid 5.6.0 to 5.11.1: 5.6.0 to 5.10.0 fail to load on 2026.11, and 5.11.0 and 5.11.1 freeze a ZenOS install for 30 to 40 seconds at a time. See the ZenOS Spook advisory in the [README](../../../README.md).
   > **No Microsoft 365 Teams?** Spook will flag a ghost warning about `script.zen_dojotools_teams` referencing `sensor.homeassistant_chat` and `sensor.homeassistant_status`. These entities only exist with the M365 Teams integration. The warning is harmless — ignore it, or suppress it by assigning a `watchman_ignore` label to those entities.
