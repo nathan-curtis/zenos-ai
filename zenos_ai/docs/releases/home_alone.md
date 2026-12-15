@@ -298,6 +298,7 @@ What the house does while the Boss is out. Each one is off until you turn it on,
   - an Oracle host: `resummary_warranted`, `event_disposition`, and per room `room_occupancy`, `room_status`, `hold_review`, `disturbance` and `guest_ready`, behind `zenos.decision.component.room_manager`;
   - a room can show presence a sensor reports but hasn't confirmed (`presence_reported`), with the finer position in the room (`sub_zone`);
   - lights come on at once when you open a door instead of after a short wait, with a two-second lockout so a burst of requests can't pile up, and a room that stays occupied through a time-of-day change switches to the new time-of-day lighting by itself.
+  - a paused room stays paused until you change it yourself.
 
   See [Room Manager](../components/room_manager.md).
 
