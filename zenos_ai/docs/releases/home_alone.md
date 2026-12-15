@@ -311,7 +311,7 @@ What the house does while the Boss is out. Each one is off until you turn it on,
 
 ### Inventory (Grocy plugin)
 
-- **Inventory 5.10.0 to 5.18.6 (Grocy plugin):** `receipt_intake`; `bulk_stock_add` checks every line before it writes; `stock_bbd_audit` and `stock_waste_expired` (paged); `product_unit_audit` and `product_unit_repair`; `bulk_location_move` reads each product back and reports moved, failed or unverified; paged reads for large inventories; and `provision_bom` books no stock unless you ask for it (`seed_stock`). `catalog_find_product` answers `[]` for no match and the candidate list for several, with a `resolution` key that says which. See [Inventory](../plugins/grocy.md).
+- **Inventory 5.10.0 to 5.18.8 (Grocy plugin):** `receipt_intake`; `bulk_stock_add` checks every line before it writes; `stock_bbd_audit` and `stock_waste_expired` (paged); `product_unit_audit` and `product_unit_repair`; `bulk_location_move` reads each product back and reports moved, failed or unverified; paged reads for large inventories; and `provision_bom` books no stock unless you ask for it (`seed_stock`). `catalog_find_product` answers `[]` for no match and the candidate list for several, with a `resolution` key that says which. `receipt_intake` books a receipt line printed in a different unit than the product stocks (a pound of coffee into a gram product) through the product's own Grocy conversion instead of holding it, and handles products Grocy weighs with the container. See [Inventory](../plugins/grocy.md).
 
 ### Media Manager and Timekeeper
 
