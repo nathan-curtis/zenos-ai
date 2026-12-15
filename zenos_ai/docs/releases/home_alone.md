@@ -1,6 +1,6 @@
 # Release Notes — 2026.12.0 'Home Alone'
 
-**Status:** Release candidate 1
+**Status:** Release candidate 2
 **ETA:** Release planned for Saturday 2026-12-19.
 **Branch:** `feat/2026.12.0`
 **Base:** 2026.11.2 (patch on 2026.11.0 'This Is Spinal Tap')
@@ -14,8 +14,7 @@
 ### Release candidates
 
 - **RC1** (2026-12-08): certificates get a lifecycle (expiry is enforced, renewal, maintenance, bundles from one policy), location-derived sensors keep their source's consent, Spa Master judges water against one manufacturer reference, and list writes are bounded and report what happened. Fixes across Inventory, Autovac, Security Manager, Display and the tool contract.
-
-<!-- Minimum Home Assistant version: to confirm. Room Manager's timers use the timer.finished trigger (about 2026.5); Spook needs 2026.11. -->
+- **RC2** (2026-12-15): lights come on the moment you open a door, and a room that stays occupied through a change of time of day switches to the new lighting by itself. A paused room stays paused until you change it. Room Manager can ignore areas such as virtual ones, and can show presence a sensor reports but hasn't confirmed. Media Manager shows a streaming app's own title. Inventory converts a receipt's units to the ones you stock, and keeps the note and best-before date on an adjustment. Spa Master remembers when MPS was last added. The To Do tool queues its writes instead of dropping them. Teams and Mail take `mode`. The service desk says so when a search uses a field it doesn't have. Home Assistant 2026.8.0 is the minimum, and 2026.12.2 is recommended.
 
 ---
 
@@ -428,6 +427,7 @@ Oracle is off until you turn on decision mode, which no agent can reach. After t
 
 ### Install and reload
 
+- **Home Assistant 2026.8.0 is the minimum (the oldest release Spook 5.1 supports), and 2026.12.2 is strongly recommended for its patch.** If you reach your install through Nabu Casa, 2026.12.2 is required.
 - **On Home Assistant 2026.11, use Spook 5.12.0** (see the [Spook advisory](../../../README.md)). Spook 5.6 to 5.10 can't load on 2026.11, and 5.11.0 and 5.11.1 freeze a ZenOS install.
 - **Restart Home Assistant after upgrading.**
   - If you reload instead: custom templates first (the summarizers and the recovery router import a new macro, and cabinet mounts need the new cabinet templates), then template entities (the pressure sensor, Flynn health's `decision_mode` and the cabinet resolvers), then automations, wait, then scripts, last and on their own (a script reload stops automation runs in flight). Autovac's controller and the new watchers need the automations before the scripts, and background summaries start once scripts are reloaded (the Scheduler starts its work through a new script, `zen_abbot_launch`).
