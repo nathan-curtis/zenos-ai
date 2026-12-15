@@ -22,7 +22,7 @@ See: [Release Notes — Home Alone](releases/home_alone.md)
 
 Security goes to eleven: the backstage pass on every agent-facing tool, locks on the cabinets (ACL v2, enforced on a fresh install), certs renamed and readable, consent for background work (KF6), and Home Assistant's naming model.
 
-Display Surface stays beta here and finishes in 2026.12.0.
+Display Surface stays beta here and continues after 2026.12.0.
 
 See: [Release Notes — This Is Spinal Tap](releases/spinal_tap.md)
 
