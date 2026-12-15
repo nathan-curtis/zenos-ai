@@ -50,13 +50,13 @@ One exit and one shape arrived late, from a pass over every tool that I called t
 
 When something is missing, malformed, or not permitted, the system says so, and the answer is no.
 
-A consequential action checks the caller's certification through `resolve_caller_identity` before it acts, and a denial returns a structured reason built by `cert_denial()`, not a silent skip. There are 83 `required_cert` checks across the tool surface today. If Flynn's boot checks fail, `render_prompt()` falls back to `prompt_system_flynn()`, a prompt with no cabinet dependencies, rather than handing the agent a broken identity. A summarizer that gets garbage writes nothing. In every case the failure is visible in a response, an event, or a health sensor.
+A consequential action checks the caller's certification through `resolve_caller_identity` before it acts, and a denial returns a structured reason built by `cert_denial()`, not a silent skip. More than a hundred `required_cert` checks are spread across the tool surface. If Flynn's boot checks fail, `render_prompt()` falls back to `prompt_system_flynn()`, a prompt with no cabinet dependencies, rather than handing the agent a broken identity. A summarizer that gets garbage writes nothing. In every case the failure is visible in a response, an event, or a health sensor.
 
 The worst failure I nearly shipped was a quiet one. A repair tool read a cabinet in a normal boot-time state as broken and fixed it by wiping it, and nothing threw an error. Since then a warning means degraded but safe, only an error stops the system, and every failure has to be visible (Chapter 23).
 
 ## 5.7 A human is the last gate on what matters.
 
-Certification decides whether an agent may attempt an action. For the actions that deserve it (disarming the alarm, unlocking an exterior door, opening a garage door, stopping a container, granting a certification), a certified agent still has to get a fresh acknowledgement from a real person, every time, through `zen_dojotools_identity mode=request_live_ack`. Twelve files route through that one chokepoint.
+Certification decides whether an agent may attempt an action. For the actions that deserve it (disarming the alarm, unlocking an exterior door, opening a garage door, stopping a container, granting a certification), a certified agent still has to get a fresh acknowledgement from a real person, every time, through `zen_dojotools_identity mode=request_live_ack`. Fifteen files route through that one chokepoint.
 
 No certification level waives that acknowledgement on its own. A narrow, scoped exception can be granted for a specific target, and that grant is itself an administrative act that requires a human.
 
