@@ -1,6 +1,7 @@
 ###############################################################################
 # ZenOS-AI Plugin: Grocy ERP Integration
-# Version: 5.18.7
+# Version: 5.18.8
+# v5.18.8 (#101089): receipt_intake converts a line from the unit printed to the product's stock unit with Grocy's own factor (a pound of coffee booked into a gram product, a bag, an each into a pound) instead of holding it; the factor is read from the product (qu_conversion_factor_purchase_to_stock) and labelled with where it came from, never invented, and a missing, zero or ambiguous (reported 1 with no conversion row) factor holds the line; unit labels are compared trimmed, case-folded, without a trailing dot and with their plurals on both sides (the stored label 'lb. ' no longer mismatches 'lb.'); a line is priced per stock unit as its exact net total over the stock amount, never a rounded unit price, so ten cans at $4.97 stay $4.97 (a derived unit price is no longer compared with the line total); each booking's persisted price x amount must come back to the receipt line within half a cent, and a booking that does not stops the lines after it; the preview shows the printed amount and unit, the factor and its source, the stock amount and the price basis. a product with tare-weight handling (the coffee products) is booked the way Grocy reads it: the amount sent is the delta plus the stock held right now plus the tare, read just before the write, and the booking record must show the delta (without this Grocy answered HTTP 400 to every coffee line). bulk_stock_add is unchanged except the label comparison.
 # v5.18.7 (#101031): the Inventory tool_manifest now declares its real direct tool calls as dependencies (it declared none, so the toolmap reported Inventory self_contained with no edges). Required: the Grocy sutra, Identity (cert checks on gated writes) and the FileCabinet sutra. Optional: Kitchen, Room Manager, Spa Manager, Rolodex, Finance and the Prompt Loader, all called behind a presence check or continue_on_error. Manifest report only; no mode, gate, read or write behavior changed.
 # v5.18.6 (#101008): catalog_find_product with an explicit product_id (with or without an item name; the id wins) answers exactly that product with resolution resolved, an unknown id answers [] with resolution not_found, and a failed or malformed read is the same guarded refusal as the name path; it reads objects/products by that one id (the same validated list read as the name path), read only. A find with several name matches no longer carries the first candidate as its resolved product id (the trace no longer implies a selection). Name and variant behavior, every other mode and the no-write boundary are unchanged.
 # v5.18.5 (#101008): the product resolver no longer answers a blank pseudo-match. With no match grocy_product is none, so catalog_find_product answers [] (it answered [""]). The read-only find answers several matches with the candidate list instead of an error; every other mode still refuses an ambiguous name. A new result key resolution (find only) says resolved, ambiguous, not_found or invalid, with the count and up to ten candidate references (id, name, active). The product read is validated (a list of mappings that carry an id): a failed or malformed read is the typed refusal "guarded: the Grocy product read returned an unusable answer", never silently "no match". Nothing is written from an unresolved or ambiguous name, as before.
@@ -1599,7 +1600,7 @@ script:
     # early on every path, so the gate is the first step and stops here.
     # Automations, the scheduler and Flynn's lens registration (no user) pass.
     - variables:
-        tool_version: '5.18.7'
+        tool_version: '5.18.8'
         _inv_gate: >-
           {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
           {{ OS.entry_gate((context.user_id if context is defined else '') or '', 'zen_dojotools_inventory', (mode | default('', true) | string | trim | lower) or 'help') | from_json({'pass': false, 'reason': 'guarded: the onboarding gate could not be read'}) }}
@@ -10141,6 +10142,8 @@ script:
                 {%- set up = l.get('unit_price') -%}
                 {%- set lt = l.get('line_total') -%}
                 {%- set amt_f = amt | float(-1) if amt is not none else -1 -%}
+                {%- set up_given = up is not none and up | string | trim != '' -%}
+                {%- set lt_given = lt is not none and lt | string | trim != '' -%}
                 {%- set up_c = ((up | float(0)) * 100) | round(0) | int if (up is not none and up | string | trim != '') else none -%}
                 {%- set lt_c = ((lt | float(0)) * 100) | round(0) | int if (lt is not none and lt | string | trim != '') else none -%}
                 {%- set lt_c = (0 if ty == 'free' and lt_c is none else lt_c) -%}
@@ -10150,7 +10153,7 @@ script:
                 {%- set errs = ([] if ty in ['item', 'free', 'discount', 'coupon'] else ["type must be item, free, discount or coupon"])
                      + ([] if ty in ['discount', 'coupon'] or amt_f > 0 else ['no count or weight printed: held, never guessed'])
                      + ([] if lt_c is not none else ['no line total or unit price'])
-                     + ((['amount x unit price (' ~ ((up_c * amt_f) / 100) | round(2) ~ ') is not the line total (' ~ (lt_c / 100) | round(2) ~ ')'] if (up_c is not none and lt_c is not none and amt_f > 0 and ((up_c * amt_f) | round(0) - lt_c) | abs > 1) else []) if ty in ['item', 'free'] else [])
+                     + ((['amount x unit price (' ~ ((up_c * amt_f) / 100) | round(2) ~ ') is not the line total (' ~ (lt_c / 100) | round(2) ~ ')'] if (up_given and lt_given and amt_f > 0 and ((up_c * amt_f) | round(0) - lt_c) | abs > 1) else []) if ty in ['item', 'free'] else [])
                      + (['a free line must total 0'] if (ty == 'free' and lt_c not in [none, 0]) else []) -%}
                 {%- set ns.o = ns.o + [{'line': n, 'type': ty, 'description': (l.get('description') or l.get('name') or '') | string,
                                         'name': l.get('name'), 'product_id': l.get('product_id'),
@@ -10288,7 +10291,7 @@ script:
               {%- if not _ri_refused -%}
               {%- for l in _ri_lines if l.type in ['item', 'free'] and l.errors | count == 0 and (l.line | string) not in _ri_booked -%}
                 {%- set tag = 'rcpt:' ~ _ri_id ~ '/L' ~ l.line ~ ('/R' ~ _ri_obj if _ri_obj | int(0) > 0 else '') -%}
-                {%- set b = {'line_ref': l.line, 'amount': l.amount, 'price': ((l.unit_price_c | int(0)) / 100),
+                {%- set b = {'line_ref': l.line, 'amount': l.amount, 'price': ((l.unit_price_c | int(0)) / 100), 'line_total': ((l.line_total_c | int(0)) / 100),
                              'purchase_date': _ri_r.get('purchase_date', ''), 'note': tag ~ ((' | ' ~ l.note) if l.note else '')} -%}
                 {%- set b = dict(b, product_id=l.product_id) if l.product_id else dict(b, name=(l.name or l.description)) -%}
                 {%- set b = dict(b, shopping_location_id=_ri_r.shopping_location_id) if _ri_r.get('shopping_location_id') else (dict(b, store=_ri_r.store) if _ri_r.get('store') else b) -%}
@@ -10379,9 +10382,17 @@ script:
               {%- set c = (_bsa_qu_raw.get('result', {}) or {}).get('content') if _bsa_qu_raw is mapping else none -%}
               {%- set ns = namespace(m={}) -%}
               {%- for u in (c if (c is sequence and c is not string) else []) if u is mapping -%}
-                {%- set ns.m = dict(ns.m, **{(u.get('id') | string): u.get('name')}) -%}
+                {%- set ns.m = dict(ns.m, **{(u.get('id') | string): ((u.get('name') or '') | string | trim)}) -%}
               {%- endfor -%}
               {{ ns.m }}
+            _bsa_qup: >-
+              {%- set c = (_bsa_qu_raw.get('result', {}) or {}).get('content') if _bsa_qu_raw is mapping else none -%}
+              {%- set ns = namespace(m={}) -%}
+              {%- for u in (c if (c is sequence and c is not string) else []) if u is mapping -%}
+                {%- set ns.m = dict(ns.m, **{(u.get('id') | string): ((u.get('name_plural') or '') | string | trim)}) -%}
+              {%- endfor -%}
+              {{ ns.m }}
+            _bsa_conv: "{{ mode_norm == 'receipt_intake' }}"
             _bsa_plan: []
         # ── Preflight: every line is resolved and checked before anything is written ──
         - repeat:
@@ -10483,6 +10494,84 @@ script:
                     {%- else -%}unknown{%- endif -%}
                   _bsai_qp: "{{ _bsai_p.get('qu_id_purchase') }}"
                   _bsai_qs: "{{ _bsai_p.get('qu_id_stock') }}"
+              # Receipt lines (#101089): the printed unit may differ from the stock unit. Grocy's own
+              # factor (the one its screens use) converts it; the tool never invents or guesses one.
+              - variables:
+                  _bsai_f_ps: 1
+                  _bsai_f_src: same_unit
+                  _bsai_f_err: ''
+                  _bsai_diff: "{{ _bsa_conv and _bsai_p | count > 0 and _bsai_qp not in [none, '', 0] and _bsai_qs not in [none, '', 0] and (_bsai_qp | string) != (_bsai_qs | string) }}"
+              - if: "{{ _bsai_diff }}"
+                then:
+                  - action: script.zen_sutra_grocy
+                    response_variable: _bsai_det_raw
+                    continue_on_error: true
+                    data:
+                      action_type: read
+                      endpoint: "/stock/products/{{ _bsai_p.get('id') }}"
+                  - action: script.zen_sutra_grocy
+                    response_variable: _bsai_cv_raw
+                    continue_on_error: true
+                    data:
+                      action_type: read
+                      endpoint: "objects/quantity_unit_conversions?query%5B%5D=product_id={{ _bsai_p.get('id') }}"
+                  - variables:
+                      _bsai_det: >-
+                        {%- set c = (_bsai_det_raw.get('result', {}) or {}).get('content') if _bsai_det_raw is mapping else none -%}
+                        {{ c if c is mapping else {} }}
+                      _bsai_cv_rows: >-
+                        {%- set c = (_bsai_cv_raw.get('result', {}) or {}).get('content') if _bsai_cv_raw is mapping else none -%}
+                        {{ (c | select('mapping') | list) if (c is sequence and c is not string) else [] }}
+                  - variables:
+                      _bsai_f_ps: "{{ _bsai_det.get('qu_conversion_factor_purchase_to_stock') | float(0) }}"
+                      _bsai_cv_hit: >-
+                        {%- set ns = namespace(r=none) -%}
+                        {%- for r in _bsai_cv_rows if ((r.get('from_qu_id') | string) == (_bsai_qp | string) and (r.get('to_qu_id') | string) == (_bsai_qs | string)) or ((r.get('from_qu_id') | string) == (_bsai_qs | string) and (r.get('to_qu_id') | string) == (_bsai_qp | string)) -%}{%- if ns.r is none -%}{%- set ns.r = r -%}{%- endif -%}{%- endfor -%}
+                        {{ ns.r }}
+                  # A factor of exactly 1 between two different units is only accepted when a real
+                  # conversion row says so (product first, then global); otherwise it is ambiguous.
+                  - if: "{{ (_bsai_f_ps | float(0)) == 1 and _bsai_cv_hit is none }}"
+                    then:
+                      - action: script.zen_sutra_grocy
+                        response_variable: _bsai_gl_raw
+                        continue_on_error: true
+                        data:
+                          action_type: read
+                          endpoint: "objects/quantity_unit_conversions?query%5B%5D=from_qu_id={{ _bsai_qp }}&query%5B%5D=to_qu_id={{ _bsai_qs }}"
+                      - variables:
+                          _bsai_gl_rows: >-
+                            {%- set c = (_bsai_gl_raw.get('result', {}) or {}).get('content') if _bsai_gl_raw is mapping else none -%}
+                            {{ (c | select('mapping') | list) if (c is sequence and c is not string) else [] }}
+                  - variables:
+                      _bsai_f_err: >-
+                        {%- set f = _bsai_f_ps | float(0) -%}
+                        {%- if f <= 0 -%}no usable conversion from '{{ _bsa_qus.get(_bsai_qp | string) or '?' }}' to '{{ _bsa_qus.get(_bsai_qs | string) or '?' }}': Grocy reports none for this product (the tool never invents a factor; add the conversion in Grocy)
+                        {%- elif f == 1 and _bsai_cv_hit is none and (_bsai_gl_rows | default([]) | count) == 0 -%}the conversion from '{{ _bsa_qus.get(_bsai_qp | string) or '?' }}' to '{{ _bsa_qus.get(_bsai_qs | string) or '?' }}' is reported as 1 but no conversion row exists: ambiguous, held
+                        {%- endif -%}
+                      _bsai_f_src: >-
+                        {%- if _bsai_cv_hit is not none -%}product_conversion_row_{{ _bsai_cv_hit.get('id') }}
+                        {%- elif (_bsai_gl_rows | default([]) | count) > 0 -%}global_conversion_row_{{ (_bsai_gl_rows | first).get('id') }}
+                        {%- else -%}grocy_product_details{%- endif -%}
+              - variables:
+                  _bsai_un: "{{ _bsai_unit | string | lower | trim | regex_replace('[ .]+$', '') | regex_replace('\\s+', ' ') }}"
+                  _bsai_pnames: >-
+                    {{ [((_bsa_qus.get(_bsai_qp | string) or '') | lower | trim | regex_replace('[ .]+$', '')), ((_bsa_qup.get(_bsai_qp | string) or '') | lower | trim | regex_replace('[ .]+$', ''))] | select('ne', '') | list }}
+                  _bsai_snames: >-
+                    {{ [((_bsa_qus.get(_bsai_qs | string) or '') | lower | trim | regex_replace('[ .]+$', '')), ((_bsa_qup.get(_bsai_qs | string) or '') | lower | trim | regex_replace('[ .]+$', ''))] | select('ne', '') | list }}
+              - variables:
+                  _bsai_basis: >-
+                    {%- if _bsai_un == '' or _bsai_un in _bsai_pnames -%}purchase
+                    {%- elif _bsai_un in _bsai_snames -%}stock
+                    {%- else -%}none{%- endif -%}
+              - variables:
+                  _bsai_factor: "{{ (_bsai_f_ps | float(1)) if (_bsa_conv and _bsai_basis == 'purchase' and _bsai_diff and _bsai_f_err == '') else 1 }}"
+              - variables:
+                  _bsai_amount_stock: "{{ ((_bsai_amount * (_bsai_factor | float(1))) | round(6)) if _bsa_conv else _bsai_amount }}"
+                  _bsai_lt_in: "{{ _bsai.get('line_total') }}"
+              - variables:
+                  _bsai_price_stock: >-
+                    {%- if _bsa_conv and _bsai_lt_in is not none and (_bsai_lt_in | string | trim) not in ['', 'none', 'null'] and _bsai_amount_stock > 0 -%}{{ ((_bsai_lt_in | float(0)) / _bsai_amount_stock) | round(8) }}
+                    {%- else -%}{{ none }}{%- endif -%}
               - variables:
                   _bsai_errors: >-
                     {{ ([] if _bsai_match in ['explicit', 'exact'] else
@@ -10496,8 +10585,9 @@ script:
                        + ((['product has no purchase or stock unit (set qu_id_purchase / qu_id_stock first)'] if (_bsai_qp in [none, '', 0] or _bsai_qs in [none, '', 0]) else [])
                           + (['product is a parent with no stock of its own (no_own_stock); book a child product'] if (_bsai_p.get('no_own_stock', 0) | int(0)) == 1 else [])
                           + (["best-before unknown: the product's default is 0 days; give best_before_date, or nonperishable=true"] if _bsai_bbd_how == 'unknown' else [])
-                          + ((["unit '" ~ _bsai_unit ~ "' is not the product's purchase unit ('" ~ (_bsa_qus.get(_bsai_qp | string) or '?') ~ "')"] if (_bsai_unit != '' and (_bsai_unit | lower) != ((_bsa_qus.get(_bsai_qp | string) or '') | string | lower)) else [])
-                             + (["the product buys in '" ~ (_bsa_qus.get(_bsai_qp | string) or '?') ~ "' but stocks in '" ~ (_bsa_qus.get(_bsai_qs | string) or '?') ~ "'; a receipt line is not converted"] if (mode_norm == 'receipt_intake' and _bsai_qp not in [none, '', 0] and _bsai_qs not in [none, '', 0] and (_bsai_qp | string) != (_bsai_qs | string)) else []))
+                          + ((["unit '" ~ _bsai_unit ~ "' is not the product's purchase unit ('" ~ (_bsa_qus.get(_bsai_qp | string) or '?') ~ "')"] if (not _bsa_conv and _bsai_unit != '' and _bsai_un not in _bsai_pnames) else [])
+                             + (["unit '" ~ _bsai_unit ~ "' is neither the product's purchase unit ('" ~ (_bsa_qus.get(_bsai_qp | string) or '?') ~ "') nor its stock unit ('" ~ (_bsa_qus.get(_bsai_qs | string) or '?') ~ "')"] if (_bsa_conv and _bsai_basis == 'none') else [])
+                             + ([_bsai_f_err] if (_bsa_conv and _bsai_f_err != '' and _bsai_basis == 'purchase') else []))
                           if _bsai_p | count > 0 else []) }}
                   _bsai_warnings: >-
                     {{ (['no purchase_date: today is used'] if _bsai_pdate == '' else [])
@@ -10509,9 +10599,15 @@ script:
                     {{ _bsa_plan + [{
                          'line': repeat.index, 'name': _bsai_name,
                          'product_id': _bsai_p.get('id', _bsai_pid_in) | int(0), 'product': _bsai_p.get('name'), 'match': _bsai_match,
-                         'amount': _bsai_amount,
+                         'amount': _bsai_amount_stock,
+                         'amount_printed': _bsai_amount if _bsa_conv else none,
                          'purchase_unit': _bsa_qus.get(_bsai_qp | string), 'stock_unit': _bsa_qus.get(_bsai_qs | string),
-                         'price': (_bsai_price | float) if (_bsai_price is not none and _bsai_price | string | trim not in ['', 'none', 'null']) else none,
+                         'conversion': ({'from': (_bsa_qus.get(_bsai_qp | string) if _bsai_basis == 'purchase' else _bsa_qus.get(_bsai_qs | string)), 'to': _bsa_qus.get(_bsai_qs | string), 'factor': _bsai_factor, 'source': (_bsai_f_src if _bsai_basis == 'purchase' else 'stock_unit_as_printed'), 'printed_amount': _bsai_amount, 'stock_amount': _bsai_amount_stock} if (_bsa_conv and _bsai_diff) else none),
+                         'line_total': ((_bsai_lt_in | float(0)) if (_bsa_conv and _bsai_lt_in is not none and (_bsai_lt_in | string | trim) not in ['', 'none', 'null']) else none),
+                         'price_basis': ('line total / stock amount, not rounded' if _bsai_price_stock is not none else none),
+                         'tare': (_bsa_conv and ((_bsai_p.get('enable_tare_weight_handling', 0) | int(0)) == 1)),
+                         'tare_weight': ((_bsai_p.get('tare_weight', 0) | float(0)) if (_bsa_conv and ((_bsai_p.get('enable_tare_weight_handling', 0) | int(0)) == 1)) else none),
+                         'price': (_bsai_price_stock | float) if _bsai_price_stock is not none else ((_bsai_price | float) if (_bsai_price is not none and _bsai_price | string | trim not in ['', 'none', 'null']) else none),
                          'purchased_date': _bsai_pdate_eff,
                          'shopping_location_id': _bsai_store_res.id if _bsai_store_res.id | int(0) > 0 else none, 'store': _bsai_store_res.name,
                          'best_before_date': _bsai_bbd if _bsai_bbd != '' else none, 'best_before_source': _bsai_bbd_how,
@@ -10547,26 +10643,58 @@ script:
         # ── Book the valid lines; each is verified against Grocy's booking record ──
         - variables:
             _bsa_results: "{{ _bsa_bad | map('combine', {'status': 'held'}) | list }}"
+            _bsa_stop: false
         - repeat:
             for_each: "{{ [] if _bsa_dry_run else _bsa_good }}"
             sequence:
               - variables:
                   _bw: "{{ repeat.item }}"
+                  _bw_amount_send: "{{ _bw.amount }}"
+                  _bw_tare_note: ''
+              # Tare-weight products (#101089): Grocy reads the amount of an add as the total weight
+              # including the container and subtracts the stock already held and the tare, so a
+              # delta can only be booked by sending delta + current stock + tare. The stock is read
+              # right before the write; the booking record then has to show the delta, or the run stops.
+              - if: "{{ _bw.get('tare') and not _bsa_stop }}"
+                then:
+                  - action: script.zen_sutra_grocy
+                    response_variable: _bw_td_raw
+                    continue_on_error: true
+                    data:
+                      action_type: read
+                      endpoint: "/stock/products/{{ _bw.product_id }}"
+                  - variables:
+                      _bw_td: >-
+                        {%- set c = (_bw_td_raw.get('result', {}) or {}).get('content') if _bw_td_raw is mapping else none -%}
+                        {{ c if c is mapping else {} }}
+                  - variables:
+                      _bw_tare_w: "{{ ((_bw_td.get('product') or {}).get('tare_weight') | float(0)) }}"
+                      _bw_stock_now: "{{ _bw_td.get('stock_amount') | float(-1) }}"
+                  - variables:
+                      _bw_amount_send: "{{ ((_bw.amount | float(0)) + _bw_stock_now + _bw_tare_w) | round(4) if (_bw_stock_now >= 0 and _bw_tare_w > 0) else none }}"
+                      _bw_tare_note: "{{ 'tare handling: sent ' ~ ((_bw.amount | float(0)) + _bw_stock_now + _bw_tare_w) | round(4) ~ ' = delta ' ~ _bw.amount ~ ' + stock ' ~ _bw_stock_now ~ ' + tare ' ~ _bw_tare_w if (_bw_stock_now >= 0 and _bw_tare_w > 0) else 'tare handling: stock or tare could not be read' }}"
               - variables:
                   _bw_payload: >-
-                    {%- set p = {'amount': _bw.amount, 'transaction_type': 'purchase', 'purchased_date': _bw.purchased_date, 'best_before_date': _bw.best_before_date} -%}
+                    {%- set p = {'amount': _bw_amount_send, 'transaction_type': 'purchase', 'purchased_date': _bw.purchased_date, 'best_before_date': _bw.best_before_date} -%}
                     {%- if _bw.price is not none -%}{%- set p = dict(p, price=_bw.price) -%}{%- endif -%}
                     {%- if _bw.location_id is not none -%}{%- set p = dict(p, location_id=_bw.location_id) -%}{%- endif -%}
                     {%- if _bw.shopping_location_id is not none -%}{%- set p = dict(p, shopping_location_id=_bw.shopping_location_id) -%}{%- endif -%}
                     {%- if _bw.note is not none -%}{%- set p = dict(p, note=_bw.note) -%}{%- endif -%}
                     {{ p | tojson }}
-              - action: script.zen_sutra_grocy
-                response_variable: _bw_raw
-                continue_on_error: true
-                data:
-                  action_type: create
-                  endpoint: "/stock/products/{{ _bw.product_id }}/add"
-                  payload: "{{ _bw_payload }}"
+              # A booking whose persisted value differs from the receipt stops the run: the lines
+              # after it are not booked (a stored price that was rounded would repeat on each).
+              - variables:
+                  _bw_was_stopped: "{{ _bsa_stop }}"
+                  _bw_raw: "{{ none }}"
+              - if: "{{ not _bw_was_stopped and _bw_amount_send is not none }}"
+                then:
+                  - action: script.zen_sutra_grocy
+                    response_variable: _bw_raw
+                    continue_on_error: true
+                    data:
+                      action_type: create
+                      endpoint: "/stock/products/{{ _bw.product_id }}/add"
+                      payload: "{{ _bw_payload }}"
               - variables:
                   _bw_http: "{{ ((_bw_raw.get('result', {}) or {}).get('status', 0) | int(0)) if _bw_raw is mapping else 0 }}"
                   _bw_book: >-
@@ -10583,22 +10711,35 @@ script:
                     {%- endfor -%}
                     {{ ns.m | unique | list }}
                   _bw_amount_booked: "{{ _bw_book | map(attribute='amount') | map('float', 0) | sum }}"
+                  # What Grocy stored, valued: price x amount over the booking records. A receipt line
+                  # must come back to its net total (half a cent), or the price was rounded on the way in.
+                  _bw_value: >-
+                    {%- set ns = namespace(v=0.0) -%}
+                    {%- for b in _bw_book -%}{%- set ns.v = ns.v + ((b.get('price') | float(0)) * (b.get('amount') | float(0))) -%}{%- endfor -%}
+                    {{ ns.v | round(6) }}
+              - variables:
+                  _bw_value_bad: "{{ _bw.line_total is not none and _bw.price is not none and _bw_book | count > 0 and (_bw_value - (_bw.line_total | float(0))) | abs > 0.005 }}"
               - variables:
                   _bw_status: >-
-                    {%- if not (200 <= _bw_http < 300) -%}failed
+                    {%- if _bw_was_stopped -%}stopped
+                    {%- elif _bw_amount_send is none -%}failed
+                    {%- elif not (200 <= _bw_http < 300) -%}failed
                     {%- elif _bw_book | count == 0 -%}unverified
-                    {%- elif _bw_mismatch | count > 0 or (_bw_amount_booked - _bw.amount) | abs > 0.0001 -%}mismatch
+                    {%- elif _bw_mismatch | count > 0 or (_bw_amount_booked - _bw.amount) | abs > 0.0001 or _bw_value_bad -%}mismatch
                     {%- else -%}added{%- endif -%}
               - variables:
+                  _bsa_stop: "{{ _bsa_stop or _bw_status == 'mismatch' }}"
                   _bsa_results: >-
                     {{ _bsa_results + [_bw | combine({
-                         'status': _bw_status,
+                         'status': ('held' if _bw_status == 'stopped' else _bw_status),
                          'http_status': _bw_http,
                          'booking_ids': _bw_book | map(attribute='id') | list,
                          'stock_ids': _bw_book | map(attribute='stock_id') | unique | list,
                          'amount_booked': _bw_amount_booked,
-                         'mismatch': _bw_mismatch,
-                         'reason': ('grocy answered HTTP ' ~ _bw_http) if _bw_status == 'failed' else ('grocy returned no booking record to verify' if _bw_status == 'unverified' else (('booked values differ: ' ~ (_bw_mismatch | join(', '))) if _bw_status == 'mismatch' else ''))})] }}
+                         'value_booked': _bw_value if _bw_book | count > 0 else none,
+                         'mismatch': (_bw_mismatch + (['value ' ~ _bw_value ~ ' vs receipt ' ~ _bw.line_total] if _bw_value_bad else [])),
+                         'tare_note': (_bw_tare_note if _bw_tare_note != '' else none),
+                         'reason': ('not booked: an earlier line in this run came back different from the receipt, so the run stopped; re-run after it is checked' if _bw_status == 'stopped' else (('nothing was sent: ' ~ _bw_tare_note) if (_bw_status == 'failed' and _bw_amount_send is none) else (('grocy answered HTTP ' ~ _bw_http) if _bw_status == 'failed' else ('grocy returned no booking record to verify' if _bw_status == 'unverified' else (('booked values differ: ' ~ ((_bw_mismatch + (['value ' ~ _bw_value ~ ' vs receipt ' ~ _bw.line_total] if _bw_value_bad else [])) | join(', '))) if _bw_status == 'mismatch' else '')))))})] }}
         - variables:
             final_response:
               status: "{{ 'success' if (_bsa_results | selectattr('status', 'eq', 'added') | list | count) == (_bsa_results | count) else ('partial' if (_bsa_results | selectattr('status', 'eq', 'added') | list | count) > 0 else 'error') }}"
@@ -10640,7 +10781,10 @@ script:
                      'amount': l.amount, 'unit': l.unit, 'unit_price': ((l.unit_price_c / 100) if l.unit_price_c is not none else none),
                      'line_total': ((l.line_total_c / 100) if l.line_total_c is not none else none),
                      'status': st, 'reason': why,
-                     'best_before_date': e.get('best_before_date'), 'purchase_unit': e.get('purchase_unit'),
+                     'best_before_date': e.get('best_before_date'), 'purchase_unit': e.get('purchase_unit'), 'stock_unit': e.get('stock_unit'),
+                     'conversion': e.get('conversion'), 'stock_amount': e.get('amount'),
+                     'price_per_stock_unit': e.get('price'), 'price_basis': e.get('price_basis'), 'value_booked': e.get('value_booked'),
+                     'tare_weight_handling': e.get('tare'), 'tare_weight': e.get('tare_weight'), 'tare_note': e.get('tare_note'),
                      'warnings': e.get('warnings', []),
                      'booking_ids': (_ri_booked.get(k, {}).get('booking_ids', []) if st == 'already_booked' else e.get('booking_ids', [])),
                      'stock_ids': (_ri_booked.get(k, {}).get('stock_ids', []) if st == 'already_booked' else e.get('stock_ids', []))}] -%}
