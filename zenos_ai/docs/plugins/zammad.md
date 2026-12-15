@@ -1,6 +1,6 @@
 # ZenOS-AI Zammad (Radar) Plugin
 
-**Version:** 0.10.2 (`zen_dojotools_servicedesk`; 0.10.1: a malformed or non-object `input_json` is refused with `guarded: input_json must be a JSON object` before any case runs; 0.9.0 and 0.10.0: scheduled decisions, `human_decision` and `duplicate_check`; 0.7.0 and 0.8.0: an Oracle decision host, see [Decisions (KF6.5)](#decisions-kf65)) / 1.0.0 (`zen_stack_radar`)
+**Version:** 0.10.3 (`zen_dojotools_servicedesk`; 0.10.3: `ticket_search` refuses a `field:` in the query that is not a Zammad search field (`status: error`, `error: unsupported_filter`, no tickets, and the accepted fields in the help) instead of answering with an empty list; use the `tags`, `states`, queue, owner and priority parameters; 0.10.1: a malformed or non-object `input_json` is refused with `guarded: input_json must be a JSON object` before any case runs; 0.9.0 and 0.10.0: scheduled decisions, `human_decision` and `duplicate_check`; 0.7.0 and 0.8.0: an Oracle decision host, see [Decisions (KF6.5)](#decisions-kf65)) / 1.0.0 (`zen_stack_radar`)
 **Package:** `packages/zenos_ai/plugins/zammad/zammad.yaml`
 **MCP-facing script:** `zen_dojotools_servicedesk`
 **Lens Bus stack provider:** `zen_stack_radar`

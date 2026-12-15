@@ -1,7 +1,8 @@
 ###############################################################################
 # ZenOS-AI Plugin: Zammad — Fulfillment (Service Desk / Help Tickets)
 # Codename: Radar
-# Version: 0.10.2
+# Version: 0.10.3
+# v0.10.3 (#101098): ticket_search refuses a query field that is not a Zammad search field (status error, error unsupported_filter, no tickets, the accepted fields in the help) instead of answering ok with an empty worklist; a search that finds nothing is unchanged.
 # v0.10.2 (#101059): the Service Desk tool_manifest declares its real direct tool calls as dependencies (it declared none, so the toolmap reported it self_contained). Required: the Zammad sutra, Identity and the FileCabinet sutra. Optional: Inventory and the Prompt Loader (each called with continue_on_error or behind a presence check). Manifest report only; no mode, gate, read or write behavior changed. The Radar stack declares nothing yet.
 # v0.10.1 (#10939): a malformed or non-object input_json is refused with status error and reason "guarded: input_json must be a JSON object" (field, a valid example, the caller token) before any case runs and before any request to the service desk; the raw input is never echoed. The parse takes a sentinel default instead of raising. Omitted or empty input_json is unchanged; help, tool_manifest and kfc_manifest still answer.
 # v0.10.0 (#10773): duplicate_check (subject= a ticket number: do other open tickets ask for
@@ -276,6 +277,7 @@ script:
           ticket_search:
             intent: Search tickets for Radar worklists using Zammad tickets/search.
             optional: [input_json.query, input_json.queue, input_json.states (list/string), input_json.owner, input_json.tags (list/string), input_json.priority, input_json.sort_by (default updated_at), input_json.order_by (default desc), input_json.expand (default true), input_json.with_total_count (default true), input_json.per_page (default 25), input_json.page (default 1), input_json.timeout_seconds]
+            query_fields: "Fields Zammad accepts inside input_json.query: id, number, title, state.name, group.name, owner.*, customer.*, organization.*, priority.name, tags, created_at, updated_at, close_at, article.*, type. Anything else before a colon is refused (unsupported_filter), never returned as an empty worklist. Prefer the parameters: tags=[\"radar_release_2026_12\"] (not tag:), states=[\"new\",\"open\"], queue, owner, priority."
           ticket_update:
             intent: Update a ticket. Supports group/queue move, org/customer reassignment, and field updates.
             needs: [input_json.ticket_id (display number 10xxx or raw id)]
@@ -590,7 +592,7 @@ script:
               message: "{{ _sd_help_message }}"
               tool: Zen DojoTools Fulfillment
               codename: Radar
-              version: "0.10.2"
+              version: "0.10.3"
               configured_url: "{{ _base_url }}"
               cases: "{{ cases_help }}"
               caller_token: "{{ caller_token_norm }}"
@@ -608,7 +610,7 @@ script:
                 summary='Help desk tickets (Radar)',
                 display_name='Service Desk / Zammad',
                 tier='dojotools',
-                version='0.10.2',
+                version='0.10.3',
                 dependencies=[
                     {'tool': 'zen_sutra_zammad', 'required': true,
                      'uses': 'Every ticket read and write goes through the Zammad sutra (get, post, put); without it the Service Desk answers nothing.'},
@@ -1062,7 +1064,7 @@ script:
             result:
               status: ok
               tool: zen_dojotools_servicedesk
-              version: "0.10.2"
+              version: "0.10.3"
               mode: kfc_manifest
               count: 1
               caller_token: "{{ caller_token_norm }}"
@@ -1622,6 +1624,17 @@ script:
                   {%- else -%}
                     {{ [] }}
                   {%- endif -%}
+                # (#101098) A query field Zammad does not have (for example the singular
+                # tag:release_x) matches nothing and used to come back as an empty,
+                # successful worklist. Any field: in the query that is not a known Zammad
+                # search field is refused with the accepted list instead.
+                _ts_bad_filter: >-
+                  {%- set ok = ['id', 'number', 'title', 'state', 'group', 'owner', 'customer', 'organization', 'priority', 'tags', 'created_at', 'updated_at', 'close_at', 'article', 'type'] -%}
+                  {%- set ns = namespace(bad='') -%}
+                  {%- for f in (_ts_query_raw | regex_findall('(?<![A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_.]*)\s*:(?!//)')) -%}
+                    {%- if ns.bad == '' and (f | lower | regex_replace('\..*$', '')) not in ok -%}{%- set ns.bad = f -%}{%- endif -%}
+                  {%- endfor -%}
+                  {{ ns.bad }}
             - variables:
                 _ts_query: >-
                   {%- set ns = namespace(parts=[]) -%}
@@ -1683,7 +1696,9 @@ script:
                   {%- endif -%}
                 _ts_error_detail: "{{ _ts_content if _ts_content is mapping and _ts_http_status | int(0) >= 400 else none }}"
                 _ts_diagnostic: >-
-                  {%- if _ts_http_status | int(0) == 401 -%}
+                  {%- if _ts_bad_filter != '' -%}
+                    Unsupported query field '{{ _ts_bad_filter }}:'. Nothing can match it, so this is NOT an empty worklist and the search was not applied. See help for the accepted query fields and parameters.
+                  {%- elif _ts_http_status | int(0) == 401 -%}
                     Zammad rejected the request as unauthorized. Check token expiry and configured credentials.
                   {%- elif _ts_http_status | int(0) == 403 -%}
                     Zammad rejected tickets/search for this token. Check group, ticket, or search permissions.
@@ -1697,14 +1712,16 @@ script:
                     Ticket search failed before a usable Zammad response was available.
                   {%- endif -%}
                 result:
-                  status: "{{ _ts_raw.get('status', 'error') if _ts_raw is mapping else 'error' }}"
-                  ok: "{{ _ts_http_status | int(0) >= 200 and _ts_http_status | int(0) < 300 }}"
+                  status: "{{ 'error' if _ts_bad_filter != '' else (_ts_raw.get('status', 'error') if _ts_raw is mapping else 'error') }}"
+                  ok: "{{ _ts_bad_filter == '' and _ts_http_status | int(0) >= 200 and _ts_http_status | int(0) < 300 }}"
+                  error: "{{ 'unsupported_filter' if _ts_bad_filter != '' else none }}"
+                  help: "{{ cases_help.get('ticket_search') if _ts_bad_filter != '' else none }}"
                   tool: Zen DojoTools Fulfillment
                   case: ticket_search
                   source: tickets_search
                   query: "{{ _ts_query }}"
                   queues: []
-                  tickets: "{{ _ts_tickets }}"
+                  tickets: "{{ [] if _ts_bad_filter != '' else _ts_tickets }}"
                   views: []
                   overviews: []
                   metadata:
