@@ -340,7 +340,7 @@ they're not interchangeable:
   mandatory live ack described below — Paused is never casually
   breakable, regardless of which mode is used to try.
 
-**A pause never lifts itself.** Nothing in the system clears `Paused` on its own, not motion, not a refresh, not a timer. Only a person does, by setting the room to another value through the gate below.
+**A pause never lifts itself.** Nothing in the system clears `Paused` on its own, not motion, not a refresh and not a restart. Only a person does, by setting the room to another value through the gate below.
 
 **Clearing `Paused` — the unpause gate.** Setting `Paused` is open to any
 agent, no friction (raising a safety flag never needs permission).
@@ -417,7 +417,7 @@ never inherit.
 
 **The two-second gate.** Lights' `reflex_sync` and `nightlight_scene_sync` deny a scene call when any of the room's REFLEX scenes was activated less than 2 seconds ago. The answer is `gated: true` with the elapsed time; at exactly 2 seconds, later, or with no earlier activation, the call fires, and every fire reports `gate_elapsed_s`. The gate is stateless (nothing is written, queued or replayed, and a denial never extends the window), a dry run skips it, and a force refire through `room_control_set` meets it too. A second request inside the window does not fire. Two requests that evaluate at the same instant, before Home Assistant updates the scene's timestamp, can both fire.
 
-**A change of time of day.** When `sensor.zen_home_mode` changes between two of the dayparts above (startup and unknown or unavailable do not count), the dispatch automation re-checks each room labelled `zen_room_state`. A room that is vacant, occupied, engaged or on hold, with no manual control and not paused, gets the new daypart's scene when it differs from the one already resolved; rooms that are asleep, paused or under manual control are skipped, and identical fallbacks fire nothing. It runs only when REFLEX is enabled, covers at most 60 rooms, and changes no timer, override or occupancy. A dry run emits `reflex_dry_run`.
+**A change of time of day.** When `sensor.zen_home_mode` changes between two of the dayparts above (startup and unknown or unavailable do not count), the dispatch automation re-checks each room labelled `zen_room_state`. A room that is vacant, occupied, engaged or on hold, with no manual control and not paused, gets the new daypart's scene when it differs from the old daypart's scene; rooms that are asleep, paused or under manual control are skipped, and identical fallbacks fire nothing. It runs only when REFLEX is enabled, covers at most 60 rooms, and changes no timer, override or occupancy. A dry run emits `reflex_dry_run`.
 
 **Checking the tool did this labeling correctly** (rather than tagging by
 hand): `zen_dojotools_room_manager mode=reflex_wire area=<room>` — shows

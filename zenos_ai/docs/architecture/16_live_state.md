@@ -76,7 +76,7 @@ graph LR
   R -- none --> N["no-op"]
 ```
 
-Scene firing is debounced. After a state change, Stage 2 waits for the transition to settle, re-reads the room's live state, and fires only if it still matches. A room flickering through several states fires one scene, not a burst of whole-room commands across the mesh. The state sensor itself is never debounced: it stays instant and truthful.
+Scene firing is guarded. After a state change, Stage 2 re-reads the room's live state and fires only if it still matches; the first eligible request fires at once, with no fixed wait. A room flickering through several states is held to one scene call every two seconds by ZenLux's gate, not a burst of whole-room commands across the mesh. The state sensor itself is never debounced: it stays instant and truthful.
 
 REFLEX has two master gates: `reflex_enable` (off by default) and `reflex_dry_run`, which, when REFLEX is enabled, logs what would have fired instead of firing it. A household can rehearse its scenes against real state changes before they touch a light.
 
