@@ -290,13 +290,14 @@ What the house does while the Boss is out. Each one is off until you turn it on,
 ### Room Manager
 
 - **Room Manager `state_sensor_areas`:** fills the area of each room-state sensor so area questions find the room. Run it after adding a room.
-- **Room Manager 5.19.2 to 5.35.7:**
+- **Room Manager 5.19.2 to 5.35.8:**
   - `home_overview` and `summary` carry a temporary security override;
   - `summary` reports a room occupied while armed Away;
   - `hvac_coverage`;
   - household-safe [Display readouts](../scripts/zen_dojotools_display_readme.md): a room, up to eight rooms, a room's setup coverage, and a house overview led by room states;
   - an Oracle host: `resummary_warranted`, `event_disposition`, and per room `room_occupancy`, `room_status`, `hold_review`, `disturbance` and `guest_ready`, behind `zenos.decision.component.room_manager`;
-  - a room can show presence a sensor reports but hasn't confirmed (`presence_reported`), with the finer position in the room (`sub_zone`).
+  - a room can show presence a sensor reports but hasn't confirmed (`presence_reported`), with the finer position in the room (`sub_zone`);
+  - lights come on at once when you open a door instead of after a short wait, with a two-second lockout so a burst of requests can't pile up, and a room that stays occupied through a time-of-day change switches to the new time-of-day lighting by itself.
 
   See [Room Manager](../components/room_manager.md).
 
@@ -332,7 +333,7 @@ What the house does while the Boss is out. Each one is off until you turn it on,
 
 ### Service Desk, Rolodex and Library
 
-- **Service Desk 0.6.0 to 0.10.0 (Zammad plugin):** a scored summary and the `servicedesk` component, behind `zenos.service.read`, and an Oracle host. See [Zammad](../plugins/zammad.md).
+- **Service Desk 0.6.0 to 0.10.3 (Zammad plugin):** a scored summary and the `servicedesk` component, behind `zenos.service.read`, and an Oracle host. Searching the service desk with a field it doesn't have now says so and lists the right ones instead of showing an empty list. See [Zammad](../plugins/zammad.md).
 - **Rolodex 1.16.0 to 1.16.7 (Twenty plugin):** a scored summary of guest stays (rooms and dates, never names) that seeds the `rolodex` component, behind `zenos.rolodex.read`. See [Twenty](../plugins/twenty.md).
 - **Library 6.16.0 to 6.17.1:** a scored summary of the Paperless inbox and failed imports (counts and file names, never content) and the first `library` component, behind `zenos.library.read`. See [Library](../scripts/zen_dojotools_library_readme.md).
 - **A plugin that's installed but not set up scores 0** in the Service Desk, Rolodex and Library summaries, instead of reporting itself unreachable every hour.
