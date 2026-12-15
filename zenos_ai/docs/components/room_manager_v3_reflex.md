@@ -340,6 +340,8 @@ they're not interchangeable:
   mandatory live ack described below — Paused is never casually
   breakable, regardless of which mode is used to try.
 
+**A pause never lifts itself.** Nothing in the system clears `Paused` on its own, not motion, not a refresh, not a timer. Only a person does, by setting the room to another value through the gate below.
+
 **Clearing `Paused` — the unpause gate.** Setting `Paused` is open to any
 agent, no friction (raising a safety flag never needs permission).
 Clearing a room OUT of Paused (via either mode above) always requires a
