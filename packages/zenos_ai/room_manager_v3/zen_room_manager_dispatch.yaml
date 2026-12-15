@@ -1228,6 +1228,15 @@ automation:
       - id: resync
         trigger: event
         event_type: zen_resolver_refresh
+      # ── daypart change (#101093) ────────────────────────────────────────
+      # A real change between two recognized dayparts. Startup, recovery
+      # (unknown/unavailable), same value and attribute-only updates are
+      # rejected again inside the branch.
+      - id: daypart_changed
+        trigger: state
+        entity_id: sensor.zen_home_mode
+        not_from: [unknown, unavailable]
+        not_to: [unknown, unavailable]
       # ── dedicated resync-pass triggers ─────────────────────────────────
       # Same rising-edge approach as child_release, no new
       # entities/automations/scripts -- render the real boolean each
@@ -1795,6 +1804,85 @@ automation:
                                 {%- set _min = (states(_asleep_minutes_ent) | int) if (_asleep_minutes_ent != '' and states(_asleep_minutes_ent) not in ['unknown','unavailable']) else 480 -%}
                                 {{ '%02d:%02d:00' | format(_min // 60, _min % 60) }}
 
+          # ── DAYPART RECONCILE (#101093) ───────────────────────────────
+          # A room that stays in the same state across a daypart change gets
+          # no room_state_changed event, so its scene (scene_<state> for the
+          # old daypart) stays on after the daypart moved on. This branch
+          # looks at every managed room once per real daypart change, compares
+          # the scene the reflex_wire matrix gives for the room's CURRENT state
+          # under the OLD and the NEW daypart (same ZenLux fallback rule), and
+          # asks ZenLux reflex_sync to fire only where they differ. Nothing is
+          # stored; no timer, override, WASP, occupancy or Scheduler change.
+          # ZenLux's two second gate (#101097) applies, so a real transition
+          # that just fired its own scene wins and this reconcile skips.
+          - conditions: "{{ trigger.id == 'daypart_changed' }}"
+            sequence:
+              - variables:
+                  _dp_labels: [home_wake, home_morning, home, home_evening, night, night_late]
+                  _dp_old: "{{ (trigger.from_state.state if trigger.from_state is not none else '') | lower | replace(' ', '_') | replace('-', '_') }}"
+                  _dp_new: "{{ (trigger.to_state.state if trigger.to_state is not none else '') | lower | replace(' ', '_') | replace('-', '_') }}"
+              - if: "{{ _reflex_enabled and _dp_old in _dp_labels and _dp_new in _dp_labels and _dp_old != _dp_new }}"
+                then:
+                  - variables:
+                      _dp_rooms: "{{ (label_entities('zen_room_state') | select('match', 'sensor\\.') | list)[:60] }}"
+                  - repeat:
+                      for_each: "{{ _dp_rooms }}"
+                      sequence:
+                        - variables:
+                            _dp_ent: "{{ repeat.item }}"
+                            _dp_area: "{{ state_attr(_dp_ent, 'room_state_room') | default('', true) }}"
+                            _dp_state: "{{ states(_dp_ent) }}"
+                            _dp_live: "{{ states('sensor.zen_home_mode') | lower | replace(' ', '_') | replace('-', '_') }}"
+                            _dp_manual: "{{ (state_attr(_dp_ent, 'room_control_value') | string) not in ['Auto', 'None', ''] }}"
+                            _dp_paused: "{{ (state_attr(_dp_ent, 'paused_active') | string | lower) == 'true' }}"
+                        # Only a room that is stable in a state a daypart scene
+                        # applies to; the mode is still the one that triggered
+                        # this run (a rapid reversal runs its own pass); a
+                        # manual control, a pause, sleep, emergency or cleaning is left alone.
+                        - if: >-
+                            {{ _dp_area != '' and _dp_live == _dp_new
+                               and _dp_state in ['vacant', 'occupied', 'engaged', 'hold']
+                               and not _dp_manual and not _dp_paused }}
+                          then:
+                            - action: script.zen_dojotools_room_manager
+                              response_variable: _dp_rw_raw
+                              continue_on_error: true
+                              data:
+                                mode: reflex_wire
+                                area: "{{ _dp_area }}"
+                            - variables:
+                                _dp_rw: "{{ (_dp_rw_raw.get('result', _dp_rw_raw) if _dp_rw_raw is mapping else {}) }}"
+                                _dp_row: "{{ _dp_rw.get('result', {}).get('wired_matrix', {}).get(_dp_state, {}) if _dp_rw.get('status', '') == 'ok' else {} }}"
+                            - variables:
+                                _dp_old_t: "{{ (_dp_row.get(_dp_old) if _dp_row.get(_dp_old) is not none else _dp_row.get('_fallback_any_mode')) if _dp_row is mapping else none }}"
+                                _dp_new_t: "{{ (_dp_row.get(_dp_new) if _dp_row.get(_dp_new) is not none else _dp_row.get('_fallback_any_mode')) if _dp_row is mapping else none }}"
+                            # Revalidate right before firing: mode and room
+                            # state must still be what this pass compared.
+                            - if: >-
+                                {{ _dp_new_t is not none and _dp_new_t != _dp_old_t
+                                   and states('sensor.zen_home_mode') | lower | replace(' ', '_') | replace('-', '_') == _dp_new
+                                   and states(_dp_ent) == _dp_state }}
+                              then:
+                                - if: "{{ not _reflex_dry_run }}"
+                                  then:
+                                    - action: script.zen_dojotools_lights
+                                      continue_on_error: true
+                                      data:
+                                        mode: reflex_sync
+                                        room: "{{ _dp_area }}"
+                                  else:
+                                    - action: script.zen_dojotools_event_emitter
+                                      data:
+                                        mode: emit
+                                        component: room_manager
+                                        kind: reflex_dry_run
+                                        severity: info
+                                        summary: "[DRY RUN] {{ _dp_area }} ({{ _dp_state }}) would fire {{ _dp_new_t }} on daypart {{ _dp_old }} -> {{ _dp_new }}"
+                                        metadata:
+                                          room: "{{ _dp_area }}"
+                                          state: "{{ _dp_state }}"
+                                          home_mode: "{{ _dp_new }}"
+                                          would_fire_scene: "{{ _dp_new_t }}"
           # ── REFLEX EVENT — scene resolve, then vent fan ────────────────
           # ── HOLD RELEASE — restart the suspended timer ─────────────────
           # Several sites above timer.cancel the room's
@@ -1830,6 +1918,154 @@ automation:
                   _state: "{{ _meta.get('state', '') }}"
                   _mode_slug: "{{ _meta.get('home_mode', '') | lower | replace(' ', '_') | replace('-', '_') }}"
               # HOLD RELEASED restart and REFLEX Stage 2 (below) used to be
+              # (#101097) REFLEX Stage 2 runs FIRST for this event so the scene call is
+              # not queued behind hold-release, cascade and occupancy-mirror work. Those
+              # blocks are independent of it and still run, after it, in the same run.
+              # -- REFLEX Stage 2: Scene Resolver --
+              # GATE FIX: dry_run is a MODIFIER of reflex_enabled,
+              # not an independent trigger. Before this fix, dry_run alone
+              # (reflex_enabled false) would still resolve and log a dry-run
+              # entry, and reflex_enabled true always fired for real even with
+              # dry_run also on — backwards from intent. Correct behavior:
+              # REFLEX off = nothing happens, period, regardless of dry_run.
+              # REFLEX on + dry_run on = simulate only, log what would fire.
+              # REFLEX on + dry_run off = fire for real (unchanged).
+              - if: "{{ _reflex_enabled and _room != '' and _state != '' }}"
+                then:
+                  - variables:
+                      _room_ents: "{{ label_entities(_room) }}"
+                      _mode_ents: "{{ label_entities(_mode_slug) }}"
+                      # Each state has its own scene where one exists; if
+                      # no scene is wired for a category it borrows up.
+                      # Explicit per-state map: asleep borrows vacant so an
+                      # unwired sleep scene goes dark/safe; hold borrows
+                      # occupied since a held room still has someone in it.
+                      # Every real state has an entry. These comments stay
+                      # outside the scalar so they never render (#10664).
+                      _state_inherits_from: >-
+                        {%- set _inherit_map = {'engaged': 'occupied', 'cleaning': 'occupied', 'emergency': 'occupied', 'asleep': 'vacant', 'hold': 'occupied'} -%}
+                        {{ _inherit_map.get(_state, _state) }}
+                  - variables:
+                      _hm_daypart_labels: [home_wake, home_morning, home, home_evening, night, night_late]
+                      _state_scene_ents: "{{ label_entities('scene_' ~ _state) }}"
+                      _scene_with_mode: "{{ (_state_scene_ents | intersect(_room_ents) | intersect(_mode_ents) | select('match', 'scene\\.') | list | first) | default('', true) }}"
+                  - variables:
+                      _scene_no_mode_all: "{{ _state_scene_ents | intersect(_room_ents) | select('match', 'scene\\.') | list }}"
+                      _scene_no_mode_unqualified: >-
+                        {%- set ns2 = namespace(list=[]) -%}
+                        {%- for e in (_state_scene_ents | intersect(_room_ents) | select('match', 'scene\\.') | list) -%}
+                          {%- if (labels(e) | select('in', _hm_daypart_labels) | list | count) == 0 -%}
+                            {%- set ns2.list = ns2.list + [e] -%}
+                          {%- endif -%}
+                        {%- endfor -%}
+                        {{ ns2.list }}
+                  - variables:
+                      _scene_no_mode: "{{ (_scene_no_mode_unqualified | first) if (_scene_no_mode_unqualified | count) > 0 else ((_scene_no_mode_all | first) | default('', true)) }}"
+                      _inherited_scene_ents: "{{ label_entities('scene_' ~ _state_inherits_from) if _state_inherits_from != _state else [] }}"
+                  - variables:
+                      _inherited_with_mode: "{{ (_inherited_scene_ents | intersect(_room_ents) | intersect(_mode_ents) | select('match', 'scene\\.') | list | first) | default('', true) }}"
+                      _inherited_no_mode_all: "{{ _inherited_scene_ents | intersect(_room_ents) | select('match', 'scene\\.') | list }}"
+                      _inherited_no_mode_unqualified: >-
+                        {%- set ns3 = namespace(list=[]) -%}
+                        {%- for e in (_inherited_scene_ents | intersect(_room_ents) | select('match', 'scene\\.') | list) -%}
+                          {%- if (labels(e) | select('in', _hm_daypart_labels) | list | count) == 0 -%}
+                            {%- set ns3.list = ns3.list + [e] -%}
+                          {%- endif -%}
+                        {%- endfor -%}
+                        {{ ns3.list }}
+                  - variables:
+                      _inherited_no_mode: "{{ (_inherited_no_mode_unqualified | first) if (_inherited_no_mode_unqualified | count) > 0 else ((_inherited_no_mode_all | first) | default('', true)) }}"
+                  - variables:
+                      _scene: >-
+                        {%- if _scene_with_mode != '' -%}{{ _scene_with_mode }}
+                        {%- elif _scene_no_mode != '' -%}{{ _scene_no_mode }}
+                        {%- elif _inherited_with_mode != '' -%}{{ _inherited_with_mode }}
+                        {%- elif _inherited_no_mode != '' -%}{{ _inherited_no_mode }}
+                        {%- else -%}{{ '' }}
+                        {%- endif -%}
+                  - if: "{{ _scene | trim != '' }}"
+                    then:
+                      - if: "{{ not _reflex_dry_run }}"
+                        then:
+                          # DEBOUNCE — rapid-firing whole-room zigbee/zwave
+                          # scenes floods the mesh network. A room bouncing
+                          # through several states in quick succession (a
+                          # noisy wasp door, Hold flickering) would otherwise
+                          # fire a full scene activation on every single
+                          # transition. This does NOT throttle the state sensor
+                          # itself (sensor.<room>_state stays instant, an
+                          # agent asking "what's the state" always gets the
+                          # truth) — only the scene.turn_on side effect.
+                          # True debounce, not a simple drop-within-window
+                          # throttle: wait out the same window the default
+                          # transition uses (no point firing more than once
+                          # per ~2s anyway), then re-read the room's LIVE
+                          # current state and only fire if it still matches
+                          # what THIS event resolved. A room that kept
+                          # changing during the wait lets its own later
+                          # event's delayed check fire the real final scene
+                          # instead — self-cleaning, no cabinet state needed,
+                          # mode: parallel lets every in-flight check run
+                          # concurrently without blocking newer events.
+                          - variables:
+                              _rfx_transition_label: "{{ (labels(_scene | trim) | select('match', '^reflex_transition_') | list | first) | default('', true) }}"
+                              _rfx_transition_s: "{{ (_rfx_transition_label.split('_')[-1] | int(2)) if _rfx_transition_label != '' else 2 }}"
+                              _rfx_room_state_ent: "{{ (label_entities('zen_room_state') | intersect(_room_ents) | list | first) | default('', true) }}"
+                          # #10665: a generation check, not just a state match. The
+                          # room sensor publishes just after it fires the event, so
+                          # wait (briefly) for this event's state, note when it
+                          # landed, and after the debounce fire only if that same
+                          # transition is still the latest. A->B->A inside the
+                          # window: the first A sees a newer last_changed and skips.
+                          - if: "{{ _rfx_room_state_ent != '' }}"
+                            then:
+                              - wait_template: "{{ states(_rfx_room_state_ent) == _state }}"
+                                timeout:
+                                  seconds: 3
+                                continue_on_timeout: true
+                          - variables:
+                              _rfx_lc0: "{{ as_timestamp(states[_rfx_room_state_ent].last_changed, 0) if _rfx_room_state_ent != '' and states(_rfx_room_state_ent) == _state else 0 }}"
+                              _rfx_gen_ok: >-
+                                {{ _rfx_room_state_ent == '' or
+                                   (_rfx_lc0 > 0 and ((_rfx_lc0 - as_timestamp(trigger.event.time_fired, 0)) | abs) < 1.5) }}
+                          # (#101097) No pre-fire delay: the first eligible request fires at once, carrying its own
+                          # transition. Flap protection is the stateless 2 s gate in ZenLux, immediately before the scene call.
+                          - if: >-
+                              {{ _rfx_room_state_ent == '' or
+                                 (_rfx_gen_ok and states(_rfx_room_state_ent) == _state
+                                  and as_timestamp(states[_rfx_room_state_ent].last_changed, 0) == _rfx_lc0) }}
+                            then:
+                              # RM should yield
+                              # scene execution to ZenLux -- ZenLux already owns scene execution
+                              # elsewhere, REFLEX firing scene.turn_on
+                              # directly was a second, independent
+                              # implementation of the same resolve+fire
+                              # logic reflex_sync already does, ungated
+                              # deliberately since this only ever replays a
+                              # decision this SAME debounce block already
+                              # made -- nothing external to authorize. The
+                              # debounce/recheck/dry-run wrapper above is
+                              # the flap-protection -- only the final fire
+                              # step is delegated.
+                              - action: script.zen_dojotools_lights
+                                continue_on_error: true
+                                data:
+                                  mode: reflex_sync
+                                  room: "{{ _room }}"
+                                  transition: "{{ _rfx_transition_s }}"
+                        else:
+                          - action: script.zen_dojotools_event_emitter
+                            data:
+                              mode: emit
+                              component: room_manager
+                              kind: reflex_dry_run
+                              severity: info
+                              summary: "[DRY RUN] {{ _room }} ({{ _state }}) would fire {{ _scene | trim }}"
+                              metadata:
+                                room: "{{ _room }}"
+                                state: "{{ _state }}"
+                                home_mode: "{{ _mode_slug }}"
+                                would_fire_scene: "{{ _scene | trim }}"
               # two SIBLING entries in this same choose:, mutually exclusive
               # by HA's first-match semantics. Any transition matching the
               # narrower hold-release condition (previous_state=='hold', no
@@ -2062,151 +2298,6 @@ automation:
                           'home_mode': _mode_slug,
                           'updated_at': now().isoformat(),
                         } }}
-              # -- REFLEX Stage 2: Scene Resolver --
-              # GATE FIX: dry_run is a MODIFIER of reflex_enabled,
-              # not an independent trigger. Before this fix, dry_run alone
-              # (reflex_enabled false) would still resolve and log a dry-run
-              # entry, and reflex_enabled true always fired for real even with
-              # dry_run also on — backwards from intent. Correct behavior:
-              # REFLEX off = nothing happens, period, regardless of dry_run.
-              # REFLEX on + dry_run on = simulate only, log what would fire.
-              # REFLEX on + dry_run off = fire for real (unchanged).
-              - if: "{{ _reflex_enabled and _room != '' and _state != '' }}"
-                then:
-                  - variables:
-                      _room_ents: "{{ label_entities(_room) }}"
-                      _mode_ents: "{{ label_entities(_mode_slug) }}"
-                      # Each state has its own scene where one exists; if
-                      # no scene is wired for a category it borrows up.
-                      # Explicit per-state map: asleep borrows vacant so an
-                      # unwired sleep scene goes dark/safe; hold borrows
-                      # occupied since a held room still has someone in it.
-                      # Every real state has an entry. These comments stay
-                      # outside the scalar so they never render (#10664).
-                      _state_inherits_from: >-
-                        {%- set _inherit_map = {'engaged': 'occupied', 'cleaning': 'occupied', 'emergency': 'occupied', 'asleep': 'vacant', 'hold': 'occupied'} -%}
-                        {{ _inherit_map.get(_state, _state) }}
-                  - variables:
-                      _hm_daypart_labels: [home_wake, home_morning, home, home_evening, night, night_late]
-                      _state_scene_ents: "{{ label_entities('scene_' ~ _state) }}"
-                      _scene_with_mode: "{{ (_state_scene_ents | intersect(_room_ents) | intersect(_mode_ents) | select('match', 'scene\\.') | list | first) | default('', true) }}"
-                  - variables:
-                      _scene_no_mode_all: "{{ _state_scene_ents | intersect(_room_ents) | select('match', 'scene\\.') | list }}"
-                      _scene_no_mode_unqualified: >-
-                        {%- set ns2 = namespace(list=[]) -%}
-                        {%- for e in (_state_scene_ents | intersect(_room_ents) | select('match', 'scene\\.') | list) -%}
-                          {%- if (labels(e) | select('in', _hm_daypart_labels) | list | count) == 0 -%}
-                            {%- set ns2.list = ns2.list + [e] -%}
-                          {%- endif -%}
-                        {%- endfor -%}
-                        {{ ns2.list }}
-                  - variables:
-                      _scene_no_mode: "{{ (_scene_no_mode_unqualified | first) if (_scene_no_mode_unqualified | count) > 0 else ((_scene_no_mode_all | first) | default('', true)) }}"
-                      _inherited_scene_ents: "{{ label_entities('scene_' ~ _state_inherits_from) if _state_inherits_from != _state else [] }}"
-                  - variables:
-                      _inherited_with_mode: "{{ (_inherited_scene_ents | intersect(_room_ents) | intersect(_mode_ents) | select('match', 'scene\\.') | list | first) | default('', true) }}"
-                      _inherited_no_mode_all: "{{ _inherited_scene_ents | intersect(_room_ents) | select('match', 'scene\\.') | list }}"
-                      _inherited_no_mode_unqualified: >-
-                        {%- set ns3 = namespace(list=[]) -%}
-                        {%- for e in (_inherited_scene_ents | intersect(_room_ents) | select('match', 'scene\\.') | list) -%}
-                          {%- if (labels(e) | select('in', _hm_daypart_labels) | list | count) == 0 -%}
-                            {%- set ns3.list = ns3.list + [e] -%}
-                          {%- endif -%}
-                        {%- endfor -%}
-                        {{ ns3.list }}
-                  - variables:
-                      _inherited_no_mode: "{{ (_inherited_no_mode_unqualified | first) if (_inherited_no_mode_unqualified | count) > 0 else ((_inherited_no_mode_all | first) | default('', true)) }}"
-                  - variables:
-                      _scene: >-
-                        {%- if _scene_with_mode != '' -%}{{ _scene_with_mode }}
-                        {%- elif _scene_no_mode != '' -%}{{ _scene_no_mode }}
-                        {%- elif _inherited_with_mode != '' -%}{{ _inherited_with_mode }}
-                        {%- elif _inherited_no_mode != '' -%}{{ _inherited_no_mode }}
-                        {%- else -%}{{ '' }}
-                        {%- endif -%}
-                  - if: "{{ _scene | trim != '' }}"
-                    then:
-                      - if: "{{ not _reflex_dry_run }}"
-                        then:
-                          # DEBOUNCE — rapid-firing whole-room zigbee/zwave
-                          # scenes floods the mesh network. A room bouncing
-                          # through several states in quick succession (a
-                          # noisy wasp door, Hold flickering) would otherwise
-                          # fire a full scene activation on every single
-                          # transition. This does NOT throttle the state sensor
-                          # itself (sensor.<room>_state stays instant, an
-                          # agent asking "what's the state" always gets the
-                          # truth) — only the scene.turn_on side effect.
-                          # True debounce, not a simple drop-within-window
-                          # throttle: wait out the same window the default
-                          # transition uses (no point firing more than once
-                          # per ~2s anyway), then re-read the room's LIVE
-                          # current state and only fire if it still matches
-                          # what THIS event resolved. A room that kept
-                          # changing during the wait lets its own later
-                          # event's delayed check fire the real final scene
-                          # instead — self-cleaning, no cabinet state needed,
-                          # mode: parallel lets every in-flight check run
-                          # concurrently without blocking newer events.
-                          - variables:
-                              _rfx_transition_label: "{{ (labels(_scene | trim) | select('match', '^reflex_transition_') | list | first) | default('', true) }}"
-                              _rfx_transition_s: "{{ (_rfx_transition_label.split('_')[-1] | int(2)) if _rfx_transition_label != '' else 2 }}"
-                              _rfx_room_state_ent: "{{ (label_entities('zen_room_state') | intersect(_room_ents) | list | first) | default('', true) }}"
-                          # #10665: a generation check, not just a state match. The
-                          # room sensor publishes just after it fires the event, so
-                          # wait (briefly) for this event's state, note when it
-                          # landed, and after the debounce fire only if that same
-                          # transition is still the latest. A->B->A inside the
-                          # window: the first A sees a newer last_changed and skips.
-                          - if: "{{ _rfx_room_state_ent != '' }}"
-                            then:
-                              - wait_template: "{{ states(_rfx_room_state_ent) == _state }}"
-                                timeout:
-                                  seconds: 3
-                                continue_on_timeout: true
-                          - variables:
-                              _rfx_lc0: "{{ as_timestamp(states[_rfx_room_state_ent].last_changed, 0) if _rfx_room_state_ent != '' and states(_rfx_room_state_ent) == _state else 0 }}"
-                              _rfx_gen_ok: >-
-                                {{ _rfx_room_state_ent == '' or
-                                   (_rfx_lc0 > 0 and ((_rfx_lc0 - as_timestamp(trigger.event.time_fired, 0)) | abs) < 1.5) }}
-                          - delay:
-                              seconds: "{{ [_rfx_transition_s, 2] | max }}"
-                          - if: >-
-                              {{ _rfx_room_state_ent == '' or
-                                 (_rfx_gen_ok and states(_rfx_room_state_ent) == _state
-                                  and as_timestamp(states[_rfx_room_state_ent].last_changed, 0) == _rfx_lc0) }}
-                            then:
-                              # RM should yield
-                              # scene execution to ZenLux -- ZenLux already owns scene execution
-                              # elsewhere, REFLEX firing scene.turn_on
-                              # directly was a second, independent
-                              # implementation of the same resolve+fire
-                              # logic reflex_sync already does, ungated
-                              # deliberately since this only ever replays a
-                              # decision this SAME debounce block already
-                              # made -- nothing external to authorize. The
-                              # debounce/recheck/dry-run wrapper above is
-                              # the flap-protection -- only the final fire
-                              # step is delegated.
-                              - action: script.zen_dojotools_lights
-                                continue_on_error: true
-                                data:
-                                  mode: reflex_sync
-                                  room: "{{ _room }}"
-                                  transition: "{{ _rfx_transition_s }}"
-                        else:
-                          - action: script.zen_dojotools_event_emitter
-                            data:
-                              mode: emit
-                              component: room_manager
-                              kind: reflex_dry_run
-                              severity: info
-                              summary: "[DRY RUN] {{ _room }} ({{ _state }}) would fire {{ _scene | trim }}"
-                              metadata:
-                                room: "{{ _room }}"
-                                state: "{{ _state }}"
-                                home_mode: "{{ _mode_slug }}"
-                                would_fire_scene: "{{ _scene | trim }}"
               # -- Vent Fan Auto On/Off: handed to the RM Fan Worker (#10659) --
               # The fan waits (fan_delay_minutes before on, fan_min_runtime_seconds
               # before off) used to sleep inside this parallel/max 30 dispatcher;
