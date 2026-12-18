@@ -93,6 +93,7 @@ Every certification has a short plain `description`, written for the phone appro
 | `zenos.actuation.cover_control` | Open and close blinds and shades, and close the garage door |
 | `zenos.actuation.display_control` | Show things on the house displays |
 | `zenos.actuation.lighting_control` | Turn lights on and off and change brightness or color |
+| `zenos.lighting.scene_snapshot_control` | Record how lights look and put them back (needs Spook 6); level 2 also replaces a recorded look or forgets it |
 | `zenos.actuation.lock_control` | Lock any door and unlock interior doors |
 | `zenos.actuation.scene_handling` | Save and set up room scenes |
 | `zenos.actuation.security_control` | Arm the alarm and change alarm alerts |
@@ -127,7 +128,7 @@ Every certification has a short plain `description`, written for the phone appro
 | `zenos.identity.persona_write` | Write or restore the agent's own persona; level 2 also signs it (asks you each time) |
 | `zenos.identity.profile_write` | Edit household and family profiles |
 | `zenos.infra.container_control` | Restart server apps; level 3 also stops or removes them |
-| `zenos.infra.zwave_control` | Turn on hidden Z-Wave device sensors |
+| `zenos.infra.zwave_control` | Turn on hidden Z-Wave device sensors; level 2 also rebuilds the routes of a few devices and re-interviews them; level 3 rebuilds a whole network |
 | `zenos.inference.generate` | Let ZenZork's narrator call a model (stage `i`); without it the engine's own text stands |
 | `zenos.inference.summarize` | Let the Ninja and SuperSummary call a model for a background summary (stage `s`) |
 | `zenos.inference.vision` | Let the camera `look` and `scan` call a model on a picture (stage `i`) |

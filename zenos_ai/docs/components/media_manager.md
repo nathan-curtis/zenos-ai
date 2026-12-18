@@ -1,7 +1,9 @@
 # ZenOS-AI Media Manager (NyxMau5)
 
-**Version:** 6.9.0
+**Version:** 6.10.0
 
+> **2027.1.0 (6.10.0):** the whole-home `discover`, the room `discover` and `resolve_debug` share one read of who is in a room and what each player can do, so they cannot disagree. See [Role diagnostics](#role-diagnostics). A listen request that falls onto an announce-only player is refused `listen_not_commissioned`.
+>
 > **2026.12.0 (6.6.6 to 6.9.0):** `resolve_debug` and the whole-home `discover` say what each player is and flag role conflicts, and a request for one room can no longer wake an AVR zone on another floor. See [Role diagnostics](#role-diagnostics) and [Zone-safe routing](#zone-safe-routing). When a request names an `intent` (listen, watch, announce) with no `entity_id` and no player in the room carries that intent label, the call still works through the room's fallback chain and also returns a `commissioning_advisory`: what it resolved to and how, what still works, and the safe next read (`resolve_debug` for that room and intent). It is read only and labels nothing.
 **Script:** `zen_dojotools_media_manager`
 **Codename:** NyxMau5
@@ -280,7 +282,10 @@ Apply to any entity that serves this purpose. Multiple tools (Postman, Dispatche
 
 - **`resolve_debug`** lists what each player in the room is, from its own attributes and labels (`endpoint_roles`: a Music Assistant player, a Universal Media Player, a speaker group, a receiver or other, with its state and role labels), `role_conflicts`, `shadow_recommendations` (the labels the documented taxonomy would add, nothing applied) and `route_plan` (what the request resolves to now and what it would prefer). With two or more Music Assistant players in the room nothing is recommended: it is ambiguous, never a first guess.
 - **The whole-home `discover`** reports the same conflicts room by room (`music_assistant_players`, `listen_targets`, `role_conflicts`) and `role_conflict_rooms`.
-- **Conflict codes:** `listen_not_music_assistant` (listen resolves to a player that isn't a Music Assistant player while the room has one), `multiple_listen_targets`, `music_assistant_without_listen`, `duplicate_player_names` (a name can't pick one, so use the `entity_id`) and `listen_target_unavailable`.
+- **One shared read (6.10.0).** `discover` (whole-home and room) and `resolve_debug` all use one macro, `mm_room_evidence` in `media_manager_helpers.jinja`. Membership is the area's players plus players that carry the room's label only. Every entity that matches a role is listed (`all_entities`), `zen_mm_shadow` is a role of its own, and the counts are separate: `media_player_count`, `area_only_count`, `label_only_count`, `endpoint_reference_count` and `unique_endpoint_count`.
+- **Who can be the listen target.** A Music Assistant player is a candidate unless it is a shadow, a metadata provider, a speaker group not labeled `listen`, or designated **announce only** (it carries `announce` and not `listen`). Capability is not designation: nothing is promoted or labeled for you. `music_assistant_without_listen`, `would_prefer`, `route_plan.ambiguous` and the label recommendation count only eligible players. `resolve_debug` adds `listen_eligibility` and `route_plan.listen_status`.
+- **`listen_not_commissioned`.** When a listen request falls back onto an announce-only player, nothing is sent and the answer is a typed refusal. Add the `listen` label to the player that should play music. `announce`, an explicit `entity_id` and every read mode are unchanged.
+- **Conflict codes:** `listen_not_music_assistant` (listen resolves to a player that isn't a Music Assistant player while the room has one), `multiple_listen_targets`, `music_assistant_without_listen`, `duplicate_player_names` (a name can't pick one, so use the `entity_id`; informational in the whole-home `discover`, not a role conflict) and `listen_target_unavailable`.
 
 ## Zone-safe routing
 

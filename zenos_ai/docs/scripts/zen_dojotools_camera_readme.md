@@ -1,4 +1,6 @@
-# Zen DojoTools Camera — v5.6.1
+# Zen DojoTools Camera — v5.6.3
+
+> **2027.1.0 (5.6.2, 5.6.3):** a `look` or `scan` that gets no usable answer from the model no longer fails the tool. See [`look`](#look--analyze--cache). `mode=help` reports the current version (it carried an old one).
 
 > **2026.12.0 (5.6.0):** `look` and `scan` ask for the model-spend capability `zenos.inference.vision` before the model call. It is logged until `seed_cert_mode` is on enforce, then the call is refused with `inference_not_granted`. See the [certification manual](../getting_started/security_certification_manual.md).
 
@@ -56,8 +58,11 @@ snapshot_path: "/config/www/tmp/snapshot/camera.front_doorbell_camera_20260423-1
 cached: true
 fc_confirmed: true
 sendto_result: null   # or { target, type, dispatched, ... } if sendto was used
+fresh_analysis: true
 caller_token: ""
 ```
+
+**When the model gives no usable answer** (the call fails, or the answer is empty or malformed), `look` returns `success: false`, `error: analysis_unavailable`, `fresh_analysis: false`, `cached: false`, the `snapshot_path`, a message and `next_read: {tool: read, camera_entity}`. The cache is not written or refreshed, so the last description stays, every `sendto` step is skipped (`sendto_result` reports `dispatched: false, error: analysis_unavailable`), and nothing is retried. The tool does not guess at a cause.
 
 ---
 
@@ -86,6 +91,8 @@ Discovers all camera entities carrying `label` (default: `security_camera`), ana
 Results are readable per-camera via `read` immediately after scan completes. Context index calls apply to the shared `_prompt` — all cameras in the sweep receive the same prompt unless `ignore_autocontext: true`.
 
 `sendto` is ignored in scan mode.
+
+A camera whose analysis fails or comes back empty skips its own cache write and the sweep carries on with the next one. `cameras_scanned` counts attempts, not successes.
 
 **Returns:**
 ```yaml

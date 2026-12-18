@@ -1,4 +1,6 @@
-# Zen DojoTools Ectoplasm — v6.8.3
+# Zen DojoTools Ectoplasm — v6.10.0
+
+> **2027.1.0 (6.9.0, 6.10.0):** Z-Wave mesh modes (`zwave_rebuild_node_routes`, `zwave_reinterview_node`, `zwave_rebuild_routes`) and lighting snapshots (`scene_snapshot_list`, `scene_snapshot`, `scene_restore`, `scene_forget`). Both need **Spook 6.0.0 or later**; on older Spook each answers `spook_version_required`. See [Z-Wave mesh management](#z-wave-mesh-management-v690-requires-spook-600) and [Lighting snapshots](#lighting-snapshots-v6100-requires-spook-600).
 
 > **2026.12.0 (6.8.2):** `repair_remove` reads the real repair list. It matches an id exactly or as a repair this tool created, answers `not_found` for an unknown id (it used to say success) and reads the result back (`removed: true`, or error `not_removed`). A repair another integration raised on its own can't be removed this way: it answers `not_removable` and says to fix the cause or ignore it in the UI.
 
@@ -207,6 +209,35 @@ Same confirm-gate pattern as everything else here — preview first, `confirm_ac
 
 `schedule_days`, `schedule_day`, `schedule_blocks` and `clear_fields` may arrive as JSON text; Ectoplasm parses them.
 
+### Z-Wave mesh management (v6.9.0, requires Spook 6.0.0+)
+
+Cert `zenos.infra.zwave_control`. Each mode is a preview unless `confirm_action: true`. Only Z-Wave devices are passed on (a device counts when one of its entities belongs to `zwave_js`), and at most 3 per call. [Infra](../components/infra.md#mesh-management-modes) offers the same three modes by device name and routes them here.
+
+| Action | What It Does | Level | Key Fields |
+|---|---|---|---|
+| `zwave_rebuild_node_routes` | Rebuild the routes of up to three devices, waiting for each. Reports rebuilt and failed per device. | 2 | `device_id`, `entity_id` or `target_area` |
+| `zwave_reinterview_node` | Ask up to three devices to be interviewed again. Does not wait. | 2 | `device_id`, `entity_id` or `target_area` |
+| `zwave_rebuild_routes` | Start a rebuild of a whole Z-Wave network. Hours of radio work. Answers `requested`, `finished: unknown`: Spook gives nothing to read back. | 3 | `config_entry_id` of one network that has Z-Wave devices. There is no all-networks default. |
+
+**Without Spook 6.0.0** the answer is `spook_version_required`, naming the version needed. Nothing is attempted.
+
+### Lighting snapshots (v6.10.0, requires Spook 6.0.0+)
+
+Cert `zenos.lighting.scene_snapshot_control`. A snapshot is a named, durable record of how lights and switches look, kept in Spook's own storage, and put back with a restore. It is not a scene entity: it has no labels, cannot be listed by Home Assistant and cannot be read, so REFLEX does not see it. Lights and switches only. Every write is a preview unless `confirm_action: true`.
+
+| Action | What It Does | Level | Key Fields |
+|---|---|---|---|
+| `scene_snapshot_list` | List the snapshots ZenOS made. Read. | 1 | none |
+| `scene_snapshot` | Record the entities as they are now. A new ID is level 1, replacing an existing ID is level 2. | 1 or 2 | `snapshot_id`, `snapshot_entities` (leave out to record every light and switch in `target_area`), `snapshot_purpose` (`nightlight` or `general`, default `general`), `target_area` (the room it belongs to) |
+| `scene_restore` | Put a recorded snapshot back, with an optional fade. | 1 | `snapshot_id`, `snapshot_transition` (seconds, 0 to 300) |
+| `scene_forget` | Delete a snapshot and its index entry. | 2 | `snapshot_id` |
+
+Spook has no way to list or read a snapshot, so ZenOS keeps an index: the drawer `scene_snapshots` in the household cabinet, written through the FileCabinet. Only a snapshot in the index is restored or forgotten, so a snapshot made some other way, which could hold a lock, is never touched. If the index entry cannot be confirmed after a snapshot, the snapshot is removed again.
+
+A room with no `scene_nightlight` scene can use the snapshot named `nightlight_<room>` as its nightlight; see [ZenLux](../components/zenlux.md).
+
+**Without Spook 6.0.0** each mode answers `spook_version_required`. Make the scene in the Home Assistant UI instead and tag it `scene_nightlight` plus the room.
+
 ---
 
 ## Field Reference
@@ -236,7 +267,8 @@ Same confirm-gate pattern as everything else here — preview first, `confirm_ac
 | `clear_fields` | No | `area_update`, `floor_update` | Fields to empty. Area: `icon`, `picture`, `temperature_entity_id`, `humidity_entity_id`. Floor: `icon`, `level` |
 | `schedule_name`, `schedule_entity_id`, `schedule_icon`, `schedule_days`, `schedule_day`, `schedule_blocks` | Conditional | Schedule modes | See [Schedules and Timer Duration](#schedules-and-timer-duration-v680-requires-spook-5110) |
 | `timer_duration` | Conditional | `timer_set_duration` | `HH:MM:SS` or `{minutes: 10}` |
-| `config_entry_id` | Conditional | Integration ops | Integration config entry ID |
+| `config_entry_id` | Conditional | Integration ops, `zwave_rebuild_routes` | Integration config entry ID. For `zwave_rebuild_routes`, the Z-Wave network to rebuild |
+| `snapshot_id`, `snapshot_entities`, `snapshot_purpose`, `snapshot_transition` | Conditional | Lighting snapshot modes | See [Lighting snapshots](#lighting-snapshots-v6100-requires-spook-600) |
 | `confirm_action` | No | All writes | `true` to execute. Omit/`false` returns preview. Default `false`. |
 | `caller_token` | No | All | Opaque token echoed in response for correlation |
 

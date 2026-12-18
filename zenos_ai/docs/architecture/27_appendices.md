@@ -77,10 +77,11 @@ This catalog is a snapshot. The live catalog is built from each tool's `certs_re
 | `zenos.helper.boolean_edit`, `zenos.helper.datetime_edit`, `zenos.helper.number_edit`, `zenos.helper.select_edit`, `zenos.helper.text_edit`, `zenos.helper.timer_control`, `zenos.helper.zones_edit` | utilities | Writes to each helper domain |
 | `zenos.spatial.household_config_edit` | zenzork | Spatial configuration writes (north calibration and related) |
 | `zenos.infra.container_control` | infra | Container start, restart, stop, remove |
-| `zenos.infra.zwave_control` | infra | Enabling a Z-Wave device's diagnostic entities (max L2) |
+| `zenos.infra.zwave_control` | infra, ectoplasm | Enabling a Z-Wave device's diagnostic entities (L1); rebuilding a device's routes or re-interviewing it (L2); rebuilding a whole network (L3). Max L3 |
 | `zenos.knowledge.catalog_edit` | library | Physical item catalog writes |
 | `zenos.knowledge.stacks_edit` | library | Document store writes |
 | `zenos.actuation.lighting_control` | lights | Brightness, color, and scene actuation |
+| `zenos.lighting.scene_snapshot_control` | ectoplasm | Recording, restoring and forgetting lighting snapshots (Spook 6). L1: list, snapshot of a new ID, restore. L2: replace an existing ID, forget. Max L2 |
 | `zenos.actuation.lock_control` | locks | Lock and unlock. Unlocking an `ext_lock` needs a live acknowledgement every call |
 | `zenos.media.prefs_edit` | media manager | Room and user AV configuration |
 | `zenos.comms.pii_disclosure` | calendar, office, taskmaster, todo | Creating or sending content that can disclose what the agent has read (L1); mail whitelist changes (L2) |

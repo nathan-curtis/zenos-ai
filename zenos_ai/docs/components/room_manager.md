@@ -1,7 +1,17 @@
 # ZenOS-AI Room Manager (RoomReg)
 
-**Version:** 5.35.9
+**Version:** 5.36.2
 
+> **2027.1.0 (5.35.10 to 5.36.2):**
+> - **`timer_commission`** finds the timers a room needs and lacks, and sets one up on request. See [Timer commissioning](#timer-commissioning).
+> - **One scene rule.** `reflex_wire` builds every cell of its matrix from one shared rule, `rm_reflex_scene`, which ZenLux and the dispatch use too (5.35.10).
+> - **One occupied default.** The 10 minute default lives in two macros, `rm_occupied_minutes` and `rm_occupied_duration`, instead of eleven places. A non-numeric `occupied_minutes` falls back to the default, and 60 minutes or more gives a proper duration (5.35.11).
+> - **`home_overview` flags a bad `child_rooms` entry** under `roomstate_wiring.child_rooms_invalid` (5.35.13).
+> - **Timer rows read `finishes_at`.** Timers in `get +timers` and `home_overview.active_timers` take their countdown from `finishes_at`, not the `remaining` attribute, which Home Assistant leaves at the full length while a timer runs. Rows carry `remaining`, `remaining_seconds`, `finishes_at` and `as_of`; an idle timer is null, not zero (5.36.1).
+> - **The tool description routes by question,** so `summary` is the first stop (5.36.2).
+>
+> **2027.1.0 (5.36.0):** `mode=home_overview` is compact by default. Compact returns the signal, alerts, domain summaries, weather, schedule, health, timers, plant, autovac, inventory and presence as before, with `floors` listing each room by `area_id` only and no Lens Bus evidence (`lenses.status` is `omitted`; the lens dispatch is skipped). Pass `extended=true` for the previous full answer: every room's context under `floors` and the `lenses` evidence block. `mode=summary` is unchanged and faster (it never used the heavy parts). Use `extended` only for deep discovery.
+>
 > **2026.12.0 (5.32.0 to 5.35.4):** Room Manager publishes household-safe Display readouts: `room_overview` for one registered area, `rooms_overview` for one to eight areas, `room_setup_status` (the coverage map and switch status, read-only) and a house-scoped `home_overview` that leads with the v3 room states and the timer at capture, then the last fired scene. A house with no registered rooms answers `no_rooms`. See [Display](../scripts/zen_dojotools_display_readme.md). The safety-product stock read goes through Inventory.
 
 
@@ -146,6 +156,7 @@ Room state is **off until you turn it on**. Nothing in setup, onboarding, or an 
 | `room_status_set` | Write housekeeping status for a room: `clean`/`dirty`/`in_service`/`occupied`. `area=` and `room_status=` required. Decoupled from any guest-stay lifecycle — HA-local operational state only. See below. |
 | `room_status_get` | Read housekeeping status. `area=` optional — omit for all rooms, pass for one. Areas never set return `status: unknown`, not a default of `clean`. See below. |
 | `role_audit` | Read-only, no cert. `area=` required. Walks every `zen_mm_*`/`zen_lm_*`/`zen_display_target` role label on entities belonging to the room (by registry `area_id` OR by carrying the room's own slug label) and flags `ambiguous_role` (2+ holders, no `primary` tiebreak), `area_mismatch` (holder's registry area_id disagrees with the room label), and `stale_state` (holder currently unavailable/unknown). `zen_mm_shadow` is exempt — legitimate global/suppressed-by-design entities aren't a real ambiguous-role bug. The cross-domain tagging/registry health check for "why is this room's automation acting weird" without five separate `inspect`/`discover` calls. |
+| `timer_commission` | Timers a room needs. No `area=`: read-only report of every room's gaps. `area=` alone: a preview. `area=` + `timer_purpose=` + `confirm_action=true`: deploy that one timer. See [Timer commissioning](#timer-commissioning). `zenos.room.behavior_control` level 1. |
 | `decision` | Room Manager's decision templates, for [Oracle](../scripts/zen_dojotools_oracle_readme.md). Zero inference. See [Decisions](#decisions-kf65). |
 | `decision_bind` | Called by Oracle, not by an agent: binds the evidence for a decision template. Needs `zenos.presence.read`. |
 | `setup` | Deploy Room Manager KFC to dojo cabinet via Scribe. `confirm_action: true` required. Returns preview if omitted. |
@@ -248,6 +259,23 @@ Upserted by `name`. `clear_safety=true` resets list.
 - `location_note`: string (e.g., "wall-mounted NE corner", "under sink")
 - `rating`: string (e.g., "ABC", "2A:10B:C", expiry date)
 - `grocy_location_id`: link to Grocy location if the item is tracked in inventory
+
+---
+
+## Timer commissioning
+
+`timer_commission` creates a timer helper with Ectoplasm `timer_create` and tags it with Labels (the purpose label plus the room label), so the dispatch finds it exactly as it finds a hand-made one. It needs `zenos.room.behavior_control` level 1, and Ectoplasm's registry lifecycle level 2 still applies to the create. It works on Spook 5.7 or later.
+
+| Timer | Needed or optional | When it applies |
+|---|---|---|
+| `control_burnout` | Needed | A managed room (one with a room-state sensor). |
+| `tv_sleep_timer` | Optional | The room has an entity labeled `tv_sleep_target`. A deployed one carries a 20 minute length. |
+| `nightlight_timer` | Optional | The room has a `scene_nightlight` scene, or a `nightlight_<room>` snapshot. |
+| `room_timer` | Reported only | It pairs with a `room_timer_class` selector, so it is never deployed here. |
+
+- A deploy must name the timer with `timer_purpose=`, so asking for one never switches on another. A confirm without it is refused.
+- A timer that already exists under the expected id but has no labels is labeled, never created twice.
+- The TV sleep timer's length is the room's `tv_sleep_minutes` number if there is one, else the timer's own configured length, else 20 minutes. What it turns off is everything labeled `tv_sleep_target` in the room.
 
 ---
 
@@ -427,6 +455,7 @@ Decide through Oracle, never through Room Manager: Room Manager is queued, and O
 ---
 ## home_overview — Whole-House Snapshot
 
+Compact by default; pass `extended=true` for the full per-room context and the Lens Bus evidence (`lenses{}`).
 Returns everything needed for AI home-state reasoning in a single call.
 
 ### Top-Level Fields
@@ -464,7 +493,7 @@ Entities tagged `zen_rm_ignore` are excluded from battery scan and alarm panel d
 
 ### `floors[]`
 
-Per-floor grouping of rooms with room_count and rooms[].
+Per-floor grouping of rooms with room_count and rooms[]. Compact (default): rooms[] is the list of room `area_id`s. With `extended=true`: rooms[] holds each room's full context (topo, light, climate, covers, media, task_lists, calendar_entities).
 
 ### `weather{}`
 

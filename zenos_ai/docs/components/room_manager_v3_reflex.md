@@ -231,7 +231,7 @@ never requires touching either file.
 | `asleep_hold` | A truthy-resolving entity + the room's own label | Forces the room to `asleep` directly while true — zero clock, zero trigger signal or window check needed. Structurally identical to `entertaining_hold`/`guest_hold` but feeds `asleep` instead of `hold`. Clears the instant the entity goes false, or a manual `room_control_manager` override. |
 | `emergency_latch` | input_boolean | Enables the `emergency` tier |
 | `nap_latch` / `nap_minutes` / `asleep_minutes` | input_boolean / input_number | Shortens asleep decay while the nap latch is on |
-| `nightlight_timer` | Timer | Enables the nightlight construct (motion edge while asleep) |
+| `nightlight_timer` | Timer | Enables the nightlight construct (motion edge while asleep). See [the nightlight](#wiring-reflex-scenes) |
 | `control_burnout` | Timer | Auto-reverts `room_control_manager` out of `Automation` if not released in time |
 | `vent_fan` | fan/switch entity | Enables occupancy-driven auto on/off |
 | `scene_<tier>` (e.g. `scene_occupied`, `scene_asleep`) | Scenes | REFLEX Stage 2 fires these on real transitions |
@@ -259,9 +259,15 @@ never requires touching either file.
 6. **Reload and verify:**
    ```
    zen_dojotools_systemtools mode=ha_config_check
-   zen_dojotools_systemtools mode=ha_reload_scripts
+   zen_dojotools_systemtools mode=ha_reload_templates
+   zen_dojotools_systemtools mode=ha_reload_template_entities
    zen_dojotools_systemtools mode=ha_reload_automations
+   zen_dojotools_systemtools mode=ha_reload_scripts
    ```
+   In that order. From 2027.1.0 the shared scene and timer rules are Jinja
+   macros in `room_manager_helpers.jinja`, so a templates reload comes first;
+   the template entities reload re-renders the room-state sensors (the
+   blueprint), then automations (the dispatcher), then scripts.
    Then check `sensor.<room>_state` — it should read `vacant` (or the
    correct live tier) with all attributes populated.
 
@@ -404,20 +410,28 @@ applied to the scene entity itself:
 | `<room>` | The room's own label — same one every other v3 signal is tagged with |
 | `<home_mode_daypart>` (optional) | `home_wake` / `home_morning` / `home` / `home_evening` / `night` / `night_late` — reused directly from `zen_home_mode`'s own labels, no separate taxonomy. Omit for an any-daypart fallback. |
 
-**Resolution**: `label_entities(scene_<state>)` ∩ `label_entities(room)` ∩
-`label_entities(<daypart>)`, first match wins; falls back to dropping the
-daypart filter if nothing matches with it applied.
+**Resolution** (2027.1.0): one shared rule, `rm_reflex_scene` in `room_manager_helpers.jinja`, picks the scene. The dispatch, ZenLux `reflex_sync` and Room Manager's `reflex_wire` matrix and `reflex_last_fired` all call it, so the scene that fires and the scene the readout shows cannot disagree. The rule: the scene tagged `scene_<state>` + the room + the daypart; else the scene tagged `scene_<state>` + the room with no daypart tag (any such scene if every one carries a daypart); else the same two steps for the state it inherits from. A home mode that is not one of the six daypart labels is the no-daypart case.
 
-**Inheritance**: `engaged`/`cleaning`/`emergency` fall through to
-`occupied`'s resolution when they have no scene of their own — a dedicated
-scene always wins over the fallback. `vacant`/`asleep`/`paused`/`automation`
-never inherit.
+**Inheritance**: `engaged`/`cleaning`/`emergency`/`hold` fall through to
+`occupied`'s resolution when they have no scene of their own, and `asleep`
+falls through to `vacant`'s. A dedicated scene always wins over the fallback.
+`paused`/`automation` never inherit.
 
 **When it fires.** The room-state blueprint publishes the `room_state_changed` event itself, only on a real transition (the public event emitter refuses that kind, so nothing else can fire it). On that event the dispatch automation runs the scene call first, ahead of hold-release, the parent and child cascades and the occupancy mirror, which still run after it in the same run. There is no wait before the call: the first eligible request fires at once, and the fade rides on the scene call itself.
 
 **The two-second gate.** Lights' `reflex_sync` and `nightlight_scene_sync` deny a scene call when any of the room's REFLEX scenes was activated less than 2 seconds ago. The answer is `gated: true` with the elapsed time; at exactly 2 seconds, later, or with no earlier activation, the call fires, and every fire reports `gate_elapsed_s`. The gate is stateless (nothing is written, queued or replayed, and a denial never extends the window), a dry run skips it, and a force refire through `room_control_set` meets it too. A second request inside the window does not fire. Two requests that evaluate at the same instant, before Home Assistant updates the scene's timestamp, can both fire.
 
 **A change of time of day.** When `sensor.zen_home_mode` changes between two of the dayparts above (startup and unknown or unavailable do not count), the dispatch automation re-checks each room labelled `zen_room_state`. A room that is vacant, occupied, engaged or on hold, with no manual control and not paused, gets the new daypart's scene when it differs from the old daypart's scene; rooms that are asleep, paused or under manual control are skipped, and identical fallbacks fire nothing. It runs only when REFLEX is enabled, covers at most 60 rooms, and changes no timer, override or occupancy. A dry run emits `reflex_dry_run`.
+
+**The nightlight.** A room with a `nightlight_timer` and a nightlight scene gets a nightlight on motion while it is asleep. The scene is picked by the same helper (`rm_reflex_scene` with the state `nightlight` and no daypart): an untagged `scene_nightlight` scene wins, otherwise the first. One nightlight per room. A room with no such scene can use a lighting snapshot named `nightlight_<room>` (Spook 6.0.0 or later, made with [Ectoplasm](../scripts/zen_dojotools_ectoplasm_readme.md#lighting-snapshots-v6100-requires-spook-600)); a scene always wins over a snapshot. The nightlight timer runs for the room's occupied time. When it ends, the room's own scene comes back and ZenLux `nightlight_end` turns off the lights the nightlight set that the room's scene does not, even a light in another room. Without Spook 6, make the scene in the Home Assistant UI and tag it `scene_nightlight` plus the room. [Room Manager](room_manager.md#timer-commissioning) can create the timer.
+
+**One occupied default.** The occupied, engaged (twice the occupied value) and nightlight timers all read the room's `occupied_minutes` entity, else the default of 10 minutes, through two macros (`rm_occupied_minutes` and `rm_occupied_duration`). One setting moves all three.
+
+**Sleep.** The night to wake window only starts sleep: a room that is already asleep and still has a sleep sensor on stays asleep when the window closes. A sleep sensor in the room (`asleep` or `bed_occupancy`) clearing ends sleep: when none reads on and at least one reads off, and the room is not a nap or held by `asleep_hold`, the room hands off to occupied. The asleep timer is only the grace for a sensor that stops reporting (`unknown` or `unavailable` is not a release). Motion in a sleeping room goes to the nightlight and never cancels the asleep timer.
+
+**The TV sleep timer** runs for the room's `tv_sleep_minutes` number if one exists, else the timer's own configured length, else 20 minutes. At the end it turns off every entity labeled `tv_sleep_target` in the room; each is a separate call, so one that cannot turn off is logged by name and the others still go off. Put only entities that support turn on and turn off on a Universal Media Player's power commands.
+
+**A child room releasing.** When a child room (an entry in `child_rooms`) goes vacant or paused, the parent re-renders when the 8 second child bridge window ends, from a `child_bridge` state trigger in the room-state blueprint, so the dispatcher no longer holds a slot for 9 seconds. `child_rooms` entries must be full entity ids (`sensor.powder_room_state`). A bare name fails the template config at load and disables that one room sensor, while `ha_config_check` still passes, so read the log after a template reload. `home_overview` lists bad entries under `roomstate_wiring.child_rooms_invalid`.
 
 **Checking the tool did this labeling correctly** (rather than tagging by
 hand): `zen_dojotools_room_manager mode=reflex_wire area=<room>` — shows

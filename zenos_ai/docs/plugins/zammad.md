@@ -1,6 +1,6 @@
 # ZenOS-AI Zammad (Radar) Plugin
 
-**Version:** 0.10.3 (`zen_dojotools_servicedesk`; 0.10.3: `ticket_search` refuses a `field:` in the query that is not a Zammad search field (`status: error`, `error: unsupported_filter`, no tickets, and the accepted fields in the help) instead of answering with an empty list; use the `tags`, `states`, queue, owner and priority parameters; 0.10.1: a malformed or non-object `input_json` is refused with `guarded: input_json must be a JSON object` before any case runs; 0.9.0 and 0.10.0: scheduled decisions, `human_decision` and `duplicate_check`; 0.7.0 and 0.8.0: an Oracle decision host, see [Decisions (KF6.5)](#decisions-kf65)) / 1.0.0 (`zen_stack_radar`)
+**Version:** 0.22.0 (`zen_dojotools_servicedesk`; 0.11.0 to 0.22.0, 2027.1.0: bulk tag modes, paged article reads, one tag per triage dimension, honest search totals, one release tag, the work model and its gates; 0.10.3: `ticket_search` refuses a `field:` in the query that is not a Zammad search field (`status: error`, `error: unsupported_filter`, no tickets, and the accepted fields in the help) instead of answering with an empty list; use the `tags`, `states`, queue, owner and priority parameters; 0.10.1: a malformed or non-object `input_json` is refused with `guarded: input_json must be a JSON object` before any case runs; 0.9.0 and 0.10.0: scheduled decisions, `human_decision` and `duplicate_check`; 0.7.0 and 0.8.0: an Oracle decision host, see [Decisions (KF6.5)](#decisions-kf65)) / 1.0.0 (`zen_stack_radar`)
 **Package:** `packages/zenos_ai/plugins/zammad/zammad.yaml`
 **MCP-facing script:** `zen_dojotools_servicedesk`
 **Lens Bus stack provider:** `zen_stack_radar`
@@ -28,34 +28,42 @@ Use `mode=help` for the full field catalog. Key modes:
 | Mode | Purpose |
 |------|---------|
 | `configure` | Write Zammad URL to household cabinet and test-connect. Also registers `zen_stack_radar` in the Lens registry. |
-| `radar_setup` | Idempotent Radar initialization wizard. Sub-actions: `init` (find-or-create house/zenos personas, write `radar_defaults` to household cabinet), `map_queue` (assign default group/queue for house or zenos reporter), `set_org_default` (set default org for a persona), `inspect_queue` (read current queue config). Input fields: `action` (default `init`), `house_email`, `dev_email` (persona email addresses). |
+| `radar_setup` | Idempotent Radar initialization wizard. Sub-actions: `init` (find-or-create house/zenos personas, write `radar_defaults` to household cabinet), `map_queue` (assign default group/queue for house or zenos reporter), `set_org_default` (set default org for a persona), `inspect_queue` (read current queue config), `schema` (deploy the tool's own Zammad schema: creates the work-model typed Ticket fields that are missing with one migration step, adds missing select options, then reports whether the live schema matches; `dry_run` plans and writes nothing; the apply needs the service admin cert at level 2; idempotent). Input fields: `action` (default `init`), `dry_run` (schema), `house_email`, `dev_email` (persona email addresses). |
 | `ticket_assign` | Assign a ticket to a Zammad agent by name, email, or HA person entity (`person.*`). Resolves the agent via the household roster. |
 | `ticket_create` | Create a new ticket. Accepts `person_entity_id` for roster-based customer resolution or explicit `customer` email. Reporter shorthand: `reporter=house` (household persona) or `reporter=zenos` (dev persona) — bypasses group lookup; seeded by `radar_setup`. |
-| `ticket_get` | Fetch a ticket including all articles, tags, and anchor context. |
+| `ticket_get` | Fetch a ticket including all articles, tags, and anchor context, and a `work` block: the work-model fields the ticket holds, each marked typed, legacy (only the old tag says it) or none, with any typed-versus-tag difference listed as divergent. |
 | `ticket_find` | Search tickets by query string. |
 | `ticket_list` | List tickets by state (open/closed/all). |
 | `summary` | (0.6.0) One scored, read-only answer about the open work, from one search for new, open and pending-reminder tickets (up to 100): `urgency` 0 to 5, `action_required` (3 or more), `reasons[]` highest first (`escalated` 4, `servicedesk_unreachable` 3, `high_priority_new` 2 (a high-priority ticket still new), `reminder_due` 2, `new_tickets` 1, `stale_open` 1 for open and untouched 30 days), `attention[]` with ticket numbers and titles (no bodies), and `counts`. The seed of the `servicedesk` KFC. Asking needs no cert; the background summary needs `zenos.service.read`. |
 | `kfc_manifest` | (0.6.0) The `servicedesk` KFC definition (ambient tier, seeded by `summary`, cert `zenos.service.read` level 1), consumed by `zen_dojotools_manifest mode=bootstrap_kfc`. |
-| `ticket_search` | Structured Radar worklist search — filters by queue, state, owner, tags, and priority. |
-| `ticket_update` | Update ticket fields including group/queue move, org/customer reassignment, and pending time. |
+| `ticket_search` | Structured Radar worklist search — filters by queue, state, owner, tags, and priority. Totals are honest (0.14.0): `total_known` is the exact count or null, never the page size; `total_at_least`, `coverage`, `has_more`, `next_page`, `truncated`, `pages_scanned` and `drift_suspected` say how much was read. It scans later pages up to `count_max_pages` (default 10, max 20). `expand=false` gives lean rows. A failure returns null counts, not 0. `total_count` is the real total or null, so a caller that read it as the page size should read `count` or `page_count`. |
+| `ticket_update` | Update ticket fields including group/queue move, org/customer reassignment, and pending time.. It also writes the standard work fields (work_kind, work_responsibility, rank, lane, module, milestone, release_train, responsible): each value is validated, expected_revision is required, work_revision is bumped and the write is read back. Lifecycle, resolution, acceptance, blocked, estimate and sprint fields are refused for now. |
 | `batch_update` | Apply the same updates to multiple tickets in one call. |
 | `ticket_close` | Set ticket state to closed. |
 | `ticket_complete` | Add a completion receipt article, optionally tag/anchor, and close — all in one call. |
 | `article_add` | Add an internal note or email reply to a ticket. |
-| `articles_list` | List all articles on a ticket. |
-| `ticket_tag` | Add a tag to a ticket. |
-| `ticket_untag` | Remove a tag from a ticket. Needs `ticket_id` and `tag`. |
+| `articles_list` | List the articles on a ticket (0.12.0): `limit`, `order`, `cursor`, `preview_chars`, `snapshot` and `article_id`. Zammad has no server-side paging, so paging is local. `ticket_get` takes `articles=full\|preview\|none`. |
+| `ticket_tag` | Add a tag to a ticket. Also takes `ticket_ids` (up to 40) with `tags` (up to 8), `dry_run`, and answers per ticket and per tag. A bad request is refused whole, and the call is idempotent (0.11.0). A release tag is mapped to the one canonical form; adding a different release tag to a ticket that already has one is a `conflict` and writes nothing. |
+| `ticket_untag` | Remove a tag from a ticket. Needs `ticket_id` and `tag`, or `ticket_ids` and `tags` for a bulk call. The tag is read literally, so a legacy release tag can be removed. |
 | `ticket_retag` | Replace one tag with another, for example moving a ticket between release trains. Needs `ticket_id`, `from_tag` (removed) and `tag` (added), and the two must differ. It adds `tag` first and removes `from_tag` only if the add succeeded, so a ticket never ends up with neither. The response carries `added`, `removed` and both HTTP statuses. |
-| `triage_set` | Record structured Radar triage metadata (rank, lane, sequence, blocked_by, milestone, release_train) as deterministic `radar_*` tags plus a receipt note. |
-| `triage_get` | Read triage metadata back from ticket tags and receipt notes. |
+| `triage_set` | Record structured Radar triage metadata (rank, lane, sequence, blocked_by, milestone, release_train) as deterministic `radar_*` tags plus a receipt note. It keeps exactly one tag per dimension: it adds and verifies the new one before removing the old, reads back, and reports success only when verified (0.13.0), so a failed write is `partial` or `error`. It checks rank, lane, milestone and release_train against the dictionary. On a ticket that already holds the matching typed work field it refuses a legacy value (`use_ticket_update`, nothing written; 0.22.0). `release_train=2027.1` is written as `radar_release_2027_1_0`. |
+| `triage_get` | Read triage metadata back from ticket tags and receipt notes, plus the same `work` block. |
+| `release_audit` | Read only: list tickets on each spelling of a release tag (open and closed, with page coverage) and return ready ticket_retag calls to move them to the one canonical full-version tag. |
 | `tickets_by_anchor` | Find tickets tagged with an HA slug — label, area, person, zone, company, family, or household. |
 | `ticket_link` / `ticket_unlink` | Create or remove parent/child/related links between tickets. |
 | `customer_find` / `customer_create` | Look up or register Zammad customers. |
 | `org_find` / `org_create` | Look up or create Zammad organizations. |
-| `queue_get` | List Zammad groups (queues) or saved overviews. |
+| `queue_get` | List Zammad groups (queues) or saved overviews. `include_counts` gives each queue a `ticket_count` (visible tickets in the state scope, counted by group) with `counts_known` and `counts_truncated`. |
 | `view_get` | Run a synthetic Radar worklist view (new_unassigned, open_unassigned, my_open, pending_reminder, escalating, recent_customer_reply) or return the view catalog. |
 | `workflow_context_get` | Return read-only Radar workflow metadata and permission diagnostics. |
-| `object_attribute_create` | Create a custom field on the Ticket object and run migrations to apply it. Requires admin token. |
+| `object_attribute_create` | Create a custom field (select with options, text, textarea, date, datetime, integer with a range, boolean) on a Zammad object and run migrations. Validates before any call to Zammad; `dry_run` shows the payload. Requires admin token. |
+| `object_attribute_list` / `object_attribute_get` | Read only: list the custom fields in Zammad, or one field in full. |
+| `object_attribute_update` | Change a custom field's label, active flag, position, a select's options, default, length or range. Removing an option needs `allow_remove_options`; a name, object or data type change is refused. The write needs the service admin cert at level 2; a dry run does not. |
+| `object_attribute_delete` | Delete a custom field. Needs `confirm`; without it, a preview. Same cert. A Zammad built-in and `zen_default_customer` are refused. |
+| `work_fields_plan` | Read only: compare the Radar work model's typed Ticket fields with the live Zammad and return the ready create and update calls. |
+| `work_check` | Read only: is a work-model move legal, and are typed field values valid? `work_kind`, `from_phase`, `to_phase`, `context` (the facts the rules read) and `fields`. Returns legal or not, a typed reason per broken rule, and the certs the move needs. Writes nothing. |
+| `work_move` | The only writer of lifecycle_phase, blocked, resolution and acceptance. `ticket_id`, `to_phase`, `expected_revision`, plus `reason`, `resolution`, `blocked_reason`, `blocked_next_check`, evidence references and so on. Every rule is the one `work_check` shows; the reviewer and the acceptor are the authenticated caller, never an input, and may not be the principal that implemented the work. Needs `zenos.service.work_review` (review to uat), `zenos.service.work_accept` (accept) or `zenos.service.work_approve` level 2 (adopt a ticket that never held a phase, waive acceptance). Writes the typed fields, the native state (blocked with a date is pending reminder), a `radar_work_event.v1` receipt note, and reads it back. `dry_run` shows the decision and the exact write. |
+| `work_audit` | Read only: lists tickets whose typed work values are an illegal combination (closed without a resolution, delivered without acceptance, blocked without a reason and so on). Detection only: it also catches a person editing in the Zammad UI. |
 | `tool_manifest` | Return the Lens Bus provider manifest for this tool. |
 
 **Note on ticket IDs:** `ticket_id` accepts either the display number (e.g. `10073`) or the raw Zammad DB id (e.g. `73`) — both resolve correctly.
@@ -181,6 +189,18 @@ A successful configure call connects to Zammad, writes the URL to `integrations_
 
 | Version | Change |
 |---------|--------|
+| v0.22.0 (2027.1.0) | `triage_set` and the tag modes refuse a legacy value on a ticket that already holds the matching typed work field (`use_ticket_update`). |
+| v0.21.0 | `work_move` is the only writer of lifecycle_phase, blocked, resolution and acceptance; `work_audit`; `ticket_close`, `ticket_complete` and `ticket_update state=closed` refuse on a ticket under the work model (`use_work_move`). New certs `zenos.service.work_review` (1), `work_accept` (1) and `work_approve` (2), declared and in no bundle. |
+| v0.20.0 | `ticket_update` writes the descriptive work fields through the validator. |
+| v0.19.0 | `ticket_get` and `triage_get` return a `work` block (typed, legacy or none, with a divergent list). |
+| v0.18.0 | `work_check`. The Zammad sutra answers `server_error` instead of throwing on a non-JSON reply. |
+| v0.17.0 | `radar_setup action=schema` deploys the tool's own Zammad fields: idempotent, `dry_run` plans, the apply needs `zenos.service.admin` level 2. |
+| v0.16.0 | Custom field management: `object_attribute_create`, `_list`, `_get`, `_update`, `_delete` and `work_fields_plan`. |
+| v0.15.0 | One canonical release tag with the full version, `radar_release_2027_1_0`; every spelling is mapped to it; `release_audit`. `triage_set release_train=2027.1` now writes it. |
+| v0.14.0 | `ticket_search` totals are honest (`total_known`, `coverage`); `queue_get include_counts`. |
+| v0.13.0 | `triage_set` keeps one tag per dimension and reports success only when verified. |
+| v0.12.0 | Paged article reads. |
+| v0.11.0 | Bulk `ticket_tag`, `ticket_untag` and `ticket_retag` (`ticket_ids`, up to 40). |
 | v0.6.3 (2026.12.0) | `summary` scores `not_configured` (0) when Zammad is not set up, not `servicedesk_unreachable` (3), so a house without a service desk is not nagged. |
 | v0.6.2 (2026.12.0) | `zenos.service.read` is in the `zenos_agent_advanced` bundle, with the other background-summary read certs. Only an install with this plugin has it there. |
 | v0.6.1 (2026.12.0) | `summary` drops the owner check (a household desk has no ticket owners, so it nagged every hour): `high_priority_new` (2) flags a high-priority ticket only while it is still new. |

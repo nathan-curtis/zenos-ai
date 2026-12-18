@@ -1,8 +1,10 @@
-# Zen DojoTools Print Shop — v1.0.0
+# Zen DojoTools Print Shop — v1.1.0
 
 *Household printers: paper, ink and maintenance status, 3D print status (read-only), text and image printing, and a certified `print_shop` summary*
 
 ---
+
+> **2027.1.0 (1.1.0):** a `printer_entity` you name is checked before anything is sent, and a bad one is refused, never swapped for the default printer. See [Target guard](#target-guard).
 
 > **1.0.0.** Print Shop is out of experimental. Status, printers, readiness, brief, filament and the `print_shop` component are supported. Printing still rides a HACS integration and has known limits (no PDF/binary printing; `clean` and `nozzle_check` use best-guess Epson URLs and the single cabinet `epson_ip`); see [Known Limitations](#known-limitations).
 
@@ -59,7 +61,7 @@ Without all four steps, most modes will either no-op or fail against an unconfig
 | `summary` | The `print_shop` component's seed: the 3D printer (headline, level, alarms, control, the camera's last description) and every paper printer (paper, low ink), each scored with `urgency`, `action_required` and real entity ids. Needs `zenos.media.print_status` |
 | `kfc_manifest` | Returns the `print_shop` component definition |
 | `printers` | Every printer with its `kind` (`epson_ipp`, `fdm_bambu`, `fdm_octoprint`), area, labels and companion sensor count; for a 3D printer, whether control is available. Read-only |
-| `readiness` | 3D printers only, read-only. Device checks (online, idle, no alarms, door, SD card, filament loaded and identified, camera) plus `human_checks_always_needed` (clear build plate, someone watching, filament matches the job). `can_start_remotely` needs a ready printer and control |
+| `readiness` | 3D printers only, read-only. Device checks (online, idle, no alarms, door, SD card, filament loaded and identified, camera) plus `human_checks_always_needed` (clear build plate, someone watching, filament matches the job). `can_start_remotely` is always false (this tool cannot start a 3D job); `transport_control_available` says whether the printer itself could be controlled |
 | `list_jobs` | All IPP jobs (`job_filter`: `all` \| `incomplete` \| `complete`) |
 | `clean` | Trigger a head-cleaning cycle via the printer's HTTP maintenance UI (~3 minutes) |
 | `nozzle_check` | Trigger a nozzle-check pattern via the printer's HTTP maintenance UI |
@@ -84,6 +86,22 @@ Without all four steps, most modes will either no-op or fail against an unconfig
 | `orientation` | most modes | `portrait` \| `landscape` \| `reverse-portrait` \| `reverse-landscape`, default `portrait` |
 
 `printer_entity` defaults to the `print_shop` cabinet's `epson_entity` value if not passed explicitly.
+
+### Target guard
+
+When you pass `printer_entity`, one guard runs after the gates and before any provider call. The entity must be a real printer of a provider the mode can use. Otherwise the call is refused with `side_effects: none` and an `error_code`, and it **never falls back to the configured or default IPP printer**:
+
+| `error_code` | Meaning |
+|---|---|
+| `not_found` | No such entity. |
+| `unavailable` | The printer is unavailable. |
+| `unsupported_device` | The entity is not a printer. |
+| `not_a_printer_anchor` | The entity is not a printer's own entity. |
+| `provider_not_supported` | The mode cannot use this printer's provider. |
+| `target_not_bound` | The printer is not bound to the endpoint the mode would use. |
+| `no_printer` | No printer is configured. |
+
+`clean` and `nozzle_check` accept only the cabinet printer when a target is given, because they reach it through the one saved endpoint. `status` names its `provider`, gives no default IP to a printer it does not belong to, and does not merge native counters when two printers share a model. A Bambu printer's `readiness` always reports `can_start_remotely: false` (the tool cannot start a job); `transport_control_available` keeps the printer's own capability. One physical printer reached through both IPP and a native provider is not yet fused into one identity.
 
 ---
 
@@ -159,6 +177,7 @@ zen_dojotools_print_shop:
 
 | Version | Change |
 |---|---|
+| 1.1.0 (2027.1.0) | Target guard: an explicit `printer_entity` is validated before any provider call and refused with a typed `error_code` instead of falling to the default printer. `status` names its provider. |
 | 1.0.0 | Promoted out of experimental. No behavior change from 0.6.4. |
 | 0.6.4-experimental | The component subscribes to `print_done` while `job_end_summary` is on; Postman is suggested only when `notify_on_job_end` is on; a 3D `finish` counts as done for 12 hours. |
 | 0.6.3-experimental | The `print_status` cert names its mode (`modes: ['summary']`), so a live drawer on `summary` is allowed by the cert. |

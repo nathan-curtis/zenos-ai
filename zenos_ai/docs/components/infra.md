@@ -1,8 +1,10 @@
 # ZenOS-AI Infrastructure Console
 
-**Version:** 1.10.2
+**Version:** 1.11.0
 
 > **2026.12.0 (1.9.0, 1.10.0):** the container-control codex no longer configures itself. A read or action used to write the Portainer URL when the codex was unconfigured and a `portainer_url` was passed; that first-use write is gone. An unconfigured codex answers `not_configured`, says a passed `portainer_url` was ignored, and points to the admin path (`zen_admintools_portainer_acl config_set`, Developer Tools). The Z-Wave ticket sync (`caller_id=sync_tickets`) runs only from a call no user started (the internal scheduler); a call a user or agent started gets the same read plus a typed `ticket_sync` denial and no ticket writes. Auto-resolve closes a ticket only on verified recovery: the device was in the scan, at least one diagnostic sensor was readable, and it raised no flag, so an unavailable Z-Wave integration or an empty scan never closes tickets. No new cert.
+
+> **2027.1.0 (1.11.0):** three Z-Wave mesh modes: `zwave_rebuild_node_routes`, `zwave_reinterview_node` and `zwave_rebuild_routes`. They route to [Ectoplasm](../scripts/zen_dojotools_ectoplasm_readme.md) and need Spook 6.0.0 or later. See [Mesh management](#mesh-management-modes).
 
 **File:** `dojotools/dojotools_infra.yaml`
 
@@ -132,9 +134,23 @@ Passing `caller_id=sync_tickets` additionally files/updates/closes Radar/Zammad 
 
 Devices with no diagnostic sensors enabled are invisible to `zwave_health_correlate` — run `zwave_diag_audit` first, then `zwave_diag_enable` (requires `zenos.infra.zwave_control`) to close any gaps.
 
+### Mesh management modes
+
+Three more modes on the same console, added in 1.11.0. Each only finds the device and hands the request to Ectoplasm, which holds every gate. Ectoplasm's answer comes back unchanged with `routed_via` added. Without Ectoplasm, the three answer `ectoplasm_unavailable`.
+
+| Mode | What it does | Cert level |
+|---|---|---|
+| `zwave_rebuild_node_routes` | Rebuilds the routes of one device and waits for it. | 2 |
+| `zwave_reinterview_node` | Asks one device to be interviewed again. Does not wait. | 2 |
+| `zwave_rebuild_routes` | Starts a rebuild of a whole Z-Wave network. Hours of radio work. `config_entry_id` is required, with no all-networks default. | 3 |
+
+- `container=` is a device name substring and must match exactly one device.
+- Without `confirm_action=true` the call is a preview and changes nothing.
+- On Spook older than 6.0.0 each mode answers `spook_version_required`.
+
 ### Cert: `zenos.infra.zwave_control`
 
-Gates `zwave_diag_enable` only (x-class, cert only — no live-ack tier). Grant via `persona_editor mode=cert_req_grant cert_component=zenos.infra.zwave_control` (or `zen_dojotools_identity mode=cert_list` to see current status).
+Gates `zwave_diag_enable` (level 1) and the three mesh modes (level 2 for one device, level 3 for a whole network). Cert only, no live-ack tier. Grant via `persona_editor mode=cert_req_grant cert_component=zenos.infra.zwave_control` (or `zen_dojotools_identity mode=cert_list` to see current status).
 
 ---
 
@@ -187,6 +203,7 @@ Gates `zwave_diag_enable` only (x-class, cert only — no live-ack tier). Grant 
 
 | Version | Change |
 |---|---|
+| 1.11.0 (2027.1.0) | Z-Wave mesh modes `zwave_rebuild_node_routes`, `zwave_reinterview_node` and `zwave_rebuild_routes`, routed to Ectoplasm. `zenos.infra.zwave_control` is now max level 3. New fields `config_entry_id` and `confirm_action`. |
 | 1.8.0 (2026.11.0) | HA naming: Z-Wave device lookup and device names use `device_name()`, so a name the user set wins. Name outputs carry `entity_name` and `device_name` next to the legacy `friendly_name`. |
 | 1.4.2 (2026-08-15) | d-class household-admin acknowledgment delegated to the shared `zen_dojotools_identity mode=request_live_ack` chokepoint, replacing a hand-rolled fire+poll block. Also fixed the underlying `notify_target` default — the acknowledgment path had been silently failing closed since it was first built (`mobile` was never a real dispatch target). |
 | 1.3.0 | Added `mode=log` (tail + restart/reload/error search peek) |
