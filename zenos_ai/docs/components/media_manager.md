@@ -2,7 +2,7 @@
 
 **Version:** 6.10.0
 
-> **2027.1.0 (6.10.0):** the whole-home `discover`, the room `discover` and `resolve_debug` share one read of who is in a room and what each player can do, so they cannot disagree. See [Role diagnostics](#role-diagnostics). A listen request that falls onto an announce-only player is refused `listen_not_commissioned`.
+> **2027.1.0 (6.10.0):** the whole-home `discover`, the room `discover` and `resolve_debug` share one read of who is in a room and what each player can do, so they cannot disagree. See [Role diagnostics](#role-diagnostics). A listen request that falls onto an announce-only player is refused `listen_not_commissioned`. The [Universal Media Player spec](zen_mm_universal_spec.md) is 1.3.0, with a build-and-verify guide.
 >
 > **2026.12.0 (6.6.6 to 6.9.0):** `resolve_debug` and the whole-home `discover` say what each player is and flag role conflicts, and a request for one room can no longer wake an AVR zone on another floor. See [Role diagnostics](#role-diagnostics) and [Zone-safe routing](#zone-safe-routing). When a request names an `intent` (listen, watch, announce) with no `entity_id` and no player in the room carries that intent label, the call still works through the room's fallback chain and also returns a `commissioning_advisory`: what it resolved to and how, what still works, and the safe next read (`resolve_debug` for that room and intent). It is read only and labels nothing.
 **Script:** `zen_dojotools_media_manager`
