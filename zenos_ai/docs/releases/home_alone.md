@@ -240,7 +240,7 @@ What the house does while the Boss is out. Each one is off until you turn it on,
 
 ### Security Manager
 
-- **Security Manager 5.10.0 to 5.34.3:** `coverage` (every opening the house reads and where it comes from), a night arm that asks readiness first and tries again, arming that locks the doors, readiness, temporary overrides, the activity ledger, `lens`, the Zen Security Sentry, vacuum sync, the occupied-while-away notice, dusk and dawn lighting, arrival lights, exterior covers, the appliance sentry, a camera look when a watched cover opens, the weather close on any `cover_close_signal`, and `summary` behind `zenos.security.read`. See [Security Manager](../components/security_manager.md#coverage).
+- **Security Manager 5.10.0 to 5.35.0:** `coverage` (every opening the house reads and where it comes from), a night arm that asks readiness first and tries again, arming that locks the doors, readiness, temporary overrides, the activity ledger, `lens`, the Zen Security Sentry, vacuum sync, the occupied-while-away notice, dusk and dawn lighting, arrival lights, exterior covers, the appliance sentry, a camera look when a watched cover opens, the weather close on any `cover_close_signal`, and `summary` behind `zenos.security.read`. See [Security Manager](../components/security_manager.md#coverage).
 
 ### Autovac
 
@@ -593,6 +593,8 @@ Oracle is off until you turn on decision mode, which no agent can reach. After t
 - **Security's panel, perimeter and camera components read your house.** They named one house's entities and hours. They now read by label.
 - **Cancel on the vacuum notice stops the vacuum.** It sent the vacuum home and left Away armed while it was still moving. It now stops the run through Autovac and keeps the panel at Home until the vacuum docks.
 - **`auto_arm_config` reads with no patch,** where it answered `missing_auto_arm_patch`. A patch of only numbers or booleans is accepted.
+- **Arriving home no longer disarms the alarm.** An armed Away panel disarmed itself when the home count went above zero, a false arrival included. It stays armed and runs its normal entry alert.
+- **A bare unlock no longer disarms the alarm; a named keypad code does.** With `lock_disarm_enabled` on, an exterior lock opened by a Keymaster code in a named slot disarms Home, Away or Night, and the ledger says which slot. A key, slot 0 or an unnamed slot leaves it armed. See [Disarm by code](../components/security_manager.md#disarm-by-code-5350).
 
 ### Spa Master
 

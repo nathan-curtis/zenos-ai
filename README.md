@@ -43,20 +43,20 @@ The full design record is [The Book of Friday, Volume 2](zenos_ai/docs/architect
 
 ---
 
-## What's in 2026.11.0 'This Is Spinal Tap'
+## What's in 2026.12.0 'Home Alone'
 
-*Security goes to eleven.* Tron put a badge in every agent's hands. Spinal Tap makes the badge matter and puts locks on the cabinets behind it.
+*The house looks after itself.* Spinal Tap put locks on the cabinets and a pass in every agent's hand. Home Alone is where that pays off: the house does useful things while nobody's home, every one of them on grants you approved, through gates you can read.
 
-- **The backstage pass.** An agent you haven't approved gets help and onboarding, and nothing else. [More](zenos_ai/docs/releases/spinal_tap.md#the-backstage-pass)
-- **Locks on the cabinets.** One access record per cabinet, default rules for every kind of cabinet, and built-in locks on certs and approvals. A fresh install enforces; an upgraded one audits until you switch it. [More](zenos_ai/docs/releases/spinal_tap.md#the-locks)
-- **Certs in plain words.** Every cert lives under `zenos.*`, is dated, and asks on your phone in plain language. [More](zenos_ai/docs/releases/spinal_tap.md#certs-renamed-and-readable)
-- **The background asks first.** Summaries act as a named agent, read private data only with a cert you approved, and act only through what a tool declares. [More](zenos_ai/docs/releases/spinal_tap.md#the-pipeline-gets-a-pass)
-- **Names in parts.** ZenOS follows Home Assistant's new naming model and child devices. [More](zenos_ai/docs/releases/spinal_tap.md#names-in-parts)
-- **The merch table.** Every band needs merch. Print Shop knows every printer in the house, 3D printers included, and uses nearly every part of 11: the pass, a cert for three stages, its own summary, a trigger, a live drawer, and every costly step off until you turn it on. [More](zenos_ai/docs/releases/spinal_tap.md#the-merch-table)
+- **The house looks after itself.** Security Manager tells you whether the house is ready to arm and what's in the way, locks the doors before it arms, keeps a record of what it did on its own, and, once you turn them on, lights the house at dusk, watches the garage doors and steps the alarm aside for the vacuum. [More](zenos_ai/docs/releases/home_alone.md#summary)
+- **A home has to be quick.** Room Manager does less work and does it sooner: faster room summaries, occupancy answered from your sensors, and lights the moment a door opens. [More](zenos_ai/docs/releases/home_alone.md#summary)
+- **The gates get a lifecycle.** Certificates expire and are renewed on purpose, with your approval. Location is shared only with its owner's consent. [More](zenos_ai/docs/releases/home_alone.md#summary)
+- **The tools come up to a baseline.** Each tool gets a scored summary, a read cert of its own and a background summary the agent can rely on. [More](zenos_ai/docs/releases/home_alone.md#summary)
+- **Oracle lets the house think before it spends,** and judgment is not action: acting on a decision is a separate step behind a kill switch, a cert and your approval. [More](zenos_ai/docs/releases/home_alone.md#summary)
+- **The Twelve Days of Home Alone.** Harry and Marv are back, and Friday has presents. [More](zenos_ai/docs/releases/home_alone.md#the-twelve-days-of-home-alone)
 
-**Upgrading?** Approve your agent, let Flynn run the ACL migration, and read [Read this before upgrading](zenos_ai/docs/releases/spinal_tap.md#read-this-before-upgrading) first.
+**Upgrading?** Read [Read this before upgrading](zenos_ai/docs/releases/home_alone.md#read-this-before-upgrading) first.
 
-→ [Release Notes — This Is Spinal Tap](zenos_ai/docs/releases/spinal_tap.md)
+→ [Release Notes: Home Alone](zenos_ai/docs/releases/home_alone.md)
 
 ---
 
