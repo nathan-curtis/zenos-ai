@@ -1,6 +1,9 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Security Manager
-# Version: 5.34.4
+# Version: 5.35.0
+# v5.35.0 (#101131 Sev A): the only automatic disarm is an unlock by CODE. A bare lock.unlocked (lock_unlocked trigger) no longer disarms anything: it reports not_performed_unlock_has_no_method and the panel keeps its normal entry sequence. New trigger lock_code_unlocked on Keymaster's keymaster_lock_state_changed (state unlocked): with lock_disarm_enabled on (default off) and auto_arm_enabled, a lock labeled ext_lock unlocked with code_slot_num above 0 whose slot has a name disarms armed_home, armed_away or armed_night and writes a disarmed_by_code ledger line. A key, slot 0, an unnamed slot, a non-exterior lock or any other panel state leaves the panel armed (reason not_performed_<why>). Arrival, occupancy, geofence and home-mode changes still never disarm.
+# v5.34.6 (#101131): the Night-transition cover close waits cover_night_dwell_minutes (default 5, 0 is immediate) before it closes a watched cover, so a person passing through a garage door is not met by it closing at once. The Night state trigger carries the delay as a for: and the handler reads the covers when it fires; leaving Night inside the dwell cancels it.
+# v5.34.5 (#101131 Sev A): arrival never disarms. The auto_arm_check branch that disarmed an armed_away panel on any positive home count (zone.home 0 to 1, a false arrival included) no longer calls alarm_disarm; it reports disarm: not_performed_arrival_cannot_disarm. Disarm stays its own independently authorized operation (public disarm with identity and acknowledgment, or a valid door-lock keypad code). Interim stop for the P1; the keypad-only arrival contract and the safe garage ingress are still to build per the ticket.
 # v5.34.4 (#101059): the Security Manager tool_manifest declares its real direct tool calls as dependencies (it declared none, so the toolmap reported it self_contained). Required: the FileCabinet sutra and Identity. Optional: Postman, Announce, Autovac, Camera, Room Manager and the Event Emitter (each called with continue_on_error or behind a presence check). Manifest report only; no mode, gate, read or write behavior changed.
 # v5.34.3 (#10993): indoor motion and presence sensors that read on are occupancy, not openings. The rollup counts them as open_while_armed only when the panel is armed_away or armed_vacation; in armed_home and disarmed they are dropped from the attention rows (readiness still lists them for arming), while every other open sensor, a triggered or pending panel, and any sensor whose type is not known to be motion or presence still alert. The Ninja prompt carries the same rule (a new MOTION POLICY, and the door rule now says door, window or opening contact).
 # v5.34.2 (#10675): the Security Manager rollup now declares zen_dojotools_postman as the act it may suggest, so the model is given Postman's declared act and
@@ -419,8 +422,9 @@ script:
           alarm_drives_home_mode_enabled; tag any entity in the room(s) you
           want treated as an arrival point, no hardcoded room),
           lock_disarm_enabled (bool, default false: an exterior lock
-          unlocking while armed_home auto-disarms; never auto-disarms from
-          armed_away, see the lock_unlocked branch's own comment for why),
+          (label ext_lock) unlocked with a keypad code that has a name
+          (Keymaster code_slot_num above 0) disarms armed_home, armed_away or
+          armed_night; a key, a bare unlock or any other method never does),
           cover_watch_enabled (bool, default false), cover_left_open_minutes
           (int, default 15), cover_day_policy (ask | ask_then_close | close |
           notify, default ask), cover_secure_close_enabled (bool, default
@@ -428,7 +432,8 @@ script:
           on), cover_armed_policy (same choices, default
           ask_then_close: used instead of cover_day_policy while the panel is
           armed or the home mode is Away, Night or Night-Late), cover_night_close_enabled (bool, default
-          false), cover_wind_close_enabled (bool, default false),
+          false), cover_night_dwell_minutes (default 5, 0 is immediate: how long the Night
+          transition waits before it closes a watched cover), cover_wind_close_enabled (bool, default false),
           cover_wind_policy (default ask_then_close), cover_wind_threshold
           (number, for a wind_speed sensor labeled cover_wind), appliance_sentry_enabled
           (bool, default false: tell the household when an appliance labeled appliance
@@ -2418,6 +2423,9 @@ script:
                                 cover_night_close_enabled:
                                   value: "{{ _sm_val.get('_auto_arm_config', {}).get('cover_night_close_enabled', false) | bool(false) }}"
                                   means: "Close watched covers quietly when the home mode turns Night, or when one is left open while the house sleeps; a note goes out when the house wakes. Default off."
+                                cover_night_dwell_minutes:
+                                  value: "{{ _sm_val.get('_auto_arm_config', {}).get('cover_night_dwell_minutes', 5) | int(5) }}"
+                                  means: "Minutes the house waits after the home mode turns Night before it closes a watched cover, so nobody is caught by a door closing at once. Default 5; 0 closes at once. Applies to the Night transition only."
                                 cover_camera_look_enabled:
                                   value: "{{ _sm_val.get('_auto_arm_config', {}).get('cover_camera_look_enabled', false) | bool(false) }}"
                                   means: "When a watched cover opens, every camera labeled cover_camera takes a look and what it saw goes on record (who arrived or left, any vehicle). Default off."
@@ -3951,20 +3959,70 @@ script:
                         # changed_by attribute this install's lock integration
                         # may not expose the same way. Own sub-flag, default
                         # off. --
+                        # (5.35.0, #101131) A bare unlock proves nothing: lock.unlocked carries
+                        # no method and no identity, so it NEVER disarms. The panel stays armed
+                        # and runs its normal entry sequence; the homeowner disarms at the
+                        # keypad console. The only automatic disarm is the next branch: an
+                        # unlock by CODE. --
                         - conditions: "{{ _aa_trigger == 'lock_unlocked' }}"
                           sequence:
-                            - variables:
-                                _aa_lock_will_disarm: "{{ _aa_cfg.get('lock_disarm_enabled', false) | bool(false) and _aa_panel_entity != '' and states(_aa_panel_entity) == 'armed_home' }}"
-                            - if: "{{ _aa_lock_will_disarm }}"
-                              then:
-                                - action: alarm_control_panel.alarm_disarm
-                                  target: { entity_id: "{{ _aa_panel_entity }}" }
                             - variables:
                                 result:
                                   status: ok
                                   action: auto_arm_check
                                   result: lock_unlocked_handled
-                                  disarmed: "{{ _aa_lock_will_disarm }}"
+                                  disarmed: false
+                                  reason: not_performed_unlock_has_no_method
+                        # -- Unlock by CODE -> auto-disarm (lock_disarm_enabled, default off;
+                        # needs auto_arm_enabled like every branch here). The event is
+                        # Keymaster's keymaster_lock_state_changed: code_slot_num above 0
+                        # means a keypad code opened the lock (slot 0 is a key, thumbturn,
+                        # remote or an unknown method), and the slot has a name, so the code
+                        # belongs to someone. A key unlock, a slot 0 unlock, an unnamed slot,
+                        # a lock that is not labeled ext_lock, or a panel that is not armed
+                        # home, away or night (vacation is a deliberate stance) leaves the
+                        # panel armed with its normal entry sequence. Anyone who can fire
+                        # events on the bus can forge this one; this gate is not a
+                        # preventative control against that. --
+                        - conditions: "{{ _aa_trigger == 'lock_code_unlocked' }}"
+                          sequence:
+                            - variables:
+                                _lc_ev: "{{ lock_event if (lock_event is defined and lock_event is mapping) else {} }}"
+                            - variables:
+                                _lc_eid: "{{ _lc_ev.get('entity_id', '') | string }}"
+                                _lc_slot: "{{ _lc_ev.get('code_slot_num', 0) | int(0) }}"
+                                _lc_name: "{{ (_lc_ev.get('code_slot_name', '') or '') | string | trim }}"
+                                _lc_state: "{{ _lc_ev.get('state', '') | string | lower }}"
+                                _lc_panel_state: "{{ states(_aa_panel_entity) if _aa_panel_entity != '' else '' }}"
+                            - variables:
+                                _lc_why: >-
+                                  {%- if not (_aa_cfg.get('lock_disarm_enabled', false) | bool(false)) -%}lock_disarm_enabled_off
+                                  {%- elif _lc_state != 'unlocked' -%}not_an_unlock
+                                  {%- elif _lc_eid == '' or _lc_eid not in label_entities('ext_lock') -%}not_an_exterior_lock
+                                  {%- elif _lc_slot < 1 -%}not_a_code_unlock
+                                  {%- elif _lc_name == '' -%}code_has_no_identity
+                                  {%- elif _aa_panel_entity == '' -%}no_panel
+                                  {%- elif _lc_panel_state not in ['armed_home', 'armed_away', 'armed_night'] -%}panel_not_armed_for_this
+                                  {%- else -%}ok{%- endif -%}
+                            - if: "{{ _lc_why == 'ok' }}"
+                              then:
+                                - action: alarm_control_panel.alarm_disarm
+                                  target: { entity_id: "{{ _aa_panel_entity }}" }
+                                - action: script.zen_dojotools_security_manager
+                                  continue_on_error: true
+                                  data:
+                                    action: ledger_add
+                                    ledger_kind: disarmed_by_code
+                                    ledger_source: lock_code
+                                    ledger_summary: "Disarmed from {{ _lc_panel_state }}: {{ state_attr(_lc_eid, 'friendly_name') | default(_lc_eid, true) }} was unlocked with the code in slot {{ _lc_slot }} ({{ _lc_name }})."
+                            - variables:
+                                result:
+                                  status: ok
+                                  action: auto_arm_check
+                                  result: lock_code_unlocked_handled
+                                  disarmed: "{{ _lc_why == 'ok' }}"
+                                  reason: "{{ 'code_unlock' if _lc_why == 'ok' else 'not_performed_' ~ _lc_why }}"
+                                  code_slot: "{{ _lc_slot }}"
 
                         # -- occupancy path (zone.home changed) --
                         # Departure sequence: 1min after zone.home hits 0, notify
@@ -4113,16 +4171,16 @@ script:
                                           local_presence_detected: "{{ _aa_local_presence_hi | default(false) }}"
                                 - conditions: "{{ _aa_home_count > 0 }}"
                                   sequence:
-                                    - if: "{{ _aa_panel_entity != '' and states(_aa_panel_entity) == 'armed_away' }}"
-                                      then:
-                                        - action: alarm_control_panel.alarm_disarm
-                                          target: { entity_id: "{{ _aa_panel_entity }}" }
+                                    # #101131 (Sev A): arrival (occupancy, geofence, any positive home count) is a contextual signal only and
+                                    # NEVER disarms. Disarm is its own independently authorized operation (the public disarm with its identity and
+                                    # acknowledgment checks, or a valid door-lock keypad code). The disarm that used to run here is removed: off by default.
                                     - variables:
                                         result:
                                           status: ok
                                           action: auto_arm_check
                                           result: return_sync
                                           home_count: "{{ _aa_home_count }}"
+                                          disarm: not_performed_arrival_cannot_disarm
 
             # ── ARM (x) — requires security_control cert ─────────────────────────
             - conditions: "{{ _action == 'arm' }}"
@@ -4826,6 +4884,14 @@ automation:
         target:
           label_id: ext_lock
         id: lock_unlocked
+      # Keymaster says HOW a lock was unlocked: code_slot_num above 0 is a keypad code and
+      # code_slot_name names whose it is. The only trigger that can disarm the panel
+      # (lock_disarm_enabled, default off); the handler checks the lock, slot, name and panel.
+      - trigger: event
+        event_type: keymaster_lock_state_changed
+        event_data:
+          state: unlocked
+        id: lock_code_unlocked
       # A room reads occupied, engaged or asleep for two minutes while the panel is
       # armed Away. The handler only acts when notify_occupied_while_away is on (default
       # off). expand(label_entities(...)) is used, not states() over a label result:
@@ -4938,12 +5004,20 @@ automation:
         id: cover_closed
       # cover_night_close_enabled, or a cover_armed_policy that closes on its own: close
       # silently when the home mode turns Night.
+      # The close waits cover_night_dwell_minutes (default 5) after the mode turns Night, so
+      # someone still walking through the door is not met by it closing. The mode leaving
+      # Night inside the dwell cancels it; the handler reads the covers when it fires.
       - trigger: state
         entity_id: sensor.zen_home_mode
         to: "Night"
         not_from:
         - unknown
         - unavailable
+        for:
+          minutes: >-
+            {%- set sm = (state_attr(states('sensor.zen_default_household_cabinet_resolved'), 'variables') or {}).get('security_manager', {}) -%}
+            {%- set c = ((sm.get('value', sm) if sm is mapping else {}).get('_auto_arm_config', {})) -%}
+            {{ [c.get('cover_night_dwell_minutes', 5) | int(5), 0] | max }}
         id: cover_night
       # The house woke (home mode left Night or Night-Late, or quiet hours ended): send
       # the note saved by a close made while it slept.
@@ -5037,6 +5111,7 @@ automation:
           action: auto_arm_check
           auto_arm_trigger: "{{ trigger.id }}"
           cover_ack: "{{ trigger.event.data.event if trigger.id == 'cover_ack' else {} }}"
+          lock_event: "{{ trigger.event.data if trigger.id == 'lock_code_unlocked' else {} }}"
           auto_arm_entity: "{{ ((trigger.entity_id | default('', true)) | string) if trigger.id == 'arrival_home' else '' }}"
           auto_arm_vac_cancelled: "{{ (trigger.event.data.event.get('cancelled', false) | bool(false)) if trigger.id == 'vac_docked' else false }}"
           override_kind: "{{ (trigger.event.data.event.get('override', {}).get('kind', '')) if trigger.id == 'override_expired' else '' }}"

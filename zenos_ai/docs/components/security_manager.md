@@ -1,6 +1,6 @@
 # ZenOS-AI Security Manager
 
-**Version:** 5.34.4
+**Version:** 5.35.0
 
 > **2026.12.0 (5.34.3):** indoor motion and presence sensors that read on are occupancy, not openings. The rollup counts them as `open_while_armed` only when the panel is `armed_away` or `armed_vacation`; in `armed_home` and `disarmed` they are dropped from the attention rows (readiness still lists them for arming). Every other open sensor, a triggered or pending panel, and any sensor whose type isn't known to be motion or presence still alert. The Ninja prompt carries the same rule.
 
@@ -141,6 +141,10 @@ Only the landing lights that were off are turned on, and the record of exactly t
 
 It prepares only. It never touches the alarm panel, and presence never disarms it.
 
+### Disarm by code (5.35.0)
+
+Presence, arrival, geofence, a bare unlock and a key unlock never disarm the panel: it stays armed and runs its normal entry alert, and the homeowner disarms at the keypad console. The one automatic disarm is an unlock by **code**, and it is opt-in: `lock_disarm_enabled` (off by default, with `auto_arm_enabled` on). The signal is Keymaster's `keymaster_lock_state_changed` event. The lock must be labeled `ext_lock`, `code_slot_num` must be above 0 (slot 0 is a key, thumbturn, remote or an unknown method) and the slot must have a name, so the code belongs to someone. It disarms `armed_home`, `armed_away` or `armed_night` and writes a `disarmed_by_code` ledger line naming the slot. Anything else reports `not_performed_<reason>` and leaves the panel alone. Anyone who can fire events on the Home Assistant bus can forge the event; this is not a preventative control against that. Explicit `disarm` through the tool stays its own operation (cert plus live ack).
+
 ### Exterior covers (5.23.0)
 
 The garage family, by label. **Watched covers** are every cover labeled `secure_on_arm` (the covers the house already closes when it arms Away) and every cover labeled `exterior` with device class `garage`, `gate` or `door`. All settings are in `auto_arm_config` and all are off by default. A cover's own obstruction sensing is the door's job; the policies below are the household's call.
@@ -152,6 +156,7 @@ The garage family, by label. **Watched covers** are every cover labeled `secure_
 | `cover_secure_close_enabled` | on | (5.25.1) The secure-stance close handler, acting only while `cover_watch_enabled` is on. On: `cover_armed_policy` applies in a secure stance, and a cover left open while the house sleeps, or still open at the Night transition, closes quietly. Off: a secure stance uses `cover_day_policy`, and nothing closes overnight unless `cover_night_close_enabled` is on. |
 | `cover_armed_policy` | `ask_then_close` | (5.25.0) With `cover_secure_close_enabled` on, used instead of `cover_day_policy` in a **secure stance**: the alarm panel armed in any mode, or the home mode Away, Night or Night-Late. The same four choices. While the house sleeps, `ask_then_close` and `close` close quietly with a note on waking, and the Night transition closes an open cover the same way. `auto_arm_config` shows `secure_stance_now`. |
 | `cover_night_close_enabled` | off | Close quietly when the home mode turns Night, or when one is left open while the house sleeps. A note goes out when the house wakes. |
+| `cover_night_dwell_minutes` | 5 | (5.34.6) How long the house waits after the home mode turns Night before it closes a watched cover, so nobody is caught by a door closing at once. `0` closes immediately. The mode leaving Night inside the wait cancels the close. |
 | `cover_wind_close_enabled` | off | The weather close: act on bad weather lasting five minutes with a watched cover open, by `cover_wind_policy` (default `ask_then_close`). |
 | `cover_wind_threshold` | 50 mph / 80 | For a `wind_speed` sensor labeled `cover_wind`. |
 | `cover_camera_look_enabled` | off | (5.27.0) When a watched cover opens, every camera labeled `cover_camera` takes a look through the camera tool, so who arrived or left is on record. |
