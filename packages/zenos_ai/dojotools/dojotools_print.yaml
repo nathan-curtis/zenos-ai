@@ -1,6 +1,7 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Print Shop
-# Version: 1.0.1
+# Version: 1.1.0
+# v1.1.0 (#101020): one target guard after the gates and before any provider call. An explicit printer_entity must be a real printer of a provider the mode can use, or the call is a typed refusal (not_found, unavailable, unsupported_device, not_a_printer_anchor, provider_not_supported, target_not_bound, no_printer) with side_effects none; it never falls back to the configured or default IPP printer. clean and nozzle_check accept only the cabinet printer (they reach it through the one saved endpoint). status names its provider, assigns no default IP to a target it does not belong to, and does not merge native counters when two printers share a model. Bambu readiness: can_start_remotely is always false (the tool cannot start a job); transport_control_available keeps the printer capability.
 # v1.0.1 (#10786): optional-plugin calls are guarded with if/then instead of enabled:, so the tool loads on HA 2026.10.4.
 # v1.0.0: Print Shop is promoted out of experimental. No behaviour change from
 #   0.6.4; the tool description, manifest summary and help no longer say
@@ -238,7 +239,7 @@ script:
               - complete
       printer_entity:
         name: Printer Entity
-        description: "entity_id of IPP sensor. Defaults to print_shop cabinet value."
+        description: "entity_id of the printer to use (from mode=printers). Defaults to the print_shop cabinet printer. An entity that is not a usable printer is refused with a typed error; it never falls back to another printer."
         required: false
         selector:
           text:
@@ -284,7 +285,7 @@ script:
             status: ok
             tool: zen_dojotools_print_shop
             display_name: Print Shop
-            version: 1.0.1
+            version: 1.1.0
             tier: dojotools
             required_labels: ['dojotools']
             optional_labels: ['printer']
@@ -520,7 +521,9 @@ script:
                 'checks': checks,
                 'control_available': ctrl,
                 'control_reason': reason,
-                'can_start_remotely': ready and ctrl,
+                'can_start_remotely': false,
+                'remote_start_note': 'This tool only reads 3D printers; it cannot start a job, and the human checks below always remain.',
+                'transport_control_available': ready and ctrl,
                 'human_checks_always_needed': [
                   'The build plate is clear and the right plate is installed.',
                   'Someone can watch the print and stop it.',
@@ -644,6 +647,70 @@ script:
                   cert_component: "{{ _ps_req_cert }}"
                   cert_level: 1
                 caller_token: "{{ caller_token | default('') }}"
+
+    # TARGET GUARD (#101020). The printer a call acts on is resolved ONCE, here, after the onboarding and cert gates and before any
+    # provider is touched. An explicit printer_entity must be a real printer of a provider the mode can use; anything else is a typed
+    # refusal (not_found, unavailable, unsupported_device, not_a_printer_anchor, provider_not_supported, target_not_bound, no_printer)
+    # and NEVER falls back to the configured or default IPP target. A refusal sets final_response, so nothing below runs: no raster,
+    # no IPP job, no REST call. clean and nozzle_check reach the printer through the one endpoint in the cabinet (epson_ip), so they
+    # accept only the cabinet's own printer until that call can be bound to a target.
+    - variables:
+        _tg_json: >-
+          {%- set tmodes = ['status', 'readiness', 'filament', 'brief', 'summary', 'test_page', 'print_text', 'print_image', 'list_jobs', 'clean', 'nozzle_check'] -%}
+          {%- set ippm = ['test_page', 'print_text', 'print_image', 'list_jobs', 'clean', 'nozzle_check'] -%}
+          {%- set ex = ((printer_entity | default('', true)) | string | trim) -%}
+          {%- set explicit = ex != '' -%}
+          {%- set t = ex if explicit else ((_printer_entity | string | trim) if _mode not in ['brief', 'readiness', 'filament', 'summary', 'clean', 'nozzle_check'] else '') -%}
+          {%- set cfg = ((_ps.get('epson_entity', '') if _ps is mapping else '') | string | trim) -%}
+          {%- set r = namespace(refuse=false, code='', why='', prov='none', exists=false, st='') -%}
+          {%- if _mode not in tmodes -%}
+          {%- elif t == '' -%}
+            {%- if _mode in ippm and _mode not in ['clean', 'nozzle_check'] -%}{%- set r.refuse = true -%}{%- set r.code = 'no_printer' -%}{%- set r.why = 'No printer could be resolved. Pass printer_entity from mode=printers, label a printer sensor printer, or run mode=configure.' -%}{%- endif -%}
+          {%- else -%}
+            {%- set r.exists = (expand(t) | length) > 0 -%}
+            {%- set r.st = states(t) if r.exists else '' -%}
+            {%- if r.exists -%}
+              {%- if t in integration_entities('ipp') and state_attr(t, 'uri_supported') is not none -%}{%- set r.prov = 'ipp' -%}
+              {%- elif t in integration_entities('bambu_lab') -%}
+                {%- set r.prov = 'bambu' if (((entity_name(t) if entity_name is defined else '') or '') | lower | trim) == 'print status' else 'bambu_other' -%}
+              {%- elif t in integration_entities('octoprint') -%}{%- set r.prov = 'octoprint' -%}
+              {%- elif t in integration_entities('epson_workforce') -%}{%- set r.prov = 'epson_workforce' -%}
+              {%- endif -%}
+            {%- endif -%}
+            {%- if not r.exists -%}
+              {%- set r.refuse = true -%}{%- set r.code = 'not_found' -%}{%- set r.why = t ~ ' is not an entity in this home.' -%}
+            {%- elif r.st == 'unavailable' -%}
+              {%- set r.refuse = true -%}{%- set r.code = 'unavailable' -%}{%- set r.why = t ~ ' is unavailable right now, so it was not used.' -%}
+            {%- elif r.prov == 'none' -%}
+              {%- set r.refuse = true -%}{%- set r.code = 'unsupported_device' -%}{%- set r.why = t ~ ' is not a printer this tool can use (it is not an IPP, Bambu Lab, OctoPrint or Epson printer entity).' -%}
+            {%- elif r.prov == 'bambu_other' -%}
+              {%- set r.refuse = true -%}{%- set r.code = 'not_a_printer_anchor' -%}{%- set r.why = t ~ ' belongs to a Bambu Lab printer but is not its Print Status sensor. Pass the Print Status sensor from mode=printers.' -%}
+            {%- elif _mode in ippm and r.prov != 'ipp' -%}
+              {%- set r.refuse = true -%}{%- set r.code = 'provider_not_supported' -%}{%- set r.why = _mode ~ ' needs a paper (IPP) printer; ' ~ t ~ ' is a ' ~ r.prov ~ ' printer.' -%}
+            {%- elif _mode in ['clean', 'nozzle_check'] and (cfg == '' or t != cfg) -%}
+              {%- set r.refuse = true -%}{%- set r.code = 'target_not_bound' -%}{%- set r.why = _mode ~ ' reaches the printer through the one endpoint saved in the print_shop drawer, so it cannot be aimed at ' ~ t ~ ' and was not run.' -%}
+            {%- endif -%}
+          {%- endif -%}
+          {{ {'refuse': r.refuse, 'code': r.code, 'why': r.why, 'provider': r.prov, 'exists': r.exists, 'state': r.st, 'target': t, 'explicit': explicit} | tojson }}
+    - variables:
+        _tg: "{{ _tg_json | from_json({'refuse': false, 'provider': 'none'}) }}"
+    - if: "{{ final_response is not defined and _tg.refuse }}"
+      then:
+        - variables:
+            final_response:
+              status: error
+              mode: "{{ _mode }}"
+              error_code: "{{ _tg.code }}"
+              reason: "guarded: {{ _tg.why }}"
+              message: "{{ _tg.why }}"
+              printer_entity: "{{ _tg.target if _tg.target != '' else none }}"
+              evidence:
+                entity_exists: "{{ _tg.exists }}"
+                state: "{{ _tg.state if _tg.state != '' else none }}"
+                provider: "{{ _tg.provider if _tg.provider != 'none' else none }}"
+              side_effects: none
+              next_step: "mode=printers lists every printer this tool can use; pass one as printer_entity. Nothing was printed, cleaned or sent."
+              caller_token: "{{ caller_token | default('') }}"
 
     - if: "{{ final_response is not defined }}"
       then:
@@ -829,6 +896,7 @@ script:
                   control_available: "{{ _bl.readiness.control_available }}"
                   control_reason: "{{ _bl.readiness.control_reason }}"
                   can_start_remotely: "{{ _bl.readiness.can_start_remotely }}"
+                  transport_control_available: "{{ _bl.readiness.transport_control_available }}"
                   human_checks_always_needed: "{{ _bl.readiness.human_checks_always_needed }}"
                   note: "A printer that looks ready is not safe to start remotely: the sensors cannot see an empty build plate or who is watching."
 
@@ -1191,7 +1259,18 @@ script:
                       {%- endif -%}
                     {%- endif -%}
                   {%- endfor -%}
+                  {#- Native (epson_workforce) sensors are matched to this printer by model only. Two printers of the same model cannot be told apart
+                      that way, so with a duplicate model nothing is merged and the answer says so (never merge a printer with another's counters). -#}
+                  {%- set dup = namespace(n=0, seen=[]) -%}
                   {%- if model != '' -%}
+                    {%- for e2 in integration_entities('ipp') if e2.startswith('sensor.') and state_attr(e2, 'uri_supported') is not none -%}
+                      {%- set d2 = device_id(e2) -%}
+                      {%- if d2 and d2 not in dup.seen and ((device_attr(d2, 'model') or '') | lower | replace(' series', '') | trim) == model -%}
+                        {%- set dup.seen = dup.seen + [d2] -%}{%- set dup.n = dup.n + 1 -%}
+                      {%- endif -%}
+                    {%- endfor -%}
+                  {%- endif -%}
+                  {%- if model != '' and dup.n <= 1 -%}
                     {%- for e in integration_entities('epson_workforce') -%}
                       {%- if model in ((device_attr(device_id(e), 'model') or '') | lower) -%}
                         {%- set ns.wf_n = ns.wf_n + 1 -%}
@@ -1240,7 +1319,8 @@ script:
                     'reason': reason,
                     'paper_empty': ('media-empty' in reason or 'media-needed' in reason),
                     'ink_source': 'ipp' if ns.ipp else ('epson_workforce' if ns.wf else 'none'),
-                    'telemetry_sensors': ns.wf_n
+                    'telemetry_sensors': ns.wf_n,
+                    'native_merge': 'ambiguous_duplicate_model' if dup.n > 1 else 'by_model'
                   } | tojson }}
             - variables:
                 _pr: "{{ _pr_json | from_json({}) }}"
@@ -1260,7 +1340,12 @@ script:
                       printer_entity: "{{ _printer_entity }}"
                       printer_state: "{{ states(_printer_entity) }}"
                       printer_name: "{{ ((([device_name(_printer_entity) if device_id(_printer_entity) else '', entity_name(_printer_entity)] | select | unique | join(' ')) if entity_name is defined else '') or (state_attr(_printer_entity, 'friendly_name') | default(_printer_entity))) }}"
-                      printer_ip: "{{ _pr.ip if _pr.ip != '' else _ps.get('epson_ip', 'not configured') }}"
+                      provider: "{{ _tg.provider if _tg.provider != 'none' else 'ipp' }}"
+                      printer_ip: >-
+                        {%- if _pr.ip != '' -%}{{ _pr.ip }}
+                        {%- elif _tg.provider == 'epson_workforce' -%}{{ none }}
+                        {%- elif (not _tg.explicit) or ((_ps.get('epson_entity', '') | string) in ['', _printer_entity]) -%}{{ _ps.get('epson_ip', 'not configured') }}
+                        {%- else -%}{{ none }}{%- endif -%}
                       paper_empty: "{{ _pr.paper_empty }}"
                       state_reason: "{{ _pr.reason if _pr.reason not in ['', 'None'] else none }}"
                       ink: "{{ _pr.ink }}"
@@ -1268,9 +1353,9 @@ script:
                       maintenance: "{{ _pr.maintenance }}"
                       uptime_secs: "{{ _pr.uptime }}"
                       sources:
-                        state: ipp
+                        state: "{{ _tg.provider if _tg.provider in ['ipp', 'epson_workforce'] else 'ipp' }}"
                         ink: "{{ _pr.ink_source }}"
-                        maintenance: "{{ 'epson_workforce' if _pr.telemetry_sensors > 0 else 'not available' }}"
+                        maintenance: "{{ 'epson_workforce' if _pr.telemetry_sensors > 0 else ('ambiguous: two printers share this model, native counters were not merged' if _pr.native_merge == 'ambiguous_duplicate_model' else 'not available') }}"
                         telemetry_sensors: "{{ _pr.telemetry_sensors }}"
 
         # ── printers ─────────────────────────────────────────────────────────────
@@ -1503,7 +1588,7 @@ script:
                   status: help
                   message: "{{ _ps_help_message }}"
                   mode: help
-                  version: "1.0.1"
+                  version: "1.1.0"
                   modes: "{{ _ps_modes }}"
                   modes_full:
                     configure: "Seed print_shop cabinet. Fields: epson_ip, epson_entity, and the 3D job-end steps, each off by default: job_end_camera_look (one vision call), job_end_summary (one summarizer call), notify_on_job_end (a Postman push)."

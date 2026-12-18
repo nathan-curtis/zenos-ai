@@ -254,6 +254,21 @@ trigger:
     event_type: zen_room_refresh
     event_data:
       room: !input room
+  # CHILD BRIDGE DEADLINE (#10663, moved here by #101100). _child_occ_hi keeps a just-released child
+  # counting as occupying for _bridge_s (8 s) so the parent does not flash Vacant before the compensating
+  # timer lands. Nothing re-renders the parent when that window ends, so this re-renders it: 9 s after a
+  # child settles in vacant or paused. HA owns the timing; no run sleeps (the dispatcher used to hold one
+  # of its 30 parallel slots for 9 s per child release to send zen_room_refresh). Not an evidence trigger,
+  # and it must never release a manual override (see _override_release_now). No children = no entities =
+  # never fires.
+  - trigger: state
+    id: child_bridge
+    entity_id: !input child_rooms
+    to:
+      - vacant
+      - paused
+    for:
+      seconds: 9
   - trigger: homeassistant
     event: start
   # PURPOSE-TRIGGER + LABEL TARGET -- the long-term direction is reducing
@@ -736,7 +751,15 @@ variables:
   # after this point) would reflect it correctly.
   _asleep_hold_ent: "{{ (label_entities('asleep_hold') | intersect(_room_ents) | list | first) | default('', true) }}"
   _asleep_hold_hi: "{{ _asleep_hold_ent != '' and is_state(_asleep_hold_ent, 'on') }}"
-  _direct_asleep_hi: "{{ (not _autosleep_disabled) and _asleep_window_effective and (_asleep_source_ents | map('states') | select('eq','on') | list | count) > 0 }}"
+  # SLEEP WINDOW STARTS SLEEP, IT DOES NOT END IT: the night to wake window gates a room ENTERING asleep from a
+  # sleep sensor (a bed read at 10 am is not sleep). A room that is already asleep and still has a sleep sensor on stays
+  # asleep when the window closes: only a sensor reading off ends it, so a room is never
+  # dropped to occupied then vacant with the bed still occupied.
+  # `this` is not valid in this shared variables block (see the note at _self_entity_id), so the sensor finds itself the
+  # same way: its zen_room_state label inside this room, else the friendly_name slug. A missing or unknown state is not asleep.
+  _was_asleep: >-
+    {{ states((label_entities('zen_room_state') | intersect(_room_ents) | select('match', 'sensor\.') | list | first) | default('sensor.' ~ (friendly_name | slugify), true)) == 'asleep' }}
+  _direct_asleep_hi: "{{ (not _autosleep_disabled) and (_asleep_window_effective or _was_asleep) and (_asleep_source_ents | map('states') | select('eq','on') | list | count) > 0 }}"
   _occ_hi: "{{ _direct_occ_hi or _occupied_timer_holding }}"
   # HOLD — "fridge door mode". Pure live gate, NOT timer-backed —
   # deliberately never arms room_timer. While ANY hold-labeled entity
@@ -750,7 +773,12 @@ variables:
   # etc — those tiers are checked first in the cascade below, so an open
   # door never demotes a higher-priority state, only floors a lower one.
   _hold_hi: "{{ (_hold_ents | map('states') | select('in',['on','open']) | list | count) > 0 }}"
-  _asleep_hi: "{{ _direct_asleep_hi or _asleep_timer_holding or _asleep_hold_hi }}"
+  # SLEEP RELEASE: the asleep timer is the grace for a sensor that stops reporting (unknown/unavailable),
+  # NOT a hold of its own. The moment a sleep sensor in the room reads off and none reads on, the timer no longer
+  # holds the room asleep: getting out of bed ends sleep. A nap (nap_latch on) is the one case the timer holds by
+  # itself. unknown/unavailable is not a release.
+  _asleep_source_released: "{{ (_asleep_source_ents | map('states') | select('eq','off') | list | count) > 0 and (_asleep_source_ents | map('states') | select('eq','on') | list | count) == 0 }}"
+  _asleep_hi: "{{ _direct_asleep_hi or (_asleep_timer_holding and (not _asleep_source_released or (_nap_latch != '' and is_state(_nap_latch, 'on')))) or _asleep_hold_hi }}"
   _emergency_hi: "{{ _emergency_latch != '' and is_state(_emergency_latch, 'on') }}"
   # Redefined 2026-08-16 to check the cabinet-backed override (see
   # _room_control_cab_value above) ahead of the legacy entity -- same
@@ -1141,6 +1169,7 @@ variables:
     {{ _manual_override_hi
        and _manual_override_value != 'paused'
        and not (trigger.platform == 'event' and trigger.event.event_type == 'zen_room_refresh')
+       and trigger.id != 'child_bridge'
        and trigger.platform != 'homeassistant' }}
   # Off is off, same as REFLEX's own reflex_enable gate -- but only for
   # AUTOMATIC evidence-driven resolution (emergency/paused detection,

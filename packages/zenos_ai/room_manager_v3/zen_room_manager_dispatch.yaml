@@ -1,5 +1,57 @@
 ###############################################################################
-# ZenOS Room Manager v3 -- Consolidated Dispatcher (2026-08-07, rev 15)
+# ZenOS Room Manager v3 -- Consolidated Dispatcher (2026-08-07, rev 24)
+#
+# REV 24: motion during sleep goes to the nightlight, it never cancels sleep. The motion branch and the
+#   wasp door branch cancelled the room timer whenever the room was held, and a room resolving asleep counts as held, so
+#   motion cancelled the asleep timer with the bed still occupied. Both cancels now skip a timer whose class
+#   is asleep. (The room_state blueprint also stops the wake-time window from ending sleep while a sleep sensor reads on.)
+#
+# REV 23: a sleep sensor clearing ends sleep. A new purpose trigger (occupancy.cleared on the asleep and
+#   bed_occupancy labels, id sig_end) feeds a signal_dispatch end branch: when no sleep sensor in the room reads on, at
+#   least one reads off, the room's timer class is asleep, and it is not a nap or an asleep_hold, the room hands off to
+#   Occupied exactly as the asleep timer's own expiry does (class occupied, occupied duration). The room_state blueprint
+#   stops letting the asleep timer hold the room on the same condition (_asleep_source_released). unknown/unavailable is
+#   not a release (the timer stays the grace for a sensor that stops reporting). Before this, only the sensor's start edge
+#   was handled, so the 8 hour timer held the room asleep after the person got up.
+#
+# REV 22 (#101100): the child bridge deadline no longer sleeps in this dispatcher. The last step of the room_state_changed
+#   branch used to wait 9 s and then fire zen_room_refresh for the parent, holding one of the 30 parallel slots for every
+#   child release (the same failure class as #10659). The room_state blueprint now has a state trigger (id child_bridge)
+#   on child_rooms, to vacant or paused for 9 s, that re-renders the parent when the 8 s bridge window ends; it does not
+#   release a manual override. What happens to the parent is unchanged; only who waits changed.
+#
+# REV 21 (#101117): the TV sleep timer's length. The room's tv_sleep_minutes number still wins when one exists; otherwise the
+#   timer's own configured duration is the default (a timer deployed by Room Manager timer_commission carries one; a
+#   YAML-declared timer is at 0 and cannot be edited), and only a timer left at 0 falls back to 20 minutes (the old
+#   hard-coded value).
+#
+# REV 20 (#101117): the nightlight motion step always asks ZenLux nightlight_scene_sync, also when the room has
+#   no scene_nightlight scene: the room's nightlight may be a lighting snapshot (Spook 6.0.0+, nightlight_<room>).
+#   ZenLux answers no_scene_wired when it has neither and nothing fires. The timer still starts either way.
+#
+# REV 19 (#101117): when a room's nightlight timer ends, after the asleep scene is re-fired, the dispatch calls
+#   ZenLux nightlight_end, which turns off the lights the nightlight scene set that the room's current scene does
+#   not (a light in another room is left on while that room is in use). This ends a nightlight whose light lives in
+#   another room, such as a bathroom light that is a bedroom's nightlight. Nothing is turned on; the step
+#   runs even when the room has no asleep scene.
+#
+# REV 18 (#101117): the nightlight is one scene per room, picked with the shared rm_reflex_scene helper
+#   (no daypart), and the nightlight timer runs as long as the occupied timer would: the room's
+#   occupied_minutes entity, else the default. That default now lives in ONE place
+#   (rm_occupied_minutes / rm_occupied_duration in room_manager_helpers.jinja) and every timer that
+#   follows the occupied timer (occupied, engaged = twice, nightlight) reads it, so changing it moves
+#   them together. It used to be written out in eleven places. The default is still 10 minutes.
+#
+# REV 17 (#101117): the REFLEX scene is picked once, by the shared rm_reflex_scene helper
+#   (room_manager_helpers.jinja), the same rule ZenLux reflex_sync and the reflex_wire
+#   matrix use. The REFLEX event branch no longer carries its own copy of that rule (six
+#   variable steps), and the daypart reconcile no longer calls reflex_wire for a whole
+#   matrix per room. What fires is unchanged; a home mode that is not one of the six
+#   daypart labels is now treated as no daypart, as ZenLux always did.
+#
+# REV 16 (#101101): the TV sleep-timer power-off calls each target on its own, with
+#   continue_on_error, so one endpoint that cannot turn off (HEOS soundbar, a speaker
+#   UMP) no longer aborts the dispatch before the other targets and the asleep timer.
 #
 # REV 15 (#10785): closing the last tracked door no longer cancels the room
 #   timer on a prediction. The timer is cancelled only once the room sensor
@@ -312,10 +364,58 @@ script:
                                   entity_id: "{{ _room_timer }}"
                                 data:
                                   duration: >-
-                                    {%- set _base = (states(_occupied_minutes) | int) if (_occupied_minutes != '' and states(_occupied_minutes) not in ['unknown','unavailable']) else 10 -%}
+                                    {%- from 'zenos_ai/room_manager_helpers.jinja' import rm_occupied_minutes -%}{%- set _base = rm_occupied_minutes(_occupied_minutes) | int -%}
                                     {%- set _default_engaged = [_base * 2, 120] | min -%}
                                     {%- set _min = (states(_engaged_minutes) | int) if (_engaged_minutes != '' and states(_engaged_minutes) not in ['unknown','unavailable']) else _default_engaged -%}
                                     {{ '%02d:%02d:00' | format(_min // 60, _min % 60) }}
+                      # SLEEP RELEASE (rev 23): a sleep sensor (asleep / bed_occupancy label) clearing
+                      # ends sleep. The 8 hour asleep timer is only the grace for a sensor that stops reporting; it
+                      # never holds a room by itself once a sensor says off. When no sleep sensor in the room is on
+                      # and at least one reads off, a room whose timer class is asleep (and that is not a nap, nor
+                      # held by an asleep_hold) hands off to Occupied exactly as the asleep timer's own expiry does
+                      # (class occupied, the occupied duration), so the next motion gets its normal grace.
+                      # unknown / unavailable is not a release. The room_state blueprint stops treating the timer as
+                      # a hold on the same condition (_asleep_source_released).
+                      - conditions: "{{ ('asleep' in _ent_labels or 'bed_occupancy' in _ent_labels) and edge == 'end' }}"
+                        sequence:
+                          - variables:
+                              _room_timer: "{{ (label_entities('room_timer') | intersect(_room_ents) | list | first) | default('', true) }}"
+                              _rtc_hh: "{{ (label_entities('Zen Household Cabinet') | select('match', 'sensor\\.') | list | first) | default('', true) }}"
+                              _occupied_minutes: "{{ (label_entities('occupied_minutes') | intersect(_room_ents) | list | first) | default('', true) }}"
+                              _nap_latch: "{{ (label_entities('nap_latch') | intersect(_room_ents) | list | first) | default('', true) }}"
+                              _sr_srcs: "{{ (label_entities('asleep') + label_entities('bed_occupancy')) | unique | list | intersect(_room_ents) }}"
+                              _sr_any_on: "{{ (_sr_srcs | map('states') | select('eq','on') | list | count) > 0 }}"
+                              _sr_any_off: "{{ (_sr_srcs | map('states') | select('eq','off') | list | count) > 0 }}"
+                              _sr_state_ent: "{{ (label_entities('zen_room_state') | intersect(_room_ents) | list | first) | default('', true) }}"
+                              _sr_hold_active: "{{ state_attr(_sr_state_ent, 'asleep_hold_active') if _sr_state_ent != '' else none }}"
+                          - variables:
+                              _current_class: >-
+                                {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+                                {%- set t = CABS.cabinet_drawer_value_mounted(_rtc_hh, 'room_topology') | from_json if _rtc_hh != '' else {} -%}
+                                {%- set _pk = (CABS.cabinet_drawer_value_mounted(_rtc_hh, 'room_timer_class/' ~ _room, none) | from_json(none)) if _rtc_hh != '' else none -%}
+                                {{ _pk if _pk is string else (t.get(_room, {}).get('room_timer_class', '') if t is mapping else '') }}
+                          - if: >-
+                              {{ _room_timer != '' and _rtc_hh != '' and _current_class == 'asleep'
+                                 and states(_room_timer) in ['active', 'paused']
+                                 and _sr_any_off and not _sr_any_on
+                                 and _sr_hold_active != true
+                                 and not (_nap_latch != '' and is_state(_nap_latch, 'on')) }}
+                            then:
+                              # #10666: per-room key, no whole-topology read-modify-write
+                              - action: script.zen_sutra_filecabinet
+                                data:
+                                  mode: upsert
+                                  write_mode: replace
+                                  volume_entity_id: "{{ _rtc_hh }}"
+                                  path: "room_timer_class/{{ _room }}"
+                                  title: "{{ _room }}"
+                                  value: "{{ ('occupied') | tojson }}"
+                              - action: timer.start
+                                target:
+                                  entity_id: "{{ _room_timer }}"
+                                data:
+                                  duration: >-
+                                    {%- from 'zenos_ai/room_manager_helpers.jinja' import rm_occupied_duration -%}{{- rm_occupied_duration(_occupied_minutes) -}}
                       - conditions: "{{ ('motion' in _ent_labels or 'occupied' in _ent_labels) and edge == 'start' }}"
                         sequence:
                           - variables:
@@ -409,7 +509,11 @@ script:
                                   value: "{{ ('') | tojson }}"
                           - if: "{{ _room_currently_held }}"
                             then:
-                              - if: "{{ _room_timer != '' and states(_room_timer) in ['active', 'paused'] }}"
+                              # Motion in a room that is ASLEEP never touches the asleep timer (motion
+                              # cancelled it and woke the room with the bed still occupied). Motion during sleep goes to the
+                              # nightlight (nightlight_motion, own trigger id), not to the sleep clock. Only a timer that is
+                              # not the asleep class is cancelled here (a hold covers the room instead).
+                              - if: "{{ _room_timer != '' and states(_room_timer) in ['active', 'paused'] and _current_class != 'asleep' }}"
                                 then:
                                   - action: timer.cancel
                                     target:
@@ -432,7 +536,7 @@ script:
                                       entity_id: "{{ _room_timer }}"
                                     data:
                                       duration: >-
-                                        {{ '00:%02d:00' | format(states(_occupied_minutes) | int) if _occupied_minutes != '' and states(_occupied_minutes) not in ['unknown','unavailable'] else '00:10:00' }}
+                                        {%- from 'zenos_ai/room_manager_helpers.jinja' import rm_occupied_duration -%}{{- rm_occupied_duration(_occupied_minutes) -}}
                               # A room already Engaged got no restart from a
                               # motion trigger, only from its own
                               # media-player start edges. Motion confirming
@@ -447,7 +551,7 @@ script:
                                   - variables:
                                       _engaged_minutes: "{{ (label_entities('engaged_minutes') | intersect(_room_ents) | list | first) | default('', true) }}"
                                       _engaged_duration: >-
-                                        {%- set _base = (states(_occupied_minutes) | int) if (_occupied_minutes != '' and states(_occupied_minutes) not in ['unknown','unavailable']) else 10 -%}
+                                        {%- from 'zenos_ai/room_manager_helpers.jinja' import rm_occupied_minutes -%}{%- set _base = rm_occupied_minutes(_occupied_minutes) | int -%}
                                         {%- set _default_engaged = [_base * 2, 120] | min -%}
                                         {%- set _min = (states(_engaged_minutes) | int) if (_engaged_minutes != '' and states(_engaged_minutes) not in ['unknown','unavailable']) else _default_engaged -%}
                                         {{ '%02d:%02d:00' | format(_min // 60, _min % 60) }}
@@ -583,7 +687,8 @@ script:
                               - if: >-
                                   {{ state_attr(_room_state_ent, 'wasp_flag_active') == true
                                      and (_wasp_door_ents | map('states') | select('in', ['off','closed']) | list | count) == (_wasp_door_ents | count)
-                                     and _room_timer != '' and states(_room_timer) in ['active', 'paused'] }}
+                                     and _room_timer != '' and states(_room_timer) in ['active', 'paused']
+                                     and _current_class != 'asleep' }}
                                 then:
                                   - action: timer.cancel
                                     target:
@@ -612,7 +717,7 @@ script:
                                   entity_id: "{{ _room_timer }}"
                                 data:
                                   duration: >-
-                                    {{ '00:%02d:00' | format(states(_occupied_minutes) | int) if _occupied_minutes != '' and states(_occupied_minutes) not in ['unknown','unavailable'] else '00:10:00' }}
+                                    {%- from 'zenos_ai/room_manager_helpers.jinja' import rm_occupied_duration -%}{{- rm_occupied_duration(_occupied_minutes) -}}
                           # Same engaged-restart fix as the motion branch above --
                           # a door opening while genuinely Engaged should refresh
                           # the clock too, not get silently ignored.
@@ -621,7 +726,7 @@ script:
                               - variables:
                                   _engaged_minutes: "{{ (label_entities('engaged_minutes') | intersect(_room_ents) | list | first) | default('', true) }}"
                                   _engaged_duration: >-
-                                    {%- set _base = (states(_occupied_minutes) | int) if (_occupied_minutes != '' and states(_occupied_minutes) not in ['unknown','unavailable']) else 10 -%}
+                                    {%- from 'zenos_ai/room_manager_helpers.jinja' import rm_occupied_minutes -%}{%- set _base = rm_occupied_minutes(_occupied_minutes) | int -%}
                                     {%- set _default_engaged = [_base * 2, 120] | min -%}
                                     {%- set _min = (states(_engaged_minutes) | int) if (_engaged_minutes != '' and states(_engaged_minutes) not in ['unknown','unavailable']) else _default_engaged -%}
                                     {{ '%02d:%02d:00' | format(_min // 60, _min % 60) }}
@@ -742,7 +847,7 @@ script:
                                     _occupied_minutes: "{{ (label_entities('occupied_minutes') | intersect(_room_ents) | list | first) | default('', true) }}"
                                     _duration: >-
                                       {%- if _desired == 'engaged' -%}
-                                        {%- set _base = (states(_occupied_minutes) | int) if (_occupied_minutes != '' and states(_occupied_minutes) not in ['unknown','unavailable']) else 10 -%}
+                                        {%- from 'zenos_ai/room_manager_helpers.jinja' import rm_occupied_minutes -%}{%- set _base = rm_occupied_minutes(_occupied_minutes) | int -%}
                                         {%- set _default_engaged = [_base * 2, 120] | min -%}
                                         {%- set _min = (states(_engaged_minutes) | int) if (_engaged_minutes != '' and states(_engaged_minutes) not in ['unknown','unavailable']) else _default_engaged -%}
                                         {{ '%02d:%02d:00' | format(_min // 60, _min % 60) }}
@@ -751,7 +856,7 @@ script:
                                         {%- set _min = (states(_min_ent) | int) if (_min_ent != '' and states(_min_ent) not in ['unknown','unavailable']) else 480 -%}
                                         {{ '%02d:%02d:00' | format(_min // 60, _min % 60) }}
                                       {%- else -%}
-                                        {{ '00:%02d:00' | format(states(_occupied_minutes) | int) if _occupied_minutes != '' and states(_occupied_minutes) not in ['unknown','unavailable'] else '00:10:00' }}
+                                        {%- from 'zenos_ai/room_manager_helpers.jinja' import rm_occupied_duration -%}{{- rm_occupied_duration(_occupied_minutes) -}}
                                       {%- endif -%}
                                 # #10666: per-room key, no whole-topology read-modify-write
                                 - action: script.zen_sutra_filecabinet
@@ -1168,6 +1273,13 @@ automation:
         trigger: vibration.cleared
         target:
           label_id: vibration
+      # SLEEP RELEASE (rev 23): a sleep sensor clearing ends sleep (see the sig_end branch in signal_dispatch).
+      - id: sig_end
+        trigger: occupancy.cleared
+        target:
+          label_id:
+            - bed_occupancy
+            - asleep
       - id: sig_start
         trigger: door.opened
         target:
@@ -1461,10 +1573,18 @@ automation:
                           _room_ents: "{{ label_entities(_room) }}"
                           _room_state_ent: "{{ (label_entities('zen_room_state') | intersect(_room_ents) | list | first) | default('', true) }}"
                           _nl_timer: "{{ (label_entities('nightlight_timer') | intersect(_room_ents) | list | first) | default('', true) }}"
+                          _occupied_minutes: "{{ (label_entities('occupied_minutes') | intersect(_room_ents) | list | first) | default('', true) }}"
                       - if: "{{ _room_state_ent != '' and states(_room_state_ent) == 'asleep' and _nl_timer != '' }}"
                         then:
+                          # #101117: one nightlight scene per room, picked by the shared
+                          # rm_reflex_scene helper (the same one ZenLux nightlight_scene_sync
+                          # uses, so the fade time below comes from the scene that fires).
+                          # The nightlight timer runs as long as the occupied timer would
+                          # (rm_occupied_duration): change the occupied default and it follows.
                           - variables:
-                              _nl_scene: "{{ (label_entities('scene_nightlight') | intersect(_room_ents) | select('match', 'scene\\.') | list | first) | default('', true) }}"
+                              _nl_scene: >-
+                                {%- from 'zenos_ai/room_manager_helpers.jinja' import rm_reflex_scene -%}
+                                {{- rm_reflex_scene(_room_ents, 'nightlight', '') -}}
                           # DRY RUN GATE: this path used to fire
                           # scene.turn_on / timer.start for real whenever
                           # _reflex_enabled was true, with no dry_run check at
@@ -1472,10 +1592,13 @@ automation:
                           # timer) even during a rehearsal. Same fix as Stage 2.
                           - if: "{{ not _reflex_dry_run }}"
                             then:
-                              - if: "{{ _nl_scene | trim != '' }}"
+                              # #101117: always ask ZenLux. A room with no scene_nightlight scene may still have a
+                              # nightlight snapshot (Spook 6.0.0+, nightlight_<room>); ZenLux answers no_scene_wired
+                              # when it has neither, and nothing fires.
+                              - if: "{{ true }}"
                                 then:
                                   - variables:
-                                      _rfx_transition_label: "{{ (labels(_nl_scene | trim) | select('match', '^reflex_transition_') | list | first) | default('', true) }}"
+                                      _rfx_transition_label: "{{ ((labels(_nl_scene | trim) | select('match', '^reflex_transition_') | list | first) | default('', true)) if _nl_scene | trim != '' else '' }}"
                                       _rfx_transition_s: "{{ (_rfx_transition_label.split('_')[-1] | int(2)) if _rfx_transition_label != '' else 2 }}"
                                   # Routes through
                                   # ZenLux's nightlight_scene_sync
@@ -1497,6 +1620,10 @@ automation:
                               - action: timer.start
                                 target:
                                   entity_id: "{{ _nl_timer }}"
+                                data:
+                                  duration: >-
+                                    {%- from 'zenos_ai/room_manager_helpers.jinja' import rm_occupied_duration -%}
+                                    {{- rm_occupied_duration(_occupied_minutes) -}}
                             else:
                               - action: script.zen_dojotools_event_emitter
                                 data:
@@ -1539,8 +1666,20 @@ automation:
                         target:
                           entity_id: "{{ _tv_sleep_timer }}"
                         data:
+                          # #101117: how long the TV sleep timer runs. The room's own tv_sleep_minutes number
+                          # still wins when one exists (the per-start, variable value). Otherwise the timer's OWN
+                          # configured duration is the default (a timer deployed by Room Manager timer_commission
+                          # carries one; a YAML-declared timer is at 0 and cannot be edited), and only a timer left
+                          # at 0 falls back to 20 minutes.
                           duration: >-
-                            {{ '00:%02d:00' | format(states(_tv_sleep_minutes_ent) | int) if _tv_sleep_minutes_exists and states(_tv_sleep_minutes_ent) not in ['unknown','unavailable'] else '00:20:00' }}
+                            {%- set own = state_attr(_tv_sleep_timer, 'duration') | string -%}
+                            {%- if _tv_sleep_minutes_exists and states(_tv_sleep_minutes_ent) not in ['unknown', 'unavailable'] -%}
+                              {{ '00:%02d:00' | format(states(_tv_sleep_minutes_ent) | int(20)) }}
+                            {%- elif own not in ['', 'None', '0:00:00', '00:00:00'] -%}
+                              {{ own }}
+                            {%- else -%}
+                              00:20:00
+                            {%- endif -%}
 
           # ── GLOBAL RESYNC — all 4 resync passes (self-label FIRST — on
           # cold HA start, the other 3 passes' label_entities() lookups
@@ -1631,7 +1770,7 @@ automation:
                               entity_id: "{{ trigger.entity_id }}"
                             data:
                               duration: >-
-                                {{ '00:%02d:00' | format(states(_occupied_minutes) | int) if _occupied_minutes != '' and states(_occupied_minutes) not in ['unknown','unavailable'] else '00:10:00' }}
+                                {%- from 'zenos_ai/room_manager_helpers.jinja' import rm_occupied_duration -%}{{- rm_occupied_duration(_occupied_minutes) -}}
                       # Missing 'asleep' -> 'occupied' handoff: Room Timer
                       # Expiry only handled the engaged->occupied handoff
                       # above; asleep had no matching branch, so once a
@@ -1659,7 +1798,7 @@ automation:
                               entity_id: "{{ trigger.entity_id }}"
                             data:
                               duration: >-
-                                {{ '00:%02d:00' | format(states(_occupied_minutes) | int) if _occupied_minutes != '' and states(_occupied_minutes) not in ['unknown','unavailable'] else '00:10:00' }}
+                                {%- from 'zenos_ai/room_manager_helpers.jinja' import rm_occupied_duration -%}{{- rm_occupied_duration(_occupied_minutes) -}}
                       # WASP FLAG CLEAR — RETIRED (rev 2, "no need
                       # for a bool - just an attr on the sensor"). No dispatch
                       # action needed — room_state.yaml's trigger_entities
@@ -1721,6 +1860,37 @@ automation:
                               metadata:
                                 room: "{{ _room }}"
                                 would_fire_scene: "{{ _scene | trim }}"
+                      # #101117: the nightlight ends. After the room's own scene is back, ZenLux turns
+                      # off the lights the nightlight scene set that the current scene does not (this is
+                      # how a nightlight whose light is in another room, such as a bathroom light that is a
+                      # bedroom's nightlight, goes off). It runs whether or not the room has an
+                      # asleep scene, and never turns anything on.
+                      - if: "{{ not _reflex_dry_run }}"
+                        then:
+                          - action: script.zen_dojotools_lights
+                            continue_on_error: true
+                            data:
+                              mode: nightlight_end
+                              room: "{{ _room }}"
+                              transition: "{{ _rfx_transition_s | default(2) }}"
+                      - if: "{{ _reflex_dry_run }}"
+                        then:
+                          - action: script.zen_dojotools_lights
+                            continue_on_error: true
+                            response_variable: _ne_dry
+                            data:
+                              mode: nightlight_end
+                              room: "{{ _room }}"
+                              dry_run: true
+                          - action: script.zen_dojotools_event_emitter
+                            data:
+                              mode: emit
+                              component: room_manager
+                              kind: reflex_dry_run
+                              severity: info
+                              summary: "[DRY RUN] {{ _room }} nightlight end would turn off {{ ((_ne_dry.get('result', _ne_dry) if _ne_dry is mapping else {}).get('turned_off', [])) | join(', ') or 'nothing' }}"
+                              metadata:
+                                room: "{{ _room }}"
               # Control Burnout — 'Automation' override not released in time
               - if: "{{ trigger.entity_id in label_entities('control_burnout') }}"
                 then:
@@ -1783,11 +1953,21 @@ automation:
                     then:
                       - variables:
                           _room_ents: "{{ label_entities(_room) }}"
-                      - action: homeassistant.turn_off
-                        target:
-                          entity_id: >-
+                      # #101101: one call per target, each allowed to fail on its own. An
+                      # endpoint with no turn_off (a soundbar, a speaker) makes Home
+                      # Assistant raise on the named entity; in one combined call that
+                      # aborted the dispatch and every target after it. Now the failure
+                      # names the entity in the log and the others, and the asleep
+                      # timer below, still run. Nothing is substituted for the power-off.
+                      - repeat:
+                          for_each: >-
                             {{ (label_entities('universal_media_player') + label_entities('tv_sleep_target'))
                                | unique | intersect(_room_ents) | list }}
+                          sequence:
+                            - action: homeassistant.turn_off
+                              continue_on_error: true
+                              target:
+                                entity_id: "{{ repeat.item }}"
                       - variables:
                           _asleep_timer: "{{ (label_entities('asleep_timer') | intersect(_room_ents) | list | first) | default('', true) }}"
                           _asleep_minutes_ent: "{{ (label_entities('asleep_minutes') | intersect(_room_ents) | list | first) | default('', true) }}"
@@ -1844,22 +2024,20 @@ automation:
                                and _dp_state in ['vacant', 'occupied', 'engaged', 'hold']
                                and not _dp_manual and not _dp_paused }}
                           then:
-                            - action: script.zen_dojotools_room_manager
-                              response_variable: _dp_rw_raw
-                              continue_on_error: true
-                              data:
-                                mode: reflex_wire
-                                area: "{{ _dp_area }}"
+                            # #101117: both scenes come from the shared rm_reflex_scene helper (the
+                            # rule reflex_sync uses), not from a reflex_wire matrix per room.
                             - variables:
-                                _dp_rw: "{{ (_dp_rw_raw.get('result', _dp_rw_raw) if _dp_rw_raw is mapping else {}) }}"
-                                _dp_row: "{{ _dp_rw.get('result', {}).get('wired_matrix', {}).get(_dp_state, {}) if _dp_rw.get('status', '') == 'ok' else {} }}"
-                            - variables:
-                                _dp_old_t: "{{ (_dp_row.get(_dp_old) if _dp_row.get(_dp_old) is not none else _dp_row.get('_fallback_any_mode')) if _dp_row is mapping else none }}"
-                                _dp_new_t: "{{ (_dp_row.get(_dp_new) if _dp_row.get(_dp_new) is not none else _dp_row.get('_fallback_any_mode')) if _dp_row is mapping else none }}"
+                                _dp_room_ents: "{{ label_entities(_dp_area) }}"
+                                _dp_old_t: >-
+                                  {%- from 'zenos_ai/room_manager_helpers.jinja' import rm_reflex_scene -%}
+                                  {{- rm_reflex_scene(_dp_room_ents, _dp_state, _dp_old) -}}
+                                _dp_new_t: >-
+                                  {%- from 'zenos_ai/room_manager_helpers.jinja' import rm_reflex_scene -%}
+                                  {{- rm_reflex_scene(_dp_room_ents, _dp_state, _dp_new) -}}
                             # Revalidate right before firing: mode and room
                             # state must still be what this pass compared.
                             - if: >-
-                                {{ _dp_new_t is not none and _dp_new_t != _dp_old_t
+                                {{ _dp_new_t | trim != '' and _dp_new_t != _dp_old_t
                                    and states('sensor.zen_home_mode') | lower | replace(' ', '_') | replace('-', '_') == _dp_new
                                    and states(_dp_ent) == _dp_state }}
                               then:
@@ -1932,57 +2110,16 @@ automation:
               # REFLEX on + dry_run off = fire for real (unchanged).
               - if: "{{ _reflex_enabled and _room != '' and _state != '' }}"
                 then:
+                  # #101117: the scene is picked by the shared rm_reflex_scene helper, the same rule
+                  # ZenLux reflex_sync and the reflex_wire matrix use (scene_<state> + room + daypart,
+                  # else the untagged scene, else the inherited state: engaged, cleaning, emergency
+                  # and hold take occupied, asleep takes vacant). It used to be a second copy of that
+                  # rule here, in six variable steps.
                   - variables:
                       _room_ents: "{{ label_entities(_room) }}"
-                      _mode_ents: "{{ label_entities(_mode_slug) }}"
-                      # Each state has its own scene where one exists; if
-                      # no scene is wired for a category it borrows up.
-                      # Explicit per-state map: asleep borrows vacant so an
-                      # unwired sleep scene goes dark/safe; hold borrows
-                      # occupied since a held room still has someone in it.
-                      # Every real state has an entry. These comments stay
-                      # outside the scalar so they never render (#10664).
-                      _state_inherits_from: >-
-                        {%- set _inherit_map = {'engaged': 'occupied', 'cleaning': 'occupied', 'emergency': 'occupied', 'asleep': 'vacant', 'hold': 'occupied'} -%}
-                        {{ _inherit_map.get(_state, _state) }}
-                  - variables:
-                      _hm_daypart_labels: [home_wake, home_morning, home, home_evening, night, night_late]
-                      _state_scene_ents: "{{ label_entities('scene_' ~ _state) }}"
-                      _scene_with_mode: "{{ (_state_scene_ents | intersect(_room_ents) | intersect(_mode_ents) | select('match', 'scene\\.') | list | first) | default('', true) }}"
-                  - variables:
-                      _scene_no_mode_all: "{{ _state_scene_ents | intersect(_room_ents) | select('match', 'scene\\.') | list }}"
-                      _scene_no_mode_unqualified: >-
-                        {%- set ns2 = namespace(list=[]) -%}
-                        {%- for e in (_state_scene_ents | intersect(_room_ents) | select('match', 'scene\\.') | list) -%}
-                          {%- if (labels(e) | select('in', _hm_daypart_labels) | list | count) == 0 -%}
-                            {%- set ns2.list = ns2.list + [e] -%}
-                          {%- endif -%}
-                        {%- endfor -%}
-                        {{ ns2.list }}
-                  - variables:
-                      _scene_no_mode: "{{ (_scene_no_mode_unqualified | first) if (_scene_no_mode_unqualified | count) > 0 else ((_scene_no_mode_all | first) | default('', true)) }}"
-                      _inherited_scene_ents: "{{ label_entities('scene_' ~ _state_inherits_from) if _state_inherits_from != _state else [] }}"
-                  - variables:
-                      _inherited_with_mode: "{{ (_inherited_scene_ents | intersect(_room_ents) | intersect(_mode_ents) | select('match', 'scene\\.') | list | first) | default('', true) }}"
-                      _inherited_no_mode_all: "{{ _inherited_scene_ents | intersect(_room_ents) | select('match', 'scene\\.') | list }}"
-                      _inherited_no_mode_unqualified: >-
-                        {%- set ns3 = namespace(list=[]) -%}
-                        {%- for e in (_inherited_scene_ents | intersect(_room_ents) | select('match', 'scene\\.') | list) -%}
-                          {%- if (labels(e) | select('in', _hm_daypart_labels) | list | count) == 0 -%}
-                            {%- set ns3.list = ns3.list + [e] -%}
-                          {%- endif -%}
-                        {%- endfor -%}
-                        {{ ns3.list }}
-                  - variables:
-                      _inherited_no_mode: "{{ (_inherited_no_mode_unqualified | first) if (_inherited_no_mode_unqualified | count) > 0 else ((_inherited_no_mode_all | first) | default('', true)) }}"
-                  - variables:
                       _scene: >-
-                        {%- if _scene_with_mode != '' -%}{{ _scene_with_mode }}
-                        {%- elif _scene_no_mode != '' -%}{{ _scene_no_mode }}
-                        {%- elif _inherited_with_mode != '' -%}{{ _inherited_with_mode }}
-                        {%- elif _inherited_no_mode != '' -%}{{ _inherited_no_mode }}
-                        {%- else -%}{{ '' }}
-                        {%- endif -%}
+                        {%- from 'zenos_ai/room_manager_helpers.jinja' import rm_reflex_scene -%}
+                        {{- rm_reflex_scene(_room_ents, _state, _mode_slug) -}}
                   - if: "{{ _scene | trim != '' }}"
                     then:
                       - if: "{{ not _reflex_dry_run }}"
@@ -2312,33 +2449,10 @@ automation:
                         kind: rm_fan_request
                         room: "{{ _room }}"
                         state: "{{ _state }}"
-              # CHILD BRIDGE DEADLINE (#10663). The parent keeps a just-
-              # released child counting for 8 s (_child_occ_hi), but nothing
-              # re-rendered it when that window ended unless a timer did.
-              # Last step of this branch so nothing above waits on it: 9 s
-              # after a child releases, refresh only its parent.
-              - if: >-
-                  {{ _roomstate_enabled and _state in ['vacant', 'paused']
-                     and _meta.get('previous_state') not in ['vacant', 'paused'] }}
-                then:
-                  - variables:
-                      _br_parent_room: >-
-                        {%- set _ce = (label_entities(_room) | intersect(label_entities('zen_room_state')) | list | first) | default('', true) -%}
-                        {%- set ns = namespace(r='') -%}
-                        {%- for e in label_entities('zen_room_state') -%}
-                          {%- set _crs = state_attr(e, 'child_rooms') -%}
-                          {%- if ns.r == '' and _ce != '' and _crs is not none and _ce in _crs -%}
-                            {%- set ns.r = state_attr(e, 'room_state_room') | default('', true) -%}
-                          {%- endif -%}
-                        {%- endfor -%}
-                        {{ ns.r }}
-                  - if: "{{ _br_parent_room != '' }}"
-                    then:
-                      - delay:
-                          seconds: 9
-                      - event: zen_room_refresh
-                        event_data:
-                          room: "{{ _br_parent_room }}"
+              # CHILD BRIDGE DEADLINE (#10663) moved to the room_state blueprint (#101100): a state
+              # trigger with for: 9 s on the parent's child_rooms re-renders the parent when the
+              # 8 s bridge window ends. This branch used to sleep 9 s here and fire zen_room_refresh,
+              # holding one of the 30 parallel slots per child release; it no longer sleeps.
 
           # ── ROOM CONTROL REQUEST — human/agent state pick, single choke
           # point. The template select (human) fires kind:

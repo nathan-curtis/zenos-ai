@@ -1,6 +1,8 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Camera
-# Version: 5.6.1
+# Version: 5.6.3
+# v5.6.3 (#101114): mode=help carried its own hard-coded version "5.4.2" while the header and the tool_manifest said 5.6.2; help now reports the current version. Help text only; no mode, gate, read or write behavior changed.
+# v5.6.2 (#101102): a failed or empty model answer no longer aborts the tool. look returns a typed result (success false, error analysis_unavailable, fresh_analysis false, next_read) when the analysis call fails or comes back empty: the cache is left as it was, nothing is sent (sendto is skipped) and nothing is retried; a good answer gains fresh_analysis true and is otherwise unchanged. scan skips the cache write for a camera whose analysis failed and carries on with the rest of the sweep.
 # v5.6.1 (#101059): the camera tool_manifest declares its real direct tool calls as dependencies (it declared none, so the toolmap reported it self_contained). Required: filecabinet. Optional: index, postman, identity. Manifest report only; no mode, gate, read or write behavior changed.
 # v5.6.0 (#10764): look and scan ask for the model-spend capability zenos.inference.vision before the model call (logged until the operator
 #   turns enforcement on, then refused with inference_not_granted).
@@ -93,7 +95,7 @@ script:
                     summary='Analyze a camera or read its cached scene description',
                     display_name='Camera',
                     tier='dojotools',
-                    version='5.6.1',
+                    version='5.6.3',
                     dependencies=[
                         {'tool': 'zen_sutra_filecabinet', 'required': true,
                          'uses': 'Caches each camera description in the household cabinet (create); without it a look cannot be cached or read back.'},
@@ -528,7 +530,7 @@ script:
                 status: help
                 message: "{{ _cam_help_message }}"
                 help: true
-                version: "5.4.2"
+                version: "5.6.3"
                 tool: zen_dojotools_camera
                 description: >-
                   The ZenOS Agent's visual surface. Analyze any camera with LLM
@@ -825,8 +827,13 @@ script:
               entity_id: "{{ _camera_entity }}"
             data:
               filename: "{{ _snapshot_path }}"
+          # #101102: a provider failure (timeout, error, empty answer) must not abort the
+          # tool. continue_on_error keeps the run going; _look_ok says whether a real
+          # analysis came back, and every step after this one that writes, caches or
+          # sends depends on it.
           - alias: Analyze with LLM
             action: ai_task.generate_data
+            continue_on_error: true
             data:
               task_name: "Camera — {{ _camera_entity }}"
               entity_id: "{{ _ai_task }}"
@@ -842,9 +849,15 @@ script:
                 media_content_type: image/jpeg
             response_variable: _look_llm_resp
           - variables:
-              _look_analysis: "{{ _look_llm_resp.data.analysis | default('') }}"
+              _look_ok: >-
+                {{ _look_llm_resp is defined and _look_llm_resp is mapping
+                   and _look_llm_resp.get('data') is mapping
+                   and ((_look_llm_resp.data.get('analysis') | default('', true) | string | trim) != '') }}
+          - variables:
+              _look_analysis: >-
+                {{ (_look_llm_resp.data.get('analysis') | string) if _look_ok else '' }}
               _do_cache: >-
-                {{ (not _cache_scheme_active) or (_camera_entity in _cache_list) }}
+                {{ _look_ok and ((not _cache_scheme_active) or (_camera_entity in _cache_list)) }}
           - variables:
               _look_cache_key: "{{ _camera_entity | replace('.', '_') | replace('-', '_') }}"
               _look_existing_private: >-
@@ -875,9 +888,12 @@ script:
                 response_variable: _look_fc_resp
 
           # ── sendto dispatch ──────────────────────────────────────────────
+          # No fresh analysis: nothing is sent (the sendto steps below all require _look_ok).
           - variables:
-              _sendto_result: {}
-          - if: "{{ _sendto != '' and _sendto.startswith('image.zen_image_') }}"
+              _sendto_result: >-
+                {{ {'target': _sendto, 'dispatched': false, 'error': 'analysis_unavailable'}
+                   if (_sendto != '' and not _look_ok) else {} }}
+          - if: "{{ _look_ok and _sendto != '' and _sendto.startswith('image.zen_image_') }}"
             then:
               - variables:
                   _sendto_slot: "{{ _sendto | replace('image.zen_image_', '') }}"
@@ -913,7 +929,7 @@ script:
                         paths:
                           organized: "/config/www/zen_images/{{ _sendto_slot }}.jpg"
                           fallback: "/config/www/zen_{{ _sendto_slot }}.jpg"
-          - if: "{{ _sendto != '' and _sendto.startswith('sensor.') }}"
+          - if: "{{ _look_ok and _sendto != '' and _sendto.startswith('sensor.') }}"
             then:
               - variables:
                   _sendto_person: >-
@@ -953,7 +969,7 @@ script:
                         type: cabinet_unresolved
                         dispatched: false
                         error: no_person_entity_id
-          - if: "{{ _sendto != '' and _sendto.startswith('person.') }}"
+          - if: "{{ _look_ok and _sendto != '' and _sendto.startswith('person.') }}"
             then:
               - variables:
                   _sendto_local_path: "{{ _snapshot_path | replace('/config/www/', '/local/') }}"
@@ -981,18 +997,40 @@ script:
                 {%- set _by_name  = 'hot_tub' in _camera_entity | lower -%}
                 {{ 'zen_dojotools_spamaster — SpaMaster manages this spa area. Use for chemistry, jets, lights, cover, audio, temperature.'
                    if (_by_label or _by_name) else '' }}
-          - variables:
-              _response:
-                mode: look
-                camera_entity: "{{ _camera_entity }}"
-                analysis: "{{ _look_analysis }}"
-                cached_at: "{{ now().isoformat() }}"
-                snapshot_path: "{{ _snapshot_path }}"
-                cached: "{{ _do_cache }}"
-                fc_confirmed: "{{ (_look_fc_resp.write_verified | default(false)) | bool if _do_cache else false }}"
-                sendto_result: "{{ _sendto_result if _sendto != '' else none }}"
-                spa_master: "{{ _cam_spa_master if _cam_spa_master != '' else none }}"
-                caller_token: "{{ _caller_token }}"
+          - if: "{{ _look_ok }}"
+            then:
+              - variables:
+                  _response:
+                    mode: look
+                    camera_entity: "{{ _camera_entity }}"
+                    analysis: "{{ _look_analysis }}"
+                    fresh_analysis: true
+                    cached_at: "{{ now().isoformat() }}"
+                    snapshot_path: "{{ _snapshot_path }}"
+                    cached: "{{ _do_cache }}"
+                    fc_confirmed: "{{ (_look_fc_resp.write_verified | default(false)) | bool if _do_cache else false }}"
+                    sendto_result: "{{ _sendto_result if _sendto != '' else none }}"
+                    spa_master: "{{ _cam_spa_master if _cam_spa_master != '' else none }}"
+                    caller_token: "{{ _caller_token }}"
+            else:
+              # The analysis call failed or came back empty. Say so in a typed answer;
+              # leave the cache untouched, send nothing, do not retry. The cause is not
+              # named (the provider may not say why). The caller can read the cache.
+              - variables:
+                  _response:
+                    mode: look
+                    camera_entity: "{{ _camera_entity }}"
+                    success: false
+                    error: analysis_unavailable
+                    fresh_analysis: false
+                    cached: false
+                    snapshot_path: "{{ _snapshot_path }}"
+                    message: "No fresh analysis was produced for this camera. The existing cache was not changed and nothing was sent. Use tool=read to see the last cached analysis and its age."
+                    next_read:
+                      tool: read
+                      camera_entity: "{{ _camera_entity }}"
+                    sendto_result: "{{ _sendto_result if _sendto != '' else none }}"
+                    caller_token: "{{ _caller_token }}"
 
       # ── 4. Scan — label-targeted sweep ────────────────────────────────────
       - if: "{{ _response is not defined and _tool == 'scan' }}"
@@ -1013,8 +1051,11 @@ script:
                     entity_id: "{{ repeat.item }}"
                   data:
                     filename: "{{ _scan_snapshot_path }}"
+                # #101102: a failed or empty analysis skips this camera's cache write and the
+                # sweep carries on; the camera keeps its previous cached analysis.
                 - alias: Analyze
                   action: ai_task.generate_data
+                  continue_on_error: true
                   data:
                     task_name: "Camera Scan — {{ repeat.item }}"
                     entity_id: "{{ _ai_task }}"
@@ -1028,6 +1069,11 @@ script:
                       media_content_type: image/jpeg
                   response_variable: _scan_llm_resp
                 - variables:
+                    _scan_ok: >-
+                      {{ _scan_llm_resp is defined and _scan_llm_resp is mapping
+                         and _scan_llm_resp.get('data') is mapping
+                         and ((_scan_llm_resp.data.get('analysis') | default('', true) | string | trim) != '') }}
+                - variables:
                     _scan_cache_key: "{{ repeat.item | replace('.', '_') | replace('-', '_') }}"
                     _scan_existing_private: >-
                       {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}{%- set v1 = CABS.cabinet_drawer_value_mounted(_household_cab, _scan_cache_key) | from_json -%}
@@ -1038,7 +1084,7 @@ script:
                       {%- endfor -%}
                       {{ ns.d }}
                 - if: >-
-                    {{ (not _cache_scheme_active) or (repeat.item in _cache_list) }}
+                    {{ _scan_ok and ((not _cache_scheme_active) or (repeat.item in _cache_list)) }}
                   then:
                     - alias: Cache result
                       action: script.zen_sutra_filecabinet
@@ -1048,7 +1094,7 @@ script:
                         volume_entity_id: "{{ _household_cab }}"
                         key: "{{ repeat.item }}"
                         value: >-
-                          {%- set _w = {'analysis': _scan_llm_resp.data.analysis | default(''), 'cached_at': now().isoformat(), 'camera_entity': repeat.item, 'snapshot_path': _scan_snapshot_path} -%}
+                          {%- set _w = {'analysis': _scan_llm_resp.data.analysis | string, 'cached_at': now().isoformat(), 'camera_entity': repeat.item, 'snapshot_path': _scan_snapshot_path} -%}
                           {%- if _scan_existing_private is mapping and _scan_existing_private.keys() | list | length > 0 -%}
                             {%- set _w = _w | combine(_scan_existing_private) -%}
                           {%- endif -%}

@@ -1,0 +1,475 @@
+{#- zen_radar_work: the Radar work model's typed ticket fields, ONE list (#10834, design note rev 5).
+    Shared by work_fields_plan (read-only comparison with the live Zammad) and by the ticket_search query-field allowlist, so
+    the names cannot drift. Read only, no I/O. The transition rules and the authority table join this file in the validator slice.
+
+    Names follow the design except sprint_id, which Zammad refuses (it reserves the _id and _ids suffixes): the field is
+    sprint_ref. lifecycle_phase carries the engineering phases only; the incident, problem, change and service_request phases are
+    added by an attribute update when their own contracts are written (select options can be updated).
+    The estimate is a select so only 1, 2, 3, 5, 8, 13 or empty (unknown) can be stored. Unknown is empty, never zero. -#}
+
+{%- macro field_specs() -%}
+  {%- set phases = ['intake', 'triage', 'ready', 'in_progress', 'review', 'uat', 'accepted', 'blocked'] -%}
+  {{- [
+    {'name': 'work_kind', 'display': 'Work kind', 'data_type': 'select', 'options': ['incident', 'problem', 'service_request', 'change', 'epic', 'story', 'defect', 'task', 'spike']},
+    {'name': 'work_responsibility', 'display': 'Work responsibility', 'data_type': 'select', 'options': ['dev', 'operator', 'household', 'incident']},
+    {'name': 'lifecycle_phase', 'display': 'Lifecycle phase', 'data_type': 'select', 'options': phases},
+    {'name': 'resume_phase', 'display': 'Resume phase', 'data_type': 'select', 'options': phases},
+    {'name': 'blocked_reason', 'display': 'Blocked reason', 'data_type': 'input', 'maxlength': 255},
+    {'name': 'blocked_next_check', 'display': 'Blocked next check', 'data_type': 'date'},
+    {'name': 'resolution', 'display': 'Resolution', 'data_type': 'select', 'options': ['delivered', 'duplicate', 'rejected', 'deferred', 'withdrawn']},
+    {'name': 'acceptance_status', 'display': 'Acceptance status', 'data_type': 'select', 'options': ['none', 'pending', 'accepted', 'waived', 'rejected']},
+    {'name': 'estimate_points', 'display': 'Estimate points', 'data_type': 'select', 'options': ['1', '2', '3', '5', '8', '13']},
+    {'name': 'estimate_revision', 'display': 'Estimate revision', 'data_type': 'integer', 'min': 0, 'max': 9999},
+    {'name': 'rank', 'display': 'Rank', 'data_type': 'select', 'options': ['p1', 'p2', 'p3', 'backlog']},
+    {'name': 'lane', 'display': 'Lane', 'data_type': 'select', 'options': ['design', 'implementation', 'validation', 'operator']},
+    {'name': 'module', 'display': 'Module', 'data_type': 'select', 'options': ['zenzork', 'cognitive', 'security', 'radar', 'taskmaster', 'finance', 'plant', 'inventory', 'media', 'autovac', 'platform', 'infra']},
+    {'name': 'release_train', 'display': 'Release train', 'data_type': 'input', 'maxlength': 40},
+    {'name': 'milestone', 'display': 'Milestone', 'data_type': 'input', 'maxlength': 40},
+    {'name': 'sprint_ref', 'display': 'Sprint', 'data_type': 'integer', 'min': 1, 'max': 99999},
+    {'name': 'responsible', 'display': 'Responsible principal', 'data_type': 'input', 'maxlength': 120},
+    {'name': 'work_revision', 'display': 'Work revision', 'data_type': 'integer', 'min': 0, 'max': 999999}
+  ] | tojson -}}
+{%- endmacro -%}
+
+{#- The field names, for the ticket_search allowlist. -#}
+{%- macro field_names() -%}
+  {{- (field_specs() | from_json) | map(attribute='name') | list | tojson -}}
+{%- endmacro -%}
+
+{#- plan(rows): compare the field list above with the live Zammad attribute rows (the whole object_manager_attributes list).
+    Returns JSON {total, creates, updates, same, conflicts, invalid}. A create entry is the input_json of one object_attribute_create call, an
+    update entry the input_json of one object_attribute_update call (add_options only: an option the live field lacks is added, an extra live option
+    is kept and reported). A live field with the wanted name but another data type is a conflict (Zammad cannot change a data type).
+    Used by work_fields_plan (read only) and by radar_setup action=schema (which applies it), so the two cannot disagree. -#}
+{%- macro plan(rows) -%}
+  {%- import 'zenos_ai/zen_radar_attr.jinja' as ATTR -%}
+  {%- set specs = field_specs() | from_json -%}
+  {%- set live = namespace(by={}) -%}
+  {%- for a in rows if a is mapping and a.get('object') == 'Ticket' -%}{%- set live.by = live.by | combine({(a.get('name') | string): a}) -%}{%- endfor -%}
+  {%- set ns = namespace(creates=[], updates=[], same=[], conflicts=[], bad=[]) -%}
+  {%- for s in specs -%}
+    {%- set built = ATTR.build(s.data_type, s) | from_json -%}
+    {%- set a = live.by.get(s.name, none) -%}
+    {%- if not built.get('ok', false) -%}
+      {%- set ns.bad = ns.bad + [{'name': s.name, 'error': built.get('error')}] -%}
+    {%- elif a is none -%}
+      {%- set cn = namespace(c={'name': s.name, 'display': s.display, 'data_type': s.data_type, 'object_type': 'Ticket', 'position': 1700 + loop.index0}) -%}
+      {%- for k in ['options', 'maxlength', 'min', 'max'] if k in s -%}{%- set cn.c = cn.c | combine({k: s[k]}) -%}{%- endfor -%}
+      {%- set ns.creates = ns.creates + [cn.c] -%}
+    {%- elif a.get('data_type') != built.get('data_type') -%}
+      {%- set ns.conflicts = ns.conflicts + [{'name': s.name, 'live_data_type': a.get('data_type'), 'wanted_data_type': built.get('data_type'), 'note': 'Zammad cannot change a data type. Delete the attribute and create it again, only if it holds no values that matter.'}] -%}
+    {%- elif built.get('data_type') == 'select' -%}
+      {%- set have = ((a.get('data_option') or {}).get('options', {}) or {}).keys() | list -%}
+      {%- set want = built.get('data_option', {}).get('options', {}).keys() | list -%}
+      {%- set missing = want | reject('in', have) | list -%}
+      {%- set extra = have | reject('in', want) | list -%}
+      {%- if missing | length > 0 -%}
+        {%- set ns.updates = ns.updates + [{'name': s.name, 'object_type': 'Ticket', 'add_options': missing, 'live_only_options_kept': extra}] -%}
+      {%- else -%}
+        {%- set ns.same = ns.same + [{'name': s.name, 'live_only_options': extra}] -%}
+      {%- endif -%}
+    {%- else -%}
+      {%- set ns.same = ns.same + [{'name': s.name}] -%}
+    {%- endif -%}
+  {%- endfor -%}
+  {{- {'total': specs | length, 'creates': ns.creates, 'updates': ns.updates, 'same': ns.same, 'conflicts': ns.conflicts, 'invalid': ns.bad} | tojson -}}
+{%- endmacro -%}
+
+{#- ===== The validator (#10834 slice 2). Pure logic, no I/O. work_check evaluates it read only; the writers call it before any typed write. =====
+    The caller supplies FACTS in ctx; this file decides. A fact the caller cannot prove is simply absent, and an absent fact fails closed.
+    ctx keys (all optional): rank, lane, release_train, open_blockers (count), scope_review_open, owner_accepted, start_receipt,
+    commit_refs (count), fixture_refs (count), implementer, reviewer, acceptor, acceptance_evidence (count), waiver_actor, waiver_reason,
+    acceptance_status, resolution, reason, link_target, blocked_reason, resume_phase, blocker_cleared, disposition_reason, estimate_changed,
+    estimate_revision_bumped, expected_revision, current_revision, authority (list of held work certs, e.g. zenos.service.work_review).
+    Authority named in ctx is a CLAIM when it comes from work_check; the real writers will resolve it from the caller's certs, never from input. -#}
+
+{%- macro flag(v) -%}{{- 'true' if (v is sameas true or (v | string | trim | lower) in ['true', '1', 'yes']) else 'false' -}}{%- endmacro -%}
+{%- macro txt(v) -%}{{- '' if v is none else (v | string | trim) -}}{%- endmacro -%}
+
+{#- Record one refusal reason on the namespace the caller passes in. -#}
+{%- macro bad(ns, rule, message) -%}{%- set ns.r = ns.r + [{'rule': rule, 'message': message}] -%}{%- endmacro -%}
+
+{#- Require a cert in the held list; record the cert as needed either way. -#}
+{%- macro need(ns, held, cert, what) -%}
+  {%- set ns.need = ns.need + [cert] -%}
+  {%- if cert not in held -%}{{- bad(ns, 'authority_missing', what ~ ' needs ' ~ cert ~ ', which the caller does not hold.') -}}{%- endif -%}
+{%- endmacro -%}
+
+{#- normalize(name, value): one typed field value. Returns JSON {ok, name, value} or {ok: false, name, error, message}. Empty is unknown (never zero). -#}
+{%- macro normalize(name, value) -%}
+  {%- set spec = (field_specs() | from_json) | selectattr('name', 'eq', (name | string | trim)) | list | first | default(none) -%}
+  {%- set v = txt(value) -%}
+  {%- set ns = namespace(err='', msg='', out='') -%}
+  {%- if spec is none -%}
+    {%- set ns.err = 'unknown_field' -%}{%- set ns.msg = 'Not a work-model field.' -%}
+  {%- elif v == '' -%}
+    {%- set ns.out = '' -%}
+  {%- elif spec.data_type == 'select' -%}
+    {%- if (v | lower) in spec.options -%}{%- set ns.out = (v | lower) -%}
+    {%- else -%}{%- set ns.err = 'value_not_allowed' -%}{%- set ns.msg = name ~ ' takes ' ~ (spec.options | join(', ')) ~ ' or empty (unknown).' -%}{%- endif -%}
+  {%- elif spec.data_type == 'integer' -%}
+    {%- if (v | regex_findall('^[0-9]{1,9}$') | length) == 1 and (v | int(-1)) >= spec.min and (v | int(-1)) <= spec.max -%}{%- set ns.out = v | int(0) -%}
+    {%- else -%}{%- set ns.err = 'value_out_of_range' -%}{%- set ns.msg = name ~ ' takes a whole number from ' ~ spec.min ~ ' to ' ~ spec.max ~ '.' -%}{%- endif -%}
+  {%- elif spec.data_type == 'date' -%}
+    {%- if (v | regex_findall('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') | length) == 1 and strptime(v, '%Y-%m-%d', none) is not none -%}{%- set ns.out = v -%}
+    {%- else -%}{%- set ns.err = 'date_invalid' -%}{%- set ns.msg = name ~ ' takes a date as YYYY-MM-DD.' -%}{%- endif -%}
+  {%- else -%}
+    {%- if (v | length) <= spec.maxlength -%}{%- set ns.out = v -%}
+    {%- else -%}{%- set ns.err = 'value_too_long' -%}{%- set ns.msg = name ~ ' takes at most ' ~ spec.maxlength ~ ' characters.' -%}{%- endif -%}
+  {%- endif -%}
+  {%- if ns.err != '' -%}
+    {{- {'ok': false, 'name': name, 'error': ns.err, 'message': ns.msg} | tojson -}}
+  {%- else -%}
+    {{- {'ok': true, 'name': name, 'value': ns.out} | tojson -}}
+  {%- endif -%}
+{%- endmacro -%}
+
+{#- check(kind, from_phase, to_phase, ctx): is this move legal? Returns JSON {legal, kind, from, to, reasons: [{rule, message}], needs_authority, notes}.
+    to_phase 'closed' means closing the native ticket (resolution required); a closed ticket keeps its last phase, and 'closed' as from_phase means a reopen. -#}
+{%- macro check(kind, from_phase, to_phase, ctx) -%}
+  {%- set c = ctx if ctx is mapping else {} -%}
+  {%- set k = txt(kind) | lower -%}
+  {%- set f = txt(from_phase) | lower -%}
+  {%- set t = txt(to_phase) | lower -%}
+  {%- set eng = ['epic', 'story', 'defect', 'task', 'spike'] -%}
+  {%- set oth = ['incident', 'problem', 'change', 'service_request'] -%}
+  {%- set order = ['intake', 'triage', 'ready', 'in_progress', 'review', 'uat', 'accepted'] -%}
+  {%- set a = c.get('authority', []) -%}
+  {%- set held = (a if (a is sequence and a is not string) else ([a] if (a | string | trim) != '' else [])) | map('string') | list -%}
+  {%- set ns = namespace(r=[], need=[], notes=[]) -%}
+  {%- set implementer = txt(c.get('implementer')) | lower -%}
+  {%- set reason = txt(c.get('reason')) -%}
+  {%- set resolution = txt(c.get('resolution')) | lower -%}
+
+  {%- if k not in eng + oth -%}
+    {{- bad(ns, 'invalid_kind', 'work_kind must be one of ' ~ ((eng + oth) | join(', ')) ~ '.') -}}
+  {%- elif f not in order + ['blocked', 'closed'] or t not in order + ['blocked', 'closed'] -%}
+    {{- bad(ns, 'invalid_phase', 'A phase must be one of ' ~ ((order + ['blocked', 'closed']) | join(', ')) ~ '.') -}}
+  {%- elif f == t -%}
+    {{- bad(ns, 'no_move', 'The ticket is already in ' ~ f ~ '.') -}}
+  {%- elif k in oth and (f not in ['intake', 'triage', 'blocked'] or t not in ['intake', 'triage', 'blocked']) -%}
+    {{- bad(ns, 'kind_contract_not_written', k ~ ' has no lifecycle contract yet, so only intake, triage and blocked are accepted for it. Its owner writes the contract first.') -}}
+  {%- elif t == 'blocked' -%}
+    {%- if f == 'closed' -%}{{- bad(ns, 'move_not_defined', 'A closed ticket is reopened first, then blocked.') -}}{%- endif -%}
+    {%- if txt(c.get('blocked_reason')) == '' -%}{{- bad(ns, 'blocked_reason_required', 'Blocking needs a blocked_reason.') -}}{%- endif -%}
+    {%- if txt(c.get('resume_phase')) | lower != f -%}{{- bad(ns, 'resume_phase_required', 'Blocking stores the phase to return to: resume_phase must be ' ~ f ~ '.') -}}{%- endif -%}
+    {%- set ns.notes = ns.notes + ['A blocked_next_check date maps the native state to pending reminder; without one it stays open.'] -%}
+  {%- elif f == 'blocked' and t != 'closed' -%}
+    {%- if t != txt(c.get('resume_phase')) | lower -%}{{- bad(ns, 'unblock_to_resume_phase_only', 'A blocked ticket goes back to its stored resume_phase (' ~ txt(c.get('resume_phase')) ~ '), nothing else.') -}}{%- endif -%}
+    {%- if flag(c.get('blocker_cleared')) != 'true' and txt(c.get('disposition_reason')) == '' -%}{{- bad(ns, 'unblock_needs_clearance', 'Unblocking needs the blocker cleared, or an explicit disposition with a reason.') -}}{%- endif -%}
+  {%- elif t == 'closed' -%}
+    {%- if f == 'closed' -%}
+      {{- bad(ns, 'no_move', 'The ticket is already closed.') -}}
+    {%- elif resolution == 'delivered' -%}
+      {%- if f != 'accepted' -%}{{- bad(ns, 'delivered_requires_accepted', 'Delivered closes only from accepted. Skipping review, uat or acceptance is refused.') -}}{%- endif -%}
+      {%- if txt(c.get('acceptance_status')) | lower not in ['accepted', 'waived'] -%}{{- bad(ns, 'delivered_requires_acceptance', 'Delivered needs acceptance_status accepted or waived.') -}}{%- endif -%}
+      {%- if (c.get('commit_refs', 0) | int(0)) < 1 -%}{{- bad(ns, 'delivered_requires_evidence', 'Closing delivered needs delivery evidence (a commit reference).') -}}{%- endif -%}
+    {%- elif resolution in ['duplicate', 'rejected', 'deferred', 'withdrawn'] -%}
+      {%- if reason == '' -%}{{- bad(ns, 'reason_required', resolution ~ ' needs a reason.') -}}{%- endif -%}
+      {%- if resolution == 'duplicate' and txt(c.get('link_target')) == '' -%}{{- bad(ns, 'duplicate_needs_link_target', 'Duplicate needs the ticket it duplicates.') -}}{%- endif -%}
+      {%- if resolution == 'deferred' and txt(c.get('release_train')) == '' and txt(c.get('rank')) | lower != 'backlog' -%}{{- bad(ns, 'deferred_needs_target', 'Deferred needs a release target or rank backlog.') -}}{%- endif -%}
+      {%- set ns.notes = ns.notes + ['No delivery credit for ' ~ resolution ~ '.'] -%}
+    {%- else -%}
+      {{- bad(ns, 'resolution_required', 'Closing needs a resolution: delivered, duplicate, rejected, deferred or withdrawn.') -}}
+    {%- endif -%}
+  {%- elif f == 'closed' or f == 'accepted' and t == 'in_progress' -%}
+    {%- if t != 'in_progress' -%}{{- bad(ns, 'move_not_defined', 'A closed ticket can only be reopened to in_progress.') -}}{%- endif -%}
+    {%- if reason == '' -%}{{- bad(ns, 'reopen_reason_required', 'Reopening needs a reason.') -}}{%- endif -%}
+    {%- set ns.notes = ns.notes + ['Reopen is its own event. Delivery credit is not given twice.'] -%}
+  {%- elif f in ['review', 'uat'] and t == 'in_progress' -%}
+    {%- if reason == '' -%}{{- bad(ns, 'rework_reason_required', 'Rework needs a reason.') -}}{%- endif -%}
+    {%- set ns.notes = ns.notes + ['Rework is its own event and earns no new velocity credit.'] -%}
+  {%- elif (order.index(t) if t in order else -9) - (order.index(f) if f in order else -9) > 1 -%}
+    {{- bad(ns, 'phase_skip', 'Phases are not skipped: ' ~ f ~ ' to ' ~ t ~ ' passes through ' ~ (order[(order.index(f) + 1):(order.index(t))] | join(', ')) ~ '.') -}}
+  {%- elif f == 'intake' and t == 'triage' -%}
+    {%- if flag(c.get('triaged')) != 'true' -%}{{- bad(ns, 'triage_not_started', 'Triage must have started: a successful triage_set or an explicit triage start.') -}}{%- endif -%}
+  {%- elif f == 'triage' and t == 'ready' -%}
+    {%- if txt(c.get('rank')) == '' or txt(c.get('lane')) == '' -%}{{- bad(ns, 'ready_needs_rank_and_lane', 'Ready needs rank and lane set.') -}}{%- endif -%}
+    {%- if txt(c.get('release_train')) == '' and txt(c.get('rank')) | lower != 'backlog' -%}{{- bad(ns, 'ready_needs_release_or_backlog', 'Ready needs a release_train or rank backlog.') -}}{%- endif -%}
+    {%- if (c.get('open_blockers', 0) | int(0)) > 0 -%}{{- bad(ns, 'ready_has_open_blockers', 'Ready needs every blocked_by cleared.') -}}{%- endif -%}
+    {%- if flag(c.get('scope_review_open')) == 'true' -%}{{- bad(ns, 'ready_scope_review_open', 'Ready needs the scope review resolved: the leaf must be atomic.') -}}{%- endif -%}
+  {%- elif f == 'ready' and t == 'in_progress' -%}
+    {%- if flag(c.get('owner_accepted')) != 'true' or flag(c.get('start_receipt')) != 'true' -%}{{- bad(ns, 'start_needs_owner_and_receipt', 'Starting needs an owner who accepted the work and a start-of-work receipt.') -}}{%- endif -%}
+  {%- elif f == 'in_progress' and t == 'review' -%}
+    {%- if (c.get('commit_refs', 0) | int(0)) < 1 or (c.get('fixture_refs', 0) | int(0)) < 1 -%}{{- bad(ns, 'review_needs_evidence', 'Review needs implementation evidence: a commit reference and a fixture result reference.') -}}{%- endif -%}
+  {%- elif f == 'review' and t == 'uat' -%}
+    {%- set rv = txt(c.get('reviewer')) | lower -%}
+    {%- if rv == '' -%}{{- bad(ns, 'reviewer_required', 'UAT needs a recorded reviewer.') -}}
+    {%- elif rv == implementer and implementer != '' -%}{{- bad(ns, 'self_review', 'The implementer cannot review its own work.') -}}{%- endif -%}
+    {%- if implementer == '' -%}{{- bad(ns, 'implementer_unknown', 'The implementer is not recorded, so independence cannot be proved.') -}}{%- endif -%}
+    {{- need(ns, held, 'zenos.service.work_review', 'Independent review') -}}
+  {%- elif f == 'uat' and t == 'accepted' -%}
+    {%- set ac = txt(c.get('acceptor')) | lower -%}
+    {%- set waiver = txt(c.get('waiver_actor')) != '' or txt(c.get('waiver_reason')) != '' -%}
+    {%- if ac == '' -%}{{- bad(ns, 'acceptor_required', 'Acceptance needs a recorded acceptor.') -}}
+    {%- elif ac == implementer and implementer != '' -%}{{- bad(ns, 'self_acceptance', 'The implementer cannot accept its own work.') -}}{%- endif -%}
+    {%- if implementer == '' -%}{{- bad(ns, 'implementer_unknown', 'The implementer is not recorded, so independence cannot be proved.') -}}{%- endif -%}
+    {%- if waiver -%}
+      {%- if txt(c.get('waiver_actor')) == '' or txt(c.get('waiver_reason')) == '' -%}{{- bad(ns, 'waiver_needs_actor_and_reason', 'A waiver needs both an actor and a reason.') -}}{%- endif -%}
+      {{- need(ns, held, 'zenos.service.work_approve', 'A waiver of acceptance') -}}
+    {%- else -%}
+      {%- if (c.get('acceptance_evidence', 0) | int(0)) < 1 -%}{{- bad(ns, 'acceptance_evidence_required', 'Acceptance needs evidence, or an explicit waiver with actor and reason.') -}}{%- endif -%}
+      {{- need(ns, held, 'zenos.service.work_accept', 'Acceptance') -}}
+    {%- endif -%}
+  {%- else -%}
+    {{- bad(ns, 'move_not_defined', f ~ ' to ' ~ t ~ ' is not a defined move.') -}}
+  {%- endif -%}
+
+  {#- Rules that apply to every move. -#}
+  {%- if txt(c.get('expected_revision')) != '' and txt(c.get('current_revision')) != '' and (c.get('expected_revision') | int(-1)) != (c.get('current_revision') | int(-2)) -%}
+    {{- bad(ns, 'stale_revision', 'The ticket changed since it was read: expected work_revision ' ~ c.get('expected_revision') ~ ', current ' ~ c.get('current_revision') ~ '. Read it again.') -}}
+  {%- endif -%}
+  {%- if flag(c.get('estimate_changed')) == 'true' and f in ['in_progress', 'review', 'uat', 'accepted', 'blocked'] and (flag(c.get('estimate_revision_bumped')) != 'true' or reason == '') -%}
+    {{- bad(ns, 'estimate_change_needs_revision', 'An estimate change after work started needs a new estimate_revision and a reason.') -}}
+  {%- endif -%}
+  {{- {'legal': (ns.r | length) == 0, 'kind': k, 'from': f, 'to': t, 'reasons': ns.r, 'needs_authority': ns.need | unique | list, 'notes': ns.notes} | tojson -}}
+{%- endmacro -%}
+
+{#- ===== The read path (#10834 slice 3, dual-read). Pure logic, no I/O. =====
+    Until the cutover the legacy tags are still written, so a read returns BOTH: the typed field when the ticket has one, the legacy tag's
+    value otherwise, and says which it used. Nothing is guessed: a typed value wins, a legacy value fills a gap and is marked legacy, and
+    where both exist and differ the ticket is reported as divergent (the parity gate reads that list). A dimension with more than one tag
+    is a legacy conflict and contributes no value. -#}
+
+{#- typed(ticket): the work-model fields the ticket actually holds, as JSON {name: value}. Empty (null or blank) is unknown and left out. -#}
+{%- macro typed(ticket) -%}
+  {%- set t = ticket if ticket is mapping else {} -%}
+  {%- set ns = namespace(o={}) -%}
+  {%- for n in (field_names() | from_json) -%}
+    {%- set v = t.get(n, none) -%}
+    {%- if v is not none and (v | string | trim) != '' -%}{%- set ns.o = ns.o | combine({n: v}) -%}{%- endif -%}
+  {%- endfor -%}
+  {{- ns.o | tojson -}}
+{%- endmacro -%}
+
+{#- legacy(tags): what the legacy tags say, as JSON {found: {field: value}, conflicts: {field: [values]}, unmapped: [tags]}. -#}
+{%- macro legacy(tags) -%}
+  {%- set pre = {'radar_work_': 'work_responsibility', 'radar_rank_': 'rank', 'radar_lane_': 'lane', 'radar_module_': 'module', 'radar_milestone_': 'milestone', 'radar_release_': 'release_train'} -%}
+  {%- set resp = ['dev', 'operator', 'household', 'incident'] -%}
+  {%- set ns = namespace(all={}, un=[]) -%}
+  {%- for tag in (tags if (tags is sequence and tags is not string) else []) -%}
+    {%- set t = tag | string | trim | lower -%}
+    {%- for p, d in pre.items() if t.startswith(p) -%}
+      {%- set val = t[(p | length):] -%}
+      {%- if d == 'work_responsibility' and val not in resp -%}{%- set ns.un = ns.un + [t] -%}
+      {%- else -%}{%- set ns.all = ns.all | combine({d: ((ns.all.get(d, [])) + [val])}) -%}{%- endif -%}
+    {%- endfor -%}
+  {%- endfor -%}
+  {%- set vals = namespace(v={}, c={}) -%}
+  {%- for d, l in ns.all.items() -%}
+    {%- if (l | unique | list | length) == 1 -%}{%- set vals.v = vals.v | combine({d: l[0]}) -%}
+    {%- else -%}{%- set vals.c = vals.c | combine({d: (l | unique | list)}) -%}{%- endif -%}
+  {%- endfor -%}
+  {{- {'found': vals.v, 'conflicts': vals.c, 'unmapped': ns.un} | tojson -}}
+{%- endmacro -%}
+
+{#- read(ticket, tags): the dual-read answer, JSON {fields: {name: {value, source}}, typed_count, legacy_only, divergent, legacy_conflicts, legacy_unmapped, mode}.
+    source is typed, legacy or none. Every one of the work-model fields is listed, so a missing value is visible as none. -#}
+{%- macro read(ticket, tags) -%}
+  {%- set ty = typed(ticket) | from_json -%}
+  {%- set lg = legacy(tags) | from_json -%}
+  {%- set ns = namespace(f={}, lo=[], dv=[]) -%}
+  {%- for n in (field_names() | from_json) -%}
+    {%- if n in ty -%}
+      {%- set ns.f = ns.f | combine({n: {'value': ty[n], 'source': 'typed'}}) -%}
+      {%- if n in lg.found and (lg.found[n] | string | lower) != (ty[n] | string | lower) -%}
+        {%- set ns.dv = ns.dv + [{'field': n, 'typed': ty[n], 'legacy': lg.found[n]}] -%}
+      {%- endif -%}
+    {%- elif n in lg.found -%}
+      {%- set ns.f = ns.f | combine({n: {'value': lg.found[n], 'source': 'legacy'}}) -%}
+      {%- set ns.lo = ns.lo + [n] -%}
+    {%- else -%}
+      {%- set ns.f = ns.f | combine({n: {'value': none, 'source': 'none'}}) -%}
+    {%- endif -%}
+  {%- endfor -%}
+  {{- {'mode': 'dual_read', 'fields': ns.f, 'typed_count': ty | length, 'legacy_only': ns.lo, 'divergent': ns.dv, 'legacy_conflicts': lg.conflicts, 'legacy_unmapped': lg.unmapped} | tojson -}}
+{%- endmacro -%}
+
+{#- ===== The transition writer's facts, receipts and audit (#10834 slice 4b/5). Pure logic, no I/O. =====
+    work_move reads the ticket, its tags and its receipts, hands them to derive(), and the rules in check() decide. The caller supplies only what
+    cannot be known from the ticket: the target phase, a reason, evidence references and flags it asserts (recorded in the receipt, so they are
+    accountable, not authenticated). The reviewer and the acceptor are the AUTHENTICATED principal of the call, never an input. -#}
+
+{#- events(articles): the radar_work_event.v1 receipts on a ticket, oldest first, as JSON [data]. A receipt body is
+    "schema: radar_work_event.v1" then "data: <one-line json>". -#}
+{%- macro events(articles) -%}
+  {%- set ns = namespace(l=[]) -%}
+  {%- for a in (articles if (articles is sequence and articles is not string) else []) if a is mapping -%}
+    {%- set b = a.get('body', '') | string -%}
+    {%- if 'schema: radar_work_event.v1' in b -%}
+      {%- set m = b | regex_findall('data: (\\{.*\\})') -%}
+      {%- if (m | length) > 0 -%}{%- set d = m[0] | from_json({}) -%}{%- if d is mapping and d -%}{%- set ns.l = ns.l + [d | combine({'article_id': a.get('id'), 'at': a.get('created_at')})] -%}{%- endif -%}{%- endif -%}
+    {%- endif -%}
+  {%- endfor -%}
+  {{- (ns.l | sort(attribute='article_id')) | tojson -}}
+{%- endmacro -%}
+
+{#- receipt_body(data): the text of one receipt note. -#}
+{%- macro receipt_body(data) -%}
+  {{- 'schema: radar_work_event.v1\ndata: ' ~ (data | tojson) -}}
+{%- endmacro -%}
+
+{%- macro _refs(v) -%}{{- ((v if (v is sequence and v is not string) else ([v] if (v | string | trim) != '' else [])) | map('string') | map('trim') | reject('eq', '') | list) | tojson -}}{%- endmacro -%}
+
+{#- derive(ticket, tags, evs, inp, principal, native_closed): the ctx check() reads, and the from phase. Returns JSON {from, ctx, refs}. -#}
+{%- macro derive(ticket, tags, evs, inp, principal, native_closed) -%}
+  {%- set t = ticket if ticket is mapping else {} -%}
+  {%- set i = inp if inp is mapping else {} -%}
+  {%- set rd = read(t, tags) | from_json -%}
+  {%- set fl = rd.fields -%}
+  {%- set phase = (fl.lifecycle_phase.value or '') | string | lower -%}
+  {%- set frm = 'closed' if native_closed else phase -%}
+  {%- set ns = namespace(impl='', commits=[], fixtures=[], accept=[]) -%}
+  {%- for e in (evs if (evs is sequence and evs is not string) else []) -%}
+    {%- if e.get('to') == 'in_progress' and e.get('from') in ['ready', 'review', 'uat', 'accepted', 'closed'] -%}{%- set ns.impl = e.get('actor', '') | string | lower -%}{%- endif -%}
+    {%- set ns.commits = ns.commits + (e.get('evidence', {}).get('commit_refs', []) if e.get('evidence') is mapping else []) -%}
+    {%- set ns.fixtures = ns.fixtures + (e.get('evidence', {}).get('fixture_refs', []) if e.get('evidence') is mapping else []) -%}
+  {%- endfor -%}
+  {%- set new_commits = _refs(i.get('commit_refs', [])) | from_json -%}
+  {%- set new_fixtures = _refs(i.get('fixture_refs', [])) | from_json -%}
+  {%- set new_accept = _refs(i.get('acceptance_evidence', [])) | from_json -%}
+  {%- set to = (i.get('to_phase', '') | string | trim | lower) -%}
+  {%- set ctx = {
+      'rank': fl.rank.value or '', 'lane': fl.lane.value or '', 'release_train': fl.release_train.value or '',
+      'open_blockers': (tags | select('match', '^radar_blocked_by_') | list | length) if (tags is sequence and tags is not string) else 0,
+      'scope_review_open': ((tags if (tags is sequence and tags is not string) else []) | select('eq', 'radar_scope_review') | list | length) > 0,
+      'triaged': (i.get('triaged', false) is sameas true) or ('radar_triaged' in (tags if (tags is sequence and tags is not string) else [])),
+      'owner_accepted': i.get('owner_accepted', false), 'start_receipt': i.get('start_receipt', false),
+      'commit_refs': (ns.commits + new_commits) | unique | list | length, 'fixture_refs': (ns.fixtures + new_fixtures) | unique | list | length,
+      'implementer': ns.impl,
+      'reviewer': principal if to == 'uat' else '', 'acceptor': principal if to == 'accepted' else '',
+      'acceptance_evidence': new_accept | length, 'acceptance_status': fl.acceptance_status.value or '',
+      'waiver_actor': i.get('waiver_actor', ''), 'waiver_reason': i.get('waiver_reason', ''),
+      'resolution': i.get('resolution', ''), 'reason': i.get('reason', ''), 'link_target': i.get('link_target', ''),
+      'blocked_reason': i.get('blocked_reason', ''), 'resume_phase': (phase if to == 'blocked' else (fl.resume_phase.value or '')),
+      'blocker_cleared': i.get('blocker_cleared', false), 'disposition_reason': i.get('disposition_reason', ''),
+      'expected_revision': i.get('expected_revision', ''), 'current_revision': (fl.work_revision.value or 0)
+    } -%}
+  {{- {'from': frm, 'ctx': ctx, 'refs': {'commit_refs': new_commits, 'fixture_refs': new_fixtures, 'acceptance_evidence': new_accept}} | tojson -}}
+{%- endmacro -%}
+
+{#- audit(ticket, tags): is the combination of typed values this ticket holds legal? Detection only (a human can edit in the Zammad UI, which no
+    validator can stop). Returns JSON {ticket, findings: [{rule, message}]}. -#}
+{%- macro audit(ticket, tags, native_closed) -%}
+  {%- set t = ticket if ticket is mapping else {} -%}
+  {%- set ty = typed(t) | from_json -%}
+  {%- set ph = (ty.get('lifecycle_phase', '') | string) -%}
+  {%- set res = (ty.get('resolution', '') | string) -%}
+  {%- set acc = (ty.get('acceptance_status', '') | string) -%}
+  {%- set ns = namespace(f=[]) -%}
+  {%- if native_closed and ph != '' and res == '' -%}{%- set ns.f = ns.f + [{'rule': 'closed_without_resolution', 'message': 'The ticket is closed but holds no resolution.'}] -%}{%- endif -%}
+  {%- if (not native_closed) and res != '' -%}{%- set ns.f = ns.f + [{'rule': 'resolution_on_open_ticket', 'message': 'The ticket is open but holds a resolution (' ~ res ~ ').'}] -%}{%- endif -%}
+  {%- if res == 'delivered' and acc not in ['accepted', 'waived'] -%}{%- set ns.f = ns.f + [{'rule': 'delivered_without_acceptance', 'message': 'Resolution delivered needs acceptance_status accepted or waived.'}] -%}{%- endif -%}
+  {%- if ph == 'blocked' and ((ty.get('blocked_reason', '') | string) == '' or (ty.get('resume_phase', '') | string) == '') -%}{%- set ns.f = ns.f + [{'rule': 'blocked_without_reason_or_resume', 'message': 'Phase blocked needs blocked_reason and resume_phase.'}] -%}{%- endif -%}
+  {%- if ph != 'blocked' and ((ty.get('blocked_reason', '') | string) != '' or (ty.get('resume_phase', '') | string) != '') -%}{%- set ns.f = ns.f + [{'rule': 'blocked_fields_without_blocked_phase', 'message': 'blocked_reason or resume_phase is set but the phase is not blocked.'}] -%}{%- endif -%}
+  {%- if ph == 'accepted' and acc not in ['accepted', 'waived'] -%}{%- set ns.f = ns.f + [{'rule': 'accepted_without_acceptance', 'message': 'Phase accepted needs acceptance_status accepted or waived.'}] -%}{%- endif -%}
+  {%- if ph in ['ready', 'in_progress', 'review', 'uat', 'accepted'] and ((ty.get('rank', '') | string) == '' or (ty.get('lane', '') | string) == '') -%}{%- set ns.f = ns.f + [{'rule': 'phase_without_rank_and_lane', 'message': 'A ticket past triage needs rank and lane.'}] -%}{%- endif -%}
+  {%- if ph != '' and (ty.get('work_kind', '') | string) == '' -%}{%- set ns.f = ns.f + [{'rule': 'phase_without_work_kind', 'message': 'A ticket with a lifecycle phase needs a work_kind.'}] -%}{%- endif -%}
+  {%- if (ty.get('work_kind', '') | string) in ['incident', 'problem', 'change', 'service_request'] and ph in ['ready', 'in_progress', 'review', 'uat', 'accepted'] -%}{%- set ns.f = ns.f + [{'rule': 'engineering_phase_on_kind_without_contract', 'message': ty.get('work_kind') ~ ' has no lifecycle contract yet; engineering phases are not allowed.'}] -%}{%- endif -%}
+  {{- {'ticket': t.get('number', t.get('id')), 'findings': ns.f} | tojson -}}
+{%- endmacro -%}
+
+{#- cert_levels(): the work certs and the level each needs. They are NOT in any default bundle. -#}
+{%- macro cert_levels() -%}{{- {'zenos.service.work_review': 1, 'zenos.service.work_accept': 1, 'zenos.service.work_approve': 2} | tojson -}}{%- endmacro -%}
+
+{#- plan_move(ticket, tags, evs, inp, principal, held, now_iso): the whole decision for one lifecycle move, pure. Returns JSON
+    {legal, reasons, needs_authority, notes, kind, from, to, adopted, payload, receipt}. payload is the Zammad PUT body when legal, receipt the
+    radar_work_event.v1 data. A ticket that has never held a lifecycle_phase can only be ADOPTED (a baseline write for history, level 2, a reason). -#}
+{%- macro plan_move(ticket, tags, evs, inp, principal, held, now_iso) -%}
+  {%- set t = ticket if ticket is mapping else {} -%}
+  {%- set i = inp if inp is mapping else {} -%}
+  {%- set tg = tags if (tags is sequence and tags is not string) else [] -%}
+  {%- set closed = (t.get('state_id', 0) | int(0)) in [4, 5] -%}
+  {%- set rd = read(t, tg) | from_json -%}
+  {%- set fl = rd.fields -%}
+  {%- set kind = (fl.work_kind.value or '') | string | lower -%}
+  {%- set cur = (fl.lifecycle_phase.value or '') | string | lower -%}
+  {%- set to = (i.get('to_phase', '') | string | trim | lower) -%}
+  {%- set adopt = (i.get('adopt', false) is sameas true) or ((i.get('adopt', '') | string | lower) == 'true') -%}
+  {%- set d = derive(t, tg, evs, i, principal, closed) | from_json -%}
+  {%- set ctx = d.ctx | combine({'authority': held}) -%}
+  {%- set levels = cert_levels() | from_json -%}
+  {%- set ns = namespace(r=[], need=[], notes=[], res={}) -%}
+  {%- if kind == '' -%}
+    {%- set ns.r = ns.r + [{'rule': 'work_kind_required', 'message': 'The ticket has no work_kind, which picks the rules. Set it first (ticket_update work_kind).'}] -%}
+  {%- elif cur == '' -%}
+    {#- Never held a phase: adoption only. -#}
+    {%- set ns.need = ['zenos.service.work_approve'] -%}
+    {%- if not adopt -%}{%- set ns.r = ns.r + [{'rule': 'phase_unset', 'message': 'The ticket has no lifecycle_phase yet. Baseline it with adopt true, a reason and the phase it is really in.'}] -%}
+    {%- else -%}
+      {%- if to not in ['intake', 'triage', 'ready', 'in_progress', 'review', 'uat', 'accepted'] -%}{%- set ns.r = ns.r + [{'rule': 'adopt_phase_invalid', 'message': 'Adoption sets a real phase: intake, triage, ready, in_progress, review, uat or accepted (a closed ticket is adopted at accepted with a resolution).'}] -%}{%- endif -%}
+      {%- if (i.get('reason', '') | string | trim) == '' -%}{%- set ns.r = ns.r + [{'rule': 'reason_required', 'message': 'Adoption needs a reason.'}] -%}{%- endif -%}
+      {%- if 'zenos.service.work_approve' not in held -%}{%- set ns.r = ns.r + [{'rule': 'authority_missing', 'message': 'Adoption needs zenos.service.work_approve, which the caller does not hold.'}] -%}{%- endif -%}
+      {%- if to in ['ready', 'in_progress', 'review', 'uat', 'accepted'] and ((fl.rank.value or '') == '' or (fl.lane.value or '') == '') -%}{%- set ns.r = ns.r + [{'rule': 'adopt_needs_rank_and_lane', 'message': 'A ticket past triage needs rank and lane.'}] -%}{%- endif -%}
+      {%- if closed and (to != 'accepted' or (i.get('resolution', '') | string | trim) == '') -%}{%- set ns.r = ns.r + [{'rule': 'adopt_closed_needs_accepted_and_resolution', 'message': 'A closed ticket is adopted at accepted with its resolution.'}] -%}{%- endif -%}
+      {%- if (not closed) and (i.get('resolution', '') | string | trim) != '' -%}{%- set ns.r = ns.r + [{'rule': 'resolution_on_open_ticket', 'message': 'An open ticket takes no resolution.'}] -%}{%- endif -%}
+      {%- if (ctx.expected_revision | string | trim) == '' or (ctx.expected_revision | int(-1)) != (ctx.current_revision | int(0)) -%}{%- set ns.r = ns.r + [{'rule': 'stale_revision', 'message': 'expected_revision must equal the ticket work_revision (' ~ ctx.current_revision ~ ').'}] -%}{%- endif -%}
+    {%- endif -%}
+  {%- else -%}
+    {%- set chk = check(kind, d['from'], to, ctx) | from_json -%}
+    {%- set ns.r = chk.reasons -%}{%- set ns.need = chk.needs_authority -%}{%- set ns.notes = chk.notes -%}
+  {%- endif -%}
+
+  {#- Normalize the values this move would write. -#}
+  {%- set vals = namespace(o={}) -%}
+  {%- set resolution = (i.get('resolution', '') | string | trim | lower) -%}
+  {%- if resolution != '' -%}
+    {%- set nr = normalize('resolution', resolution) | from_json -%}
+    {%- if not nr.ok -%}{%- set ns.r = ns.r + [{'rule': 'invalid_work_value', 'message': nr.message}] -%}{%- endif -%}
+  {%- endif -%}
+  {%- set nxt = (i.get('blocked_next_check', '') | string | trim) -%}
+  {%- if nxt != '' -%}
+    {%- set nn = normalize('blocked_next_check', nxt) | from_json -%}
+    {%- if not nn.ok -%}{%- set ns.r = ns.r + [{'rule': 'invalid_work_value', 'message': nn.message}] -%}{%- endif -%}
+  {%- endif -%}
+  {%- set br = (i.get('blocked_reason', '') | string | trim) -%}
+  {%- if (br | length) > 255 -%}{%- set ns.r = ns.r + [{'rule': 'invalid_work_value', 'message': 'blocked_reason takes at most 255 characters.'}] -%}{%- endif -%}
+
+  {%- set legal = (ns.r | length) == 0 -%}
+  {%- set rev = (ctx.current_revision | int(0)) + 1 -%}
+  {%- set pl = namespace(p={}, state='', pending='') -%}
+  {%- if legal -%}
+    {%- if to == 'closed' -%}
+      {%- set pl.p = {'resolution': resolution} -%}{%- set pl.state = 'closed' -%}
+    {%- elif cur == '' -%}
+      {%- set pl.p = {'lifecycle_phase': to, 'acceptance_status': ('accepted' if to == 'accepted' else (fl.acceptance_status.value or 'none')), 'resolution': (resolution if resolution != '' else none)} -%}
+      {%- set pl.state = 'closed' if closed else ('open' if to != 'intake' else '') -%}
+    {%- elif to == 'blocked' -%}
+      {%- set pl.p = {'lifecycle_phase': 'blocked', 'resume_phase': cur, 'blocked_reason': br, 'blocked_next_check': (nxt if nxt != '' else none)} -%}
+      {%- set pl.state = 'pending reminder' if nxt != '' else 'open' -%}{%- set pl.pending = (nxt ~ 'T12:00:00.000Z') if nxt != '' else '' -%}
+    {%- elif cur == 'blocked' -%}
+      {%- set pl.p = {'lifecycle_phase': to, 'resume_phase': none, 'blocked_reason': none, 'blocked_next_check': none} -%}{%- set pl.state = 'open' -%}
+    {%- elif d['from'] == 'closed' -%}
+      {%- set pl.p = {'lifecycle_phase': 'in_progress', 'resolution': none} -%}{%- set pl.state = 'open' -%}
+    {%- else -%}
+      {%- set pl.p = {'lifecycle_phase': to} -%}{%- set pl.state = 'open' if to != 'intake' else '' -%}
+      {%- if to == 'accepted' -%}{%- set pl.p = pl.p | combine({'acceptance_status': ('waived' if (i.get('waiver_actor', '') | string | trim) != '' else 'accepted')}) -%}{%- endif -%}
+    {%- endif -%}
+    {%- set pl.p = pl.p | combine({'work_revision': rev}) -%}
+  {%- endif -%}
+  {%- set pay = pl.p | combine(({'state': pl.state} if pl.state != '' else {})) | combine(({'pending_time': pl.pending} if pl.pending != '' else {})) -%}
+  {%- set receipt = {
+      'schema': 'radar_work_event.v1', 'from': d['from'], 'to': to, 'kind': kind, 'actor': principal, 'authority': held,
+      'at': now_iso, 'trigger': 'work_move', 'adopted': (cur == ''), 'reason': (i.get('reason', '') | string | trim),
+      'resolution': resolution, 'evidence': d.refs, 'work_revision_before': (ctx.current_revision | int(0)), 'work_revision_after': rev,
+      'waiver': ({'actor': (i.get('waiver_actor', '') | string | trim), 'reason': (i.get('waiver_reason', '') | string | trim)} if (i.get('waiver_actor', '') | string | trim) != '' else none)
+    } -%}
+  {{- {'legal': legal, 'reasons': ns.r, 'needs_authority': ns.need | unique | list, 'cert_levels': levels, 'notes': ns.notes, 'kind': kind, 'from': d['from'], 'to': to, 'adopted': (cur == '' and adopt), 'payload': (pay if legal else {}), 'receipt': receipt} | tojson -}}
+{%- endmacro -%}
+
+{#- ===== Gates for the legacy writers (#10834 bypass audit). =====
+    The typed fields are the source of truth. A legacy tag that mirrors a typed field must not be written by triage_set or the tag modes on a ticket
+    that already holds that typed field: the typed value is changed with ticket_update (validated, revision-checked), so the two cannot drift.
+    The release tag is excluded in the tag modes: it has its own one-canonical-form rule (#101123). -#}
+{#- mirrored(tags): the typed fields these legacy tags mirror, as JSON [field]. radar_work_ maps to work_responsibility and work_kind (breakfix and aggregate are kinds). -#}
+{%- macro mirrored(tags) -%}
+  {%- set pre = {'radar_rank_': ['rank'], 'radar_lane_': ['lane'], 'radar_module_': ['module'], 'radar_milestone_': ['milestone'], 'radar_work_': ['work_responsibility', 'work_kind']} -%}
+  {%- set ns = namespace(f=[]) -%}
+  {%- for tag in (tags if (tags is sequence and tags is not string) else [tags]) -%}
+    {%- set t = tag | string | trim | lower -%}
+    {%- for p, fs in pre.items() if t.startswith(p) -%}
+      {%- for f in fs if f not in ns.f -%}{%- set ns.f = ns.f + [f] -%}{%- endfor -%}
+    {%- endfor -%}
+  {%- endfor -%}
+  {{- ns.f | tojson -}}
+{%- endmacro -%}

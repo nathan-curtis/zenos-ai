@@ -1,0 +1,114 @@
+{#- zen_radar_attr: ONE rule for building and checking a Zammad object-manager attribute, shared by every Service Desk
+    attribute mode (object_attribute_create, _update, work_fields_plan), so the shapes cannot drift (#10834). Read only, no I/O.
+
+    build(data_type, p) returns JSON: {ok, data_type, data_option} or {ok: false, error, message}.
+    Supported data types: boolean, integer, input (alias text), textarea, select, date, datetime.
+    p is the caller's input mapping. Keys read from it, by type:
+      select    options (a list of keys, or a mapping key -> label), default (a key or empty), nullable
+      input     maxlength (1 to 500, default 255), default
+      textarea  maxlength (1 to 65000, default 2000), rows (1 to 20, default 4), default
+      integer   min (default 0), max (default 999999999), default, nullable
+      boolean   default
+      date, datetime  nullable
+    A select key is lower case letters, digits and underscore (1 to 40 characters), at most 64 options, no duplicates.
+    Unknown or malformed input is refused with a typed error. Nothing is guessed. -#}
+
+{#- True when the name is a legal custom attribute name. Zammad reserves the _id and _ids suffixes. -#}
+{%- macro name_ok(n) -%}
+  {%- set s = (n | string | trim) -%}
+  {{- (((s | regex_findall('^[a-z][a-z0-9_]{1,39}$') | length) == 1) and not s.endswith('_id') and not s.endswith('_ids')) | string | lower -}}
+{%- endmacro -%}
+
+{%- macro build(data_type, p) -%}
+  {%- set t = (data_type | string | trim | lower) -%}
+  {%- set t = 'input' if t == 'text' else t -%}
+  {%- set src = p if p is mapping else {} -%}
+  {%- set raw_null = src.get('nullable', true) -%}
+  {%- set nullable = false if (raw_null is sameas false or (raw_null | string | lower) in ['false', 'no', '0']) else true -%}
+  {%- set ns = namespace(err='', msg='', opt={}, keys=[], out={}) -%}
+  {%- if t not in ['boolean', 'integer', 'input', 'textarea', 'select', 'date', 'datetime'] -%}
+    {%- set ns.err = 'unsupported_data_type' -%}
+    {%- set ns.msg = 'data_type must be one of boolean, integer, input (text), textarea, select, date, datetime.' -%}
+  {%- elif t == 'select' -%}
+    {%- set o = src.get('options', none) -%}
+    {%- set rows = namespace(l=[]) -%}
+    {%- if o is mapping -%}
+      {%- for k, v in o.items() -%}{%- set rows.l = rows.l + [[(k | string | trim), (v | string | trim)]] -%}{%- endfor -%}
+    {%- elif o is sequence and o is not string -%}
+      {%- for k in o -%}{%- set key = (k | string | trim) -%}{%- set rows.l = rows.l + [[key, (key | replace('_', ' ') | capitalize)]] -%}{%- endfor -%}
+    {%- endif -%}
+    {%- if rows.l | length == 0 -%}
+      {%- set ns.err = 'options_required' -%}
+      {%- set ns.msg = 'A select attribute needs options: a list of keys or a mapping of key to label.' -%}
+    {%- elif rows.l | length > 64 -%}
+      {%- set ns.err = 'too_many_options' -%}
+      {%- set ns.msg = 'A select attribute takes at most 64 options.' -%}
+    {%- else -%}
+      {%- for r in rows.l -%}
+        {%- if ns.err == '' -%}
+          {%- if (r[0] | regex_findall('^[a-z0-9][a-z0-9_]{0,39}$') | length) != 1 -%}
+            {%- set ns.err = 'option_key_invalid' -%}
+            {%- set ns.msg = 'Option key "' ~ r[0] ~ '" must be lower case letters, digits and underscore, 1 to 40 characters.' -%}
+          {%- elif r[0] in ns.keys -%}
+            {%- set ns.err = 'option_key_duplicate' -%}
+            {%- set ns.msg = 'Option key "' ~ r[0] ~ '" is listed twice.' -%}
+          {%- elif r[1] == '' or (r[1] | length) > 60 -%}
+            {%- set ns.err = 'option_label_invalid' -%}
+            {%- set ns.msg = 'The label for option "' ~ r[0] ~ '" must be 1 to 60 characters.' -%}
+          {%- else -%}
+            {%- set ns.keys = ns.keys + [r[0]] -%}
+            {%- set ns.opt = ns.opt | combine({r[0]: r[1]}) -%}
+          {%- endif -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {%- set dd = src.get('default', '') -%}
+      {%- set d = '' if dd is none else (dd | string | trim) -%}
+      {%- if ns.err == '' and d != '' and d not in ns.keys -%}
+        {%- set ns.err = 'default_not_in_options' -%}
+        {%- set ns.msg = 'The default "' ~ d ~ '" is not one of the options.' -%}
+      {%- endif -%}
+      {%- if ns.err == '' -%}
+        {%- set ns.out = {'default': d, 'options': ns.opt, 'nulloption': nullable, 'null': nullable, 'translate': false} -%}
+      {%- endif -%}
+    {%- endif -%}
+  {%- elif t == 'input' -%}
+    {%- set ml = src.get('maxlength', 255) | int(0) -%}
+    {%- if ml < 1 or ml > 500 -%}
+      {%- set ns.err = 'maxlength_invalid' -%}
+      {%- set ns.msg = 'maxlength for an input attribute must be 1 to 500.' -%}
+    {%- else -%}
+      {%- set dd = src.get('default', '') -%}
+      {%- set ns.out = {'default': ('' if dd is none else (dd | string)), 'type': 'text', 'maxlength': ml, 'null': nullable} -%}
+    {%- endif -%}
+  {%- elif t == 'textarea' -%}
+    {%- set ml = src.get('maxlength', 2000) | int(0) -%}
+    {%- set rw = src.get('rows', 4) | int(0) -%}
+    {%- if ml < 1 or ml > 65000 or rw < 1 or rw > 20 -%}
+      {%- set ns.err = 'size_invalid' -%}
+      {%- set ns.msg = 'A textarea needs maxlength 1 to 65000 and rows 1 to 20.' -%}
+    {%- else -%}
+      {%- set dd = src.get('default', '') -%}
+      {%- set ns.out = {'default': ('' if dd is none else (dd | string)), 'rows': rw, 'maxlength': ml, 'null': nullable} -%}
+    {%- endif -%}
+  {%- elif t == 'integer' -%}
+    {%- set lo = src.get('min', 0) | int(0) -%}
+    {%- set hi = src.get('max', 999999999) | int(999999999) -%}
+    {%- if lo > hi -%}
+      {%- set ns.err = 'range_invalid' -%}
+      {%- set ns.msg = 'min must not be greater than max.' -%}
+    {%- else -%}
+      {%- set dv = src.get('default', none) -%}
+      {%- set ns.out = {'default': (dv | int(0) if (dv is not none and (dv | string | trim | lower) not in ['', 'false', 'none']) else none), 'min': lo, 'max': hi, 'null': nullable} -%}
+    {%- endif -%}
+  {%- elif t == 'boolean' -%}
+    {%- set dv = src.get('default', false) -%}
+    {%- set ns.out = {'default': ((dv | string | lower) in ['true', '1', 'yes']), 'options': {'true': 'Yes', 'false': 'No'}} -%}
+  {%- else -%}
+    {%- set ns.out = {'future': true, 'past': true, 'diff': none, 'null': nullable} -%}
+  {%- endif -%}
+  {%- if ns.err != '' -%}
+    {{- {'ok': false, 'error': ns.err, 'message': ns.msg} | tojson -}}
+  {%- else -%}
+    {{- {'ok': true, 'data_type': t, 'data_option': ns.out} | tojson -}}
+  {%- endif -%}
+{%- endmacro -%}

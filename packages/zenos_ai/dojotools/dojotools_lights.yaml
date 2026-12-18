@@ -1,5 +1,9 @@
 ###############################################################################
-# zen_dojotools_lights v2.8.5 (codename: ZenLux)
+# zen_dojotools_lights v2.8.9 (codename: ZenLux)
+# v2.8.9 (#101117): a room's nightlight can be a lighting snapshot (Spook 6.0.0+, made with Ectoplasm scene_snapshot, named nightlight_<room>, recorded in the household cabinet drawer scene_snapshots) when the room has no scene_nightlight scene; a scene always wins. nightlight_scene_sync restores it with scene.restore (answers spook_version_required below Spook 6, nothing changed); nightlight_end turns off the entities it recorded (same rules as for a scene). Without Spook 6 the old way stays: make the scene in the Home Assistant UI and tag it scene_nightlight plus the room.
+# v2.8.8 (#101117): new mode nightlight_end: when a room's nightlight timer ends, turn off the lights the room's nightlight scene set that the scene the room shows now does not set (lights and switches only, no scene call). A light in another room is left on while that room is in use. This ends a nightlight whose light lives elsewhere (for example a bedroom's nightlight that is a bathroom light, which the bedroom's asleep scene never touched). Called by the Room Manager dispatch (rev 19) after reflex_sync; nothing is turned on.
+# v2.8.7 (#101117): nightlight_scene_sync picks the room's one scene_nightlight scene with the shared rm_reflex_scene helper (state nightlight, no daypart: an untagged scene wins, otherwise the first), the same call the Room Manager dispatch uses for its fade time. It used to prefer a daypart-tagged scene and take the first scene of any tag otherwise, while the dispatch ignored dayparts, so the two could name different scenes. The 2 second gate and dry run are unchanged.
+# v2.8.6 (#101117): reflex_sync picks the room's scene with the shared rm_reflex_scene helper (room_manager_helpers.jinja) in the same run, and no longer calls Room Manager reflex_wire to build the whole per-state, per-daypart matrix for one cell. The rule is the matrix's own (scene_<state> + room + daypart, else the untagged scene, else the inherited state), so what fires is unchanged; the room_state_unavailable answer now means the room's state sensor is missing or unreadable (it no longer also fails when reflex_wire could not be read). The 2 second gate, the dry run and the scene call are unchanged. Also: a dry run (which skips the gate) no longer logs a template warning for gate_elapsed_s in reflex_sync and nightlight_scene_sync; it answers null.
 # v2.8.5 (#101097): reflex_sync and nightlight_scene_sync deny a scene call when any of the room's REFLEX scenes was activated less than 2 seconds ago (gated true, with the elapsed time); a call at 2 seconds or later, or with no prior activation, fires, and every fire reports gate_elapsed_s. Stateless: nothing is written, queued or replayed, and a dry run skips the gate.
 # v2.8.4 (#101059): the Lights tool_manifest declares its real direct tool calls as dependencies (it declared none, so the toolmap reported it self_contained). Required: the FileCabinet sutra and Identity. Optional: the HA API sutra, Labels, Covers and Room Manager. Manifest report only; no mode, gate, read or write behavior changed.
 # v2.8.3: prefs_sweep is a write mode (#10698): it applies stored prefs to every room
@@ -70,10 +74,10 @@
 #      Cleaning is active OR a hold entity (e.g. a door) is open,
 #      force=true bypasses for an explicit human override.
 #   2. mode=reflex_sync — fires whatever zen_reflex_dispatch.yaml Stage 2
-#      would resolve for the room's CURRENT v3 state right now, by calling
-#      zen_dojotools_room_manager mode=reflex_wire and reading its
-#      wired_matrix (not a re-derivation of the resolution logic — that
-#      already exists in two places and has drifted before). NOT guarded by
+#      would resolve for the room's CURRENT v3 state right now, using the
+#      shared rm_reflex_scene helper (room_manager_helpers.jinja): the one
+#      rule the reflex_wire matrix and the Room Manager dispatch also use,
+#      so the three cannot drift. NOT guarded by
 #      the room_control_manager check — firing the override's OWN scene (scene_
 #      paused/scene_automation/scene_cleaning) while that override is active
 #      is compliant by definition, not a violation of it.
@@ -187,6 +191,7 @@ script:
               - brightness_decrease
               - effect_set
               - nightlight_scene_sync
+              - nightlight_end
               - tool_manifest
               - help
 
@@ -410,7 +415,7 @@ script:
                     summary='Lights and scenes by room, role, or intent',
                     display_name='Lights',
                     tier='dojotools',
-                    version='2.8.5',
+                    version='2.8.9',
                     dependencies=[
                         {'tool': 'zen_sutra_filecabinet', 'required': true,
                          'uses': 'Keeps lighting prefs, scenes and room settings in the household cabinet (get, upsert); without it prefs cannot be read or saved.'},
@@ -1121,7 +1126,7 @@ script:
                         manifest declaration. mode=help — this reference.
                       tool: zen_dojotools_lights
                       codename: ZenLux
-                      version: "2.8.5"
+                      version: "2.8.9"
                       summary: >-
                         Say 'set the office to work mode' and this tool handles it.
                         Discover room layout once, teach a pref, apply it forever.
@@ -1178,6 +1183,8 @@ script:
                         label_suggest: "Analyzes room entities, proposes zen_lm_* assignments."
                         resolve_debug: "Traces full selection chain + capability snapshot. Read-only."
                         reflex_sync: "Fires whatever RM's REFLEX cascade currently resolves for the room's live v3 state."
+                        nightlight_scene_sync: "Fires the room's one scene_nightlight scene (called by the Room Manager dispatch on night motion). Scene gate and dry run as reflex_sync."
+                        nightlight_end: "Ends a nightlight: turns off the lights its scene set that the room's current scene does not (a light in another room stays on while that room is in use). Called by the dispatch when the nightlight timer ends."
                         scene_set: "Activate HA scene entity or apply named intent preset."
                         scene_stage: "before/after/confirm workflow to turn a live-staged look into a real, REFLEX-tagged scene."
                         scene_list: "List scenes. room= filters to room label. search= substring on name/entity_id. No filters = all scenes."
@@ -1885,15 +1892,10 @@ script:
                           message: "room= required and must resolve to a real HA area."
                 - if: "{{ result is not defined }}"
                   then:
-                  - action: script.zen_dojotools_room_manager
-                    response_variable: _zl_rw_raw
-                    continue_on_error: true
-                    data:
-                      mode: reflex_wire
-                      area: "{{ _room_area_id }}"
-                      caller_token: "{{ _caller_token }}"
+                  # #101117: the scene is picked by the shared rm_reflex_scene helper (the one rule the
+                  # reflex_wire matrix and the Room Manager dispatch also use), in this same run. This
+                  # branch no longer calls Room Manager reflex_wire to build the whole matrix for one cell.
                   - variables:
-                      _zl_rw: "{{ (_zl_rw_raw.get('result', _zl_rw_raw) if _zl_rw_raw is mapping else {}) }}"
                       # Real entity is sensor.<room>_state, not a guessed
                       # sensor.<room>_room_state. The established convention
                       # everywhere else in this codebase (dispatch itself,
@@ -1904,7 +1906,7 @@ script:
                       _zl_room_state_ent: "{{ (label_entities('zen_room_state') | intersect(label_entities(_room_area_id)) | list | first) | default('', true) }}"
                       _zl_current_state: "{{ states((label_entities('zen_room_state') | intersect(label_entities(_room_area_id)) | list | first) | default('', true)) }}"
                       _zl_mode_slug: "{{ states(label_entities('zen_home_mode') | select('match', '(sensor|input_select)\\.') | list | first | default('', true)) | lower | replace(' ', '_') | replace('-', '_') }}"
-                  - if: "{{ _zl_rw.get('status', '') != 'ok' or _zl_current_state in ['unknown', 'unavailable', ''] }}"
+                  - if: "{{ _zl_current_state in ['unknown', 'unavailable', ''] }}"
                     then:
                       - variables:
                           result:
@@ -1915,15 +1917,14 @@ script:
                             room: "{{ _room_area_id }}"
                             room_state_entity: "{{ _zl_room_state_ent }}"
                             current_state: "{{ _zl_current_state }}"
-                            message: "Could not read reflex_wire data or this room has no v3 room_state sensor deployed (no entity carries both the zen_room_state and {{ _room_area_id }} labels)."
+                            message: "This room has no readable v3 room_state sensor (no entity carries both the zen_room_state and {{ _room_area_id }} labels, or its state is unknown or unavailable)."
                   - if: "{{ result is not defined }}"
                     then:
                     - variables:
-                        _zl_matrix_row: "{{ _zl_rw.get('result', {}).get('wired_matrix', {}).get(_zl_current_state, {}) }}"
                         _zl_scene_to_fire: >-
-                          {%- set _r = _zl_rw.get('result', {}).get('wired_matrix', {}).get(_zl_current_state, {}) -%}
-                          {{ (_r.get(_zl_mode_slug) if _r.get(_zl_mode_slug) is not none else _r.get('_fallback_any_mode')) if _r is mapping else none }}
-                    - if: "{{ _zl_scene_to_fire is none }}"
+                          {%- from 'zenos_ai/room_manager_helpers.jinja' import rm_reflex_scene -%}
+                          {{- rm_reflex_scene(label_entities(_room_area_id), _zl_current_state, _zl_mode_slug) -}}
+                    - if: "{{ _zl_scene_to_fire | trim == '' }}"
                       then:
                         - variables:
                             result:
@@ -1996,7 +1997,7 @@ script:
                             state: "{{ _zl_current_state }}"
                             home_mode: "{{ _zl_mode_slug }}"
                             scene_fired: "{{ _zl_scene_to_fire }}"
-                            gate_elapsed_s: "{{ _zl_gate.elapsed_s if _zl_gate is defined else none }}"
+                            gate_elapsed_s: "{{ _zl_gate.get('elapsed_s') if _zl_gate is mapping else none }}"
                             dry_run: "{{ _dry_run }}"
                             caller_token: "{{ _caller_token }}"
             # ── NIGHTLIGHT_SCENE_SYNC ──────────────────────────────────────────
@@ -2025,16 +2026,35 @@ script:
                           message: "room= required and must resolve to a real HA area."
                 - if: "{{ result is not defined }}"
                   then:
+                  # #101117: one nightlight scene per room, picked by the shared rm_reflex_scene helper
+                  # (the dispatch uses the same call, so its fade time comes from this scene). No daypart:
+                  # an untagged scene_nightlight scene wins, otherwise the first one.
                   - variables:
-                      _nls_room_ents: "{{ label_entities(_room_area_id) }}"
-                      _nls_mode_ents: "{{ label_entities(states(label_entities('zen_home_mode') | select('match', '(sensor|input_select)\\.') | list | first | default('', true)) | lower | replace(' ', '_') | replace('-', '_')) }}"
-                      _nls_scene_ents: "{{ label_entities('scene_nightlight') }}"
+                      _nls_scene_to_fire: >-
+                        {%- from 'zenos_ai/room_manager_helpers.jinja' import rm_reflex_scene -%}
+                        {{- rm_reflex_scene(label_entities(_room_area_id), 'nightlight', '') -}}
+                  # No scene_nightlight scene in the room: the room's nightlight may be a lighting snapshot
+                  # (Spook 6.0.0+, made with Ectoplasm scene_snapshot, named nightlight_<room>, recorded in the
+                  # household cabinet drawer scene_snapshots). A scene always wins over a snapshot.
+                  - if: "{{ _nls_scene_to_fire | trim == '' and _hh_cabinet not in ['', 'unavailable', 'unknown'] }}"
+                    then:
+                      - action: script.zen_sutra_filecabinet
+                        continue_on_error: true
+                        data:
+                          mode: get
+                          key: scene_snapshots
+                          volume_entity_id: "{{ _hh_cabinet }}"
+                          caller_token: "{{ _caller_token }}"
+                        response_variable: _nls_fc
                   - variables:
-                      _nls_scene_with_mode: "{{ (_nls_scene_ents | intersect(_nls_room_ents) | intersect(_nls_mode_ents) | select('match', 'scene\\.') | list | first) | default('', true) }}"
-                      _nls_scene_no_mode: "{{ (_nls_scene_ents | intersect(_nls_room_ents) | select('match', 'scene\\.') | list | first) | default('', true) }}"
+                      _nls_snap_index: >-
+                        {%- set r = _nls_fc.get('value') if (_nls_fc is defined and _nls_fc is mapping) else none -%}
+                        {%- set d = r if r is mapping else (r | from_json({}) if r is string else {}) -%}
+                        {%- set v = d.get('value', d) if d is mapping else {} -%}
+                        {{ v if v is mapping else {} }}
                   - variables:
-                      _nls_scene_to_fire: "{{ _nls_scene_with_mode if _nls_scene_with_mode != '' else _nls_scene_no_mode }}"
-                  - if: "{{ _nls_scene_to_fire | trim == '' }}"
+                      _nls_snap_id: "{{ ('nightlight_' ~ _room_area_id) if (_nls_scene_to_fire | trim == '' and ('nightlight_' ~ _room_area_id) in _nls_snap_index) else '' }}"
+                  - if: "{{ _nls_scene_to_fire | trim == '' and _nls_snap_id == '' }}"
                     then:
                       - variables:
                           result:
@@ -2043,7 +2063,7 @@ script:
                             mode: nightlight_scene_sync
                             error: no_scene_wired
                             room: "{{ _room_area_id }}"
-                            message: "No scene_nightlight wired for this room/mode."
+                            message: "No scene_nightlight scene (and no nightlight_{{ _room_area_id }} snapshot) wired for this room."
                   # REFLEX two-second gate (#101097): same stateless check as reflex_sync (see there).
                   - if: "{{ result is not defined and not _dry_run }}"
                     then:
@@ -2071,19 +2091,47 @@ script:
                                 scene_fired: ""
                                 dry_run: "{{ _dry_run }}"
                                 caller_token: "{{ _caller_token }}"
+                  # A snapshot nightlight needs Spook 6.0.0+ (scene.restore). Below that it answers
+                  # spook_version_required and does nothing; make a scene and tag it instead.
+                  - if: "{{ result is not defined and _nls_snap_id != '' and not _dry_run }}"
+                    then:
+                      - action: script.zen_sutra_ha_api
+                        continue_on_error: true
+                        data:
+                          mode: services
+                          has_service: scene.restore
+                        response_variable: _nls_svc
+                      - if: "{{ not (_nls_svc is defined and _nls_svc is mapping and _nls_svc.get('found', false) == true) }}"
+                        then:
+                          - variables:
+                              result:
+                                ok: false
+                                tool: zen_dojotools_lights
+                                mode: nightlight_scene_sync
+                                error: spook_version_required
+                                room: "{{ _room_area_id }}"
+                                message: "The nightlight for this room is the snapshot {{ _nls_snap_id }}, which needs Spook 6.0.0 or later. Nothing was changed. Without Spook 6, make a scene in the Home Assistant UI and tag it scene_nightlight plus the room."
                   - if: "{{ result is not defined }}"
                     then:
                     - if: "{{ not _dry_run }}"
                       then:
-                        # TRAP -- same note as reflex_sync's fire site above.
-                        # If this throws, check the scene's own member
-                        # entities/integrations first, not this resolution
-                        # code.
-                        - action: scene.turn_on
-                          target:
-                            entity_id: "{{ _nls_scene_to_fire | trim }}"
-                          data:
-                            transition: "{{ _transition }}"
+                        - choose:
+                            - conditions: "{{ _nls_scene_to_fire | trim != '' }}"
+                              sequence:
+                                # TRAP -- same note as reflex_sync's fire site above.
+                                # If this throws, check the scene's own member
+                                # entities/integrations first, not this resolution
+                                # code.
+                                - action: scene.turn_on
+                                  target:
+                                    entity_id: "{{ _nls_scene_to_fire | trim }}"
+                                  data:
+                                    transition: "{{ _transition }}"
+                          default:
+                            - action: scene.restore
+                              data:
+                                snapshot_id: "{{ _nls_snap_id }}"
+                                transition: "{{ _transition }}"
                     - variables:
                         result:
                           ok: true
@@ -2091,9 +2139,110 @@ script:
                           mode: nightlight_scene_sync
                           room: "{{ _room_area_id }}"
                           scene_fired: "{{ _nls_scene_to_fire | trim }}"
-                          gate_elapsed_s: "{{ _nls_gate.elapsed_s if _nls_gate is defined else none }}"
+                          snapshot_restored: "{{ _nls_snap_id if _nls_snap_id != '' else none }}"
+                          gate_elapsed_s: "{{ _nls_gate.get('elapsed_s') if _nls_gate is mapping else none }}"
                           dry_run: "{{ _dry_run }}"
                           caller_token: "{{ _caller_token }}"
+            # ── NIGHTLIGHT_END (#101117) ───────────────────────────────────────
+            # Called by the dispatch when a room's nightlight timer ends, after reflex_sync has put the
+            # room's own scene back. Turns off the lights the nightlight scene set that the scene the room
+            # shows now does not set. This is what ends a nightlight whose light lives in another room (for
+            # example a bedroom's nightlight that is a bathroom light, which the bedroom's asleep scene
+            # does not touch). A light in ANOTHER room is left on while that room is in use (anything but
+            # vacant or asleep, or no readable state sensor counts as not in use). Lights only and
+            # switches only; no scene call, so the 2 second scene gate does not apply. Nothing is turned on.
+            - conditions: "{{ _mode == 'nightlight_end' }}"
+              sequence:
+                - if: "{{ _room_area_id == '' }}"
+                  then:
+                    - variables:
+                        result:
+                          ok: false
+                          tool: zen_dojotools_lights
+                          mode: nightlight_end
+                          error: missing_room
+                          message: "room= required and must resolve to a real HA area."
+                - if: "{{ result is not defined }}"
+                  then:
+                  - variables:
+                      _ne_room_ents: "{{ label_entities(_room_area_id) }}"
+                      _ne_state_ent: "{{ (label_entities('zen_room_state') | intersect(label_entities(_room_area_id)) | list | first) | default('', true) }}"
+                      _ne_mode_slug: "{{ states(label_entities('zen_home_mode') | select('match', '(sensor|input_select)\\.') | list | first | default('', true)) | lower | replace(' ', '_') | replace('-', '_') }}"
+                  - variables:
+                      _ne_state: "{{ states(_ne_state_ent) if _ne_state_ent != '' else '' }}"
+                      _ne_nl_scene: >-
+                        {%- from 'zenos_ai/room_manager_helpers.jinja' import rm_reflex_scene -%}
+                        {{- rm_reflex_scene(_ne_room_ents, 'nightlight', '') -}}
+                  - variables:
+                      _ne_keep_scene: >-
+                        {%- from 'zenos_ai/room_manager_helpers.jinja' import rm_reflex_scene -%}
+                        {{- rm_reflex_scene(_ne_room_ents, _ne_state, _ne_mode_slug) -}}
+                  # No nightlight scene: the room's nightlight may be a snapshot (nightlight_<room> in the
+                  # household cabinet index scene_snapshots); the entities it recorded are what to turn off.
+                  - if: "{{ _ne_nl_scene | trim == '' and _hh_cabinet not in ['', 'unavailable', 'unknown'] }}"
+                    then:
+                      - action: script.zen_sutra_filecabinet
+                        continue_on_error: true
+                        data:
+                          mode: get
+                          key: scene_snapshots
+                          volume_entity_id: "{{ _hh_cabinet }}"
+                          caller_token: "{{ _caller_token }}"
+                        response_variable: _ne_fc
+                  - variables:
+                      _ne_snap_entities: >-
+                        {%- set r = _ne_fc.get('value') if (_ne_fc is defined and _ne_fc is mapping) else none -%}
+                        {%- set d = r if r is mapping else (r | from_json({}) if r is string else {}) -%}
+                        {%- set v = d.get('value', d) if d is mapping else {} -%}
+                        {%- set rec = v.get('nightlight_' ~ _room_area_id, {}) if (_ne_nl_scene | trim == '' and v is mapping) else {} -%}
+                        {{ (rec.get('entities', []) if rec is mapping else []) | list }}
+                  - variables:
+                      _ne_plan: >-
+                        {%- set nl = ((state_attr(_ne_nl_scene, 'entity_id') if _ne_nl_scene != '' else none) or _ne_snap_entities) or [] -%}
+                        {%- set keep = (state_attr(_ne_keep_scene, 'entity_id') if _ne_keep_scene != '' else none) or [] -%}
+                        {%- set ns = namespace(lights=[], switches=[], skipped=[]) -%}
+                        {%- for e in nl -%}
+                          {%- set dom = e.split('.')[0] -%}
+                          {%- if e not in keep and dom in ['light', 'switch'] -%}
+                            {%- set ar = area_id(e) or '' -%}
+                            {%- set st_ent = (label_entities('zen_room_state') | intersect(label_entities(ar)) | list | first) | default('', true) if ar != '' else '' -%}
+                            {%- set st = states(st_ent) if st_ent != '' else '' -%}
+                            {%- if ar == '' or ar == _room_area_id or st in ['', 'unknown', 'unavailable', 'vacant', 'asleep'] -%}
+                              {%- if dom == 'light' -%}{%- set ns.lights = ns.lights + [e] -%}{%- else -%}{%- set ns.switches = ns.switches + [e] -%}{%- endif -%}
+                            {%- else -%}
+                              {%- set ns.skipped = ns.skipped + [{'entity_id': e, 'reason': 'its room (' ~ ar ~ ') is ' ~ st}] -%}
+                            {%- endif -%}
+                          {%- endif -%}
+                        {%- endfor -%}
+                        {{ {'lights': ns.lights, 'switches': ns.switches, 'skipped': ns.skipped} }}
+                  - if: "{{ not _dry_run and _ne_plan.lights | length > 0 }}"
+                    then:
+                      - action: light.turn_off
+                        continue_on_error: true
+                        target:
+                          entity_id: "{{ _ne_plan.lights }}"
+                        data:
+                          transition: "{{ _transition }}"
+                  - if: "{{ not _dry_run and _ne_plan.switches | length > 0 }}"
+                    then:
+                      - action: switch.turn_off
+                        continue_on_error: true
+                        target:
+                          entity_id: "{{ _ne_plan.switches }}"
+                  - variables:
+                      result:
+                        ok: true
+                        tool: zen_dojotools_lights
+                        mode: nightlight_end
+                        room: "{{ _room_area_id }}"
+                        state: "{{ _ne_state }}"
+                        nightlight_scene: "{{ _ne_nl_scene | trim if _ne_nl_scene | trim != '' else none }}"
+                        nightlight_snapshot: "{{ ('nightlight_' ~ _room_area_id) if (_ne_nl_scene | trim == '' and _ne_snap_entities | length > 0) else none }}"
+                        kept_scene: "{{ _ne_keep_scene | trim if _ne_keep_scene | trim != '' else none }}"
+                        turned_off: "{{ _ne_plan.lights + _ne_plan.switches }}"
+                        skipped: "{{ _ne_plan.skipped }}"
+                        dry_run: "{{ _dry_run }}"
+                        caller_token: "{{ _caller_token }}"
             - conditions: "{{ _mode == 'brightness_set' }}"
               sequence:
                 - variables:
