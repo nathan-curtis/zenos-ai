@@ -1,7 +1,6 @@
 # Release Notes — 2026.12.0 'Home Alone'
 
-**Status:** Release candidate 2
-**ETA:** Release planned for Saturday 2026-12-19.
+**Status:** Released 2026-12-19
 **Branch:** `feat/2026.12.0`
 **Base:** 2026.11.2 (patch on 2026.11.0 'This Is Spinal Tap')
 
