@@ -22,7 +22,7 @@ Every component fills the same schema, stored as `kata_template` in the Kata cab
 | `urgency` | 0 to 10 |
 | `confidence` | 0.0 to 1.0 |
 | `action_required` | Whether something needs to be done |
-| `suggested_act_desc`, `suggested_act_event` | What, and which tool call would do it (Chapter 14) |
+| `suggested_act_desc`, `suggested_act_event` | What, and which tool call would do it (Chapter 14). When the component's tool declares an act, the Kata also carries `suggested_act_args`, the arguments for it |
 | `period` | The period the Kata covers |
 | `last_run_at` | When a run last wrote this Kata |
 | `last_emission_at` | When this component last escalated |
@@ -42,7 +42,7 @@ active_components: { component_id: its summary and attention }
 zen_summary:       summary, attention, objective, subjective,
                    urgency, confidence, criticality,
                    emotion_queue[], errors[],
-                   timestamp, stale_after
+                   timestamp
 ```
 
 `home_overview` is the coarse situation: overall status, active risks, recent notable events. `active_components` is the per-domain view of whatever SuperSummary decided to include (Chapter 14). The `zen_summary` block is the synthesis: what matters, what should happen, how urgent it is, and how sure the system is.
@@ -55,7 +55,7 @@ This matters because the failure it prevents is silent. A write that stamps a fr
 
 ## 15.4 Freshness
 
-Consumers decide whether a Kata is current from its own fields: `last_run_at` on a component Kata, `timestamp` and `stale_after` on `zen_summary`. Each KFC declares a `staleness_minutes` ceiling. A component whose Kata passes that ceiling is dispatched for a refresh even when the scheduler would otherwise shed it under load (Chapter 22).
+Consumers decide whether a Kata is current from its own fields: `last_run_at` on a component Kata, `timestamp` on `zen_summary`. A KFC may declare a `staleness_minutes` ceiling; one that does not is stale after twice its shortest periodic trigger, or a day if it only listens for events. A component whose Kata passes its ceiling is flagged stale in SuperSummary's rollup, and is dispatched for a refresh even when the scheduler would otherwise shed it under load (Chapter 22).
 
 ## 15.5 Acknowledgements
 

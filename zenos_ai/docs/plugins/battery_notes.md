@@ -1,6 +1,6 @@
 # ZenOS-AI Battery Notes Plugin
 
-**Version:** 1.2.1
+**Version:** 1.2.3
 **Package:** `packages/zenos_ai/plugins/battery_notes/battery_notes.yaml`
 **Lens Bus stack provider:** `zen_stack_battery` (provider_key: `battery_notes`, internal — not MCP-exposed)
 **HALMark:** PASS 2026-07-04
@@ -40,8 +40,8 @@ Domain is `maintenance` (not `person`/`label` like the other stack providers) �
 |------|-------------|
 | `stacks_by_anchor` | Fetch `battery_evidence` for `area_id` anchors — per-device battery level, type, quantity, low status, days since replaced |
 | `kfc_manifest` | Returns the `battery_health` KFC component definition for Ninja Summarizer wiring |
-| `register` | Register this provider in the household `lens_registry` cabinet drawer |
-| `unregister` | Remove this provider from `lens_registry` |
+| `register` | Register this provider in the household `lens_registry` cabinet drawer, through the one central writer (`zen_admintools_prompt_loader mode=lens_registry`) |
+| `unregister` | Remove this provider from `lens_registry` (rewrites the registry whole, so the provider is actually removed) |
 | `health` | Reports whether any `battery_plus` sensors exist at all (i.e. whether the HACS integration is installed/configured) |
 | `inspect` | Static capability descriptor — consumes/returns/security_act/description |
 | `audit` | Read-only compliance self-attestation — `security_violations` + notes |
@@ -109,5 +109,5 @@ Seeded via `zen_dojotools_inventory mode=battery_status`, summarized daily at mi
 | Dependency | Purpose |
 |------------|---------|
 | HACS **Battery Notes** integration (`andrew-codechimp/ha-battery-notes`) | Source of all `battery_plus` sensors and attributes — required, not optional |
-| `zen_dojotools_filecabinet` | `lens_registry` reads/writes for register/unregister |
+| `zen_admintools_prompt_loader` (`mode=lens_registry`) | The one writer for `lens_registry` register/unregister |
 | `Zen Household Cabinet` (label `zen_household_cabinet`) | Required for register/unregister — both modes error cleanly if no cabinet entity is found |

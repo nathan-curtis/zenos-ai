@@ -1,4 +1,8 @@
-# Zen DojoTools SystemTools — v5.4.4
+# Zen DojoTools SystemTools — v5.9.0
+
+> **2026.12.0 (5.7.0 to 5.9.0):** `ha_log_viewer` answers what it found (`match_state`, `returned_count`, `match_count`, `match_range`, and a `coverage` block for `search`), and reads a log line with no timezone offset. `zen_health_report` carries advisory `log_findings` for known recurring log noise. The event emitter reserves the kind `room_state_changed`. See the [component page](../components/systemtools.md) for the detail. `ha_log_viewer` `mode=search` honors `lines=N` and sends the first N matching lines in file order; `match_count` counts the whole buffer, `returned_count` and `line_count` count the rows sent, and `truncated` is true when more matched than were sent.
+
+> **2026.12.0 (5.6.2):** an unknown-icon repair is reported as `cosmetic`, not as a missing dependency, so it can't block approval guidance. A real missing service still is a missing dependency.
 
 *`zen_dojotools_ha_log_viewer` v1.1.0 · `zen_dojotools_event_emitter` v1.0.0 (same file).*
 
@@ -316,7 +320,8 @@ Fires a `zen_event` on the EventBus and writes a structured entry to the system 
 | Kind | Usage |
 |---|---|
 | `summary` | Standard summary emission |
-| `summary_force` | Trigger immediate KFC summary (see Scheduler docs) |
+| `summary_request` | Routine: run one KFC summary now, through the normal gates (see Scheduler docs) |
+| `summary_force` | Maintenance only: forced KFC summary (see Scheduler docs) |
 | `kata_emit` | Kata state change |
 | `heartbeat` | Periodic component health signal |
 
@@ -431,7 +436,10 @@ Setting mode to `Paused` freezes the schedule. Useful when you want Friday to st
 
 | Version | Change |
 |---------|--------|
-| v5.4.4 | Gate fixes (from 2026.12.0's 5.6.0). `cabinet_schema_upgrade` needs `zenos.system.cabinet_lifecycle_control` level 1, checks the schema flip, and skips the ACL migration when the flip was refused or failed. `ha_reload_scripts`, `ha_reload_automations`, `ha_reload_templates` and `ha_reload_template_entities` need `zenos.system.reload_restart` like `ha_reload_all`. |
+| v5.6.1 | `scheduler_anchors` can repair anchors a reset left at 00:00 (every set was refused). A set checks only its own two pairs, a 00:00 neighbor counts as unset, and the reply lists `still_out_of_order`. |
+| v5.6.0 | Gate fixes (also in 2026.11.1 as 5.4.4). `cabinet_schema_upgrade` needs `zenos.system.cabinet_lifecycle_control` level 1, checks the schema flip, and skips the ACL migration when the flip was refused or failed. `ha_reload_scripts`, `ha_reload_automations`, `ha_reload_templates` and `ha_reload_template_entities` need `zenos.system.reload_restart` like `ha_reload_all`. |
+| v5.5.0 | The health report names the security watchers and any disabled automation. The Zen Security Sentry or the Auto-Arm Watcher unavailable is critical (Home Assistant disables a whole automation when one trigger is invalid; for the Sentry the likely cause is Spook); turned off or missing is a warning. Any other unavailable automation is one warning listing them. A leftover registry entry for an automation that no longer exists isn't counted. `dependencies` carries `security_watchers` and `automations_unavailable`. |
+| v5.4.3 | The health report tells a Spook that failed to load from one that isn't installed. On Home Assistant 2026.11 or later, no Spook services at all is one critical issue naming both causes (Spook 5.6 to 5.10 can't load on 2026.11). A Spook older than 5.7.0 is a warning. |
 | v5.4.2 | `zen_health_report`'s approval-path check counts only a missing dependency, a notify target the approval push needs. Spook's unknown icon, unknown entity and missing label findings no longer put a fresh install in `system_side`. |
 | v5.4.1 | `repair_fix` calls Ectoplasm with `mode:` in place of the deprecated `action_type:` alias, and the `repair_list` hint names `mode=`. |
 | v5.4.0 | `zen_health_report` has a `certs` section that says what the agent may do and whose problem a cert gap is. `agent_side` lists each cert the household's responsible agent lacks, at the level and stage it needs and what it holds back; a request fixes these, and `next_step` says which (`zen_dojotools_persona_editor mode=cert_req_grant`, or the `zenos_agent_parity` bundle for several read certs). `system_side` lists what no request can fix (identity policy, a responsible agent that is not onboarded, the ACL schema, the vault, the approval path); tell a person. `tool_side` lists an act a tool cannot take. `posture` shows `seed_cert_mode`, the console override, and components still on the 11 legacy lists that 12 removes. The diagnosis leads with it, and `onboarding_required` from agent health counts as an issue. The pre-approval view carries `certs.system_side`. |

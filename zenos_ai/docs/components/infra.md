@@ -1,6 +1,9 @@
 # ZenOS-AI Infrastructure Console
 
-**Version:** 1.5.0
+**Version:** 1.10.2
+
+> **2026.12.0 (1.9.0, 1.10.0):** the container-control codex no longer configures itself. A read or action used to write the Portainer URL when the codex was unconfigured and a `portainer_url` was passed; that first-use write is gone. An unconfigured codex answers `not_configured`, says a passed `portainer_url` was ignored, and points to the admin path (`zen_admintools_portainer_acl config_set`, Developer Tools). The Z-Wave ticket sync (`caller_id=sync_tickets`) runs only from a call no user started (the internal scheduler); a call a user or agent started gets the same read plus a typed `ticket_sync` denial and no ticket writes. Auto-resolve closes a ticket only on verified recovery: the device was in the scan, at least one diagnostic sensor was readable, and it raised no flag, so an unavailable Z-Wave integration or an empty scan never closes tickets. No new cert.
+
 **File:** `dojotools/dojotools_infra.yaml`
 
 **Entities:**
@@ -125,7 +128,7 @@ A second, independent add-on on the same console script. Read-only and always ac
 
 Auto-resolve (closing tickets for devices no longer anomalous) always evaluates against the full, unscoped anomaly list regardless of the `container=` scope — a scoped call must never wrongly auto-close an out-of-scope device's ticket just because that particular call didn't look at it.
 
-Passing `caller_id=sync_tickets` additionally files/updates/closes Radar/Zammad tickets (tag `zwave_issue_<device slug>` plus a shared `zwave_issue` tag) for anomalous devices — one open ticket per device, a note added only if its flags changed since the last note, never re-filed. Inert (`status: not_available`) if Radar/Zammad isn't configured on the install; scan-only calls (no `caller_id=sync_tickets`) work regardless.
+Passing `caller_id=sync_tickets` additionally files/updates/closes Radar/Zammad tickets (tag `zwave_issue_<device slug>` plus a shared `zwave_issue` tag) for anomalous devices — one open ticket per device, a note added only if its flags changed since the last note, never re-filed. Inert (`status: not_available`) if Radar/Zammad isn't configured on the install; scan-only calls (no `caller_id=sync_tickets`) work regardless. From 1.10.0 this effect runs only from a call no user started (the internal scheduler): a call a person or agent started gets the same read plus a `ticket_sync` of `denied` (code `internal_only`) and nothing is written. A ticket auto-closes only on verified recovery: its device was in the scan, at least one diagnostic sensor was readable, and it raised no flag, so an unavailable Z-Wave integration or an empty scan never closes tickets.
 
 Devices with no diagnostic sensors enabled are invisible to `zwave_health_correlate` — run `zwave_diag_audit` first, then `zwave_diag_enable` (requires `zenos.infra.zwave_control`) to close any gaps.
 

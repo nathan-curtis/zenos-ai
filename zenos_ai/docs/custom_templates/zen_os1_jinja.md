@@ -5,6 +5,8 @@ Technical Specification & Prompt Loader Requirements
 Version: 2026.8.1
 Status: Stable & Required for All Front-Line Agents
 
+> **2026.12.0 (#10745):** the boot prompt is smaller and says how fresh it is. `render_prompt` serializes its eight sections with Home Assistant's `to_json(sort_keys=True)` instead of Jinja's `tojson`, which is ASCII-only and HTML-escapes (every em dash and apostrophe cost 6 characters); content and key order are unchanged. Kata rows carry only what tells components apart (`enabled` only when false; a friendly name, label or description dropped when it repeats the ID or name), carry `unobserved: true` for a component that never wrote a kata and `stale_h` once a kata is over 24 hours old. The boot digest carries `age_minutes`, and `stale` past 3 hours. The wake scene and console lines use the persona's own pronouns (`persona_pronouns(jacket)`; none set reads "she"). Unknown `kung_fu` stays out of the prompt. With Secret Squirrel off, its block is one line. `prompt_length_audit()` measures each section after the final serialization, so its total tracks `render_prompt` to within about 300 characters, and adds `checks` (`ready_to_adventure`, `wake_present`).
+
 > **2026.7.0:** Version scheme changed from semantic (e.g. `4.5.5`) to date-based (`YYYY.M.patch`) aligned with Home Assistant release conventions. `{%- import 'zenos_ai/flynn_onboarding.jinja' as flynn %}` added at the top of the template. `~COMMANDS~` / `command_interpreter.jinja` interface fully retired — replaced by `zen_dojotools_library` + KFC. Library Commands Window removed from the prompt.
 
 
@@ -131,7 +133,7 @@ Reads the `zen_identity_manifest` drawer from the household cabinet. Returns the
 
 Returns the canonical `{status, mode, tool, result, system_message, caller_token}` shape, separating execution outcome (`status` — did the call itself succeed, always `success` or `error`) from domain-level state (which lives inside `result`, unchanged from whatever the tool itself computed).
 
-**Adoption:** as of 2026.10.0 most DojoTools/AdminTools scripts and plugin tools return this shape from their single exit (the cadillac single-exit pass). Not yet enveloped: `zen_dojotools_query`/`inspect`/`index`, `zen_dojotools_identity`, `zen_dojotools_filecabinet`, `zen_dojotools_ha_log_viewer`, `zen_dojotools_event_emitter`, `zen_admintools_toolscan`, `zen_dojotools_inventory`, `zen_dojotools_kitchen`, `zen_dojotools_rolodex`, `zen_codex_finance_depreciation`, and the `zen_stack_battery`/`crm`/`depreciation`/`firefly`/`media`/`paperless`/`radar` providers. Sutras (`zen_sutra_*`) are internal adapters and stay exempt. Check a tool's own reference page before assuming either shape. **Callers that read a tool's response through `response_variable` must read domain fields from `.result`**, not the top level. A tool that forwards another tool's response as its own (e.g. `persona_editor` delegating to `certadmin`, `zen_dojotools_kitchen case=sync_now` delegating to `kitchen_sync`) unwraps `.result` first, so its own callers never see a double envelope.
+**Adoption:** as of 2026.10.0 most DojoTools/AdminTools scripts and plugin tools return this shape from their single exit (the cadillac single-exit pass). Not yet enveloped: `zen_dojotools_query`/`inspect`/`index`, `zen_dojotools_identity`, `zen_dojotools_filecabinet`, `zen_dojotools_ha_log_viewer`, `zen_dojotools_event_emitter`, `zen_dojotools_scheduler`, `zen_dojotools_act_emitter`, `zen_admintools_cabinet_writer`, `zen_admintools_toolscan`, `zen_dojotools_inventory`, `zen_dojotools_kitchen`, `zen_dojotools_rolodex`, `zen_codex_finance_depreciation`, and the `zen_stack_battery`/`crm`/`depreciation`/`firefly`/`media`/`paperless`/`radar` providers. Sutras (`zen_sutra_*`) are internal adapters and stay exempt. Check a tool's own reference page before assuming either shape. **Callers that read a tool's response through `response_variable` must read domain fields from `.result`**, not the top level. A tool that forwards another tool's response as its own (e.g. `persona_editor` delegating to `certadmin`, `zen_dojotools_kitchen case=sync_now` delegating to `kitchen_sync`) unwraps `.result` first, so its own callers never see a double envelope.
 
 Lives in `zen_os_1.jinja` deliberately, not a standalone macro file — this file is already a hard dependency for the prompt itself and for Flynn, so importing it for the envelope shape adds zero *new* failure edge for R0/debug tools. This matters because a broken or missing `{% import %}` target in HA Jinja is **not soft** — it raises a raw exception that kills the entire MCP call outright (`TemplateNotFound`, not a JSON `status: error` response), and config-check does not catch this at deploy time.
 
@@ -147,6 +149,22 @@ Lives in `zen_os_1.jinja` deliberately, not a standalone macro file — this fil
   "caller_token": ""
 }
 ```
+
+### entry_gate(user_id, tool, mode) — The Onboarding Gate
+
+*(2026.11.0)* The gate at the top of every agent-facing tool. An agent that does not hold `zenos.agent.basic` (a human approved it at the start of Flynn's onboarding) can only say it is here: `help`, `tool_manifest`, `kfc_manifest`, onboarding itself, and the path a cert request travels. A call no user started (boot, Flynn's bootstrap, automations: `context.user_id` empty) is internal and passes, the same rule the admin door uses.
+
+| Argument | Meaning |
+|---|---|
+| `user_id` | `context.user_id` of the call (`''` when none) |
+| `tool` | The script name, for example `zen_dojotools_filecabinet` |
+| `mode` | The resolved mode, after the tool's own defaulting |
+
+It returns JSON `{pass, reason, next_step, log}`. `log` is the fixed line the tool writes to `system_log` (logger `zen_entry_gate`) when it refuses: it carries no timestamp, so repeats group into one entry with a count. See [the backstage pass](../getting_started/security_certification_manual.md#25-the-backstage-pass-zenosagentbasic).
+
+### os_version() — Release Marker
+
+Returns JSON `{version, tag, tag_number}`, for example `{"version": "2026.12.0", "tag": "rc", "tag_number": 1}`. It is the one place the release badge lives; the prompt header and the health report read it.
 
 ### resolve_identity_fields(raw) — Shared Identity Extractor
 
@@ -286,7 +304,7 @@ All drawer reads use `zenos_cabinets.jinja` macros internally — `CABS.cabinet_
 
 | Import | Alias | Purpose |
 |--------|-------|---------|
-| `zenos_ai/command_interpreter.jinja` | `command_interpreter` | `~COMMANDS~` dispatch engine — **retired** in 4.5.5; replaced by `zen_dojotools_library` + KFC. Import retained for compatibility only. |
+| `zenos_ai/command_interpreter.jinja` | `command_interpreter` | `~COMMANDS~` dispatch engine — **retired** in 4.5.5 and the file is gone; replaced by `zen_dojotools_library` + KFC. Nothing imports it. |
 | `zenos_ai/flynn_onboarding.jinja` | `flynn` | Flynn persistent notification surface |
 | `zenos_ai/zenos_cabinets.jinja` | `CABS` | All cabinet drawer I/O — the canonical safe-read layer |
 
@@ -475,6 +493,49 @@ trust
 
 
 The template engine is the bridge between raw sensor state and a living agentic persona.
+
+### The other macros
+
+These are the remaining macros in `zen_os_1.jinja`. `render_prompt` calls most of them to build the boot prompt. Every one returns text, and the ones that return data return JSON text, so a caller reads it with `from_json`.
+
+**Prompt sections** (called by `render_prompt`)
+
+| Macro | What it returns |
+|---|---|
+| `prompt_header(ai_user, identity_block)` | The header: `aiuser`, `OS` (the OS version, release tag and Cortex), the three health states, and the live `Model`, `Provider` and `Integration` from `agent_context_loader`. `SUPER_Mode` and `NANO_Mode` are fixed at `off`. With no `ai_user` it returns the anonymous lobby header instead. When an identity block is passed, only its name, entity id, guid and cabinet are carried. |
+| `agent_context_loader()` | The conversation or AI Task entity named in `input_text.zenos_conversation_agent`, as `entity_id`, `integration`, `model` and `provider`. Anything Home Assistant can't tell it comes back as `unspecified`. |
+| `root_index()` | The compact label index, read from the `_compact_index` drawer of the household cabinet. It gives the label slugs (minus the ones in `compact_index_exclude`) and `stale: true` when the index is older than 600 seconds. If the index has never been built it falls back to the raw label list with `mode: fallback` and says to run `zen_dojotools_index mode=build_compact_index`. It can't rebuild the index itself. |
+| `index_loader()` | A shim that calls `root_index()`, kept for old callers. Use `root_index()`. |
+| `dojo_loader()` | The Dojo section: one row per component drawer, each with its Kata signal (see `zen_drawer`), plus the Dojo's `kung_fu` branch and version when it knows them and the `zen_summary` digest with its age (`stale` after 180 minutes) and the `home_overview` block. A component that is turned off, or whose `meta.requires` certification the responsible agent doesn't hold, stays out. System-reserved drawers are skipped. A label description shared by several drawers is stated once. |
+| `zen_drawer(drawer, value, kata_cab, desc, kata_ts)` | One `dojo_loader` row: the drawer `id` and its `kata` signal (`urgency`, and `attention`, which collapses to `nominal` below urgency 4). A drawer with no Kata yet carries `unobserved: true`, and a Kata older than 24 hours carries `stale_h`. `enabled`, `friendly_name`, `label` and `description` appear only when they add something to the id. |
+| `dojo_kungfu_meta(dojo)` | `version` and `branch` from the Dojo's `kung_fu` drawer, or `unknown` for both. |
+| `compact_overview()` | The lean house snapshot: `home_mode` and the security, guest, entertainment, vacation, quiet-hours and work-hours flags, plus the per-room states, all read from `sensor.home_overview`. Full per-room depth stays in Room Manager. |
+| `agent_queue_inject()` | The AGENT QUEUE block: tickets waiting for the active persona in the household cabinet's `_zen_agent_queue_<name>` drawer, with the calls to read, acknowledge one or acknowledge all. It renders nothing when the queue is empty or missing. |
+| `console_check_bridge(idcard)` | One line in the persona's voice that glances at their console and reports how many alerts are flagged and how many queue items wait. It renders nothing when both are zero. |
+| `priority_inject_message()` | The most urgent unexpired entry from the `_zen_priority_inject` drawer whose `display` is `tool_response` or `both`, as `class`, `message` and `urgency`, or `None`. An entry with a missing or timezone-less `expires` is skipped, never an error. Use it as a bare leaf (`system_message: "{{ priority_inject_message() }}"`), not through `{% set %}`. |
+| `system_cabinet_drawers_raw()` | The System Cabinet's `purpose`, `directives` and `cortex` drawers as `system_prompt`, `system_directives` and `system_cortex`, with `status` `ok` or `missing_system_cabinet`. |
+
+**Identity and wake**
+
+| Macro | What it returns |
+|---|---|
+| `identity_cab_to_id_card(cabinet)` | The id card for an AI user cabinet (a mapping or its JSON): `identity` (name, entity id, guid, cabinet, `type: ai_persona`, labels, identity hash), the cabinet and its essence, the ACL, and the `squirrel` flag from `input_boolean.zen_squirrel`. Errors come back as `invalid_input`, `invalid_cabinet` or `identity_unresolvable` (the cabinet's owner can't be turned into a person entity). |
+| `identity_redact(identity_block, squirrel_mode)` | The identity block as JSON, with the guid, identity hash and cabinet set to null when `squirrel_mode` is true. Nothing in this repository calls it yet. |
+| `classify(my_labels)` | The cabinet type for a list of labels: `ai_user`, `user`, `default_family`, `default_household`, `family`, `household`, `system`, `dojo`, `history`, `kata`, `scratchpad`, `prime`, `head_of_household`, `root`, or `unknown`. The first match wins, in that order. |
+| `essence_defaults()` | The default essence (the legacy schema) as JSON: a calm, warm persona with a favorite chair, lo-fi music and a companion. Flynn and `normalize_essence` start from it. |
+| `render_wake_from_essence(essence)` | The wake narrative. A three-layer essence (`core` and `jacket`) gets a scene built from its name, title, appearance, companion, environment and first lineage line, with pronouns from `persona_pronouns`. A legacy essence goes through `normalize_essence` and the default story. |
+| `logon_prompt(ai_entity)` | The login banner: `<persona>@<household>:\> ~LOGIN~`, the handshake line with the ZenOS version, then `~WAKE~`. The names come from the household's `household_name` drawer and `input_text.zenos_persona_name`, lowercase with spaces removed. |
+
+**Health**
+
+| Macro | What it returns |
+|---|---|
+| `zen_health_block()` | The label, cabinet and Monastery health states as JSON, found by their `zen_health` label. Nothing in this repository calls it. |
+| `zen_health_status()` | `healthy` or `unhealthy` from the same three states. Nothing in this repository calls it. |
+
+`zen_health_block` returns JSON, so `zen_health_status` can parse it. Both are kept but nothing calls them yet; `prompt_header` reads the same three states inline.
+
+---
 
 If essence is the soul,
 the cabinet is the brain,

@@ -1,8 +1,47 @@
 ###############################################################################
 # ZenOS-AI Plugin: Zammad — Fulfillment (Service Desk / Help Tickets)
 # Codename: Radar
-# Version: 0.5.7
-# v0.5.7 (#10786): optional-plugin calls are guarded with if/then instead of enabled:, so the tool loads on HA 2026.10.4.
+# Version: 0.10.3
+# v0.10.3 (#101098): ticket_search refuses a query field that is not a Zammad search field (status error, error unsupported_filter, no tickets, the accepted fields in the help) instead of answering ok with an empty worklist; a search that finds nothing is unchanged.
+# v0.10.2 (#101059): the Service Desk tool_manifest declares its real direct tool calls as dependencies (it declared none, so the toolmap reported it self_contained). Required: the Zammad sutra, Identity and the FileCabinet sutra. Optional: Inventory and the Prompt Loader (each called with continue_on_error or behind a presence check). Manifest report only; no mode, gate, read or write behavior changed. The Radar stack declares nothing yet.
+# v0.10.1 (#10939): a malformed or non-object input_json is refused with status error and reason "guarded: input_json must be a JSON object" (field, a valid example, the caller token) before any case runs and before any request to the service desk; the raw input is never echoed. The parse takes a sentinel default instead of raising. Omitted or empty input_json is unchanged; help, tool_manifest and kfc_manifest still answer.
+# v0.10.0 (#10773): duplicate_check (subject= a ticket number: do other open tickets ask for
+#   the same thing; no title overlap is distinct without a model) and human_decision (does one
+#   ticket wait on a person's decision). Both advice only.
+# v0.9.0: scheduled decisions (#10764). mode=decision_bind_scheduled binds for an unattended
+#   Oracle run, with the read cert checked at stage c.
+# v0.8.1 (#10786): optional-plugin calls are guarded with if/then instead of enabled:, so the tool loads on HA 2026.10.4.
+# v0.8.0: ready_to_close (#10773, item 3): does one ticket (subject= its number) look ready to
+#   close (ready/not_ready). The bind reads that ticket (ticket_get, a parallel self-call): its
+#   title, state, priority, age and the last four articles (audit receipts left out, bodies cut
+#   to 400 characters). A ticket that is not found, or already closed or merged, is refused.
+#   Advice only: nothing is closed.
+# v0.7.0: KF6.5 host (Oracle, #10773). Additive: no existing case changes. mode=decision lists
+#   the Service Desk's decision templates (zero inference); mode=decision_bind (called by
+#   Oracle) checks the template, the scope (the desk only; an area is unsupported_scope) and
+#   zenos.service.read, runs mode=summary (a parallel self-call), and returns the evidence.
+#   triage_needed: do the new tickets need someone's triage now. stalled_resurface: should the
+#   stalled open tickets be surfaced again. Both attention/nominal. The rules come first,
+#   without a model: a desk that is unreachable or not configured is insufficient_evidence, an
+#   escalated ticket is always attention for triage_needed (routing and priority policy are
+#   never judged away), and nothing new or nothing stalled is nominal. Advice only: nothing
+#   is closed, assigned or changed. New cert zenos.decision.component.servicedesk.
+# v0.6.3: summary on an install where Zammad is not configured scores not_configured
+#   (0), not servicedesk_unreachable (3), so a house without a service desk is not nagged.
+# v0.6.2: zenos.service.read is in the zenos_agent_advanced bundle (with the other
+#   background-summary read certs). Only an install with this plugin has it there.
+# v0.6.1: summary drops the owner check: tickets have no owner in a household desk, so
+#   high_priority_unassigned (3) held the summary at action_required every hour.
+#   high_priority_new (2) flags a high-priority ticket only while it is still new
+#   (not looked at yet); escalation (4) and stale_open still catch one left too long.
+#   counts.unassigned stays, for information.
+# v0.6.0: mode=summary (#10702, KF6): one scored, read-only answer about the open work
+#   from a single search for new, open and pending-reminder tickets (up to 100): urgency
+#   0-5, action_required at 3, reasons[] (escalated 4, servicedesk_unreachable 3,
+#   high_priority_unassigned 3, reminder_due 2, new_tickets 1, stale_open 1: open and
+#   untouched 30 days), attention[] with ticket numbers and titles (no bodies), counts.
+#   mode=kfc_manifest declares the servicedesk KFC (ambient tier, seeded by summary,
+#   cert zenos.service.read). New read cert zenos.service.read (level 1, stages isl).
 # v0.5.6: configure writes are gated (#10697 part 2): saving the service desk url
 #   needs zenos.service.admin level 2 (interactive stage i), a new cert declared in
 #   tool_manifest, on top of the live ack for a url that is not the stored one.
@@ -140,6 +179,7 @@ script:
             - ticket_get
             - ticket_find
             - ticket_list
+            - summary
             - ticket_search
             - ticket_update
             - ticket_close
@@ -162,11 +202,20 @@ script:
             - ticket_link
             - ticket_unlink
             - tool_manifest
+            - kfc_manifest
             - batch_update
             - object_attribute_create
             - radar_setup
             - ticket_assign
+            - decision
+            - decision_bind
+            - decision_bind_scheduled
         default: help
+      decision_template:
+        name: Decision Template
+        description: "decision_bind only: the decision template id (Oracle binds it; mode=decision lists them)."
+        selector:
+          text:
       input_json:
         name: Input JSON
         description: Structured JSON payload for case inputs.
@@ -184,10 +233,16 @@ script:
         caller_token_norm: "{{ caller_token | default('') }}"
         case_norm: "{{ mode | default('help', true) | string | trim | lower }}"
         _hh: "{{ states('sensor.zen_default_household_cabinet_resolved') }}"
+        # #10939: a malformed or non-object input_json no longer raises. The parse
+        # takes a sentinel default; _ij_bad is true for anything that is not a JSON
+        # object (bad JSON, a list, a number, a bare string). Omitted or empty is fine.
+        _ij_bad: >-
+          {%- set raw = input_json | default('', true) -%}
+          {{- false if raw is mapping else (((raw | string | trim) != '') and ((raw | from_json('__invalid__') if raw is string else '__invalid__') is not mapping)) -}}
         input_data: >-
           {%- set raw = input_json | default('', true) -%}
           {%- if raw is mapping -%}{{ raw }}
-          {%- elif raw is string and raw | trim != '' -%}{{ raw | from_json | default({}) }}
+          {%- elif raw is string and raw | trim != '' -%}{%- set _p = raw | from_json('__invalid__') -%}{{ _p if _p is mapping else {} }}
           {%- else -%}{{ {} }}{%- endif -%}
         cases_help:
           help:
@@ -208,12 +263,21 @@ script:
             intent: Search tickets by query string.
             needs: [input_json.query]
             optional: [input_json.limit (default 10), input_json.page (default 1)]
+          summary:
+            intent: One scored answer about the open work (read-only). urgency 0-5, action_required at 3, reasons (escalated, servicedesk_unreachable, high_priority_new, reminder_due, new_tickets, stale_open), attention with ticket numbers and titles, counts. The seed of the servicedesk KFC; asking needs no cert, the background summary needs zenos.service.read.
+          kfc_manifest:
+            intent: The servicedesk KFC definition, consumed by zen_dojotools_manifest mode=bootstrap_kfc.
+          decision:
+            intent: "KF6.5: the Service Desk's decision templates (triage_needed, stalled_resurface; ready_to_close, human_decision, duplicate_check with subject=<ticket number>). Zero inference. Decide through zen_dojotools_oracle mode=decide host=servicedesk decision_template=<id>."
+          decision_bind:
+            intent: "KF6.5, called by Oracle: binds the evidence for a template (read only; needs zenos.service.read)."
           ticket_list:
             intent: List tickets. Optional state_filter (open/closed/all, default open).
             optional: [input_json.state_filter, input_json.limit (default 25), input_json.page (default 1)]
           ticket_search:
             intent: Search tickets for Radar worklists using Zammad tickets/search.
             optional: [input_json.query, input_json.queue, input_json.states (list/string), input_json.owner, input_json.tags (list/string), input_json.priority, input_json.sort_by (default updated_at), input_json.order_by (default desc), input_json.expand (default true), input_json.with_total_count (default true), input_json.per_page (default 25), input_json.page (default 1), input_json.timeout_seconds]
+            query_fields: "Fields Zammad accepts inside input_json.query: id, number, title, state.name, group.name, owner.*, customer.*, organization.*, priority.name, tags, created_at, updated_at, close_at, article.*, type. Anything else before a colon is refused (unsupported_filter), never returned as an empty worklist. Prefer the parameters: tags=[\"radar_release_2026_12\"] (not tag:), states=[\"new\",\"open\"], queue, owner, priority."
           ticket_update:
             intent: Update a ticket. Supports group/queue move, org/customer reassignment, and field updates.
             needs: [input_json.ticket_id (display number 10xxx or raw id)]
@@ -318,6 +382,112 @@ script:
     - variables:
         input_data: "{{ input_data | combine({'body': _close_note}) if (case_norm == 'ticket_close' and _close_note != '') else input_data }}"
         case_norm: "{{ 'ticket_complete' if (case_norm == 'ticket_close' and _close_note != '') else case_norm }}"
+    # KF6.5 decision declaration (the host owns its templates). Read by
+    # kfc_manifest (Oracle finds it there), mode=decision and mode=decision_bind.
+    - variables:
+        _sd_decision:
+          requires: {cert: zenos.decision.component.servicedesk, level: 1}
+          scheduled: true
+          templates:
+            - id: triage_needed
+              version: 1
+              purpose: >-
+                Do the new tickets need someone's triage now? An unreachable desk is
+                insufficient_evidence, an escalated ticket is always attention and nothing new is
+                nominal, all without a model. Advice only: nothing is assigned or changed.
+              scope: [house]
+              fields: {required: [], optional: []}
+              summary_target: ""
+              outcomes: [attention, nominal, insufficient_evidence]
+              questions:
+                triage_now:
+                  type: noul
+                  instructions: >-
+                    The state holds the new and high-priority tickets in the household's service
+                    desk (number, title, why each was flagged), the counts of open work and the
+                    household's situation (home mode, local time). Would a household member want
+                    these new tickets looked at now rather than at the next briefing? Now: a
+                    ticket about something broken, unsafe or blocking, a high-priority one, or a
+                    pile of new work. Later: routine requests, notes or ideas.
+              policy: {question: triage_now, yes_outcome: attention, no_outcome: nominal, yes_at: 0.6, no_below: 0.35}
+            - id: stalled_resurface
+              version: 1
+              purpose: >-
+                Should the stalled open tickets (open with no update for 30 days or more) be surfaced
+                again? An unreachable desk is insufficient_evidence and nothing stalled is
+                nominal, without a model. Advice only: nothing is closed or changed.
+              scope: [house]
+              fields: {required: [], optional: []}
+              summary_target: ""
+              outcomes: [attention, nominal, insufficient_evidence]
+              questions:
+                resurface:
+                  type: noul
+                  instructions: >-
+                    The state holds the stalled open tickets (number and title) and the counts of
+                    open work. Would a household member want to be reminded of these stalled
+                    tickets now? Yes: something that still matters and has been forgotten, or
+                    work that blocks other work. No: wish-list items, ideas or tickets that are
+                    plainly parked.
+              policy: {question: resurface, yes_outcome: attention, no_outcome: nominal, yes_at: 0.6, no_below: 0.35}
+            - id: ready_to_close
+              version: 1
+              purpose: >-
+                Does one ticket (subject= its number) look ready to close? Advice only: nothing is
+                closed. A ticket not found, or already closed or merged, is refused.
+              scope: [house]
+              fields: {required: [subject], optional: []}
+              summary_target: ""
+              outcomes: [ready, not_ready, insufficient_evidence]
+              questions:
+                done:
+                  type: noul
+                  instructions: >-
+                    The state holds one service desk ticket: its title, state, priority, age and
+                    its latest articles. Does the work it asks for look finished, so the ticket
+                    could be closed? Ready: the last articles say the work shipped, was fixed or
+                    is no longer wanted, and nothing is left open. Not ready: work still listed
+                    as open or to do, an unanswered question, or a request with no reply.
+              policy: {question: done, yes_outcome: ready, no_outcome: not_ready, yes_at: 0.6, no_below: 0.35}
+            - id: human_decision
+              version: 1
+              purpose: >-
+                Is one ticket (subject= its number) waiting on a person's decision? Advice only:
+                nothing is assigned or changed. A ticket not found, or already closed or merged,
+                is refused.
+              scope: [house]
+              fields: {required: [subject], optional: []}
+              summary_target: ""
+              outcomes: [needed, not_needed, insufficient_evidence]
+              questions:
+                waiting:
+                  type: noul
+                  instructions: >-
+                    The state holds one service desk ticket: its title, state, priority, age and
+                    its latest articles. Is the work stopped until a person decides something?
+                    Yes: a question, a choice between options, an approval or a go-ahead is asked
+                    for and not yet answered. No: the next step is plain work, a test or waiting
+                    on a device or an outside event, or the decision was already given.
+              policy: {question: waiting, yes_outcome: needed, no_outcome: not_needed, yes_at: 0.6, no_below: 0.35}
+            - id: duplicate_check
+              version: 1
+              purpose: >-
+                Does another open ticket ask for the same thing as this one (subject= its number)?
+                Open tickets sharing two or more title words are compared; none is distinct without
+                a model. The candidates come back as observed. Advice only: nothing is merged.
+              scope: [house]
+              fields: {required: [subject], optional: []}
+              summary_target: ""
+              outcomes: [possible_duplicate, distinct, insufficient_evidence]
+              questions:
+                same:
+                  type: noul
+                  instructions: >-
+                    The state holds one service desk ticket and a few other open tickets with
+                    similar titles. Does at least one of the others ask for the same fix or the
+                    same feature, so a person should consider merging them? Related work, a
+                    follow-up or the same component with a different problem is not a duplicate.
+              policy: {question: same, yes_outcome: possible_duplicate, no_outcome: distinct, yes_at: 0.6, no_below: 0.35}
     # Onboarding gate (zen_os_1 entry_gate): an agent without
     # zenos.agent.basic gets help and tool_manifest only. Calls no user
     # started pass.
@@ -339,6 +509,24 @@ script:
             level: warning
             logger: zen_entry_gate
             message: "{{ _sd_gate.get('log') or 'onboarding gate refused a call (gate result unreadable)' }}"
+    # #10939: guarded input. A malformed or non-object input_json is refused here,
+    # before any case runs and before any request to the service desk. The refusal
+    # names the field and gives a valid example; it never echoes the raw input.
+    # help, tool_manifest and kfc_manifest do not read input_json and still answer.
+    - if: "{{ result is not defined and _ij_bad and case_norm not in ['help', 'tool_manifest', 'kfc_manifest'] }}"
+      then:
+        - variables:
+            result:
+              status: error
+              tool: Zen DojoTools Fulfillment
+              mode: "{{ case_norm }}"
+              case: "{{ case_norm }}"
+              reason: "guarded: input_json must be a JSON object"
+              field: input_json
+              valid_example: >-
+                input_json={{ {'ticket_search': '{"query": "leaking faucet"}', 'ticket_get': '{"ticket_id": 10001}', 'articles_list': '{"ticket_id": 10001}', 'ticket_list': '{"state_filter": "open"}'}.get(case_norm, '{"ticket_id": 10001}') }}
+              message: "input_json must be a JSON object such as the valid_example (not a list, a number or a plain string), with any quotes inside it escaped. Nothing was sent to the service desk."
+              caller_token: "{{ caller_token_norm }}"
     - action: script.zen_sutra_filecabinet
       response_variable: _ic_fc_raw
       continue_on_error: true
@@ -404,7 +592,7 @@ script:
               message: "{{ _sd_help_message }}"
               tool: Zen DojoTools Fulfillment
               codename: Radar
-              version: "0.5.7"
+              version: "0.10.3"
               configured_url: "{{ _base_url }}"
               cases: "{{ cases_help }}"
               caller_token: "{{ caller_token_norm }}"
@@ -422,7 +610,19 @@ script:
                 summary='Help desk tickets (Radar)',
                 display_name='Service Desk / Zammad',
                 tier='dojotools',
-                version='0.5.7',
+                version='0.10.3',
+                dependencies=[
+                    {'tool': 'zen_sutra_zammad', 'required': true,
+                     'uses': 'Every ticket read and write goes through the Zammad sutra (get, post, put); without it the Service Desk answers nothing.'},
+                    {'tool': 'zen_dojotools_identity', 'required': true,
+                     'uses': 'resolve_caller_identity and request_live_ack check the caller before cert-gated ticket changes; without it those modes refuse.'},
+                    {'tool': 'zen_sutra_filecabinet', 'required': true,
+                     'uses': 'Reads the Zammad configuration and saves Radar defaults in the household cabinet (get, upsert); without it the Service Desk cannot find its configuration.'},
+                    {'tool': 'zen_dojotools_inventory', 'required': false,
+                     'uses': 'ticket_create with a product name links the ticket to the Grocy product (product_ref_add, behind a presence check); without it the ticket is created unlinked.'},
+                    {'tool': 'zen_admintools_prompt_loader', 'required': false,
+                     'uses': 'register and unregister write the Service Desk lens entry through lens_registry; without it the lens is not updated.'}
+                ],
                 health=_health,
                 required_labels=['zammad'],
                 optional_labels=['zammad', 'service_desk', 'tickets', 'fulfillment'],
@@ -432,7 +632,8 @@ script:
                 content_policy='redacted_by_default',
                 risk_class='read_redacted',
                 security_act={'model': 'rwxda', 'required': 'r', 'allowed': ['r'], 'denied': ['w', 'x', 'd', 'a'], 'note': 'Lens provider returns redacted ticket/work evidence only; ticket mutation stays on explicit Service Desk cases.'},
-                modes={'lookup': 'tickets_by_anchor', 'manifest': 'tool_manifest'},
+                modes={'lookup': 'tickets_by_anchor', 'manifest': 'tool_manifest', 'summary': 'one scored answer about the open work: urgency 0-5, reasons, attention, counts (read; the seed of the servicedesk KFC, background cert zenos.service.read)', 'kfc_manifest': 'the servicedesk KFC definition (consumed by bootstrap_kfc)', 'decision': 'KF6.5: list this host decision templates (zero inference)', 'decision_bind': 'KF6.5, called by Oracle: bind the evidence for a decision template (read-only; needs zenos.service.read)'},
+                seed_modes=['summary@zenos.service.read:1'],
                 limitations=['Lookup requires Zammad tickets tagged with stable HA or ZenOS anchor slugs.', 'Lens output is redacted and does not include raw article bodies.', 'Mutating ticket cases are outside the lens bus.'],
                 evidence_shape={'documents': {'id': 'Zammad ticket id.', 'title': 'Redacted ticket title.', 'summary': 'Operational ticket evidence.', 'stack': 'provider/source/evidence metadata.', 'anchor_contexts': 'Matched typed anchors.', 'servicedesk': 'Ticket metadata safe for enrichment.'}},
                 icon='mdi:ticket-outline',
@@ -443,7 +644,33 @@ script:
 
                 caller_token=caller_token_norm
               ) | from_json | combine({
+                'kfc_manifest': true,
+                'kfc_components': ['servicedesk'],
+                'decision': true,
                 'certs_required': [{
+                  'cert': 'zenos.decision.component.servicedesk',
+                  'display_name': 'Service Desk Decisions',
+                  'description': "Use the Service Desk's decision templates through Oracle",
+                  'detail': "Lets the agent ask Oracle the Service Desk's decision templates (triage_needed: do the new tickets need triage now; stalled_resurface: should stalled open tickets be surfaced again; ready_to_close: does one ticket look ready to close; human_decision: does one ticket wait on a person; duplicate_check: does another open ticket ask the same). Needs zenos.decision.use as well, and the operator's decision switch. Binding the evidence also needs zenos.service.read. Grants no inference and changes no ticket.",
+                  'max_level': 1,
+                  'st_ok': 'ic',
+                  'bundle': ['zenos_agent_background'],
+                  'gates': ['zen_dojotools_oracle mode=decide host=servicedesk (interactive, stage i)'],
+                  'grant_via': 'persona_editor mode=cert_req_grant cert_component=zenos.decision.component.servicedesk'
+                }, {
+                  'cert': 'zenos.service.read',
+                  'bundle': ['zenos_agent_advanced'],
+                  'display_name': 'Service Desk Read',
+                  'description': "Read the open work in the service desk for the background summary",
+                  'detail': 'The servicedesk summary seeds through mode=summary (how many tickets are open and new, which are past their escalation time, high-priority ones still new, reminders that have come due; ticket numbers and titles, no message bodies). Granted with the Ninja seed stage (s), the background summary may read it; without it the summary stops and its last kata leaves the prompt. Asking in conversation does not need it.',
+                  'max_level': 1,
+                  'level': 1,
+                  'modes': ['summary'],
+                  'st_ok': 'islc',
+                  'gates': ['mode=summary (interactive, stage i)', 'the Ninja seed of the servicedesk component (stage s)', 'a live drawer mounted on mode=summary (stage l)'],
+                  'live_ack_required_for': [],
+                  'grant_via': "persona_editor mode=cert_req_grant cert_component=zenos.service.read cert_stages=islc"
+                }, {
                   'cert': 'zenos.service.admin',
                   'display_name': 'Service Desk Admin',
                   'description': "Change the service desk (Zammad) configuration",
@@ -464,6 +691,450 @@ script:
         sequence:
         - variables:
             _sd_answered: true
+      # ── KF6.5 decision: this host's templates (zero inference) ──
+      - conditions:
+        - condition: template
+          value_template: '{{ case_norm == "decision" }}'
+        sequence:
+        - variables:
+            result:
+              status: ok
+              tool: zen_dojotools_servicedesk
+              mode: decision
+              host: servicedesk
+              decision_mode: "{{ 'on' if is_state('input_boolean.zen_decision_enabled', 'on') else 'off' }}"
+              requires: "{{ _sd_decision.requires }}"
+              templates: "{{ _sd_decision.templates }}"
+              decide_via: "zen_dojotools_oracle mode=decide host=servicedesk decision_template=<id>"
+              caller_token: "{{ caller_token_norm }}"
+      # ── KF6.5 decision_bind (called by Oracle): template, scope, seed cert, evidence ──
+      - conditions:
+        - condition: template
+          value_template: '{{ case_norm in ["decision_bind", "decision_bind_scheduled"] }}'
+        sequence:
+        - variables:
+            _db_tpl: "{{ decision_template | default('', true) | string | lower | trim }}"
+            _db_area: "{{ area | default('', true) | string | trim if area is defined else '' }}"
+        - variables:
+            _db_t: "{{ (_sd_decision.templates | selectattr('id', 'eq', _db_tpl) | list | first) | default({}) }}"
+        - if: "{{ _db_t | length == 0 }}"
+          then:
+            - variables:
+                result: {status: error, mode: decision_bind, outcome: unknown_template, message: "The Service Desk declares no template '{{ _db_tpl }}'. mode=decision lists them.", caller_token: "{{ caller_token_norm }}"}
+        - if: "{{ result is not defined and _db_area != '' }}"
+          then:
+            - variables:
+                result: {status: error, mode: decision_bind, outcome: unsupported_scope, message: "Service Desk decisions are about the desk; it does not bind '{{ _db_area }}'. The decision was not narrowed.", caller_token: "{{ caller_token_norm }}"}
+        - if: "{{ result is not defined }}"
+          then:
+            - if: "{{ case_norm == 'decision_bind_scheduled' }}"
+              then:
+                - variables:
+                    _db_sc: >-
+                      {%- import 'zenos_ai/zen_identity.jinja' as ID -%}
+                      {{- ID.caller('zenos.service.read', 1, states('sensor.zen_default_household_cabinet_resolved'), 'c') | from_json -}}
+                - if: "{{ not (_db_sc.cert_ok | default(false)) }}"
+                  then:
+                    - variables:
+                        result:
+                          status: error
+                          mode: decision_bind
+                          outcome: denied
+                          gate: "{{ 'zenos.service.read' }}"
+                          stage: c
+                          why: "{{ _db_sc.cert_why }}"
+                          message: The responsible agent does not hold the read cert at the scheduler stage (c).
+            - if: "{{ case_norm == 'decision_bind' }}"
+              then:
+                - action: script.zen_dojotools_identity
+                  response_variable: _db_id_raw
+                  continue_on_error: true
+                  data:
+                    mode: resolve_caller_identity
+                    required_cert: zenos.service.read
+                    required_cert_level: 1
+                    caller_token: "{{ caller_token_norm }}"
+                - variables:
+                    _db_id: >-
+                      {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+                      {%- set _r = OS.resolve_identity_fields(_db_id_raw | default({})) -%}
+                      {{- (_r | from_json) if _r is string else _r -}}
+                - if: "{{ not _db_id.authorized }}"
+                  then:
+                    - variables:
+                        result: >-
+                          {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+                          {%- set d = OS.cert_denial(_db_id.policy_status, _db_id.authorized, _db_id.cert_level, 'zenos.service.read', 1, 'mode=decision_bind', _db_id.block_reason) | from_json -%}
+                          {{ d | combine({'status': 'error', 'mode': 'decision_bind', 'outcome': 'denied', 'gate': 'zenos.service.read', 'caller_token': caller_token_norm}) }}
+        # One ticket (ready_to_close, human_decision, duplicate_check), read with ticket_get.
+        - if: "{{ result is not defined and _db_tpl in ['ready_to_close', 'human_decision', 'duplicate_check'] }}"
+          then:
+            - variables:
+                _db_num: "{{ subject | default('', true) | string | trim if subject is defined else '' }}"
+            - action: script.zen_dojotools_servicedesk
+              response_variable: _db_tk_raw
+              continue_on_error: true
+              data:
+                mode: ticket_get
+                input_json: "{{ {'ticket_id': _db_num} | tojson }}"
+                caller_token: "{{ caller_token_norm }}"
+            - variables:
+                _db_tk: >-
+                  {%- set r = _db_tk_raw if _db_tk_raw is defined and _db_tk_raw is mapping else {} -%}
+                  {%- set r = r.get('result') if r.get('result') is mapping else r -%}
+                  {{ r if (r is mapping and r.get('ticket') is mapping and (r.get('ticket').get('id') or '') | string != '') else {} }}
+            - variables:
+                _db_state_id: "{{ _db_tk.get('ticket', {}).get('state_id', 0) | int(0) if _db_tk | length > 0 else 0 }}"
+            - if: "{{ _db_tk | length == 0 }}"
+              then:
+                - variables:
+                    result: {status: error, mode: decision_bind, outcome: unsupported_scope, message: "No ticket '{{ _db_num }}' was found. Nothing was decided.", caller_token: "{{ caller_token_norm }}"}
+            - if: "{{ result is not defined and _db_state_id in [4, 5] }}"
+              then:
+                - variables:
+                    result: {status: error, mode: decision_bind, outcome: unsupported_scope, message: "Ticket {{ _db_num }} is already closed or merged.", caller_token: "{{ caller_token_norm }}"}
+            - if: "{{ result is not defined and _db_tpl != 'duplicate_check' }}"
+              then:
+                - variables:
+                    _db_tkt: "{{ _db_tk.ticket }}"
+                    _db_arts: >-
+                      {%- set ns = namespace(keep=[], out=[]) -%}
+                      {%- for x in (_db_tk.get('articles', []) or []) if x is mapping and not ((x.get('subject') or '') | string).startswith('Audit:') -%}
+                        {%- set ns.keep = ns.keep + [x] -%}
+                      {%- endfor -%}
+                      {%- for x in ns.keep[-4:] -%}
+                        {%- set ns.out = ns.out + [{'from': x.get('from'), 'internal': x.get('internal'), 'at': (x.get('created_at') | string)[:16], 'body': (x.get('body', '') | string)[:400]}] -%}
+                      {%- endfor -%}
+                      {{ ns.out }}
+                - variables:
+                    _db_upd: "{{ _db_tkt.get('updated_at', '') | string }}"
+                    _db_created: "{{ _db_tkt.get('created_at', '') | string }}"
+                - variables:
+                    result:
+                      status: ok
+                      mode: decision_bind
+                      host: servicedesk
+                      template: "{{ _db_tpl }}"
+                      scope: house
+                      deterministic: ""
+                      reason: ""
+                      evidence_revision: "{{ 't:' ~ _db_num ~ '|s:' ~ _db_state_id ~ '|u:' ~ _db_upd ~ '|n:' ~ (_db_tkt.get('article_count', 0) | string) }}"
+                      as_of: "{{ now().isoformat() }}"
+                      evidence:
+                        ticket:
+                          number: "{{ _db_num }}"
+                          title: "{{ _db_tkt.get('title', '') }}"
+                          state: "{{ {1: 'new', 2: 'open', 3: 'pending_reminder', 6: 'removed', 7: 'pending_close'}.get(_db_state_id, 'other') }}"
+                          high_priority: "{{ (_db_tkt.get('priority_id', 2) | int(2)) >= 3 }}"
+                          age_days: "{{ (((now() - (_db_created | as_datetime)).total_seconds() / 86400) | round(0) | int) if (_db_created | as_datetime) is not none else none }}"
+                        latest_articles: "{{ _db_arts }}"
+                      caller_token: "{{ caller_token_norm }}"
+            - if: "{{ result is not defined and _db_tpl == 'duplicate_check' }}"
+              then:
+                - action: script.zen_dojotools_servicedesk
+                  response_variable: _db_open_raw
+                  continue_on_error: true
+                  data:
+                    mode: ticket_search
+                    input_json: "{{ {'query': 'state.name:new OR state.name:open OR state.name:\"pending reminder\"', 'limit': 100} | tojson }}"
+                    caller_token: "{{ caller_token_norm }}"
+                - variables:
+                    _db_open: >-
+                      {%- set r = _db_open_raw if _db_open_raw is defined and _db_open_raw is mapping else {} -%}
+                      {%- set r = r.get('result') if r.get('result') is mapping else r -%}
+                      {{ {'ok': r.get('status') == 'success' and r.get('tickets') is not none, 'tickets': r.get('tickets', []) or []} }}
+                - if: "{{ not _db_open.ok }}"
+                  then:
+                    - variables:
+                        result: {status: error, mode: decision_bind, outcome: bind_failed, message: "The open tickets could not be read. Nothing was decided.", caller_token: "{{ caller_token_norm }}"}
+                - if: "{{ result is not defined }}"
+                  then:
+                    - variables:
+                        _db_cands: >-
+                          {%- set stop = ['with', 'from', 'that', 'this', 'when', 'after', 'before', 'into', 'does', 'only', 'feature', 'request', 'defect', 'support', 'research', 'manager', 'zenos', 'beta'] -%}
+                          {%- set t = _db_tk.ticket -%}
+                          {%- set mine = (t.get('title', '') | string | regex_replace('\\[[^\\]]*\\]', ' ') | lower | regex_findall('[a-z]{4,}')) | reject('in', stop) | unique | list -%}
+                          {%- set ns = namespace(l=[]) -%}
+                          {%- for o in _db_open.tickets if o is mapping and (o.get('id') | string) != (t.get('id') | string) -%}
+                            {%- set theirs = (o.get('title', '') | string | regex_replace('\\[[^\\]]*\\]', ' ') | lower | regex_findall('[a-z]{4,}')) | unique | list -%}
+                            {%- set shared = mine | select('in', theirs) | list -%}
+                            {%- if shared | count >= 2 -%}
+                              {%- set ns.l = ns.l + [{'number': o.get('number') | string, 'title': o.get('title', ''), 'shared_words': shared | count}] -%}
+                            {%- endif -%}
+                          {%- endfor -%}
+                          {{ (ns.l | sort(attribute='shared_words', reverse=true))[:5] }}
+                    - variables:
+                        _db_dup_ids: "{{ _db_cands | map(attribute='number') | sort | join(',') }}"
+                    - variables:
+                        result:
+                          status: ok
+                          mode: decision_bind
+                          host: servicedesk
+                          template: duplicate_check
+                          scope: house
+                          deterministic: "{{ 'distinct' if _db_cands | count == 0 else '' }}"
+                          reason: "{{ 'No other open ticket shares two title words.' if _db_cands | count == 0 else '' }}"
+                          evidence_revision: "{{ 't:' ~ _db_num ~ '|u:' ~ _db_tk.ticket.get('updated_at', '') ~ '|c:' ~ _db_dup_ids }}"
+                          as_of: "{{ now().isoformat() }}"
+                          observed: "{{ {'candidates': _db_cands, 'open_compared': _db_open.tickets | count} }}"
+                          evidence:
+                            ticket:
+                              number: "{{ _db_num }}"
+                              title: "{{ _db_tk.ticket.get('title', '') }}"
+                              first_article: >-
+                                {%- set a = (_db_tk.get('articles', []) or []) | selectattr('body', 'defined') | list -%}
+                                {{ (a[0].get('body', '') | string)[:600] if a else '' }}
+                            others: "{{ _db_cands }}"
+                          caller_token: "{{ caller_token_norm }}"
+        - if: "{{ result is not defined }}"
+          then:
+            - action: script.zen_dojotools_servicedesk
+              response_variable: _db_seed_raw
+              continue_on_error: true
+              data:
+                mode: summary
+                caller_token: "{{ caller_token_norm }}"
+            - variables:
+                _db_cur: >-
+                  {%- set r = _db_seed_raw if _db_seed_raw is defined and _db_seed_raw is mapping else {} -%}
+                  {%- set r = r.get('result') if r.get('result') is mapping else r -%}
+                  {{ r if (r is mapping and r.get('case') == 'summary') else {} }}
+            - if: "{{ _db_cur | length == 0 }}"
+              then:
+                - variables:
+                    result: {status: error, mode: decision_bind, outcome: bind_failed, message: "The Service Desk summary did not answer. Nothing was decided.", caller_token: "{{ caller_token_norm }}"}
+        - if: "{{ result is not defined }}"
+          then:
+            - variables:
+                _db_reasons: "{{ (_db_cur.get('reasons', []) or []) | map('string') | list }}"
+                _db_att: "{{ _db_cur.get('attention', []) or [] }}"
+                _db_counts: "{{ _db_cur.get('counts') if _db_cur.get('counts') is mapping else {} }}"
+                _db_home_mode: >-
+                  {{ states(label_entities('zen_home_mode') | select('match', '(sensor|input_select)\\.') | list | first | default('', true)) }}
+            - variables:
+                _db_rel: "{{ _db_att | selectattr('reason', 'in', (['new_tickets', 'high_priority_new', 'escalated'] if _db_tpl == 'triage_needed' else ['stale_open'])) | list }}"
+                _db_down: "{{ (_db_cur.get('status', '') | string) != 'ok' }}"
+            - variables:
+                _db_det: >-
+                  {%- if _db_down -%}insufficient_evidence
+                  {%- elif _db_tpl == 'triage_needed' and 'escalated' in _db_reasons -%}attention
+                  {%- elif _db_tpl == 'triage_needed' and (_db_counts.get('new', 0) | int(0)) == 0 -%}nominal
+                  {%- elif _db_tpl == 'stalled_resurface' and 'stale_open' not in _db_reasons -%}nominal
+                  {%- endif -%}
+                _db_reason: >-
+                  {%- if _db_down -%}The service desk did not answer ({{ _db_cur.get('status', '') }}); nothing is judged without it.
+                  {%- elif _db_tpl == 'triage_needed' and 'escalated' in _db_reasons -%}A ticket is past its escalation time; that is always attention.
+                  {%- elif _db_tpl == 'triage_needed' and (_db_counts.get('new', 0) | int(0)) == 0 -%}There are no new tickets.
+                  {%- elif _db_tpl == 'stalled_resurface' and 'stale_open' not in _db_reasons -%}No open ticket has stalled.
+                  {%- endif -%}
+                _db_revision: >-
+                  {{ 'u' ~ _db_cur.get('urgency', 0)
+                     ~ '|r:' ~ (_db_reasons | sort | join(','))
+                     ~ '|t:' ~ (_db_rel | map(attribute='number') | map('string') | sort | join(','))
+                     ~ (('|m:' ~ _db_home_mode) if _db_tpl == 'triage_needed' else '') }}
+            - variables:
+                result:
+                  status: ok
+                  mode: decision_bind
+                  host: servicedesk
+                  template: "{{ _db_tpl }}"
+                  scope: house
+                  deterministic: "{{ _db_det | trim }}"
+                  reason: "{{ _db_reason | trim }}"
+                  evidence_revision: "{{ _db_revision }}"
+                  as_of: "{{ now().isoformat() }}"
+                  evidence: >-
+                    {%- if _db_tpl == 'triage_needed' -%}
+                      {{ {'tickets': _db_rel, 'counts': _db_counts, 'household': {'home_mode': _db_home_mode, 'local_time': now().strftime('%a %H:%M')}} }}
+                    {%- else -%}
+                      {{ {'tickets': _db_rel, 'counts': _db_counts, 'stalled_after_days': 30} }}
+                    {%- endif -%}
+                  caller_token: "{{ caller_token_norm }}"
+      # ── summary (KF6, #10702): one scored, read-only answer about the open work ──
+      # One search for new, open and pending-reminder tickets (up to 100), scored in
+      # code: urgency 0-5, action_required at 3, reasons[] highest first, attention[]
+      # with ticket numbers and titles. Zammad's default state, priority and owner ids
+      # (new 1, open 2, pending reminder 3; high priority 3; owner 1 is nobody). The
+      # seed of the servicedesk KFC (cert zenos.service.read, background only: asking
+      # in conversation needs no cert).
+      - conditions:
+        - condition: template
+          value_template: '{{ case_norm == "summary" }}'
+        sequence:
+        - action: script.zen_sutra_zammad
+          response_variable: _su_raw
+          continue_on_error: true
+          data:
+            action_type: get
+            base_url: "{{ _base_url }}"
+            request_timeout: "{{ _request_timeout }}"
+            endpoint: "tickets/search?query={{ ('state.name:new OR state.name:open OR state.name:\"pending reminder\"' | urlencode) | replace('%20', '+') }}&page=1&per_page=100"
+        - variables:
+            _su_http: "{{ _su_raw.get('http_status', 0) | int(0) if _su_raw is mapping else 0 }}"
+            _su_content: "{{ _su_raw.get('result', {}).get('content', {}) if _su_raw is mapping else {} }}"
+        - variables:
+            _su_tickets: >-
+              {%- set c = _su_content -%}
+              {%- if c is mapping -%}
+                {%- set a = c.get('assets', {}).get('Ticket', {}) -%}
+                {{ (a.values() | list) if a is mapping else [] }}
+              {%- elif c is sequence and c is not string -%}
+                {{ c | select('mapping') | list }}
+              {%- else -%}[]{%- endif -%}
+            _su_now: "{{ now().timestamp() }}"
+        - variables:
+            _su_rows: >-
+              {%- set ns = namespace(out=[]) -%}
+              {%- for t in _su_tickets -%}
+                {%- set st = t.get('state_id', 0) | int(0) -%}
+                {%- set esc = (t.get('escalation_at') | string | as_datetime) if t.get('escalation_at') else none -%}
+                {%- set pend = (t.get('pending_time') | string | as_datetime) if t.get('pending_time') else none -%}
+                {%- set upd = (t.get('updated_at') | string | as_datetime) if t.get('updated_at') else none -%}
+                {%- set ns.out = ns.out + [{
+                  'number': t.get('number', '') | string,
+                  'title': (t.get('title', '') | string)[:80],
+                  'state': {1: 'new', 2: 'open', 3: 'pending_reminder'}.get(st, 'other'),
+                  'high': (t.get('priority_id', 2) | int(2)) >= 3,
+                  'unassigned': (t.get('owner_id', 1) | int(1)) <= 1,
+                  'escalated': esc is not none and esc.timestamp() < (_su_now | float(0)),
+                  'reminder_due': st == 3 and pend is not none and pend.timestamp() <= (_su_now | float(0)),
+                  'stale_days': (((_su_now | float(0)) - upd.timestamp()) / 86400) | round(0) | int if upd is not none else 0
+                }] -%}
+              {%- endfor -%}
+              {{ ns.out }}
+        - variables:
+            _su_ok: "{{ _su_http >= 200 and _su_http < 300 }}"
+            _su_scored: >-
+              {%- set ns = namespace(rows=[]) -%}
+              {%- if (_su_raw.get('status', '') if _su_raw is mapping else '') == 'not_configured' -%}
+                {%- set ns.rows = ns.rows + [[0, 'not_configured', []]] -%}
+              {%- elif not (_su_http >= 200 and _su_http < 300) -%}
+                {%- set ns.rows = ns.rows + [[3, 'servicedesk_unreachable', []]] -%}
+              {%- else -%}
+                {%- set esc = _su_rows | selectattr('escalated') | list -%}
+                {%- set hi_new = _su_rows | selectattr('high') | selectattr('state', 'eq', 'new') | list -%}
+                {%- set due = _su_rows | selectattr('reminder_due') | list -%}
+                {%- set new = _su_rows | selectattr('state', 'eq', 'new') | list -%}
+                {%- set stale = _su_rows | selectattr('state', 'eq', 'open') | selectattr('stale_days', 'ge', 30) | list -%}
+                {%- if esc | count > 0 -%}{%- set ns.rows = ns.rows + [[4, 'escalated', esc]] -%}{%- endif -%}
+                {%- if hi_new | count > 0 -%}{%- set ns.rows = ns.rows + [[2, 'high_priority_new', hi_new]] -%}{%- endif -%}
+                {%- if due | count > 0 -%}{%- set ns.rows = ns.rows + [[2, 'reminder_due', due]] -%}{%- endif -%}
+                {%- if new | count > 0 -%}{%- set ns.rows = ns.rows + [[1, 'new_tickets', new]] -%}{%- endif -%}
+                {%- if stale | count > 0 -%}{%- set ns.rows = ns.rows + [[1, 'stale_open', stale]] -%}{%- endif -%}
+              {%- endif -%}
+              {{ ns.rows }}
+        - variables:
+            _su_urgency: "{{ (_su_scored | map(attribute=0) | max) if _su_scored | count > 0 else 0 }}"
+            _su_attention: >-
+              {%- set ns = namespace(out=[], seen=[]) -%}
+              {%- for r in _su_scored | sort(attribute=0, reverse=true) -%}
+                {%- for t in r[2] if t.number not in ns.seen and ns.out | count < 8 -%}
+                  {%- set ns.seen = ns.seen + [t.number] -%}
+                  {%- set ns.out = ns.out + [{'reason': r[1], 'number': t.number, 'title': t.title}] -%}
+                {%- endfor -%}
+              {%- endfor -%}
+              {{ ns.out }}
+        - variables:
+            result:
+              status: "{{ 'ok' if _su_ok else ('not_configured' if (_su_raw.get('status', '') if _su_raw is mapping else '') == 'not_configured' else 'error') }}"
+              tool: Zen DojoTools Fulfillment
+              case: summary
+              urgency: "{{ _su_urgency | int(0) }}"
+              action_required: "{{ (_su_urgency | int(0)) >= 3 }}"
+              reasons: "{{ _su_scored | sort(attribute=0, reverse=true) | map(attribute=1) | list }}"
+              attention: "{{ _su_attention }}"
+              counts:
+                open_total: "{{ _su_rows | count }}"
+                new: "{{ _su_rows | selectattr('state', 'eq', 'new') | list | count }}"
+                open: "{{ _su_rows | selectattr('state', 'eq', 'open') | list | count }}"
+                pending_reminder: "{{ _su_rows | selectattr('state', 'eq', 'pending_reminder') | list | count }}"
+                unassigned: "{{ _su_rows | selectattr('unassigned') | list | count }}"
+                high_priority: "{{ _su_rows | selectattr('high') | list | count }}"
+                escalated: "{{ _su_rows | selectattr('escalated') | list | count }}"
+                reminder_due: "{{ _su_rows | selectattr('reminder_due') | list | count }}"
+              capped: "{{ (_su_rows | count) >= 100 }}"
+              http_status: "{{ _su_http }}"
+              caller_token: "{{ caller_token_norm }}"
+      # ── kfc_manifest: the servicedesk KFC definition (consumed by bootstrap_kfc) ──
+      - conditions:
+        - condition: template
+          value_template: '{{ case_norm == "kfc_manifest" }}'
+        sequence:
+        - variables:
+            result:
+              status: ok
+              tool: zen_dojotools_servicedesk
+              version: "0.10.3"
+              mode: kfc_manifest
+              count: 1
+              caller_token: "{{ caller_token_norm }}"
+              kfc:
+                - kata_key: servicedesk
+                  friendly_name: Service Desk
+                  label: zammad
+                  component_summary: >-
+                    The household's open work in the service desk: new tickets, ones past
+                    their escalation time, high-priority ones still new, reminders that
+                    have come due, and open tickets gone quiet. Consult for "what's on my
+                    plate" or any ticket question.
+                  component_instructions: >-
+                    SCOPE: The service desk (Zammad). Tool: zen_dojotools_servicedesk.
+                      Ambient tier: you are read through the ambient index; keep it to one
+                      line unless something needs a person.
+
+                    DATA ACCESS:
+                      The seed is zen_dojotools_servicedesk mode=summary (scored, read-only).
+                      Use its fields; do not invent tickets. Fields: urgency (0-5),
+                      action_required (urgency 3 or more), reasons[] (highest first:
+                      escalated, servicedesk_unreachable, high_priority_new,
+                      reminder_due, new_tickets, stale_open), attention[]{reason, number,
+                      title}, counts{open_total, new, open, pending_reminder, unassigned,
+                      high_priority, escalated, reminder_due}, capped (100 or more open).
+                      A reason of servicedesk_unreachable means Zammad did not answer: say
+                      so, do not guess a count.
+                      Detail on demand: zen_dojotools_servicedesk mode=ticket_get
+                      input_json={"ticket_id": <number>}.
+
+                    WHAT TO SURFACE:
+                      1. Escalated tickets and high-priority tickets still new, by number
+                         and title.
+                      2. Otherwise one line: how many are open and how many are new.
+                      3. Reminders that have come due, in one short clause.
+
+                    OUTPUT FORMAT:
+                      Nominal: "12 open tickets, 2 new." One line.
+                      Attention: "Ticket 10712 is past its escalation time: Climate KF6."
+
+                    TONE: Plain and brief, like a note on a desk.
+                  trigger_subscriptions:
+                    - hourly_trigger
+                    - ha_start
+                    - force_summary
+                  pipeline_tier: ambient
+                  drift_threshold: 5
+                  emission_cooldown_minutes: 60
+                  delay_seconds: 0
+                  suggested_act_event: null
+                  seed:
+                    tool: zen_dojotools_servicedesk
+                    params:
+                      mode: summary
+                  master_switch: ""
+                  index_call:
+                    domain_inspect_domains: []
+                    domain_inspect_limit: 25
+                    expand_entities: false
+                    filter_json: {}
+                    label_1: zammad
+                    label_2: ""
+                    operator: AND
+                    output_fields: ""
+                  meta:
+                    enabled: true
+                    requires:
+                      cert: zenos.service.read
+                      level: 1
+                  decision: "{{ _sd_decision }}"
       - conditions:
         - condition: template
           value_template: '{{ case_norm == "configure" }}'
@@ -953,6 +1624,17 @@ script:
                   {%- else -%}
                     {{ [] }}
                   {%- endif -%}
+                # (#101098) A query field Zammad does not have (for example the singular
+                # tag:release_x) matches nothing and used to come back as an empty,
+                # successful worklist. Any field: in the query that is not a known Zammad
+                # search field is refused with the accepted list instead.
+                _ts_bad_filter: >-
+                  {%- set ok = ['id', 'number', 'title', 'state', 'group', 'owner', 'customer', 'organization', 'priority', 'tags', 'created_at', 'updated_at', 'close_at', 'article', 'type'] -%}
+                  {%- set ns = namespace(bad='') -%}
+                  {%- for f in (_ts_query_raw | regex_findall('(?<![A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_.]*)\s*:(?!//)')) -%}
+                    {%- if ns.bad == '' and (f | lower | regex_replace('\..*$', '')) not in ok -%}{%- set ns.bad = f -%}{%- endif -%}
+                  {%- endfor -%}
+                  {{ ns.bad }}
             - variables:
                 _ts_query: >-
                   {%- set ns = namespace(parts=[]) -%}
@@ -1014,7 +1696,9 @@ script:
                   {%- endif -%}
                 _ts_error_detail: "{{ _ts_content if _ts_content is mapping and _ts_http_status | int(0) >= 400 else none }}"
                 _ts_diagnostic: >-
-                  {%- if _ts_http_status | int(0) == 401 -%}
+                  {%- if _ts_bad_filter != '' -%}
+                    Unsupported query field '{{ _ts_bad_filter }}:'. Nothing can match it, so this is NOT an empty worklist and the search was not applied. See help for the accepted query fields and parameters.
+                  {%- elif _ts_http_status | int(0) == 401 -%}
                     Zammad rejected the request as unauthorized. Check token expiry and configured credentials.
                   {%- elif _ts_http_status | int(0) == 403 -%}
                     Zammad rejected tickets/search for this token. Check group, ticket, or search permissions.
@@ -1028,14 +1712,16 @@ script:
                     Ticket search failed before a usable Zammad response was available.
                   {%- endif -%}
                 result:
-                  status: "{{ _ts_raw.get('status', 'error') if _ts_raw is mapping else 'error' }}"
-                  ok: "{{ _ts_http_status | int(0) >= 200 and _ts_http_status | int(0) < 300 }}"
+                  status: "{{ 'error' if _ts_bad_filter != '' else (_ts_raw.get('status', 'error') if _ts_raw is mapping else 'error') }}"
+                  ok: "{{ _ts_bad_filter == '' and _ts_http_status | int(0) >= 200 and _ts_http_status | int(0) < 300 }}"
+                  error: "{{ 'unsupported_filter' if _ts_bad_filter != '' else none }}"
+                  help: "{{ cases_help.get('ticket_search') if _ts_bad_filter != '' else none }}"
                   tool: Zen DojoTools Fulfillment
                   case: ticket_search
                   source: tickets_search
                   query: "{{ _ts_query }}"
                   queues: []
-                  tickets: "{{ _ts_tickets }}"
+                  tickets: "{{ [] if _ts_bad_filter != '' else _ts_tickets }}"
                   views: []
                   overviews: []
                   metadata:

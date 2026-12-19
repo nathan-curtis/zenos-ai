@@ -1,4 +1,4 @@
-# Getting Started — ZenOS-AI 2026.9.0 'Steel Magnolia'
+# Getting Started — ZenOS-AI 2026.12.0 'Home Alone'
 
 *From fresh install to live agent*
 
@@ -36,7 +36,7 @@ Read this first if any of the names in this folder (Flynn, Cabinets, Kata, DojoT
 
 Start here. Covers:
 
-* File drop: `packages/zenos_ai/` and `custom_templates/zenos_ai/` into your HA config
+* File drop: `packages/zenos_ai/` (hidden dot-folders included), `custom_templates/zenos_ai/` and the `room_state.yaml` blueprint into your HA config
 * `configuration.yaml` setup
 * **Connecting your phone (Companion App + notify service)** — new, required as of 2026.9.0: certifications need this working before you can grant your AI anything
 * Pasting the conversation agent system prompt
@@ -98,7 +98,7 @@ The six-step first-boot configuration protocol in detail. Covers:
 * The conversational path (chatting with your AI to configure it)
 * The Agent Builder path for invoking the same OOBE protocol
 * How Flynn detects OOBE completion
-* What to do if the OOBE notification won't dismiss
+* How to reset OOBE and run it again
 * Where to go next for Security Manager and the Room Manager v3 state engine — OOBE sets both up but doesn't walk you through either conversationally
 
 ---
@@ -155,7 +155,7 @@ First Alert's Step 7 already seeded your own device. Read this for the rest: hou
 
 Reference doc, not part of the linear path — most people won't need it. Covers:
 
-* Dojo vs Kata vs System cabinet — what lives where
+* The cabinet map: Dojo, Kata, System, Vault, Household, AI User, Family and User — what lives where
 * Drawer vs KFC — when to use each
 * The quick-reference placement table
 * Common misplacement patterns and how to fix them
@@ -175,12 +175,12 @@ When something isn't right. Covers:
 * Reading health sensors at a glance
 * Summarizer kill switches — checking and resetting
 * Seven-step graduated repair sequence:
-  1. Check `sensor.zen_agent_health` → `roster` attribute
-  2. Fire `zen_resolver_refresh`
-  3. Reseed templates (`zen_admintools_reset_template`)
+  1. Fire `zen_resolver_refresh`
+  2. Reseed templates (`zen_admintools_reset_template`)
+  3. Restamp the prompt substrate (`zen_admintools_prompt_loader mode=load`)
   4. Label reset (soft — `reset` mode)
-  5. Cabinet repair (`cabinetadmin`)
-  6. Nuclear label reset (`zen_admintools_reset_labels`)
+  5. Nuclear label reset (`zen_admintools_reset_labels`)
+  6. Single cabinet reset (`cabinetadmin`)
   7. `reset_all`: every cabinet and every `zen_` label (`dry_run` first)
 
 ---

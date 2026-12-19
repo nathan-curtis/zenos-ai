@@ -1,11 +1,14 @@
 # ZenOS-AI Plant Manager
 
-**Version:** 5.11.2 — 5.11.2: `managed` attributes a product-linked chore only to the machine that owns that product. 5.8.0 added `leak_auto_shutoff_enable` mode + `zen_plant_leak_watch` automation (see below); `label_suggest` gained real water/leak/shutoff classification (was electrical-only)
+**Version:** 5.17.3. 5.17.0. 5.17.0: scheduled decisions. 5.16.0: Oracle decision hosts `water` and `electrical`; see [Decisions (KF6.5)](#decisions-kf65). 5.15.0: electrical moves into the codex `zen_codex_plant_electrical`. 5.14.1: the leak watch closes `valve.*` shutoffs as well as switches. 5.14.0: the water codex `zen_codex_plant_water`. See [The Plant codexes](#the-plant-codexes). 5.13.3: `hvac_guidance` names how to say which areas an air handler serves (the unit's root label on those areas and its thermostats, read by Room Manager `mode=hvac_coverage`). 5.13.2: name outputs carry `entity_name` and `device_name` next to `friendly_name`. 5.13.0 and 5.13.1: cert names moved to the `zenos.*` namespace, with a plain approval description per cert. 5.12.0: onboarding gate (an agent without `zenos.agent.basic` gets help and `tool_manifest` only). 5.11.2: `managed` attributes a product-linked chore only to the machine that owns that product. 5.8.0 added `leak_auto_shutoff_enable` and the `zen_plant_leak_watch` automation (see below).
+
+> **2026.12.0 (5.17.1 to 5.17.3):** `leak_auto_shutoff_enable` is its plain mode name, and its description says which devices the shutoff covers (only a `switch` or `valve` can carry the `zen_plant_auto_shutoff` label; see [Labels](../scripts/zen_dojotools_labels_readme.md)). `managed` asks the Inventory catalog for active products only, so a retired product that still carries machine labels stays out of the operational list. The managed-asset location read goes through Inventory.
+
 **Script:** `zen_dojotools_plant`
 
 > **Wiring a whole-panel/circuit-level energy monitor?** See the Plant
-> Codex series: [SPAN Panel](../plugins/span_panel_codex.md) (this
-> household's actual installed panel) and
+> Codex series: [SPAN Panel](../plugins/span_panel_codex.md) (tested on
+> the reference architecture) and
 > [Emporia Vue](../plugins/emporia_vue_codex.md) (clamp-style add-on).
 > Both are pure label-wiring guides — no new tool code required.
 >
@@ -44,13 +47,17 @@ All sections return `available: false` when entities are missing or unavailable.
 | Mode | Description |
 |------|-------------|
 | `overview` | Top-line snapshot: electric, hvac, thermal, water, gas, mechanical, utility registry |
-| `electric` | Full electrical: live watts, billing (daily/weekly/monthly), tariff, grid carbon, panel status |
+| `electric` | Full electrical: live watts, billing (daily/weekly/monthly), tariff, grid carbon, panel status. Runs in `zen_codex_plant_electrical` (5.15.0); `not_configured` without it. |
 | `hvac` | Climate units: mode, setpoint, current temp. Gas utility contact from utility_index. |
 | `water` | Water usage sensor + billing rate + `usage_since` timestamp |
 | `gas` | Live gas sensor if labeled, else graceful N/A + utility contact |
 | `mechanical` | Water heater + sump pump + motors + water_management subnodes (softener, auto-shutoff, leak sensors). Optional `include_inventory=true` calls Grocy `room_brief` for each load area. |
 | `thermal` | Thermal-managed loads distinct from HVAC — hot tub, freezers, generic thermal. Not room air. |
-| `circuits` | Circuit breakdown. Params: `circuit_limit` (default 10), `sort_by` (`energy`\|`current`) |
+| `circuits` | Circuit breakdown. Params: `circuit_limit` (default 10), `sort_by` (`energy`\|`current`). Runs in `zen_codex_plant_electrical` (5.15.0), as does `circuit_draw`. |
+| `water_summary` | One scored, read-only water answer for the `water` component (5.14.0). Needs `zen_codex_plant_water` and `zenos.water.read`. |
+| `water_inspect` | One labeled water entity (5.14.0). Needs `zen_codex_plant_water`. |
+| `electrical_summary` | One scored, read-only electrical answer for the `electrical` component (5.15.0). Needs `zen_codex_plant_electrical` and `zenos.electrical.read`. |
+| `electrical_inspect` | One electrical entity (5.15.0). Needs `zen_codex_plant_electrical`. |
 | `managed` | All Grocy-provisioned machines — chores due, stock summary, products grouped by `ha_labels` root. Any machine bootstrapped via `provision_bom` appears automatically. A chore linked to a product is attributed only to the machine that owns that product; unlinked (area-tagged) chores go to the first matching machine. `managed_labels` scopes to specific machines (CSV). |
 | `validate` | Slot resolution report — entity_id, pinned, raw_state, ok |
 | `label_suggest` | Scans a named integration's entities (`integration=span_panel`, `emporia_vue`, or `zwave_js`) and suggests `zen_plant_*`/`main_panel`/`sub_panel`/`consumed_energy`/`leak_sensor`/`auto_shutoff` labels by device_class + name pattern. Preview-by-default; pass `confirm_action=true` to apply. Scoped to one integration at a time — Plant's domain is house-wide, so a blind device_class scan across every smart plug/appliance would flood with noise. Fills the gap between Room Manager's `label_discover` (area-scoped) and Media Manager's `label_suggest` (room-scoped). `moisture` device_class → `zen_plant_leak_sensor` (high confidence); `valve.*` domain → `zen_plant_auto_shutoff` (high confidence); `switch.*` name-pattern match → `zen_plant_auto_shutoff` (medium confidence — **verify by hand**, a plausibly-named monitoring entity is not the same as a real controllable valve). See [Plant Codex — Emporia Vue](../plugins/emporia_vue_codex.md) / [Plant Codex — SPAN Panel](../plugins/span_panel_codex.md). |
@@ -61,6 +68,48 @@ All sections return `available: false` when entities are missing or unavailable.
 
 ---
 
+## The Plant codexes
+
+Full reference: [the water codex](../plugins/plant_water_codex.md) and [the electrical codex](../plugins/plant_electrical_codex.md).
+
+Two read-only scripts carry Plant's water and electrical reads (2026.12.0). Neither is exposed to MCP: Plant dispatches to them when they're installed, and without one, its modes answer `not_configured` and the rest of Plant is unchanged. Neither actuates: nothing in them opens or closes a valve, opens a breaker or sheds a load. Both find everything by label (and, for circuits, by device), with no hardcoded entities.
+
+| Codex | Plant modes | Component | Cert |
+|---|---|---|---|
+| `zen_codex_plant_water` | `water_summary`, `water_inspect` | `water` | `zenos.water.read`, level 1, stages `isl`, in `zenos_agent_advanced` |
+| `zen_codex_plant_electrical` | `electric`, `circuits`, `circuit_draw`, `electrical_summary`, `electrical_inspect`, and the electric block `overview` and `validate` read | `electrical` | `zenos.electrical.read`, level 1, stages `isl`, in `zenos_agent_advanced` |
+
+- **The summaries** score urgency 0 to 5 with reasons, freshness and evidence, and say what is unknown rather than guess. Plant's `kfc_manifest` declares each component only when its codex is installed, and Taskmaster's `facilities_brief` reads both.
+- **Water** reads leak sensors (`zen_plant_leak_sensor`), shutoff valves (`zen_plant_auto_shutoff`, `switch.*` or `valve.*`), flow and usage (`droplet`, `water_usage`, `zen_plant_water`), the softener (`zen_plant_water_softener`) and the sump (`sump_pump`). The water heater is a pointer to `zen_dojotools_water_heater`. Optional tuning lives in the household cabinet drawer `water_config`. `zen_plant_leak_watch` stays the one leak responder; the codex never replaces or races it.
+- **Electrical** reads panels by `main_panel` and `sub_panel`. A circuit is a `*_current` sensor on those labels; its breaker switch and rating are the switch and `*_breaker_rating` sensor on the same device. A circuit counts as high draw only when its rating is unknown or it is past 50% of it. Optional tuning lives in the household cabinet drawer `energy_config` (`high_load_warning_watts`, `anomalous_single_circuit_watts`, `has_co2_sensors`).
+
+---
+
+## Decisions (KF6.5)
+
+Plant is two hosts for [Oracle](../scripts/zen_dojotools_oracle_readme.md), the decision service (KF6.5 preview, off until the operator turns decision mode on): `water` and `electrical`, one per codex. The template id picks the codex, and the bind runs that codex's summary. A codex that's missing or not set up is `insufficient_evidence`.
+
+**Host `water`** (cert `zenos.decision.component.water`):
+
+| Template | Asks (and what's settled without a model) | Outcomes | Input |
+|---|---|---|---|
+| `water_summary_refresh` | Does the water picture differ enough from the last water summary that a fresh one is warranted? | `keep` / `refresh` (refreshes the `water` kata) | none |
+| `water_attention` | Is the water picture worth someone's attention? Urgency 4 or more (a wet sensor, a shutoff closed unexpectedly, continuous flow with nobody home) is attention and no reason is nominal, without a model. Advice only: never a valve. | `attention` / `nominal` | none |
+
+**Host `electrical`** (cert `zenos.decision.component.electrical`):
+
+| Template | Asks (and what's settled without a model) | Outcomes | Input |
+|---|---|---|---|
+| `electrical_summary_refresh` | Does the electrical picture differ enough from the last electrical summary that a fresh one is warranted? | `keep` / `refresh` (refreshes the `electrical` kata) | none |
+| `load_attention` | Is the electrical picture worth someone's attention? Urgency 4 or more (a breaker opened by the panel, CO2 over 2000 ppm) is attention, and no reason or only breakers opened by USER is nominal, without a model. Advice only: never a breaker or a load. | `attention` / `nominal` | none |
+
+Every template's model question is one `noul` at 0.6 and 0.35 unless the table says it's a choice (the chosen option wins at 0.5 or more). Anything in between, or a missing reading, is `insufficient_evidence`, never a confident answer. Each answer is advice: nothing is changed by a decision.
+
+**Certs:** `zenos.decision.use`, `zenos.decision.component.water`, `zenos.decision.component.electrical` (level 1, declared in the tool's `tool_manifest`) and the codex's read cert (`zenos.water.read` or `zenos.electrical.read`), plus the operator's decision switch. Decide through [Oracle](../scripts/zen_dojotools_oracle_readme.md): `zen_dojotools_oracle mode=decide host=water decision_template=<id>` · `zen_dojotools_oracle mode=decide host=electrical decision_template=<id>`.
+
+A decision never touches a valve, a breaker or a load. The [leak watch](#leak-auto-shutoff-zen_plant_leak_watch) stays the responder.
+
+---
 ## Leak Auto-Shutoff (`zen_plant_leak_watch`)
 
 New 2026-08-24. House-wide automation, no per-room wiring required — it

@@ -1,0 +1,423 @@
+###############################################################################
+# DojoTools: Act Emitter (sutra, internal, NOT MCP-exposed)
+# zen_sutra_act (v1.0.0)
+# The one place a background act is gated and sent (#10775). It is the Ninja's act rail, cloned out so a
+# decision-picked act and a summary-suggested act go through the same gate with the same log events.
+#
+# Layers, in the Ninja's order: 0 the dispatcher and tool router are denied; 1 the master kill switch
+# (input_boolean.zen_action_emission_enabled); 2 the target tool's declared emit cert (st_ok has e) held by
+# the household's responsible agent at stage e, and the tool's declared act {mode, args}, with the proposed
+# args fitting it (zenos_ai/zen_act.jinja, the same text the Ninja runs). The first failing layer stops the
+# act: a zen_event and a log line name the component, the tool, the layer and the reason.
+#
+# A caller is never trusted. Not being exposed to MCP is not authentication, so the emitter takes a
+# component key and a tool and works out the rest itself:
+#   source=decision  the component's published definition must be enabled, its recorded approval must match
+#                    the current revision, it must declare this tool in decision.act, and the pick must be
+#                    fresh (10 minutes). Not meta.act_live means preview: the whole path runs and logs
+#                    action_emission_preview, and nothing is sent.
+#   source=summary   the Ninja's own act (urgency gate stays in the Ninja). Life-safety skips layer 2, as it
+#                    does there.
+# Not here yet: a Ninja-to-Ninja chain act (the Ninja keeps its own chain_to, loop and depth rules) and the
+# old act whitelist bridge. The Ninja still sends its own acts; it switches to this once the path is proven.
+#
+# Version history:
+# v1.0.0 (#10775): first version. shadow=true answers the gate with no event and no log line, for the Ninja's parity check. Preview-only for decisions until meta.act_live is set by the operator.
+###############################################################################
+script:
+  zen_sutra_act:
+    alias: Zen DojoTools Act Emitter Sutra (Internal)
+    description: >-
+      Internal act emitter. NOT MCP-exposed. mode=emit: gate and send one background act through the
+      Ninja's rail (kill switch, declared emit cert at stage e, declared act and args). Called by the Ninja
+      and by the decision consumer; it trusts neither: it reads the component's own published definition.
+    mode: parallel
+    max: 10
+    icon: mdi:send-lock
+    fields:
+      mode:
+        name: Mode
+        description: "emit (default), help."
+        selector:
+          select:
+            options: [emit, help, tool_manifest]
+      component:
+        name: Component
+        description: "The component the act comes from (its kata key)."
+        selector:
+          text:
+      tool:
+        name: Tool
+        description: "The target tool, zen_dojotools_<x>."
+        selector:
+          text:
+      args:
+        name: Args
+        description: "The proposed act args. They must fit the target tool's declared act."
+        selector:
+          object:
+      source:
+        name: Source
+        description: "decision (a typed pick) or summary (the Ninja's own suggestion). Default summary."
+        selector:
+          select:
+            options: [decision, summary]
+      urgency:
+        name: Urgency
+        description: "summary source: the run's urgency, carried in the event."
+        selector:
+          number:
+            min: 0
+            max: 5
+      life_safety:
+        name: Life safety
+        description: "summary source: life-safety urgency skips layer 2, as in the Ninja."
+        selector:
+          boolean:
+      notify:
+        name: Notify
+        description: "summary source: {attention, suggested_act_desc, period, tag, response_type}, carried in the event."
+        selector:
+          object:
+      picked_at:
+        name: Picked at
+        description: "decision source: when the pick was made (ISO time or epoch seconds). Older than 10 minutes is refused."
+        selector:
+          text:
+      evidence_revision:
+        name: Evidence revision
+        description: "decision source: the revision of the evidence the pick was made on, carried in the log."
+        selector:
+          text:
+      wait_for_return:
+        name: Wait for return
+        description: "Wait for the tool's return (30 s). Default true."
+        selector:
+          boolean:
+      shadow:
+        name: Shadow
+        description: "Answer the gate and say what would happen, without any event or log line. For a caller that sends its own acts and only wants to compare (the Ninja)."
+        selector:
+          boolean:
+      preview:
+        name: Preview
+        description: "Run every layer and log action_emission_preview; send nothing."
+        selector:
+          boolean:
+      caller_token:
+        name: Caller token
+        description: "Opaque correlation token, passed through."
+        selector:
+          text:
+    sequence:
+    - variables:
+        _a_mode: "{{ mode | default('emit', true) | string | lower | trim }}"
+        _a_comp: "{{ component | default('', true) | string | trim | slugify }}"
+        _a_tool: "{{ tool | default('', true) | string | trim }}"
+        _a_args: >-
+          {%- set a = args | default({}, true) -%}
+          {%- set a = (a | from_json({})) if a is string else a -%}
+          {{ a if a is mapping else {} }}
+        _a_src: "{{ 'decision' if (source | default('summary', true) | string | lower | trim) == 'decision' else 'summary' }}"
+        _a_urg: "{{ urgency | default(0, true) | int(0) }}"
+        _a_life: "{{ life_safety | default(false) | bool(false) and (source | default('summary', true) | string | lower | trim) != 'decision' }}"
+        _a_wait: "{{ wait_for_return | default(true) | bool(true) }}"
+        _a_shadow: "{{ shadow | default(false) | bool(false) }}"
+        _a_preview_in: "{{ (preview | default(false) | bool(false)) or (shadow | default(false) | bool(false)) }}"
+        _a_notify: >-
+          {%- set n = notify | default({}, true) -%}
+          {%- set n = (n | from_json({})) if n is string else n -%}
+          {{ n if n is mapping else {} }}
+        _a_hh: "{{ states('sensor.zen_default_household_cabinet_resolved') }}"
+        _a_kata: "{{ states('sensor.zen_kata_cabinet_resolved') }}"
+        _a_cid: >-
+          {%- set _a = range(0, 65535) | random -%}{%- set _b = range(0, 65535) | random -%}{%- set _c = range(0, 65535) | random -%}{%- set _d = range(0, 65535) | random -%}
+          {{ '%04x%04x-%04x-%04x' | format(_a, _b, _c, _d) }}
+        _a_token: "{{ caller_token | default('', true) }}"
+    - variables:
+        _a_agent: >-
+          {%- import 'zenos_ai/zen_identity.jinja' as ID -%}
+          {%- set r = ID.responsible_agent(_a_hh) | from_json({}) -%}
+          {{ r.get('entity_id', '') if r is mapping else '' }}
+
+    - if: "{{ _a_mode == 'help' }}"
+      then:
+      - variables:
+          _a_out:
+            status: ok
+            mode: help
+            summary: "Internal act emitter. mode=emit component= tool= args= [source=decision|summary] [picked_at=] [preview=true] [wait_for_return=false]. NOT MCP-exposed."
+            layers: ["0 dispatcher/tool router denied", "1 kill switch input_boolean.zen_action_emission_enabled", "2 declared emit cert (stage e) held by the responsible agent, declared act and args"]
+            decision_source: "the component's published definition must be enabled and approved at its current revision, declare the tool in decision.act, and the pick must be under 10 minutes old; without meta.act_live it is a preview"
+            not_here_yet: "Ninja-to-Ninja chain acts and the legacy act whitelist stay in the Ninja"
+    - if: "{{ _a_out is not defined and _a_mode == 'tool_manifest' }}"
+      then:
+      - variables:
+          _a_out:
+            status: ok
+            mode: tool_manifest
+            tool: zen_sutra_act
+            display_name: Act Emitter (internal)
+            tier: sutra
+            version: 1.0.0
+            internal: true
+            mcp_exposed: false
+            certs_required: []
+            modes: {emit: "Gate and send one background act through the Ninja's rail", help: "Reference", tool_manifest: "This answer"}
+            summary: Internal act emitter used by the Ninja and the decision consumer. Not MCP-exposed.
+    - if: "{{ _a_out is not defined and _a_mode != 'emit' }}"
+      then:
+      - variables:
+          _a_out: {status: error, mode: "{{ _a_mode }}", reason: unknown_mode, message: "mode must be emit, help or tool_manifest."}
+    - if: "{{ _a_out is not defined and (_a_comp == '' or _a_tool == '') }}"
+      then:
+      - variables:
+          _a_out: {status: error, mode: emit, reason: missing_input, message: "component and tool are required."}
+
+    # ── decision source: the component's own definition is the authority, not the caller ──
+    - variables:
+        _a_def: >-
+          {%- set dv = state_attr(states('sensor.zen_dojo_cabinet_resolved'), 'variables') or {} -%}
+          {%- set r = dv.get(_a_comp, {}) if dv is mapping else {} -%}
+          {%- set v = r.get('value', r) if r is mapping else r -%}
+          {%- set v = (v | from_json({})) if v is string else v -%}
+          {{ v if v is mapping else {} }}
+        _a_pick_age: >-
+          {%- set t = as_timestamp(picked_at | default('', true), 0) if (picked_at | default('', true)) is not number else (picked_at | float(0)) -%}
+          {{ ((now().timestamp() - t) / 60) if t > 0 else -1 }}
+    - variables:
+        _a_auth: >-
+          {%- if _a_src != 'decision' -%}
+          {%- else -%}
+            {%- set d = _a_def -%}
+            {%- set m = d.get('meta') if d.get('meta') is mapping else {} -%}
+            {%- set dc = d.get('decision') if d.get('decision') is mapping else {} -%}
+            {%- set act = dc.get('act') if dc.get('act') is mapping else {} -%}
+            {%- set rev = (({'d': dc, 's': d.get('seed')} | tojson) | md5) if dc | count > 0 else '' -%}
+            {%- set ap = m.get('approved') if m.get('approved') is mapping else {} -%}
+            {%- if dc | count == 0 -%}not_a_decision_component
+            {%- elif m.get('enabled') != true -%}parked
+            {%- elif ap | count == 0 -%}not_approved
+            {%- elif (ap.get('revision') or '') != rev -%}reapproval_needed
+            {%- elif (act.get('tool') or '') | string != _a_tool -%}act_not_declared
+            {%- elif _a_pick_age | float(-1) < 0 or _a_pick_age | float(0) > 10 -%}stale_pick
+            {%- endif -%}
+          {%- endif -%}
+        _a_live: >-
+          {%- if _a_src == 'decision' -%}{{ (_a_def.get('meta') or {}).get('act_live') == true and not _a_preview_in }}
+          {%- else -%}{{ not _a_preview_in }}{%- endif -%}
+
+    # ── layer 0 and 1 ──
+    - variables:
+        _a_layer: >-
+          {%- if (_a_auth | trim) != '' -%}authority
+          {%- elif _a_tool | regex_match('^zen_dojotool_dispatcher$|^zen_dojotool_tool_router$') -%}0
+          {%- elif not is_state('input_boolean.zen_action_emission_enabled', 'on') -%}1
+          {%- elif _a_tool == 'zen_dojotools_ninja_summarizer' -%}chain
+          {%- endif -%}
+        _a_reason: >-
+          {%- if (_a_auth | trim) != '' -%}{{ _a_auth | trim }}
+          {%- elif _a_tool | regex_match('^zen_dojotool_dispatcher$|^zen_dojotool_tool_router$') -%}infra_escalation_attempt
+          {%- elif not is_state('input_boolean.zen_action_emission_enabled', 'on') -%}circuit_breaker
+          {%- elif _a_tool == 'zen_dojotools_ninja_summarizer' -%}chain_act_not_handled_here
+          {%- endif -%}
+    # ── layer 2: the target's declaration, read once ──
+    - if: "{{ _a_out is not defined and (_a_layer | trim) == '' and not _a_life and states('script.' ~ _a_tool) not in ['unknown', 'unavailable'] and _a_tool is match('^zen_dojotools_[a-z0-9_]+$') }}"
+      then:
+      - action: "script.{{ _a_tool }}"
+        continue_on_error: true
+        data:
+          mode: tool_manifest
+        response_variable: _a_tm_raw
+    - variables:
+        _a_chk: >-
+          {%- import 'zenos_ai/zen_act.jinja' as A -%}
+          {{- A.act_check(_a_tool, (_a_tm_raw if _a_tm_raw is defined else {}), _a_args, _a_hh) -}}
+    - variables:
+        _a_chk: "{{ _a_chk if _a_chk is mapping else (_a_chk | from_json({})) }}"
+    - variables:
+        _a_block: >-
+          {%- if (_a_layer | trim) != '' -%}{{ _a_reason | trim }}
+          {%- elif _a_life -%}
+          {%- elif not _a_chk.get('allowed', false) -%}{{ _a_chk.get('reason', 'blocked') }}
+          {%- endif -%}
+        _a_block_layer: >-
+          {%- if (_a_layer | trim) != '' -%}{{ _a_layer | trim }}{%- elif not _a_life and not _a_chk.get('allowed', false) -%}2{%- endif -%}
+        _a_clean: "{{ ({} if _a_life else _a_chk.get('clean', {})) }}"
+
+    # ── the first failing layer stops the act, and says so ──
+    - if: "{{ _a_out is not defined and (_a_block | trim) != '' }}"
+      then:
+      - if: "{{ not _a_shadow }}"
+        then:
+        - event: zen_event
+          event_data:
+            event:
+              kind: "{{ 'infra_escalation_attempt' if (_a_block_layer | trim) == '0' else 'action_emission_blocked' }}"
+              component: "{{ _a_comp }}"
+              reason: "{{ _a_block | trim }}"
+              layer: "{{ _a_block_layer | trim }}"
+              tool: "{{ _a_tool }}"
+              source: "{{ _a_src }}"
+              cert: "{{ _a_chk.get('cert', '') }}"
+              agent: "{{ _a_agent }}"
+              severity: "{{ 'critical' if (_a_block_layer | trim) == '0' else 'warn' }}"
+        - action: system_log.write
+          continue_on_error: true
+          data:
+            level: warning
+            logger: zenos.act
+            message: >-
+              Act blocked: component={{ _a_comp }} tool={{ _a_tool }} source={{ _a_src }} layer={{ _a_block_layer | trim }} reason={{ _a_block | trim }}
+              {{ ('cert=' ~ _a_chk.get('cert')) if _a_chk.get('cert') else '' }}
+              {{ ('args=' ~ (_a_chk.get('bad') | join('; '))) if _a_chk.get('bad') else '' }}
+              {{ ('(grant ' ~ _a_chk.get('cert') ~ ' with the emit stage e to ' ~ _a_agent ~ ')') if (_a_block | trim) == 'emit_stage_not_granted' else '' }}
+      - variables:
+          _a_out:
+            status: blocked
+            component: "{{ _a_comp }}"
+            tool: "{{ _a_tool }}"
+            source: "{{ _a_src }}"
+            layer: "{{ _a_block_layer | trim }}"
+            reason: "{{ _a_block | trim }}"
+            cert: "{{ _a_chk.get('cert', '') }}"
+            args_errors: "{{ _a_chk.get('bad', []) }}"
+            fix: "{{ ('Grant ' ~ _a_chk.get('cert') ~ ' with the emit stage (e) to ' ~ _a_agent ~ '.') if (_a_block | trim) == 'emit_stage_not_granted' else '' }}"
+            sent: false
+
+    # ── preview: every layer passed, nothing is sent ──
+    - if: "{{ _a_out is not defined and not _a_live }}"
+      then:
+      - if: "{{ not _a_shadow }}"
+        then:
+        - event: zen_event
+          event_data:
+            event:
+              kind: action_emission_preview
+              component: "{{ _a_comp }}"
+              tool: "{{ _a_tool }}"
+              source: "{{ _a_src }}"
+              args: "{{ _a_clean }}"
+              evidence_revision: "{{ evidence_revision | default('', true) }}"
+              agent: "{{ _a_agent }}"
+              severity: info
+      - variables:
+          _a_out:
+            status: preview
+            component: "{{ _a_comp }}"
+            tool: "{{ _a_tool }}"
+            source: "{{ _a_src }}"
+            would_send_args: "{{ _a_clean }}"
+            sent: false
+            note: "Every layer passed. Nothing was sent: this is a preview (a decision act is live only when the component has meta.act_live)."
+
+    # ── send, as the Ninja does ──
+    - if: "{{ _a_out is not defined }}"
+      then:
+      - event: zen_event
+        event_data:
+          event:
+            kind: action_emission_fired
+            component: "{{ _a_comp }}"
+            tool: "{{ _a_tool }}"
+            source: "{{ _a_src }}"
+            correlation_id: "{{ _a_cid }}"
+            urgency: "{{ _a_urg }}"
+            severity: info
+      - event: zen_event
+        event_data:
+          event:
+            kind: dojotool_call
+            tool: "{{ _a_tool }}"
+            version: "1"
+            correlation_id: "{{ _a_cid }}"
+            payload:
+              kata_input:
+                component: "{{ _a_comp }}"
+                attention: "{{ _a_notify.get('attention', '') }}"
+                suggested_act_desc: "{{ _a_notify.get('suggested_act_desc', '') }}"
+                urgency: "{{ _a_urg }}"
+                period: "{{ _a_notify.get('period', '') }}"
+              tag: "{{ _a_notify.get('tag', '') }}"
+              response_type: "{{ _a_notify.get('response_type', 'none') or 'none' }}"
+              act_args: "{{ _a_clean }}"
+              caller_token: "{{ _a_comp }}_act"
+      - wait_for_trigger:
+        - trigger: event
+          event_type: zen_event
+          event_data:
+            event:
+              kind: dojotool_return
+              correlation_id: "{{ _a_cid }}"
+        timeout: "{{ '00:00:30' if _a_wait else '00:00:00' }}"
+        continue_on_timeout: true
+      - variables:
+          _a_ret: "{{ (wait.trigger.event.data.event if (wait is defined and wait.trigger is not none) else {'status': 'handed_off'}) | default({}) }}"
+          _a_timed_out: "{{ _a_wait and (wait is defined and wait.trigger is none) }}"
+      - variables:
+          _a_ret_status: "{{ _a_ret.get('status', 'success') if _a_ret is mapping else 'unknown' }}"
+      - choose:
+        - conditions: "{{ _a_timed_out }}"
+          sequence:
+          - event: zen_event
+            event_data:
+              event:
+                kind: action_emission_timeout
+                component: "{{ _a_comp }}"
+                tool: "{{ _a_tool }}"
+                correlation_id: "{{ _a_cid }}"
+                severity: warn
+          - action: system_log.write
+            continue_on_error: true
+            data:
+              level: warning
+              logger: zenos.act
+              message: "Act timed out: component={{ _a_comp }} tool={{ _a_tool }} source={{ _a_src }} (no return in 30 s)"
+          - variables:
+              _a_out: {status: timeout, component: "{{ _a_comp }}", tool: "{{ _a_tool }}", source: "{{ _a_src }}", correlation_id: "{{ _a_cid }}", sent: true}
+        - conditions: "{{ _a_ret_status not in ['success', 'ok', '', 'handed_off'] }}"
+          sequence:
+          - event: zen_event
+            event_data:
+              event:
+                kind: action_emission_failed
+                component: "{{ _a_comp }}"
+                tool: "{{ _a_tool }}"
+                correlation_id: "{{ _a_cid }}"
+                error: "{{ _a_ret_status }}"
+                severity: warn
+          - action: system_log.write
+            continue_on_error: true
+            data:
+              level: warning
+              logger: zenos.act
+              message: "Act failed: component={{ _a_comp }} tool={{ _a_tool }} source={{ _a_src }} error={{ _a_ret_status }}"
+          - variables:
+              _a_out: {status: failed, component: "{{ _a_comp }}", tool: "{{ _a_tool }}", source: "{{ _a_src }}", correlation_id: "{{ _a_cid }}", error: "{{ _a_ret_status }}", sent: true}
+        default:
+        - event: zen_event
+          event_data:
+            event:
+              kind: action_emission_success
+              component: "{{ _a_comp }}"
+              tool: "{{ _a_tool }}"
+              correlation_id: "{{ _a_cid }}"
+              severity: info
+        # The cooldown stamp, through FileCabinet, as the Ninja writes it.
+        - action: script.zen_sutra_filecabinet
+          continue_on_error: true
+          data:
+            action_type: upsert
+            mode: replace
+            set_timestamp: true
+            volume_entity_id: "{{ _a_kata }}"
+            path: "zen_last_emission_{{ _a_comp }}"
+            title: "zen_last_emission_{{ _a_comp }}"
+            value: >-
+              {{ {'last_emission_at': now().timestamp() | string, 'tool': _a_tool, 'component': _a_comp} | tojson }}
+        - variables:
+            _a_out: {status: sent, component: "{{ _a_comp }}", tool: "{{ _a_tool }}", source: "{{ _a_src }}", correlation_id: "{{ _a_cid }}", sent: true, handed_off: "{{ not _a_wait }}"}
+    - variables:
+        _a_out: "{{ dict(_a_out, caller_token=_a_token) }}"
+    - stop: Return
+      response_variable: _a_out

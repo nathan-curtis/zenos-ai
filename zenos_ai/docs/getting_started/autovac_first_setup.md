@@ -1,6 +1,6 @@
 # AutoVac First Setup
 
-> **Version:** 2026.10.0 'Tron' | **Last Updated:** Sep 2026
+> **Version:** 2026.12.0 | **Last Updated:** Dec 2026
 
 *The big integrated example: rooms, labels, schedules, inventory, alerts, and human acknowledgement*
 
@@ -191,7 +191,9 @@ For "joeuser with quiet hours off and work hours on" as an example, the importan
       away_policy: { push: allow, tts: block }
 ```
 
-### Family Floor
+### Family Floor (optional)
+
+Skip this if your family sets no floor. `author_policy` refuses an empty `channel_definition`, so a floor needs at least one real setting; this minimal one keeps critical alerts on push.
 
 ```yaml
 - action: script.zen_dojotools_postman
@@ -200,8 +202,12 @@ For "joeuser with quiet hours off and work hours on" as an example, the importan
     scope_id: sensor.zen_default_family_cabinet_resolved
     policy_key: postman_profile
     policy_type: update_existing
-    channel_definition: {}
+    channel_definition:
+      urgency_tiers:
+        critical: { channels: [push] }
 ```
+
+`author_policy` needs the `zenos.comms.dispatch` certification, which is part of the Steward bundle your agent was granted at onboarding, and your agent must hold its backstage pass first.
 
 Acceptance check:
 
@@ -295,6 +301,14 @@ Apply these labels in Home Assistant:
 | `autovac_water_low` | Water tank low sensor | Optional |
 | `autovac_wear` | Wear or remaining-life sensors | Optional, recommended for inventory loop |
 | `autovac_current_room` | Current room sensor | Optional |
+| `autovac_battery` | Battery-level sensor, for integrations that keep it off the vacuum entity (core Roborock does) | Optional |
+| `autovac_status` | The robot's status sensor; while it reads as servicing (a mop wash), a dock doesn't end the run | Optional |
+| `autovac_duration` | Run-duration sensor on the vacuum's own device (exactly one) | Optional |
+| `autovac_dock_signal` | The dock's fault signals (error enum, problem binary sensors) | Optional |
+| `autovac_error_detail` | The vacuum's richer error-detail sensor, used in the error alert text | Optional |
+| `autovac_calendar` | Calendar whose `AUTOVAC HOLD` events block runs | Optional |
+
+Exactly one vacuum may carry the `autovac` label; with two, AutoVac uses neither and reports `duplicate_autovac_label`. `mode=setup` with `config={"create_labels":true}` creates the core labels (`autovac`, `autovac_dnd`, `autovac_water_low`, `autovac_schedule`, `autovac_current_room`, `autovac_status`, `autovac_duration`) and the schedule-layer and day labels Home Assistant doesn't have yet. Create the others in Settings → Labels, and assign every label to its entities yourself.
 
 You can ask your AI to help tag these once OOBE and label tools are working:
 
@@ -310,6 +324,8 @@ Tag these brush and filter sensors as AutoVac wear sensors.
 
 AutoVac stores room settings in the `autovac` drawer of the Zen Household Cabinet. Each room points back to your Room Manager/HA area model.
 
+`mode=setup`, `configure` and `preset` need the `zenos.autovac.setup` certification, and the everyday controls (`clean`, `run_elected`, `queue`, `skip`, `pause`, `stop` and the rest) need `zenos.autovac.operate`. Neither is in the onboarding bundle, so your AI asks you to approve each one on your phone the first time (see the [Security & Certification manual](security_certification_manual.md)). Reads such as `status` need none.
+
 Use `mode=configure` for each room:
 
 ```yaml
@@ -324,12 +340,16 @@ Common room fields:
 | Field | Meaning |
 |-------|---------|
 | `enabled` | Room can be elected |
-| `area_id` | HA area slug, important for Roborock native room cleaning |
+| `area_id` | HA area, important for Roborock and any vacuum that cleans by area (set it when the room slug differs from the HA area) |
 | `segment` | Legacy Xiaomi segment ID, if needed |
 | `days_between` | Minimum days between scheduled cleanings |
 | `requires_ready` | Human must mark room ready before scheduled run |
 | `requires_mop` | Water-low guard applies |
+| `allow_occupied` | Room may be cleaned while Room Manager reads it as occupied or engaged (default `false`) |
+| `minutes` | How long the room takes, 1 to 240 (learned from single-room runs if you don't set it) |
 | `notes` | Human-readable context |
+
+AutoVac only sends the robot into a room Room Manager reads as vacant, so a room someone is in waits. `allow_occupied` is for a room that is always in use.
 
 Useful conversational prompts:
 
@@ -350,25 +370,25 @@ AutoVac discovers schedule entities by label — no hardcoded list, no per-sched
 
 **Schedule entity naming:** AutoVac discovers schedule entities by label only — the entity name doesn't matter to the script. But name them clearly for your own sanity: `schedule.autovac_weekday_morning`, `schedule.autovac_weekday_evening`, `schedule.autovac_weekend_morning`. One schedule per run window. Create them in HA at Settings → Helpers → + Create Helper → Schedule, configure the time window, then label them `autovac_schedule`.
 
-**The controller automation is included in the package.** `zen_autovac_controller` in `dojotools_autovac.yaml` handles all label-based and event-based triggers automatically: dock events, schedule turns-on, the 30-min briefing template trigger, midnight reset, Postman acks, and HA restart catch-up. After loading the package you only need a personal KFC file for named-entity triggers (install-specific entity IDs):
+**The controller automation is included in the package.** `zen_autovac_controller` in `dojotools_autovac.yaml` handles all label-based and event-based triggers automatically: dock events, vacuum errors (`vacuum.errored` on the `autovac` label: it runs the post-run analysis and raises a quiet-hours-aware alert, using the `autovac_error_detail` sensor for the text when you labeled one), schedule turns-on, the 30-min briefing template trigger, midnight reset, Postman acks, HA restart catch-up, the hourly re-election, and the optional run-on-Away. After loading the package, reload automations and then scripts after an upgrade so the controller's newer triggers take effect. You don't need a personal automation for the error state.
+
+If your install has a hook that really does need a hardcoded entity ID (a camera blueprint or an integration-specific state trigger, say), it's personal and lives in your own KFC file, not in the package:
 
 ```yaml
 # kfc_trigger_autovac.yaml — personal file, do not commit to repo
 automation:
-  # Error state → analyze (install-specific entity ID)
-  - id: 'autovac_analyze_on_error'
+  # Example: an install-specific entity ID hook
+  - id: 'autovac_my_named_entity_hook'
     triggers:
       - trigger: state
-        entity_id: vacuum.your_robot
-        to: error
+        entity_id: sensor.your_named_sensor
+        to: your_state
     actions:
       - action: script.zen_dojotools_autovac
         data:
           mode: analyze
           trigger_id: error
 ```
-
-Any other named-entity hooks your install needs — camera blueprints, integration-specific state triggers — go here by the same pattern. The rule is: if it requires a hardcoded entity ID, it's personal and lives in your KFC file, not in the package.
 
 ## Step 7a: Pre-Run Briefing and Postman Ack
 

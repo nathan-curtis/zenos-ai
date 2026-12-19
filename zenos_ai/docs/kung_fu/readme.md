@@ -72,10 +72,10 @@ Run with `mode=schema` to get the live `kfc_template` from the Dojo cabinet.
 | `delay_seconds` | yes | Seconds to delay after trigger (0 = immediate; used for ordering) |
 | `kata_key` | yes | Dojo drawer key where the Ninja writes this component's Kata |
 | `command` | no | Library command that activates this component (e.g. `~WATER~`). Omit for HyperIndex-only components. |
-| `schedules` | no | List of sub-schedule entries. Each entry has `kata_key` (string) and `index_call` (mapping). When present, the Scheduler expands the component into one Ninja run per schedule entry instead of a single run. A targeted `force_summary` with `schedule: <kata_key>` fires only the matching entry. |
+| `schedules` | no | List of sub-schedule entries. Each entry has `kata_key` (string) and `index_call` (mapping). When present, the Scheduler expands the component into one Ninja run per schedule entry instead of a single run. A `summary_request` (or a maintenance `force_summary`) with `schedule: <kata_key>` runs only the matching entry. |
 | `tool` | no | Specific DojoTools tool this component uses, if any |
 | `pipeline_tier` | no | Dispatch priority and SuperSummary routing. See tier table below. Default: `keeper`. |
-| `staleness_minutes` | no | Age threshold (minutes) at which the drain router will force a re-run regardless of queue depth. Default: `1440` (24 h). Set lower for components that must stay fresh. |
+| `staleness_minutes` | no | Age (minutes) at which the drain router counts the component stale and requests a run, whatever the pressure. Default: twice the component's shortest periodic trigger, or `1440` (24 h) for an event-only component. Set it only to override that. |
 | `emission_cooldown_minutes` | no | Minimum minutes between emissions for this component. Prevents notification spam on rapid-fire triggers. |
 | `drift_threshold` | no | Minimum urgency delta required to consider a kata change "significant" for emission gating. |
 | `suggested_act_event` | no | Slug of the action the AI should suggest in kata output (e.g. `zen_dojotools_notification_router`). `null` = no action. The act runs only if the household's agent holds the target tool's emit cert with stage `e`; otherwise the kata records `act_blocked`. |
@@ -87,9 +87,9 @@ Run with `mode=schema` to get the live `kfc_template` from the Dojo cabinet.
 
 | Tier | Shedding behavior | SuperSummary routing |
 |------|-------------------|----------------------|
-| `keeper` | Shed when queue depth ≥ `shed_keeper_at` (default 8). Standard components use this. | Kata read directly by SuperSummary |
+| `keeper` | Shed when pressure ≥ `shed_keeper_at` (default 8), and not admitted at pressure 5 or more except on the daily anchors. Standard components use this. | Kata read directly by SuperSummary |
 | `system` | Never shed, dispatched with zero delay, same as `super`. Core platform health is the signal most needed when the queue is already under pressure. Conventional for core infrastructure components (e.g. trapper_keeper). | Excluded from SuperSummary's component data. Trapper Keeper's output reaches SuperSummary as `ambient_context` |
-| `ambient` | Shed on fast triggers (`quarter_hour`, `every_10_minutes`) AND when depth ≥ `shed_ambient_at` (default 4). More aggressively deferred under load. | Kata pre-digested by Trapper Keeper into `ambient_context`; SuperSummary receives the index, not the raw kata |
+| `ambient` | Shed on fast triggers (`quarter_hour`, `every_10_minutes`) AND when pressure ≥ `shed_ambient_at` (default 4). More aggressively deferred under load. | Kata pre-digested by Trapper Keeper into `ambient_context`; SuperSummary receives the index, not the raw kata |
 | `super` | Never shed. Reserved for `zen_dojotools_supersummary` internal dispatch. Do not use on regular components. | N/A |
 | `direct` | Deprecated alias for `keeper`. Honored but not written by new tooling. | Kata read directly by SuperSummary |
 
@@ -108,7 +108,7 @@ Omit `pipeline_tier` for standard components — `keeper` is the default.
 | `home_mode_updates` | `zen_home_mode` changes |
 | `home_occupancy_change` | `zone.home` count changes |
 | `alarm_panel` | An alarm panel labeled `alarm_panel` is triggered (not on arm or disarm) |
-| `force_summary` | Targeted force via zen_event |
+| `force_summary` | Maintenance force via zen_event (a routine refresh is a `summary_request`, which needs no subscription) |
 | `zen_leak` | A sensor labeled `zen_leak` detects water |
 | `zen_smoke` | A sensor labeled `zen_smoke` detects smoke, CO or gas |
 | `zen_door` | A door or window labeled `zen_door` opens or closes |

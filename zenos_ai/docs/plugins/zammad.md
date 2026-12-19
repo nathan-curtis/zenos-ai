@@ -1,6 +1,6 @@
 # ZenOS-AI Zammad (Radar) Plugin
 
-**Version:** 0.5.6 (`zen_dojotools_servicedesk`) / 1.0.0 (`zen_stack_radar`)
+**Version:** 0.10.3 (`zen_dojotools_servicedesk`; 0.10.3: `ticket_search` refuses a `field:` in the query that is not a Zammad search field (`status: error`, `error: unsupported_filter`, no tickets, and the accepted fields in the help) instead of answering with an empty list; use the `tags`, `states`, queue, owner and priority parameters; 0.10.1: a malformed or non-object `input_json` is refused with `guarded: input_json must be a JSON object` before any case runs; 0.9.0 and 0.10.0: scheduled decisions, `human_decision` and `duplicate_check`; 0.7.0 and 0.8.0: an Oracle decision host, see [Decisions (KF6.5)](#decisions-kf65)) / 1.0.0 (`zen_stack_radar`)
 **Package:** `packages/zenos_ai/plugins/zammad/zammad.yaml`
 **MCP-facing script:** `zen_dojotools_servicedesk`
 **Lens Bus stack provider:** `zen_stack_radar`
@@ -34,6 +34,8 @@ Use `mode=help` for the full field catalog. Key modes:
 | `ticket_get` | Fetch a ticket including all articles, tags, and anchor context. |
 | `ticket_find` | Search tickets by query string. |
 | `ticket_list` | List tickets by state (open/closed/all). |
+| `summary` | (0.6.0) One scored, read-only answer about the open work, from one search for new, open and pending-reminder tickets (up to 100): `urgency` 0 to 5, `action_required` (3 or more), `reasons[]` highest first (`escalated` 4, `servicedesk_unreachable` 3, `high_priority_new` 2 (a high-priority ticket still new), `reminder_due` 2, `new_tickets` 1, `stale_open` 1 for open and untouched 30 days), `attention[]` with ticket numbers and titles (no bodies), and `counts`. The seed of the `servicedesk` KFC. Asking needs no cert; the background summary needs `zenos.service.read`. |
+| `kfc_manifest` | (0.6.0) The `servicedesk` KFC definition (ambient tier, seeded by `summary`, cert `zenos.service.read` level 1), consumed by `zen_dojotools_manifest mode=bootstrap_kfc`. |
 | `ticket_search` | Structured Radar worklist search — filters by queue, state, owner, tags, and priority. |
 | `ticket_update` | Update ticket fields including group/queue move, org/customer reassignment, and pending time. |
 | `batch_update` | Apply the same updates to multiple tickets in one call. |
@@ -62,6 +64,25 @@ Use `mode=help` for the full field catalog. Key modes:
 
 ---
 
+## Decisions (KF6.5)
+
+The Service Desk is a host for [Oracle](../scripts/zen_dojotools_oracle_readme.md), the decision service (KF6.5 preview, off until the operator turns decision mode on). The bind runs `mode=summary` (a parallel self-call). With no reachable Zammad every template is `insufficient_evidence`.
+
+| Template | Asks (and what's settled without a model) | Outcomes | Input |
+|---|---|---|---|
+| `triage_needed` | Do the new tickets need someone's triage now? An unreachable desk is insufficient_evidence, an escalated ticket is always attention and nothing new is nominal, all without a model. Advice only: nothing is assigned or changed. | `attention` / `nominal` | none |
+| `stalled_resurface` | Should the stalled open tickets (open with no update for 30 days or more) be surfaced again? An unreachable desk is insufficient_evidence and nothing stalled is nominal, without a model. Advice only: nothing is closed or changed. | `attention` / `nominal` | none |
+| `ready_to_close` | Does one ticket (subject= its number) look ready to close? Advice only: nothing is closed. A ticket not found, or already closed or merged, is refused. | `ready` / `not_ready` | `subject=` required |
+| `human_decision` | Is one ticket waiting on a person's decision? Advice only: nothing is assigned or changed. | `needed` / `not_needed` | `subject=` required |
+| `duplicate_check` | Does another open ticket ask for the same thing? Open tickets sharing two or more title words are compared (returned as `observed`); none is `distinct` without a model. Nothing is merged. | `possible_duplicate` / `distinct` | `subject=` required |
+
+Every template's model question is one `noul` at 0.6 and 0.35 unless the table says it's a choice (the chosen option wins at 0.5 or more). Anything in between, or a missing reading, is `insufficient_evidence`, never a confident answer. Each answer is advice: nothing is changed by a decision.
+
+**Certs:** `zenos.decision.use`, `zenos.decision.component.servicedesk` (level 1, declared in the tool's `tool_manifest`) and `zenos.service.read`, plus the operator's decision switch. Decide through [Oracle](../scripts/zen_dojotools_oracle_readme.md): `zen_dojotools_oracle mode=decide host=servicedesk decision_template=<id>`.
+
+`ready_to_close` refuses a ticket that isn't found, or is already closed or merged. It never closes anything.
+
+---
 ## zen_stack_radar — Lens Bus Stack Provider
 
 `zen_stack_radar` is the Lens Bus stack adapter for Zammad. It maps Library verbs to servicedesk modes and is the correct path when another tool (Library, Room Manager, etc.) needs ticket evidence by HA anchor.
@@ -160,6 +181,10 @@ A successful configure call connects to Zammad, writes the URL to `integrations_
 
 | Version | Change |
 |---------|--------|
+| v0.6.3 (2026.12.0) | `summary` scores `not_configured` (0) when Zammad is not set up, not `servicedesk_unreachable` (3), so a house without a service desk is not nagged. |
+| v0.6.2 (2026.12.0) | `zenos.service.read` is in the `zenos_agent_advanced` bundle, with the other background-summary read certs. Only an install with this plugin has it there. |
+| v0.6.1 (2026.12.0) | `summary` drops the owner check (a household desk has no ticket owners, so it nagged every hour): `high_priority_new` (2) flags a high-priority ticket only while it is still new. |
+| v0.6.0 (2026.12.0) | `summary`: a scored, read-only answer about the open work (KF6, #10702), and the `servicedesk` KFC through `kfc_manifest`, seeded by it. New read cert `zenos.service.read` (level 1, stages i, s, l). |
 | v0.5.6 (2026.11.1) | `configure` writes are gated: saving the service desk url needs the new cert `zenos.service.admin` level 2 (stage i), declared in `tool_manifest`, on top of the live ack. `inspect` stays open. |
 | v0.5.5 (2026.11.1) | `configure` no longer sends the stored API token to a URL nobody approved. A url that isn't the stored one (a change, or the first url on a fresh install) needs a fresh live ack from a person. Before, a caller could point the integration at a host it controls and receive the token. |
 | v0.5.4 (2026.11.0) | Lens fixes. `tickets_by_anchor` uses the `query/page/per_page` search, reads either reply shape, and returns `evidence[]` (`ticket_evidence`). `zen_stack_radar` carries the bus's top-level anchors and answers `by_anchor` as `{status, count, evidence}`. An anchor is attributed by tag only, so Radar finds tickets tagged with an area or label slug. |

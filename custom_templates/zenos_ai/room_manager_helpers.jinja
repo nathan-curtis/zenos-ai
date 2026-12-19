@@ -121,6 +121,11 @@
   managed (room_manager label), floor (assigned), exits (any exit portal or
   window; reported only, closets legitimately have none).
   House: address and rally_point in household_profile.
+  Opt-out (#101096): an area carrying the zen_rm_ignore label (the same label that
+  hides entities from home_overview rollups) is left out of every count, the
+  incomplete list, the color and next_step, and is listed under ignored/ignored_count
+  instead. Remove the label and the area is validated again. Nothing else about
+  the area changes.
   color: red = no registered rooms (RM effectively off); green = every area
   registered with layout and floor, plus address and rally point; else yellow.
   Returns a JSON string -- reconstitute with | from_json.
@@ -133,8 +138,12 @@
   {%- set hp = hp if hp is mapping else {} -%}
   {%- set layout_ids = label_areas('room_layout') -%}
   {%- set managed_ids = label_areas('room_manager') -%}
-  {%- set ns = namespace(rooms=[], incomplete=[], reg=0, lay=0, man=0, flo=0, ex=0) -%}
-  {%- for aid in areas() | sort -%}
+  {%- set ignored_ids = label_areas('zen_rm_ignore') -%}
+  {%- set ns = namespace(rooms=[], incomplete=[], ignored=[], reg=0, lay=0, man=0, flo=0, ex=0) -%}
+  {%- for aid in areas() | sort if aid in ignored_ids -%}
+    {%- set ns.ignored = ns.ignored + [{'area_id': aid, 'name': area_name(aid)}] -%}
+  {%- endfor -%}
+  {%- for aid in areas() | sort if aid not in ignored_ids -%}
     {%- set t = topo.get(aid, none) -%}
     {%- set t = t if t is mapping else none -%}
     {%- set has_exit = t is not none and (
@@ -167,5 +176,134 @@
   {{- {'color': color, 'areas_total': total,
        'counts': {'registered': ns.reg, 'layout': ns.lay, 'managed': ns.man, 'floor': ns.flo, 'exits': ns.ex},
        'incomplete': ns.incomplete, 'house_missing': house_missing,
+       'ignored': ns.ignored, 'ignored_count': ns.ignored | count,
        'next_step': next_step, 'rooms': ns.rooms} | tojson -}}
+{%- endmacro -%}
+
+
+{#
+  rm_hvac_coverage(hh_cabinet) -- which areas each air handler serves, and what is not
+  covered. Shared by room_manager mode=hvac_coverage and the optional overview line, so
+  both apply one definition. Read-only, informational.
+  Designation (labels only, no new storage): an air handler is the root label of its
+  unit, hvac_air_handler or hvac_air_handler_<n> (the same label the unit's Grocy machine
+  group carries, so Plant mode=managed managed_labels=<label> shows the equipment and its
+  parts). Put that label on every AREA the unit serves, and on its thermostats. A unit's
+  coverage is its labeled areas plus the areas of its labeled thermostats. Two units can
+  cover one area. The _part and _chore labels belong to the machine, not to coverage.
+  Registered rooms (room_topology, areas that still exist) that are not exterior and are in no unit's coverage
+  are uncovered; a unit with no areas is reported; a climate entity under no unit is
+  listed as unassigned (spa and thermal loads are skipped, as Climate's summary skips
+  them). available is false until at least one unit label exists.
+  Returns a JSON string -- reconstitute with | from_json.
+#}
+{%- macro rm_hvac_coverage(hh_cabinet) -%}
+  {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+  {%- set topo = CABS.cabinet_drawer_value_mounted(hh_cabinet, 'room_topology') | from_json -%}
+  {%- set topo = topo if topo is mapping else {} -%}
+  {%- set ns = namespace(units=[], covered=[], unit_th=[]) -%}
+  {%- set unit_labels = labels() | select('match', '^hvac_air_handler') | reject('match', '.*_(part|chore)$') | list | sort -%}
+  {%- for lid in unit_labels -%}
+    {%- set th = label_entities(lid) | select('match', '^climate\.') | list -%}
+    {%- set la = label_areas(lid) | list -%}
+    {%- set ta = th | map('area_id') | reject('none') | reject('eq', '') | list -%}
+    {%- set cov = (la + ta) | unique | list -%}
+    {%- set ns.covered = ns.covered + cov -%}
+    {%- set ns.unit_th = ns.unit_th + th -%}
+    {%- set ns.units = ns.units + [{
+          'label': lid, 'name': label_name(lid), 'areas': cov, 'area_names': cov | map('area_name') | list,
+          'thermostats': th, 'machine_call': 'zen_dojotools_plant mode=managed managed_labels=' ~ lid}] -%}
+  {%- endfor -%}
+  {%- set sk = (label_entities('spa_climate') + label_entities('zen_plant_hot_tub') + label_entities('zen_plant_thermal') + label_entities('zen_rm_ignore')) | unique | list -%}
+  {%- set rn = namespace(rooms=[], unc=[]) -%}
+  {%- for aid in topo.keys() | list | sort -%}
+    {%- set t = topo.get(aid) -%}
+    {%- if t is mapping and aid in areas() and not (t.get('exterior', false) | bool(false)) -%}
+      {%- set rn.rooms = rn.rooms + [aid] -%}
+      {%- if aid not in ns.covered -%}
+        {%- set rn.unc = rn.unc + [{'area_id': aid, 'name': area_name(aid)}] -%}
+      {%- endif -%}
+    {%- endif -%}
+  {%- endfor -%}
+  {%- set no_area = ns.units | rejectattr('areas') | map(attribute='label') | list -%}
+  {%- set unassigned = states.climate | map(attribute='entity_id') | reject('in', sk) | reject('in', ns.unit_th) | list -%}
+  {%- set avail = (ns.units | count) > 0 -%}
+  {%- set gap = avail and ((rn.unc | count) > 0 or (no_area | count) > 0) -%}
+  {%- set line = (
+        'No air handler is labeled (hvac_air_handler or hvac_air_handler_<n>), so coverage is not tracked.' if not avail
+        else ((ns.units | count) ~ ' air handler' ~ ('' if (ns.units | count) == 1 else 's') ~ ' cover '
+              ~ ((rn.rooms | count) - (rn.unc | count)) ~ ' of ' ~ (rn.rooms | count) ~ ' registered rooms'
+              ~ ('; not covered: ' ~ (rn.unc | map(attribute='name') | join(', ')) if rn.unc | count > 0 else '')
+              ~ ('; no areas set for ' ~ (no_area | join(', ')) if no_area | count > 0 else '') ~ '.')) -%}
+  {{- {'available': avail, 'gap': gap, 'units': ns.units, 'registered_rooms': rn.rooms | count,
+       'uncovered_areas': rn.unc, 'units_without_areas': no_area, 'thermostats_unassigned': (unassigned if avail else []),
+       'line': line} | tojson -}}
+{%- endmacro -%}
+
+{# Owner snapshot for the single-room and household Display bindings. #}
+{%- macro rm_display_state(area, state_sensors, observed) -%}
+  {%- import 'zenos_ai/zen_target_resolve.jinja' as TARGET -%}
+  {%- set sensors = state_sensors | select('in', label_entities(area)) | list -%}
+  {%- set entity = sensors[0] if sensors | count == 1 else '' -%}
+  {%- set status = states(entity) if entity else ('no_sensor' if not sensors else 'unknown') -%}
+  {%- set word = 'No room-state sensor' if status == 'no_sensor' else
+      (status | replace('_', ' ') | title if status not in ['', 'unknown', 'unavailable'] else 'Unavailable') -%}
+  {%- set info = namespace(label=word, timer='') -%}
+  {%- if status in ['occupied', 'engaged', 'asleep'] -%}
+    {%- for attr in ['hold_active', 'wasp_flag_active', 'entertaining_hold_active', 'guest_hold_active',
+                     'presence_hold_active', 'asleep_hold_active', 'child_occupied', 'child_paused']
+        if state_attr(entity, attr) == true -%}
+      {%- set info.label = word ~ ', Hold' -%}
+    {%- endfor -%}
+    {%- set timer = state_attr(entity, 'room_timer_entity') -%}
+    {%- if timer is string and timer.startswith('timer.') and is_state(timer, 'active') -%}
+      {%- set elapsed = TARGET.timer_projection('active', none, state_attr(timer, 'finishes_at'), observed) | from_json({}) -%}
+      {%- if (elapsed.get('remaining_seconds') or 0) > 0 -%}
+        {%- set info.timer = 'Timer at capture ' ~ elapsed.remaining -%}
+      {%- endif -%}
+    {%- endif -%}
+  {%- endif -%}
+  {{- {'state': status, 'label': info.label, 'timer': info.timer} | tojson -}}
+{%- endmacro -%}
+
+{%- macro rm_reflex_scene_activity(room_entities) -%}
+  {%- set ns = namespace(eligible=[], fired=[]) -%}
+  {%- for slot in ['vacant', 'occupied', 'engaged', 'asleep', 'hold', 'paused', 'automation', 'cleaning', 'emergency', 'nightlight'] -%}
+    {%- for entity in label_entities('scene_' ~ slot) | intersect(room_entities) | select('match', '^scene[.]') if entity not in ns.eligible -%}
+      {%- set ns.eligible = ns.eligible + [entity] -%}
+      {%- set stamp = states(entity) -%}
+      {%- if stamp not in ['unknown', 'unavailable', none] -%}
+        {%- set ns.fired = ns.fired + [{'entity_id': entity, 'friendly_name': state_attr(entity, 'friendly_name') or entity,
+          'entity_name': entity_name(entity) if entity_name is defined else none,
+          'device_name': device_name(entity) if device_id(entity) else none, 'last_fired': stamp}] -%}
+      {%- endif -%}
+    {%- endfor -%}
+  {%- endfor -%}
+  {{- {'eligible': ns.eligible, 'fired': ns.fired | sort(attribute='last_fired', reverse=true) | list} | tojson -}}
+{%- endmacro -%}
+
+{# Shared Room Manager home-overview lighting snapshot. #}
+{%- macro rm_overview_lighting(area) -%}
+  {%- set lights = area_entities(area) | select('match', '^light[.]') | list -%}
+  {%- set on = lights | select('is_state', 'on') | list -%}
+  {%- set ns = namespace(brightness=[]) -%}
+  {%- for entity in on -%}
+    {%- set reading = state_attr(entity, 'brightness') -%}
+    {%- if reading is number -%}{%- set ns.brightness = ns.brightness + [reading] -%}{%- endif -%}
+  {%- endfor -%}
+  {%- set average = (ns.brightness | sum / (ns.brightness | count) / 255 * 100) | round(0) if ns.brightness else 0 -%}
+  {{- {'lights_total': lights | count, 'lights_on': on, 'avg_brightness_pct': average} | to_json -}}
+{%- endmacro -%}
+
+{# Read the existing notice drawer. A missing key on a readable cabinet means no notices. #}
+{%- macro rm_overview_alert_entries(cabinet_variables) -%}
+  {%- if cabinet_variables is not mapping -%}
+    {{- none | to_json -}}
+  {%- else -%}
+    {%- set drawer = cabinet_variables.get('_zen_active_alerts', {}) -%}
+    {%- set drawer = drawer | from_json(none) if drawer is string else drawer -%}
+    {%- set entries = drawer.get('value', drawer) if drawer is mapping else none -%}
+    {%- set entries = entries | from_json(none) if entries is string else entries -%}
+    {{- (entries if entries is mapping else none) | to_json -}}
+  {%- endif -%}
 {%- endmacro -%}

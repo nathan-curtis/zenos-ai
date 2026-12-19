@@ -1,4 +1,4 @@
-# Zen AdminTools Cabinet Writer — v1.8.0
+# Zen AdminTools Cabinet Writer — v1.8.1
 
 **File:** `packages/zenos_ai/dojotools/dojotools_cabinet_writer.yaml`
 **Script:** `zen_admintools_cabinet_writer`
@@ -8,7 +8,7 @@
 
 The admin door. Agents write cabinets through `zen_dojotools_filecabinet`. This script is the other door, for structural writes FileCabinet refuses by design: `AI_Cabinet_VolumeInfo`, `meta`, `_label_index`, `_zen_relationships`, the system cabinet and the vault.
 
-Callers are admin-plane scripts and tools that own a structural write: Identity membership, the prompt loader, cabinet admin, Flynn and maintenance scripts. Every write names its `caller` and is logged, so admin writes can be audited now and gated later. The caller name is a record for audit, not authority.
+Callers are admin-plane scripts and tools that own a structural write: Identity membership, the prompt loader, cabinet admin, Flynn and maintenance scripts. Every write names its `caller` and is logged, so every admin write leaves a record. The caller name is a record, not authority.
 
 ## Modes
 
@@ -30,9 +30,9 @@ Each write waits until the cabinet shows it before the door answers: the drawer 
 
 A `set` or `merge` also checks that the stored value equals what it meant to write, and answers `content_verified`. A changed value is an error.
 
-## Gate (audit only)
+## Gate (system access)
 
-An agent or console write chain needs cert `zenos.system.cabinet_admin` and would ask a live human. Its `max_level` is 2: level 1 is this door, and level 2 also lets a user session change cabinet labels (Labels 5.10.0). A chain with no user session (boot, Flynn's bootstrap, automations) is exempt. Nothing is refused yet: the decision is logged (`zen_event door_gate_audit` and a `system_log` line) and answered as `gate_audit`: `{mode: audit, exempt, caller_guid, cert, would_deny, reasons, would_ack}`.
+The admin door is system access by design: admin-plane tools and Flynn write through it without certs. It never refuses a write for the cert, and it does not read `fc_acl_mode`, the FileCabinet switch. What it does is record what an enforcing door would have decided. An agent or console write chain would need cert `zenos.system.cabinet_admin` and would ask a live human. Its `max_level` is 2: level 1 is this door, and level 2 also lets a user session change cabinet labels (Labels 5.10.0). A chain with no user session (boot, Flynn's bootstrap, automations) is exempt. The decision is logged (`zen_event door_gate_audit` and a `system_log` line) and answered as `gate_audit`: `{mode: system, enforced: false, exempt, why, caller_guid, cert, would_deny, reasons, would_ack}`. Read `mode: system, enforced: false` as "recorded, not enforced", not as an audit mode that follows the FileCabinet switch.
 
 ## Logging
 
@@ -46,6 +46,7 @@ Every write fires a `zen_event` of kind `admin_cabinet_write` and writes a `syst
 
 | Version | Change |
 |---|---|
+| v1.8.1 | The decision record says what the door is: `mode: system`, `enforced: false`, with a `why`, and the log line says "recorded, not enforced". It used to say `mode: audit`, which read as if the door followed `fc_acl_mode`. Reader keys and behavior are unchanged. |
 | v1.8.0 | `get` mode: the one read path into the vault. |
 | v1.7.0 | `zenos.system.cabinet_admin` `max_level` 2; level 2 covers cabinet labels. |
 | v1.6.1 | Plain cert description for the approval prompt. |

@@ -1,7 +1,22 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Library
-# Version: 6.15.6
-# v6.15.6 (#10786): optional-plugin calls are guarded with if/then instead of enabled:, so the tool loads on HA 2026.10.4.
+# Version: 6.17.3
+# v6.17.3 (#101059): the dependency on the REST wrapper zen_root_wikijs is removed from the Library manifest: the root has no tool_manifest, so the toolmap could not read it. The Wiki.js stack is still probed through its own tool. Manifest report only; no mode, gate, read or write behavior changed (#101059).
+# v6.17.2 (#101059): the Library tool_manifest declares its real direct tool calls as dependencies (it declared none, so the toolmap reported it self_contained). Required: Inventory (the Grocy catalog the Library is built on), Identity and the FileCabinet sutra. Optional: the Paperless, Radar and Wiki.js stacks, FileCabinet, Rolodex, Service Desk, SystemTools and the Prompt Loader (each behind a presence check or continue_on_error). Manifest report only; no mode, gate, read or write behavior changed.
+# v6.17.1 (#10864): the stacks_edit cert is declared with max_level 2, because stacks_configure writes already needed level 2 while the declaration said 1 (FileCabinet declares 2 for the wiki stack). The gate detail names the level 2 stacks_configure write. No behavior change, no bundle member, no default level 2.
+# v6.17.0 (#10855): Library reads Grocy only through Inventory. The catalog_item userentity and userobject lookups, the product lookup by id and the location lookup by id (18 sites) call zen_dojotools_inventory (userentities_list with userentity_name, userobjects_list with userentity_id, per_page 500 and page, get_product_meta, locations_find with location_id) instead of zen_sutra_grocy; nothing else changes, and the writes already went through Inventory.
+# v6.16.2 (#10786): optional-plugin calls are guarded with if/then instead of enabled:, so the tool loads on HA 2026.10.4.
+# v6.16.1: a failed import is action-required (failed_imports, 3) for 7 days; after that
+#   it is old_failed_import (1), still listed by file name. summary carries
+#   failed[] with each file, when, and Paperless's reason.
+# v6.16.0: mode=summary (#10702, KF6): one scored, read-only answer about the documents,
+#   from two Paperless reads (the inbox count, imports that failed and nobody
+#   acknowledged): urgency 0-5, action_required at 3, reasons failed_imports 3,
+#   paperless_unreachable 2, inbox_backlog 2 (25 or more), inbox_waiting 1, not_configured
+#   and no_paperless 0;
+#   counts and file names only, never content. mode=kfc_manifest declares the first
+#   library KFC (ambient, hourly, seeded by summary). New read cert zenos.library.read
+#   (level 1, stages isl; no bundle: file names can be personal).
 # v6.15.5: stacks_configure inspect no longer writes. The
 #   read-and-write steps after the action choose ran for every action, so an inspect
 #   (or a bad-url error) rewrote the stored Paperless entry with an empty url. They now
@@ -66,13 +81,11 @@
 #
 # MCP-facing: zen_dojotools_library  <- expose this to MCP
 #
-# Architecture note — sutra shortcut (pre-existing, tracked for future cleanup):
-#   Library calls zen_sutra_grocy directly for catalog_item userentity/userobject
-#   reads (browse, find, search, loan, return, configure, by_anchor). This is a known
-#   layer shortcut — Inventory does not expose a convenient userobject query for
-#   catalog_item shells by type. All stock operations (transfer, tag, values_get/set,
-#   locations_list) correctly route through zen_dojotools_inventory. The shortcut does
-#   not affect correctness; it is flagged here so a future refactor can close the gap.
+# Architecture note (#10855): Library does not call the Grocy sutra. Every Grocy read it
+#   needs (catalog_item userentity and userobject rows, product and location rows) goes
+#   through zen_dojotools_inventory (userentities_list, userobjects_list, get_product_meta,
+#   locations_find), the same as its stock operations, so Inventory is the one door to
+#   Grocy and Library needs no extra Inventory grant for reads.
 #
 # Lens Bus — Auto-Registration (v6.10.0):
 #   tool_manifest returns: provider_key=library_catalog, register_mode=register
@@ -93,10 +106,10 @@
 #                  catalog_item schema extended: platform, digital, hardware_note, isbn, genre, series, publisher
 #   6.8.0          Lens bus auto-registration: register/unregister modes + tool_manifest provider_key
 #   6.10.0          mode=move implemented (reshelve catalog item to named location); migrate ghost mode removed
-#                  digital_uri + preferred_service fields on catalog_item (bridge to Nyx/Media Manager)
+#                  digital_uri + preferred_service fields on catalog_item (bridge to Media Manager)
 #   6.10.0         by_anchor emits playback_hint on item_evidence when digital_uri present — same shape as
 #                  Media Manager track/album evidence. item_type→media_type map: music_recording→album,
-#                  video→movie, book→audiobook, periodical→podcast. Nyx reads it without any changes.
+#                  video→movie, book→audiobook, periodical→podcast.
 #   6.11.0         New optional mealie_cookbook_slug field on catalog_item — plain cross-reference from a
 #                  physical cookbook to its matching Mealie cookbook slug, set at catalog_add time. Distinct
 #                  from digital_uri/preferred_service (audiobook/media playback bridge, not this). No sync,
@@ -181,6 +194,8 @@ script:
             - move
             - get
             - intake_pending
+            - summary
+            - kfc_manifest
             - configure_status
             - list
             - by_anchor
@@ -299,6 +314,8 @@ script:
           stacks_configure:
             intent: Inspect Paperless config state. Gate 1 is read-only.
             reads: household cabinet integrations_config.paperless_ngx
+          summary:
+            intent: "One scored answer about the documents (read-only): urgency 0-5, action_required at 3, reasons (failed_imports 3, paperless_unreachable 2, inbox_backlog 2 at 25+, inbox_waiting 1), counts and failed file names, never content. The seed of the library KFC; asking needs no cert, the background summary needs zenos.library.read."
           stacks_search:
             intent: Full-text search Paperless documents.
             needs: [query OR input_json.query]
@@ -500,6 +517,180 @@ script:
     - if: "{{ result is not defined }}"
       then:
       - choose:
+        # ── summary (KF6, #10702): one scored, read-only answer about the documents ──
+        # Two Paperless reads through its broker: the inbox count and imports that
+        # failed and nobody acknowledged. urgency 0-5, action_required at 3, reasons[]
+        # highest first. Counts and file names only, never document content. The seed
+        # of the library KFC (cert zenos.library.read, background only).
+        - conditions:
+          - condition: template
+            value_template: '{{ mode_norm == "summary" }}'
+          sequence:
+          - if:
+              - condition: template
+                value_template: "{{ states('script.zen_sutra_paperless') in ['on', 'off'] }}"
+            then:
+              - action: script.zen_sutra_paperless
+                continue_on_error: true
+                response_variable: _su_inbox
+                data:
+                  action_type: get
+                  endpoint: /api/documents/?is_in_inbox=true&page_size=1
+          - if:
+              - condition: template
+                value_template: "{{ states('script.zen_sutra_paperless') in ['on', 'off'] }}"
+            then:
+              - action: script.zen_sutra_paperless
+                continue_on_error: true
+                response_variable: _su_tasks
+                data:
+                  action_type: get
+                  endpoint: /api/tasks/?status=FAILURE&acknowledged=false
+          - variables:
+              _su_installed: "{{ states('script.zen_sutra_paperless') in ['on', 'off'] }}"
+              _su_ok: "{{ _su_inbox is defined and _su_inbox is mapping and _su_inbox.get('status') == 'success' }}"
+              _su_inbox_n: >-
+                {%- set c = _su_inbox.get('result', {}).get('content', {}) if (_su_inbox is defined and _su_inbox is mapping) else {} -%}
+                {{ (c.get('count', 0) | int(0)) if c is mapping else 0 }}
+              _su_failed: >-
+                {%- set c = _su_tasks.get('result', {}).get('content', []) if (_su_tasks is defined and _su_tasks is mapping) else [] -%}
+                {%- set rows = c if (c is sequence and c is not string) else (c.get('results', []) if c is mapping else []) -%}
+                {%- set ns = namespace(out=[]) -%}
+                {%- for t in rows if t is mapping -%}
+                  {%- set w = t.get('date_done') or t.get('date_created') or '' -%}
+                  {%- set wd = as_datetime(w) if w else none -%}
+                  {%- set ns.out = ns.out + [{'file': (t.get('task_file_name') or '') | string, 'when': w,
+                       'reason': ((t.get('result') or '') | string)[:160],
+                       'recent': wd is none or (now().timestamp() - wd.timestamp()) < 604800}] -%}
+                {%- endfor -%}
+                {{ ns.out }}
+          - variables:
+              _su_scored: >-
+                {%- set ns = namespace(rows=[]) -%}
+                {%- if not _su_installed -%}
+                  {%- set ns.rows = ns.rows + [[0, 'no_paperless', 'The Paperless plugin is not installed.']] -%}
+                {%- elif (_su_inbox.get('status', '') if (_su_inbox is defined and _su_inbox is mapping) else '') == 'not_configured' -%}
+                  {%- set ns.rows = ns.rows + [[0, 'not_configured', 'Paperless is not set up (Library stacks_configure with its URL).']] -%}
+                {%- elif not _su_ok -%}
+                  {%- set ns.rows = ns.rows + [[2, 'paperless_unreachable', (_su_inbox.get('availability', {}).get('human', 'Paperless did not answer.') if (_su_inbox is defined and _su_inbox is mapping) else 'Paperless did not answer.')]] -%}
+                {%- else -%}
+                  {#- A failure is action-required for 7 days; after that it is an old
+                      record still worth a line. -#}
+                  {%- set fr = _su_failed | selectattr('recent') | list -%}
+                  {%- set fo = _su_failed | rejectattr('recent') | list -%}
+                  {%- if fr | count > 0 -%}
+                    {%- set ns.rows = ns.rows + [[3, 'failed_imports', (fr | count) ~ ' document(s) failed to import in the last 7 days and nobody has looked: ' ~ (fr | map(attribute='file') | join(', ')) ~ '.']] -%}
+                  {%- endif -%}
+                  {%- if fo | count > 0 -%}
+                    {%- set ns.rows = ns.rows + [[1, 'old_failed_import', (fo | count) ~ ' older failed import(s), never acknowledged: ' ~ (fo | map(attribute='file') | join(', ')) ~ '.']] -%}
+                  {%- endif -%}
+                  {%- if (_su_inbox_n | int(0)) >= 25 -%}
+                    {%- set ns.rows = ns.rows + [[2, 'inbox_backlog', _su_inbox_n ~ ' documents are waiting in the inbox.']] -%}
+                  {%- elif (_su_inbox_n | int(0)) > 0 -%}
+                    {%- set ns.rows = ns.rows + [[1, 'inbox_waiting', _su_inbox_n ~ ' document(s) waiting in the inbox.']] -%}
+                  {%- endif -%}
+                {%- endif -%}
+                {{ ns.rows }}
+          - variables:
+              _su_urgency: "{{ (_su_scored | map(attribute=0) | max) if _su_scored | count > 0 else 0 }}"
+          - variables:
+              result:
+                status: ok
+                mode: summary
+                section: stacks
+                urgency: "{{ _su_urgency | int(0) }}"
+                action_required: "{{ (_su_urgency | int(0)) >= 3 }}"
+                reasons: "{{ _su_scored | sort(attribute=0, reverse=true) | map(attribute=1) | list }}"
+                attention: >-
+                  {%- set ns = namespace(out=[]) -%}
+                  {%- for r in _su_scored | sort(attribute=0, reverse=true) if r[0] > 0 -%}
+                    {%- set ns.out = ns.out + [{'reason': r[1], 'detail': r[2]}] -%}
+                  {%- endfor -%}
+                  {{ ns.out }}
+                counts:
+                  inbox: "{{ _su_inbox_n | int(0) }}"
+                  failed_imports: "{{ _su_failed | count }}"
+                failed_files: "{{ (_su_failed | map(attribute='file') | list)[:5] }}"
+                failed: "{{ _su_failed[:5] }}"
+                caller_token: "{{ caller_token | default('') }}"
+        # ── kfc_manifest: the library KFC definition (consumed by bootstrap_kfc) ──
+        - conditions:
+          - condition: template
+            value_template: '{{ mode_norm == "kfc_manifest" }}'
+          sequence:
+          - variables:
+              result:
+                status: ok
+                tool: zen_dojotools_library
+                version: "6.17.3"
+                mode: kfc_manifest
+                count: 1
+                caller_token: "{{ caller_token | default('') }}"
+                kfc:
+                  - kata_key: library
+                    friendly_name: Library
+                    label: library
+                    component_summary: >-
+                      The household's documents in Paperless: imports that failed and
+                      nobody looked at, and how many documents are waiting in the inbox.
+                      Consult for "anything to file" or any document question.
+                    component_instructions: >-
+                      SCOPE: Documents (Paperless) through Library. Tool: zen_dojotools_library.
+                        Ambient tier: keep it to one line unless a document failed to import.
+
+                      DATA ACCESS:
+                        The seed is zen_dojotools_library mode=summary (scored, read-only).
+                        Use its fields; do not invent documents. Fields: urgency (0-5),
+                        action_required (urgency 3 or more), reasons[] (highest first:
+                        failed_imports 3 (last 7 days), paperless_unreachable 2,
+                        inbox_backlog 2 (25 or
+                        more), inbox_waiting 1, old_failed_import 1, not_configured 0,
+                        no_paperless 0), failed[]{file, when, reason, recent},
+                        attention[]{reason, detail},
+                        counts{inbox, failed_imports}, failed_files[] (file names only).
+                        It never carries document content. paperless_unreachable means
+                        Paperless did not answer: say so, do not guess a count.
+                        Detail on demand: zen_dojotools_library section=stacks
+                        mode=stacks_search or stacks_task_status.
+
+                      WHAT TO SURFACE:
+                        1. Failed imports, with the file names.
+                        2. Otherwise one line: how many documents wait in the inbox, or
+                           nothing when it is empty.
+
+                      OUTPUT FORMAT:
+                        Nominal: "3 documents in the Paperless inbox." One line.
+                        Attention: "2 scans failed to import: receipt_0412.pdf, w2.pdf."
+
+                      TONE: Plain and brief, like a note on the filing tray.
+                    trigger_subscriptions:
+                      - hourly_trigger
+                      - ha_start
+                      - force_summary
+                    pipeline_tier: ambient
+                    drift_threshold: 5
+                    emission_cooldown_minutes: 60
+                    delay_seconds: 0
+                    suggested_act_event: null
+                    seed:
+                      tool: zen_dojotools_library
+                      params:
+                        mode: summary
+                    master_switch: ""
+                    index_call:
+                      domain_inspect_domains: []
+                      domain_inspect_limit: 25
+                      expand_entities: false
+                      filter_json: {}
+                      label_1: library
+                      label_2: ""
+                      operator: AND
+                      output_fields: ""
+                    meta:
+                      enabled: true
+                      requires:
+                        cert: zenos.library.read
+                        level: 1
         - conditions:
           - condition: template
             value_template: '{{ mode_norm == "tool_manifest" }}'
@@ -532,7 +723,7 @@ script:
                   summary='Documents, tickets, wiki, and the physical item catalog',
                   display_name='Library — Knowledge Broker and Lens Owner',
                   tier='dojotools',
-                  version='6.15.6',
+                  version='6.17.3',
                   health={'configured': true, 'status': 'ok', 'notes': []},
                   required_labels=['dojotools'],
                   optional_labels=['library', 'documents', 'paperless', 'radar'],
@@ -561,15 +752,49 @@ script:
                   lens_provider=true,
                   mcp_exposed=true,
                   self_repair=['relabel', 'rereg_lens'],
+                  seed_modes=['summary@zenos.library.read:1'],
+                  dependencies=[
+                      {'tool': 'zen_dojotools_inventory', 'required': true,
+                       'uses': 'The catalog is built on the Grocy catalog: catalog_find_by_tag, userentity_values_get, userentities_list, userobjects_list and locations_list read it.'},
+                      {'tool': 'zen_dojotools_identity', 'required': true,
+                       'uses': 'resolve_caller_identity checks the caller before cert-gated Library actions.'},
+                      {'tool': 'zen_sutra_filecabinet', 'required': true,
+                       'uses': 'Reads the integrations_config drawer and keeps Library settings in the household cabinet.'},
+                      {'tool': 'zen_sutra_paperless', 'required': false,
+                       'uses': 'Attaches and reads Paperless documents for items (get, post, patch, delete) when Paperless is present.'},
+                      {'tool': 'zen_stack_paperless', 'required': false,
+                       'uses': 'Stack probes read the Paperless stack manifest.'},
+                      {'tool': 'zen_stack_radar', 'required': false,
+                       'uses': 'Stack probes read the Radar stack manifest and availability.'},
+                      {'tool': 'zen_dojotools_filecabinet', 'required': false,
+                       'uses': 'One FileCabinet tool call for drawer maintenance.'},
+                      {'tool': 'zen_dojotools_rolodex', 'required': false,
+                       'uses': 'Resolves a lender or vendor company with company_find.'},
+                      {'tool': 'zen_dojotools_servicedesk', 'required': false,
+                       'uses': 'ticket_search for tickets tied to an item.'},
+                      {'tool': 'zen_dojotools_systemtools', 'required': false,
+                       'uses': 'Raises a notification and flags stacks for review.'},
+                      {'tool': 'zen_admintools_prompt_loader', 'required': false,
+                       'uses': 'register and unregister write the Library lens entry through lens_registry.'}
+                  ],
 
                   caller_token=caller_token_norm
                 ) | from_json | combine({
                   'register_mode': 'register',
                   'provider_key': 'library_catalog',
+                  'kfc_manifest': true,
+                  'kfc_components': ['library'],
                   'certs_required': [
+                    {'cert': 'zenos.library.read', 'display_name': 'Library Read',
+                     'description': "Read what is waiting in the document inbox for the background summary",
+                     'detail': 'The library summary seeds through mode=summary (the Paperless inbox count and imports that failed and nobody acknowledged: counts and file names, never document content). Granted with the Ninja seed stage (s), the background summary may read it; without it the summary stops and its last kata leaves the prompt. Asking in conversation does not need it.',
+                     'max_level': 1, 'level': 1, 'modes': ['summary'], 'st_ok': 'isl',
+                     'gates': ['mode=summary (interactive, stage i)', 'the Ninja seed of the library component (stage s)', 'a live drawer mounted on mode=summary (stage l)'],
+                     'live_ack_required_for': [],
+                     'grant_via': 'persona_editor mode=cert_req_grant cert_component=zenos.library.read cert_stages=isl'},
                     {'cert': 'zenos.knowledge.stacks_edit', 'display_name': 'Library Stacks Edit',
-                     'description': "Edit and file your scanned documents", 'detail': '2026-09-10, household: steel-mag pattern -- Paperless document writes (correspondent/tag/type/storage-path create+update, document update/tag/delete/restore, note_add, bulk_edit, flag_for_review).',
-                     'max_level': 1, 'gates': ['mode=stacks_document_update/stacks_document_tag/stacks_document_delete/stacks_document_restore/stacks_note_add/stacks_bulk_edit/stacks_correspondent_create/stacks_correspondent_update/stacks_tag_create/stacks_document_type_create/stacks_storage_path_create/stacks_flag_for_review'],
+                     'description': "Edit and file your scanned documents", 'detail': '2026-09-10, household: steel-mag pattern -- Paperless document writes (correspondent/tag/type/storage-path create+update, document update/tag/delete/restore, note_add, bulk_edit, flag_for_review). Level 1 for those. Level 2 for a stacks_configure write (set, update, reset; an inspect stays open). FileCabinet uses the same cert for the wiki stack (level 1 to write a page, level 2 to delete or move one out). A level 2 grant is always explicit: no bundle carries it.',
+                     'max_level': 2, 'gates': ['mode=stacks_document_update/stacks_document_tag/stacks_document_delete/stacks_document_restore/stacks_note_add/stacks_bulk_edit/stacks_correspondent_create/stacks_correspondent_update/stacks_tag_create/stacks_document_type_create/stacks_storage_path_create/stacks_flag_for_review (level 1)', 'mode=stacks_configure with action set, update or reset (level 2)'],
                      'live_ack_required_for': [],
                      'grant_via': 'persona_editor mode=cert_req_grant cert_component=zenos.knowledge.stacks_edit (or zen_dojotools_identity mode=cert_list to see current status)'},
                     {'cert': 'zenos.knowledge.catalog_edit', 'display_name': 'Library Catalog Edit',
@@ -589,7 +814,7 @@ script:
               result:
                 status: info
                 tool: zen_dojotools_library
-                version: "6.15.6"
+                version: "6.17.3"
                 mode: help
                 description: >-
                   Two departments in one tool. section=stacks: knowledge broker and Lens owner: 
@@ -2835,17 +3060,17 @@ script:
             sequence:
             - if:
                 - condition: template
-                  value_template: "{{ states('script.zen_sutra_grocy') in ['on', 'off'] }}"
+                  value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
               then:
-                - action: script.zen_sutra_grocy
+                - action: script.zen_dojotools_inventory
                   response_variable: _ct_ue_raw
                   continue_on_error: true
                   data:
-                    action_type: read
-                    endpoint: "/objects/userentities?query[]=name=catalog_item&limit=1"
+                    mode: userentities_list
+                    userentity_name: catalog_item
             - variables:
                 _ct_ue_item_id: >-
-                  {%- set c = (_ct_ue_raw.get('result', {}) or {}).get('content', []) if _ct_ue_raw is mapping else [] -%}
+                  {%- set c = _ct_ue_raw.get('userentities', []) if _ct_ue_raw is mapping else [] -%}
                   {%- set c = c if c is sequence and c is not string else [] -%}
                   {{ c[0].get('id') | int if c | length > 0 and c[0] is mapping else none }}
             - if: "{{ _ct_ue_item_id is none }}"
@@ -2859,14 +3084,16 @@ script:
                     caller_token: "{{ caller_token_norm }}"
             - if:
                 - condition: template
-                  value_template: "{{ states('script.zen_sutra_grocy') in ['on', 'off'] }}"
+                  value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
               then:
-                - action: script.zen_sutra_grocy
+                - action: script.zen_dojotools_inventory
                   response_variable: _ct_obj_raw
                   continue_on_error: true
                   data:
-                    action_type: read
-                    endpoint: "/objects/userobjects?query[]=userentity_id={{ _ct_ue_item_id }}&limit=500&offset=0"
+                    mode: userobjects_list
+                    userentity_id: "{{ _ct_ue_item_id }}"
+                    per_page: 500
+                    page: 1
             - if:
                 - condition: template
                   value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
@@ -2879,7 +3106,7 @@ script:
                     ha_labels: "{{ _ct_ha_label }}"
             - variables:
                 _ct_obj_ids: >-
-                  {%- set c = (_ct_obj_raw.get('result', {}) or {}).get('content', []) if _ct_obj_raw is mapping else [] -%}
+                  {%- set c = _ct_obj_raw.get('userobjects', []) if _ct_obj_raw is mapping else [] -%}
                   {{ c if c is sequence and c is not string else [] }}
                 _ct_prods: >-
                   {%- set ns = namespace(d={}) -%}
@@ -2947,29 +3174,31 @@ script:
             sequence:
             - if:
                 - condition: template
-                  value_template: "{{ states('script.zen_sutra_grocy') in ['on', 'off'] }}"
+                  value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
               then:
-                - action: script.zen_sutra_grocy
+                - action: script.zen_dojotools_inventory
                   response_variable: _ct_ue_raw
                   continue_on_error: true
                   data:
-                    action_type: read
-                    endpoint: "/objects/userentities?query[]=name=catalog_item&limit=1"
+                    mode: userentities_list
+                    userentity_name: catalog_item
             - variables:
                 _ct_ue_item_id: >-
-                  {%- set c = (_ct_ue_raw.get('result', {}) or {}).get('content', []) if _ct_ue_raw is mapping else [] -%}
+                  {%- set c = _ct_ue_raw.get('userentities', []) if _ct_ue_raw is mapping else [] -%}
                   {%- set c = c if c is sequence and c is not string else [] -%}
                   {{ c[0].get('id') | int if c | length > 0 and c[0] is mapping else none }}
             - if:
                 - condition: template
-                  value_template: "{{ states('script.zen_sutra_grocy') in ['on', 'off'] }}"
+                  value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
               then:
-                - action: script.zen_sutra_grocy
+                - action: script.zen_dojotools_inventory
                   response_variable: _ct_obj_raw
                   continue_on_error: true
                   data:
-                    action_type: read
-                    endpoint: "/objects/userobjects?query[]=userentity_id={{ _ct_ue_item_id }}&limit=500&offset=0"
+                    mode: userobjects_list
+                    userentity_id: "{{ _ct_ue_item_id }}"
+                    per_page: 500
+                    page: 1
             - if:
                 - condition: template
                   value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
@@ -2982,7 +3211,7 @@ script:
                     ha_labels: "{{ _ct_ha_label }}"
             - variables:
                 _ct_obj_ids: >-
-                  {%- set c = (_ct_obj_raw.get('result', {}) or {}).get('content', []) if _ct_obj_raw is mapping else [] -%}
+                  {%- set c = _ct_obj_raw.get('userobjects', []) if _ct_obj_raw is mapping else [] -%}
                   {{ c if c is sequence and c is not string else [] }}
                 _ct_prods: >-
                   {%- set ns = namespace(d={}) -%}
@@ -3056,29 +3285,31 @@ script:
             sequence:
             - if:
                 - condition: template
-                  value_template: "{{ states('script.zen_sutra_grocy') in ['on', 'off'] }}"
+                  value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
               then:
-                - action: script.zen_sutra_grocy
+                - action: script.zen_dojotools_inventory
                   response_variable: _ct_ue_raw
                   continue_on_error: true
                   data:
-                    action_type: read
-                    endpoint: "/objects/userentities?query[]=name=catalog_item&limit=1"
+                    mode: userentities_list
+                    userentity_name: catalog_item
             - variables:
                 _ct_ue_item_id: >-
-                  {%- set c = (_ct_ue_raw.get('result', {}) or {}).get('content', []) if _ct_ue_raw is mapping else [] -%}
+                  {%- set c = _ct_ue_raw.get('userentities', []) if _ct_ue_raw is mapping else [] -%}
                   {%- set c = c if c is sequence and c is not string else [] -%}
                   {{ c[0].get('id') | int if c | length > 0 and c[0] is mapping else none }}
             - if:
                 - condition: template
-                  value_template: "{{ states('script.zen_sutra_grocy') in ['on', 'off'] }}"
+                  value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
               then:
-                - action: script.zen_sutra_grocy
+                - action: script.zen_dojotools_inventory
                   response_variable: _ct_obj_raw
                   continue_on_error: true
                   data:
-                    action_type: read
-                    endpoint: "/objects/userobjects?query[]=userentity_id={{ _ct_ue_item_id }}&limit=500&offset=0"
+                    mode: userobjects_list
+                    userentity_id: "{{ _ct_ue_item_id }}"
+                    per_page: 500
+                    page: 1
             - if:
                 - condition: template
                   value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
@@ -3091,7 +3322,7 @@ script:
                     ha_labels: "{{ _ct_ha_label }}"
             - variables:
                 _ct_obj_ids: >-
-                  {%- set c = (_ct_obj_raw.get('result', {}) or {}).get('content', []) if _ct_obj_raw is mapping else [] -%}
+                  {%- set c = _ct_obj_raw.get('userobjects', []) if _ct_obj_raw is mapping else [] -%}
                   {{ c if c is sequence and c is not string else [] }}
                 _ct_prods: >-
                   {%- set ns = namespace(d={}) -%}
@@ -3669,29 +3900,31 @@ script:
               # resolve userentity + shells (same pattern as browse)
               - if:
                   - condition: template
-                    value_template: "{{ states('script.zen_sutra_grocy') in ['on', 'off'] }}"
+                    value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
                 then:
-                  - action: script.zen_sutra_grocy
+                  - action: script.zen_dojotools_inventory
                     response_variable: _cl_ue_raw
                     continue_on_error: true
                     data:
-                      action_type: read
-                      endpoint: "/objects/userentities?query[]=name=catalog_item&limit=1"
+                      mode: userentities_list
+                      userentity_name: catalog_item
               - variables:
                   _cl_ue_id: >-
-                    {%- set c = (_cl_ue_raw.get('result', {}) or {}).get('content', []) if _cl_ue_raw is mapping else [] -%}
+                    {%- set c = _cl_ue_raw.get('userentities', []) if _cl_ue_raw is mapping else [] -%}
                     {%- set c = c if c is sequence and c is not string else [] -%}
                     {{ c[0].get('id') | int if c | length > 0 and c[0] is mapping else none }}
               - if:
                   - condition: template
-                    value_template: "{{ states('script.zen_sutra_grocy') in ['on', 'off'] }}"
+                    value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
                 then:
-                  - action: script.zen_sutra_grocy
+                  - action: script.zen_dojotools_inventory
                     response_variable: _cl_obj_raw
                     continue_on_error: true
                     data:
-                      action_type: read
-                      endpoint: "/objects/userobjects?query[]=userentity_id={{ _cl_ue_id }}&limit=500&offset=0"
+                      mode: userobjects_list
+                      userentity_id: "{{ _cl_ue_id }}"
+                      per_page: 500
+                      page: 1
               - if:
                   - condition: template
                     value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
@@ -3704,7 +3937,7 @@ script:
                       ha_labels: "{{ _ct_ha_label }}"
               - variables:
                   _cl_obj_ids: >-
-                    {%- set c = (_cl_obj_raw.get('result', {}) or {}).get('content', []) if _cl_obj_raw is mapping else [] -%}
+                    {%- set c = _cl_obj_raw.get('userobjects', []) if _cl_obj_raw is mapping else [] -%}
                     {{ c if c is sequence and c is not string else [] }}
                   _cl_prods: >-
                     {%- set ns = namespace(d={}) -%}
@@ -3806,17 +4039,17 @@ script:
                     _cl_cur_product_id: "{{ _cl_cur_vals.get('product_id') | int(0) }}"
                 - if:
                     - condition: template
-                      value_template: "{{ states('script.zen_sutra_grocy') in ['on', 'off'] }}"
+                      value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
                   then:
-                    - action: script.zen_sutra_grocy
+                    - action: script.zen_dojotools_inventory
                       response_variable: _cl_prod_raw
                       continue_on_error: true
                       data:
-                        action_type: read
-                        endpoint: "/objects/products?query[]=id={{ _cl_cur_product_id }}&limit=1"
+                        mode: get_product_meta
+                        product_id: "{{ _cl_cur_product_id }}"
                 - variables:
                     _cl_resolved_title: >-
-                      {%- set c = (_cl_prod_raw.get('result', {}) or {}).get('content', []) if _cl_prod_raw is mapping else [] -%}
+                      {%- set c = _cl_prod_raw.get('result', []) if _cl_prod_raw is mapping else [] -%}{%- set c = [c] if c is mapping else c -%}
                       {%- set c = c if c is sequence and c is not string else [] -%}
                       {%- set name = c[0].get('name', '') if c | length > 0 and c[0] is mapping else '' -%}
                       {{ name if name != '' else _cl_title }}
@@ -3886,29 +4119,31 @@ script:
               then:
               - if:
                   - condition: template
-                    value_template: "{{ states('script.zen_sutra_grocy') in ['on', 'off'] }}"
+                    value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
                 then:
-                  - action: script.zen_sutra_grocy
+                  - action: script.zen_dojotools_inventory
                     response_variable: _cr_ue_raw
                     continue_on_error: true
                     data:
-                      action_type: read
-                      endpoint: "/objects/userentities?query[]=name=catalog_item&limit=1"
+                      mode: userentities_list
+                      userentity_name: catalog_item
               - variables:
                   _cr_ue_id: >-
-                    {%- set c = (_cr_ue_raw.get('result', {}) or {}).get('content', []) if _cr_ue_raw is mapping else [] -%}
+                    {%- set c = _cr_ue_raw.get('userentities', []) if _cr_ue_raw is mapping else [] -%}
                     {%- set c = c if c is sequence and c is not string else [] -%}
                     {{ c[0].get('id') | int if c | length > 0 and c[0] is mapping else none }}
               - if:
                   - condition: template
-                    value_template: "{{ states('script.zen_sutra_grocy') in ['on', 'off'] }}"
+                    value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
                 then:
-                  - action: script.zen_sutra_grocy
+                  - action: script.zen_dojotools_inventory
                     response_variable: _cr_obj_raw
                     continue_on_error: true
                     data:
-                      action_type: read
-                      endpoint: "/objects/userobjects?query[]=userentity_id={{ _cr_ue_id }}&limit=500&offset=0"
+                      mode: userobjects_list
+                      userentity_id: "{{ _cr_ue_id }}"
+                      per_page: 500
+                      page: 1
               - if:
                   - condition: template
                     value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
@@ -3921,7 +4156,7 @@ script:
                       ha_labels: "{{ _ct_ha_label }}"
               - variables:
                   _cr_obj_ids: >-
-                    {%- set c = (_cr_obj_raw.get('result', {}) or {}).get('content', []) if _cr_obj_raw is mapping else [] -%}
+                    {%- set c = _cr_obj_raw.get('userobjects', []) if _cr_obj_raw is mapping else [] -%}
                     {{ c if c is sequence and c is not string else [] }}
                   _cr_prods: >-
                     {%- set ns = namespace(d={}) -%}
@@ -4025,17 +4260,17 @@ script:
                     _cr_cur_product_id: "{{ _cr_cur_vals.get('product_id') | int(0) }}"
                 - if:
                     - condition: template
-                      value_template: "{{ states('script.zen_sutra_grocy') in ['on', 'off'] }}"
+                      value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
                   then:
-                    - action: script.zen_sutra_grocy
+                    - action: script.zen_dojotools_inventory
                       response_variable: _cr_prod_raw
                       continue_on_error: true
                       data:
-                        action_type: read
-                        endpoint: "/objects/products?query[]=id={{ _cr_cur_product_id }}&limit=1"
+                        mode: get_product_meta
+                        product_id: "{{ _cr_cur_product_id }}"
                 - variables:
                     _cr_resolved_title: >-
-                      {%- set c = (_cr_prod_raw.get('result', {}) or {}).get('content', []) if _cr_prod_raw is mapping else [] -%}
+                      {%- set c = _cr_prod_raw.get('result', []) if _cr_prod_raw is mapping else [] -%}{%- set c = [c] if c is mapping else c -%}
                       {%- set c = c if c is sequence and c is not string else [] -%}
                       {%- set name = c[0].get('name', '') if c | length > 0 and c[0] is mapping else '' -%}
                       {{ name if name != '' else _cr_title }}
@@ -4121,17 +4356,17 @@ script:
               then:
               - if:
                   - condition: template
-                    value_template: "{{ states('script.zen_sutra_grocy') in ['on', 'off'] }}"
+                    value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
                 then:
-                  - action: script.zen_sutra_grocy
+                  - action: script.zen_dojotools_inventory
                     response_variable: _mv_locid_raw
                     continue_on_error: true
                     data:
-                      action_type: read
-                      endpoint: "/objects/locations?query[]=id={{ _mv_loc_id_in }}&limit=1"
+                      mode: locations_find
+                      location_id: "{{ _mv_loc_id_in }}"
               - variables:
                   _mv_locid_row: >-
-                    {%- set c = (_mv_locid_raw.get('result', {}) or {}).get('content', []) if _mv_locid_raw is mapping else [] -%}
+                    {%- set c = _mv_locid_raw.get('result', []) if _mv_locid_raw is mapping else [] -%}{%- set c = [c] if c is mapping else c -%}
                     {%- set c = c if c is sequence and c is not string else [] -%}
                     {{ c[0] if c | length > 0 and c[0] is mapping else {} }}
               - variables:
@@ -4195,29 +4430,31 @@ script:
               then:
               - if:
                   - condition: template
-                    value_template: "{{ states('script.zen_sutra_grocy') in ['on', 'off'] }}"
+                    value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
                 then:
-                  - action: script.zen_sutra_grocy
+                  - action: script.zen_dojotools_inventory
                     response_variable: _mv_ue_raw
                     continue_on_error: true
                     data:
-                      action_type: read
-                      endpoint: "/objects/userentities?query[]=name=catalog_item&limit=1"
+                      mode: userentities_list
+                      userentity_name: catalog_item
               - variables:
                   _mv_ue_id: >-
-                    {%- set c = (_mv_ue_raw.get('result', {}) or {}).get('content', []) if _mv_ue_raw is mapping else [] -%}
+                    {%- set c = _mv_ue_raw.get('userentities', []) if _mv_ue_raw is mapping else [] -%}
                     {%- set c = c if c is sequence and c is not string else [] -%}
                     {{ c[0].get('id') | int if c | length > 0 and c[0] is mapping else none }}
               - if:
                   - condition: template
-                    value_template: "{{ states('script.zen_sutra_grocy') in ['on', 'off'] }}"
+                    value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
                 then:
-                  - action: script.zen_sutra_grocy
+                  - action: script.zen_dojotools_inventory
                     response_variable: _mv_obj_raw
                     continue_on_error: true
                     data:
-                      action_type: read
-                      endpoint: "/objects/userobjects?query[]=userentity_id={{ _mv_ue_id }}&limit=500&offset=0"
+                      mode: userobjects_list
+                      userentity_id: "{{ _mv_ue_id }}"
+                      per_page: 500
+                      page: 1
               - if:
                   - condition: template
                     value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
@@ -4230,7 +4467,7 @@ script:
                       ha_labels: "{{ _ct_ha_label }}"
               - variables:
                   _mv_obj_ids: >-
-                    {%- set c = (_mv_obj_raw.get('result', {}) or {}).get('content', []) if _mv_obj_raw is mapping else [] -%}
+                    {%- set c = _mv_obj_raw.get('userobjects', []) if _mv_obj_raw is mapping else [] -%}
                     {{ c if c is sequence and c is not string else [] }}
                   _mv_prods: >-
                     {%- set ns = namespace(d={}) -%}
@@ -4328,17 +4565,17 @@ script:
                     _mv_cur_product_id: "{{ _mv_cur_vals.get('product_id') | int(0) }}"
                 - if:
                     - condition: template
-                      value_template: "{{ states('script.zen_sutra_grocy') in ['on', 'off'] }}"
+                      value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
                   then:
-                    - action: script.zen_sutra_grocy
+                    - action: script.zen_dojotools_inventory
                       response_variable: _mv_prod_raw
                       continue_on_error: true
                       data:
-                        action_type: read
-                        endpoint: "/objects/products?query[]=id={{ _mv_cur_product_id }}&limit=1"
+                        mode: get_product_meta
+                        product_id: "{{ _mv_cur_product_id }}"
                 - variables:
                     _mv_resolved_title: >-
-                      {%- set c = (_mv_prod_raw.get('result', {}) or {}).get('content', []) if _mv_prod_raw is mapping else [] -%}
+                      {%- set c = _mv_prod_raw.get('result', []) if _mv_prod_raw is mapping else [] -%}{%- set c = [c] if c is mapping else c -%}
                       {%- set c = c if c is sequence and c is not string else [] -%}
                       {{ c[0].get('name', _mv_title) if c | length > 0 and c[0] is mapping else _mv_title }}
             # --- write new location ---
@@ -4661,32 +4898,34 @@ script:
         # Resolve catalog_item userentity + all shells
         - if:
             - condition: template
-              value_template: "{{ states('script.zen_sutra_grocy') in ['on', 'off'] }}"
+              value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
           then:
-            - action: script.zen_sutra_grocy
+            - action: script.zen_dojotools_inventory
               response_variable: _ba_ue_raw
               continue_on_error: true
               data:
-                action_type: read
-                endpoint: "/objects/userentities?query[]=name=catalog_item&limit=1"
+                mode: userentities_list
+                userentity_name: catalog_item
         - variables:
             _ba_ue_id: >-
-              {%- set c = (_ba_ue_raw.get('result', {}) or {}).get('content', []) if _ba_ue_raw is mapping else [] -%}
+              {%- set c = _ba_ue_raw.get('userentities', []) if _ba_ue_raw is mapping else [] -%}
               {%- set c = c if c is sequence and c is not string else [] -%}
               {{ c[0].get('id') | int if c | length > 0 and c[0] is mapping else none }}
         - if:
             - condition: template
-              value_template: "{{ states('script.zen_sutra_grocy') in ['on', 'off'] }}"
+              value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
           then:
-            - action: script.zen_sutra_grocy
+            - action: script.zen_dojotools_inventory
               response_variable: _ba_obj_raw
               continue_on_error: true
               data:
-                action_type: read
-                endpoint: "/objects/userobjects?query[]=userentity_id={{ _ba_ue_id }}&limit=500&offset=0"
+                mode: userobjects_list
+                userentity_id: "{{ _ba_ue_id }}"
+                per_page: 500
+                page: 1
         - variables:
             _ba_obj_ids: >-
-              {%- set c = (_ba_obj_raw.get('result', {}) or {}).get('content', []) if _ba_obj_raw is mapping else [] -%}
+              {%- set c = _ba_obj_raw.get('userobjects', []) if _ba_obj_raw is mapping else [] -%}
               {{ c if c is sequence and c is not string else [] }}
         # Resolve area_id → Grocy location_ids via locations list + ha_area_id userfield
         - if: "{{ _ba_type == 'area_id' }}"

@@ -1,6 +1,6 @@
 # What to Expose to Your Conversation Agent
 
-> **Version:** 2026.10.0 'Tron' | **Last Updated:** Sep 2026
+> **Version:** 2026.12.0 | **Last Updated:** Dec 2026
 
 *Expose the tools. Expose zero entities. Label everything the tools need to understand.*
 
@@ -158,7 +158,7 @@ This is what a working tools-only setup looks like:
 > **Screenshot to come.** The Expose list with only the ZenOS tools exposed, and Friday answering a question she can only answer through them. Real 2026.10.0 output; personal details redacted.
 <!-- /screenshot -->
 
-`zen_dojotools_manifest mode=mcp_sync` compares a list of the tools your agent reports it can see against the DojoTools installed, and lists any that are missing. It cannot yet detect exposed AdminTools on its own, so check the Expose list for those by eye.
+`zen_dojotools_manifest mode=mcp_sync` compares a list of the tools your agent reports it can see against the DojoTools installed, and lists any that are missing. It also flags any AdminTool in the agent's tool list as `forbidden_exposed` (status `critical`), because AdminTools are never for the agent. It can only see what the agent reports, so a quick look at the Expose list is still worth it.
 
 ### If you keep some entities exposed
 

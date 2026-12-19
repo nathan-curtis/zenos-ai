@@ -33,7 +33,7 @@ Your component runs when a trigger it subscribes to fires. Reach for these in or
 1. **A scheduled sweep.** Subscribe to a time trigger (`hourly_trigger` is the usual one) in `trigger_subscriptions`. Every component that subscribes converges on current state even when nothing else fires. It isn't automatic: a component that subscribes to nothing never runs.
 2. **A label trigger.** `zen_leak`, `zen_smoke`, `zen_door`, `zen_power`, `zen_appliance` and `alarm_panel` fire on whatever carries their label. Label the device, subscribe to the trigger, and you're done: no YAML (see [Triggers](#triggers)).
 3. **A trigger pack, when your component owns its triggers.** A component you ship that needs triggers of its own carries them in its own package file, as an automation that registers them with `trigger_pack_register` (see [Triggers](#triggers)). Make it label-driven so it works in any house.
-4. **Wiring your own entity.** To make one specific device in your house wake a component, write a small automation in your installation, outside `packages/zenos_ai/`, that fires `summary_force` for the component. It names your entity IDs, so it never ships.
+4. **Wiring your own entity.** To make one specific device in your house wake a component, write a small automation in your installation, outside `packages/zenos_ai/`, that fires `summary_request` for the component (forces are for maintenance only). It names your entity IDs, so it never ships.
 
 **The rule: a trigger that names a label can ship; a trigger that names an entity ID is personal.**
 
@@ -297,7 +297,7 @@ The rule behind all of this is that a tool says what it does and what it needs, 
 - **The switch is `seed_cert_mode`,** like the FileCabinet lock, set from a console session with `zen_admintools_prompt_loader mode=seed_cert_mode` (`action_type` `status`, `audit` or `enforce`). Missing means audit.
   - **Audit (every upgrade):** a missing read cert never stops a run. The Ninja logs `seed_cert_audit` (`would_deny`), and nothing leaves the prompt. A working install does nothing.
   - **Enforce (a fresh install; Flynn's first `complete` writes it):** a seed through a tagged mode needs the cert at that level with stage `s`, or the run returns `seed_cert_required` before the tool and the model are called. The kata is stamped `seed_requires`, and every prompt feed drops a kata whose stamp the agent doesn't meet, so turning a cert off pulls the data out of the prompt too.
-- **One approval for parity.** `cert_audit` builds `zenos_agent_parity` from what actually runs: the read certs your enabled summaries need, plus the emit cert of any act still carried by the 11 act bridge. Granting it (stages `ise` by default; each cert gets only what its tool allows) keeps everything running. Under enforce, the first refusal starts one parity ask, and Flynn's `complete` asks for whatever is missing.
+- **Asking for what's missing.** `cert_audit` computes `seed_requirements` from what actually runs: the read certs your enabled summaries need, the emit cert of any act still carried by the 11 act bridge, and the model-spend certs. Nothing grants that list; the ask goes through the stock bundles (`zenos_agent_onboarding` for the reads, `zenos_agent_background` for model spend, `zenos_agent_autonomous` for emit), once per bundle that holds a missing cert. Under enforce, the first refusal asks for the onboarding bundle once, and Flynn's `complete` asks for whatever is missing.
 
 ### Turning a component on
 
@@ -397,7 +397,7 @@ automation:
   - id: '<unique_id>'
     alias: KFC Trigger — <Component Name>
     description: >-
-      Fires a targeted force_summary for <component_name> on <what triggers it>.
+      Sends a summary_request for <component_name> on <what triggers it>.
     triggers:
 
       # -- <Trigger group description> ------------------------------------------
@@ -415,7 +415,7 @@ automation:
       - event: zen_event
         event_data:
           event:
-            kind: summary_force
+            kind: summary_request
             component: <component_name>
 
     mode: queued

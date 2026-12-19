@@ -58,13 +58,14 @@ All `item`, `location`, `to_location`, `store`, and `unit` fields resolve from n
 | `stock_buy_product` | Create product if missing, then purchase into inventory |
 | `stock_consume` | Consume units from stock |
 | `stock_open_item` | Mark a product as opened |
-| `stock_inventory_adjust` | Reconcile inventory to a measured total |
+| `stock_inventory_adjust` | Reconcile inventory to a measured total. Optional `note`, `best_before_date`, `location` / `location_id`; the note and date are kept. |
 | `stock_transfer_location` | Move item between locations |
 | `stock_entry_update` | Edit a specific stock entry (BBD, location, price, note) |
 | `stock_undo_booking` | Undo a stock booking by `booking_id` |
 | `stock_register_asset` | 1-call asset registration: create product + stock 1 unit BBD=never + set meta. `hazmat_class` triggers lean RM safety log. |
 | `stock_add_by_barcode` | Purchase into stock using a barcode |
 | `stock_consume_by_barcode` | Consume from stock using a barcode |
+| `receipt_intake` | Book a whole receipt, balanced to the cent and safe to rerun. A line in a different unit than the product stocks is converted with the product's own Grocy factor (never invented; a missing factor holds the line); the price is the net line total over the stock amount; after each booking the booked price times amount must match the receipt line within half a cent or the run stops; products Grocy weighs with the container are booked by delta plus stock now plus tare. Preview by default. See [receipt_intake](../../../../zenos_ai/docs/plugins/grocy.md#receipt_intake). |
 
 ### Catalog
 

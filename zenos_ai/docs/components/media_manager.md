@@ -1,6 +1,8 @@
 # ZenOS-AI Media Manager (NyxMau5)
 
-**Version:** 6.6.2
+**Version:** 6.9.0
+
+> **2026.12.0 (6.6.6 to 6.9.0):** `resolve_debug` and the whole-home `discover` say what each player is and flag role conflicts, and a request for one room can no longer wake an AVR zone on another floor. See [Role diagnostics](#role-diagnostics) and [Zone-safe routing](#zone-safe-routing). When a request names an `intent` (listen, watch, announce) with no `entity_id` and no player in the room carries that intent label, the call still works through the room's fallback chain and also returns a `commissioning_advisory`: what it resolved to and how, what still works, and the safe next read (`resolve_debug` for that room and intent). It is read only and labels nothing.
 **Script:** `zen_dojotools_media_manager`
 **Codename:** NyxMau5
 
@@ -113,6 +115,8 @@ Stored in household cabinet as `media_prefs` (or `media_prefs_<person_slug>` for
 
 Room Manager calls `mode=now_playing` as part of the `+media` context slice. Full playback block — including provider, `search_metadata`, and `lyrics_hint` — lands in the room context dict. This replaces the old thin state-read (entity + title + volume only).
 
+When the resolved player is a Universal Media Player whose active child is a `zen_mm_metadata_provider` entity, the answer also carries `metadata`: `provider_entity`, `provider_state`, `source_app` and `position_updated_at`. It is `none` otherwise. The playback fields (title, artist, artwork, position) come from the UMP as usual, so Room Manager `+media` inherits them with no extra call.
+
 Guard pattern:
 ```jinja
 {% if states('script.zen_dojotools_media_manager') not in ['unavailable', 'unknown'] %}
@@ -196,6 +200,7 @@ Apply one of these per device. `mode=setup` creates the definitions; you apply t
 | `zen_mm_speaker_group` | Grouped speaker entity (`group_size` > 1). | — |
 | `zen_mm_music_assistant` | Music Assistant proxy entity. | — |
 | `zen_mm_voice_assistant` | Voice interface (Alexa, Google Home). Companion only — not primary AV. | — |
+| `zen_mm_metadata_provider` | Supplemental app or session metadata source (for example a YouTube-on-TV entity). A UMP's `active_child_template` may select it for the title; the TV stays the control. Never a default target, an engagement signal or a co-playing player. | — |
 
 ### Intent / Capability Labels
 
@@ -234,6 +239,7 @@ Apply to any entity that serves this purpose. Multiple tools (Postman, Dispatche
 | `discover` | No `room`: whole-home AV map — all areas, role coverage, unlabeled count, default resolution. With `room`: full role map with state, source lists, group membership. |
 | `setup` | Creates all 16 label definitions in HA. Idempotent. |
 | `label_suggest` | Analyzes room entities by name and integration. Proposes `zen_mm_*` assignments. Returns suggestions only — does not apply. |
+| `zone_plan` | (6.7.0) What an actuating call for a room would touch, and any foreign zones. Read-only. See [Zone-safe routing](#zone-safe-routing). |
 | `resolve_debug` | Traces entity selection chain for a room + optional intent/role/source. Returns `selection_chain`, selected entity, reason, warnings. Read-only. |
 
 ### Device Control
@@ -267,6 +273,22 @@ Apply to any entity that serves this purpose. Multiple tools (Postman, Dispatche
 | `help` | Full reference: label taxonomy, Lens surface, example flows, tips. |
 
 ---
+
+## Role diagnostics
+
+(6.6.6, 6.6.7) Read only: routing, labels and playback are unchanged.
+
+- **`resolve_debug`** lists what each player in the room is, from its own attributes and labels (`endpoint_roles`: a Music Assistant player, a Universal Media Player, a speaker group, a receiver or other, with its state and role labels), `role_conflicts`, `shadow_recommendations` (the labels the documented taxonomy would add, nothing applied) and `route_plan` (what the request resolves to now and what it would prefer). With two or more Music Assistant players in the room nothing is recommended: it is ambiguous, never a first guess.
+- **The whole-home `discover`** reports the same conflicts room by room (`music_assistant_players`, `listen_targets`, `role_conflicts`) and `role_conflict_rooms`.
+- **Conflict codes:** `listen_not_music_assistant` (listen resolves to a player that isn't a Music Assistant player while the room has one), `multiple_listen_targets`, `music_assistant_without_listen`, `duplicate_player_names` (a name can't pick one, so use the `entity_id`) and `listen_target_unavailable`.
+
+## Zone-safe routing
+
+(6.7.0) Before a single-room actuation the tool works out what the resolved target would really touch: the entity itself, a Universal Media Player's `active_child`, and the group members of either. An AVR zone (a player labeled `zen_mm_av_tuner` or `av_tuner`) on a **different floor** than the requested room is a foreign zone: a request for a back-porch room must not wake the living room's main zone.
+
+- A call with a room, no `entity_id` and an intent other than `announce` that would touch a foreign zone is refused `zone_unsafe`, with the plan.
+- `allow_cross_zone=true` lets one call through. `entity_id=` is the explicit override. A room with no floor isn't judged, and read modes are never guarded.
+- `mode=zone_plan room=<room> [intent=|target_role=|entity_id=]` shows the same plan for any room, read only.
 
 ## Entity Resolution Chain
 

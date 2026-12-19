@@ -1,6 +1,18 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Labels
-# Version: 5.10.0
+# Version: 5.14.1
+# v5.14.1 (#101059): the labels tool_manifest declares its real direct tool calls as dependencies (it declared none, so the toolmap reported it self_contained). Required: identity. Optional: ha_api. Manifest report only; no mode, gate, read or write behavior changed.
+# v5.14.0 (#10852): zen_plant_auto_shutoff can only be tagged onto a switch or a valve: any other target (a sensor, a light, a script) is refused with plant_shutoff_bad_target before any change, for every caller; the leak responder already closed only switch and valve entities.
+# v5.13.0 (#10847, #10852): tagging, untagging, creating, updating or deleting the zen_plant_auto_shutoff label (the set of devices the leak responder may shut off) needs zenos.plant.auto_shutoff_config_edit level 1; other labels stay open and calls no user started pass. Install that really runs (confirm true) needs label_lifecycle_control level 2 and a fresh live ack, like reset (the preview stays open; a call no user started, such as Flynn and boot, passes). Level 1 label_lifecycle_control is no longer in the zenos_agent_steward bundle; grants already held stay until reviewed, nothing is revoked.
+# v5.12.0 (#10749): area_assign places devices too: target_devices, and an entity HA will not place (no name of its own, e.g. a vacuum) moves through its device. The answer is the area each entity and device reads back; an unknown device is an error.
+# v5.11.1: the Security Auto-Arm Watcher is also re-armed for appliance and
+#   appliance_sentry (the appliance sentry, Security Manager 5.24.0).
+# v5.11.0: tag and untag re-arm the watchers whose template triggers read a label that
+#   changed (#10716): the Climate Envelope Watcher (exterior, zen_quiet_hours) and the
+#   Security Auto-Arm Watcher (secure_on_arm, exterior, cover_wind, main_weather,
+#   zen_weather, zen_room_state, alarm_panel, zen_quiet_hours), found by automation id,
+#   only while on. Off and on with stop_actions false, so a run in flight keeps going.
+#   The label_mutation event now carries the labels; the response lists rearmed_watchers.
 # v5.10.0: cabinet labels need zenos.system.cabinet_admin level 2 (one above
 #   the admin door). Tag or untag on a cabinet entity, any tag/untag/create/
 #   update/delete naming a cabinet label (zen_cabinet, zen_*_cabinet), from a
@@ -20,7 +32,7 @@
 #   ungated by design (every tool's setup flow tags), and the code never
 #   checked it.
 # v5.7.0: label_lifecycle_control split by level: create/update level 1,
-#   delete/reset level 2. Level 1 is in the zenos_agent_steward bundle.
+#   delete/reset level 2. Level 1 was in the zenos_agent_steward bundle until 5.13.0.
 # v5.6.0: label create/delete/update/reset gated by label_lifecycle_control
 #   (label-only cert). area_assign/area_remove stay on registry_lifecycle_control,
 #   matching ectoplasm's gate on the same Spook capability.
@@ -71,6 +83,7 @@ script:
         target_ent_list: '{{ target_entities | default([]) }}'
         have_target_ents: '{{ ( target_ent_list | length > 0 ) }}'
         target_area_list: '{{ target_areas | default([]) }}'
+        target_dev_list: '{{ (target_devices | default([])) if target_devices is defined and target_devices is not string else ([target_devices] if (target_devices is defined and target_devices is string and target_devices | length > 0) else []) }}'
         have_target_areas: '{{ ( target_area_list | length > 0 ) }}'
         labels_by_ent: "{% if have_target_ents %}\n  {\n  {%- for ent in target_ent_list
           %}\n    \"{{ ent }}\": {{ labels(ent) }}{{ \",\" if not loop.last else \"\"
@@ -82,7 +95,7 @@ script:
           in user_labels %}\n    \"{{ lbl }}\": {\n      \"description\": \"{{ label_description(
           lbl ) | default('') }}\"\n    }{{ \",\" if not loop.last else \"\" }}\n  {%-
           endfor %}\n  }\n{% else %}\n  {}\n{% endif %}"
-        minihelp: 'Minihelp: actions = create, read, delete, tag, untag, update, reset, install, area_assign, area_remove. tag/untag accept target_entities and/or target_areas. area_assign requires target_entities + exactly one target_areas entry (Spook homeassistant.add_entity_to_area). area_remove requires target_entities only, clears the entity-level area override (Spook homeassistant.remove_entity_from_area) -- device area, if any, still applies afterward.'
+        minihelp: 'Minihelp: actions = create, read, delete, tag, untag, update, reset, install, area_assign, area_remove. tag/untag accept target_entities and/or target_areas. area_assign requires target_entities and/or target_devices + exactly one target_areas entry (Spook add_entity_to_area; an entity HA will not place, e.g. a vacuum with no name of its own, goes through its device via add_device_to_area). Returns what each one actually reads back. area_remove requires target_entities only, clears the entity-level area override (Spook homeassistant.remove_entity_from_area) -- device area, if any, still applies afterward.'
         results_list: []
         failures_list: []
 
@@ -128,7 +141,14 @@ script:
     # the real action logic on every authorized call). tag/untag/read/
     # install/tool_manifest stay ungated -- routine, load-bearing,
     # constantly used internally by every other tool's setup flow. ──
-    - if: "{{ response is not defined and action in ['create', 'delete', 'update', 'area_assign', 'area_remove', 'reset'] }}"
+    # #10847: install that really runs (confirm true) deletes every zen_ label
+    # and recreates them, so it is gated like reset: label_lifecycle_control
+    # level 2 and a fresh live ack. The preview (no confirm) stays open, and a
+    # call no user started (context.user_id empty: Flynn, boot) passes.
+    - if: >-
+        {{ response is not defined and (action in ['create', 'delete', 'update', 'area_assign', 'area_remove', 'reset']
+           or (action == 'install' and (confirm | default(false) | bool)
+               and ((context.user_id if context is defined else '') | default('', true) | string | trim) != '')) }}
       then:
       - action: script.zen_dojotools_identity
         response_variable: _lbl_id_raw
@@ -138,7 +158,7 @@ script:
           required_cert: "{{ 'zenos.registry.lifecycle_control' if action in ['area_assign', 'area_remove'] else 'zenos.registry.label_lifecycle_control' }}"
           # create/update are level 1; delete and reset are level 2, so a
           # level-1 grant cannot remove labels or clear assignments.
-          required_cert_level: "{{ (2 if action in ['delete', 'reset'] else 1) }}"
+          required_cert_level: "{{ (2 if action in ['delete', 'reset', 'install'] else 1) }}"
           caller_token: "{{ caller_token }}"
       - variables:
           _lbl_id_fields: >-
@@ -154,11 +174,11 @@ script:
           - variables:
               _lbl_cd_raw: >-
                 {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
-                {{ OS.cert_denial(_lbl_cert_policy, _lbl_cert_authorized, _lbl_cert_level, ('zenos.registry.lifecycle_control' if action in ['area_assign', 'area_remove'] else 'zenos.registry.label_lifecycle_control'), (2 if action in ['delete', 'reset'] else 1), action, _lbl_cert_block_reason) -}}
+                {{ OS.cert_denial(_lbl_cert_policy, _lbl_cert_authorized, _lbl_cert_level, ('zenos.registry.lifecycle_control' if action in ['area_assign', 'area_remove'] else 'zenos.registry.label_lifecycle_control'), (2 if action in ['delete', 'reset', 'install'] else 1), action, _lbl_cert_block_reason) -}}
           - variables:
               response: >-
                 {{ ((_lbl_cd_raw | from_json) if _lbl_cd_raw is string else _lbl_cd_raw) | combine({'tool': 'zen_dojotools_labels', 'caller_token': caller_token}) }}
-      - if: "{{ response is not defined and action == 'reset' }}"
+      - if: "{{ response is not defined and action in ['reset', 'install'] }}"
         then:
         - action: script.zen_dojotools_identity
           response_variable: _lbl_reset_ack_raw
@@ -166,12 +186,20 @@ script:
           data:
             mode: request_live_ack
             ack_message: >-
+              {% if action == 'install' -%}
+              install request: DELETES every zen_ label and recreates the
+              canonical 16. Every assignment is lost, so every tool that relies
+              on label-based entity resolution will see empty results until
+              Flynn re-assigns. Approve this install? (No standing override
+              exists for this action -- it asks every time by design.)
+              {%- else -%}
               reset request: untags ALL entities from ALL zen_ labels
               house-wide. Labels survive, only assignments are wiped, but
               every tool that relies on label-based entity resolution will
               see empty results until Flynn re-assigns. Approve this
               reset? (No standing override exists for this action -- it
               asks every time by design.)
+              {%- endif %}
             caller_token: "{{ caller_token }}"
         - variables:
             _lbl_reset_ack_approved: "{{ _lbl_reset_ack_raw.get('approved', false) if _lbl_reset_ack_raw is mapping else false }}"
@@ -181,9 +209,9 @@ script:
           - variables:
               response:
                 status: denied
-                action: reset
+                action: "{{ action }}"
                 reason: "{{ _lbl_reset_ack_reason }}"
-                message: "reset requires a fresh live household-admin ack every time -- not granted."
+                message: "{{ action }} requires a fresh live household-admin ack every time -- not granted."
                 caller_token: "{{ caller_token }}"
 
     # ── Cabinet labels — zenos.system.cabinet_admin level 2 (one above the
@@ -239,6 +267,76 @@ script:
                 {{ ((_lbl_cab_cd_raw | from_json) if _lbl_cab_cd_raw is string else _lbl_cab_cd_raw)
                    | combine({'tool': 'zen_dojotools_labels', 'cabinet_targets': _lbl_cab_targets, 'cabinet_labels': _lbl_cab_labels, 'caller_token': caller_token}) }}
 
+    # ── Plant shutoff label (#10852) — zenos.plant.auto_shutoff_config_edit
+    # level 1. The zen_plant_auto_shutoff label IS the set of devices the leak
+    # responder may close (its real responder reads the label), so tagging or
+    # untagging it, or creating, updating or deleting the label, changes what the
+    # house shuts off on its own and needs the same cert Plant asks to enable the
+    # shutoff. Ordinary labels stay open. Calls no user started (the deterministic
+    # leak response, Flynn, boot) do not come through here, and reset and install
+    # keep their own level 2 gate. ──
+    - variables:
+        _lbl_plant_hit: >-
+          {%- set _ll = label_list | default([], true) -%}
+          {%- set _ll = (_ll | from_json([]) if (_ll is string and (_ll | trim)[:1] == '[') else ([_ll] if _ll is string else _ll)) -%}
+          {{ 'zen_plant_auto_shutoff' in ((_ll if _ll is sequence and _ll is not string else []) | map('string') | map('slugify') | list) }}
+    - if: >-
+        {{ response is not defined and _lbl_caller_uid != '' and _lbl_plant_hit
+           and action in ['tag', 'untag', 'create', 'update', 'delete'] }}
+      then:
+      - action: script.zen_dojotools_identity
+        response_variable: _lbl_pl_id_raw
+        continue_on_error: true
+        data:
+          mode: resolve_caller_identity
+          required_cert: zenos.plant.auto_shutoff_config_edit
+          required_cert_level: 1
+          caller_token: "{{ caller_token }}"
+      - variables:
+          _lbl_pl_fields: >-
+            {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+            {%- set _raw = OS.resolve_identity_fields(_lbl_pl_id_raw) -%}
+            {{- (_raw | from_json) if _raw is string else _raw -}}
+      - if: "{{ _lbl_pl_fields.policy_status != 'allowed' or not _lbl_pl_fields.authorized }}"
+        then:
+          - variables:
+              response:
+                status: error
+                tool: zen_dojotools_labels
+                action: "{{ action }}"
+                reason: plant_shutoff_cert_required
+                message: >-
+                  zen_plant_auto_shutoff decides which devices the leak responder may shut off, so changing it needs
+                  cert zenos.plant.auto_shutoff_config_edit at level 1. Nothing was changed. Request it:
+                  persona_editor mode=cert_req_grant cert_component=zenos.plant.auto_shutoff_config_edit.
+                caller_token: "{{ caller_token }}"
+
+    # ── Plant shutoff target domain (#10852). Only a switch or a valve can be a
+    # shutoff target: the label is the set of devices the leak responder may
+    # close, so tagging anything else (a sensor, a light, a script) is refused
+    # before any change, for every caller, whatever cert it holds. ──
+    - variables:
+        _lbl_pl_bad: >-
+          {%- set _te = target_entities | default([], true) -%}
+          {%- set _te = (_te | from_json([]) if (_te is string and (_te | trim)[:1] == '[') else ([_te] if _te is string else _te)) -%}
+          {{- ((_te if _te is sequence and _te is not string else []) | map('string') | map('trim')
+              | reject('match', '^(switch|valve)\.[a-z0-9_]+$') | list) -}}
+    - if: >-
+        {{ response is not defined and _lbl_plant_hit and action == 'tag'
+           and (_lbl_pl_bad | count > 0) }}
+      then:
+        - variables:
+            response:
+              status: error
+              tool: zen_dojotools_labels
+              action: "{{ action }}"
+              reason: plant_shutoff_bad_target
+              refused_entities: "{{ _lbl_pl_bad }}"
+              message: >-
+                zen_plant_auto_shutoff can only be applied to a switch or a valve (the leak responder closes only those).
+                Nothing was changed. Refused: {{ _lbl_pl_bad | join(', ') }}.
+              caller_token: "{{ caller_token }}"
+
     # --- tool_manifest ---
     - choose:
       - conditions:
@@ -253,7 +351,13 @@ script:
                 summary='Add, remove, and manage labels on entities and areas',
                 display_name='Labels — HA Label CRUD',
                 tier='dojotools',
-                version='5.10.0',
+                version='5.14.1',
+                dependencies=[
+                    {'tool': 'zen_dojotools_identity', 'required': true,
+                     'uses': 'resolve_caller_identity and request_live_ack gate every label write; without it those modes refuse.'},
+                    {'tool': 'zen_sutra_ha_api', 'required': false,
+                     'uses': 'Home Assistant label services for some changes (services); without it those changes are skipped.'}
+                ],
                 health={'configured': true, 'status': 'ok', 'notes': []},
                 required_labels=['dojotools'],
                 optional_labels=['labels'],
@@ -269,10 +373,11 @@ script:
 
                 caller_token=caller_token | default('')
               ) | from_json | combine({'certs_required': [
-                {'cert': 'zenos.registry.label_lifecycle_control', 'max_level': 2, 'description': "Create and edit labels; level 2 also deletes", 'level': 1, 'modes': ['create', 'update'], 'bundle': ['zenos_agent_steward']},
-                {'cert': 'zenos.registry.label_lifecycle_control', 'max_level': 2, 'description': "Create and edit labels; level 2 also deletes", 'level': 2, 'modes': ['delete', 'reset']},
+                {'cert': 'zenos.registry.label_lifecycle_control', 'max_level': 2, 'description': "Create and edit labels; level 2 also deletes", 'level': 1, 'modes': ['create', 'update']},
+                {'cert': 'zenos.registry.label_lifecycle_control', 'max_level': 2, 'description': "Create and edit labels; level 2 also deletes", 'level': 2, 'modes': ['delete', 'reset', 'install']},
                 {'cert': 'zenos.registry.lifecycle_control', 'max_level': 2, 'description': "Hide, rename and organize devices; level 2 also disables or removes", 'level': 1, 'modes': ['area_assign', 'area_remove']},
-                {'cert': 'zenos.system.cabinet_admin', 'max_level': 2, 'description': "Make protected system changes (asks you each time); level 2 also changes cabinet labels", 'level': 2, 'modes': ['tag', 'untag', 'create', 'update', 'delete'], 'scope': 'cabinet entities and cabinet labels (zen_cabinet, zen_*_cabinet)'}
+                {'cert': 'zenos.system.cabinet_admin', 'max_level': 2, 'description': "Make protected system changes (asks you each time); level 2 also changes cabinet labels", 'level': 2, 'modes': ['tag', 'untag', 'create', 'update', 'delete'], 'scope': 'cabinet entities and cabinet labels (zen_cabinet, zen_*_cabinet)'},
+                {'cert': 'zenos.plant.auto_shutoff_config_edit', 'max_level': 1, 'description': "Change which devices the leak responder may shut off", 'level': 1, 'modes': ['tag', 'untag', 'create', 'update', 'delete'], 'scope': 'the zen_plant_auto_shutoff label only'}
               ]}) -}}
 
     # --- help ---
@@ -302,7 +407,7 @@ script:
                   update: "Patch description/icon/color for exactly one label in label_list. force_rewrite=true overwrites unprovided fields to HA defaults (default: patch-only). Requires confirm=true."
                   reset: "Reset all zen_ labels to canonical defs — clobbers zen_ customizations. Requires a fresh live household-admin ack every call (no persisted grant) plus confirm=true."
                   install: "Same as reset — install canonical zen_ label defs. Requires confirm=true."
-                  area_assign: "Move target_entities into exactly one target_areas entry (Spook homeassistant.add_entity_to_area). Requires confirm=true."
+                  area_assign: "Move target_entities and/or target_devices into exactly one target_areas entry. An entity HA will not place (no name of its own) is moved through its device. Reports entities_assigned/failed and devices_assigned/failed/unknown from readback. Requires confirm=true."
                   area_remove: "Clear target_entities' entity-level area override (Spook homeassistant.remove_entity_from_area) — device area, if any, still applies after. target_areas not used. Requires confirm=true."
                   tool_manifest: "Self-description — capabilities, cert requirements, dependencies."
                 footguns: >-
@@ -311,7 +416,7 @@ script:
                   asking. confirm=true is required for every write/destructive
                   action — a real safety gate, not a formality.
                 certs:
-                  zenos.registry.label_lifecycle_control: "level 1 for create/update; level 2 for delete/reset. Label-only cert."
+                  zenos.registry.label_lifecycle_control: "level 1 for create/update; level 2 for delete/reset and a confirmed install (which also asks a live human). Label-only cert, not part of any default bundle."
                   zenos.registry.lifecycle_control: "level 1, required for area_assign/area_remove (same gate as ectoplasm)."
                 examples:
                   - "mode=untag label_list=[old] target_entities=[entity.id]"
@@ -630,6 +735,37 @@ script:
               event:
                 kind: label_mutation
                 action: "{{ action }}"
+                labels: "{{ _tag_label_ids }}"
+          # Re-arm the watchers whose template triggers read a label that just changed
+          # (#10716): a template trigger sees only what was labeled when it started, and a
+          # reload skips an automation whose config did not change. Off and on rebuilds
+          # it; stop_actions false keeps a run in flight (a question waiting for its
+          # answer). A watcher that is off stays off.
+          - variables:
+              _rearm_ids: >-
+                {%- set watch = {
+                  'zen_climate_envelope_watcher': ['exterior', 'zen_quiet_hours'],
+                  '1755840000001': ['secure_on_arm', 'exterior', 'cover_wind', 'main_weather', 'zen_weather', 'zen_room_state', 'alarm_panel', 'zen_quiet_hours', 'appliance', 'appliance_sentry']
+                } -%}
+                {%- set ns = namespace(o=[]) -%}
+                {%- for aid, labs in watch.items() if (labs | select('in', _tag_label_ids) | list | count) > 0 -%}
+                  {%- for s in states.automation | selectattr('attributes.id', 'eq', aid) | selectattr('state', 'eq', 'on') -%}{%- set ns.o = ns.o + [s.entity_id] -%}{%- endfor -%}
+                {%- endfor -%}
+                {{ ns.o }}
+          - if: "{{ _rearm_ids | count > 0 }}"
+            then:
+              - action: automation.turn_off
+                continue_on_error: true
+                target:
+                  entity_id: "{{ _rearm_ids }}"
+                data:
+                  stop_actions: false
+              - action: automation.turn_on
+                continue_on_error: true
+                target:
+                  entity_id: "{{ _rearm_ids }}"
+          - variables:
+              response: "{{ response | combine({'rearmed_watchers': _rearm_ids}) }}"
       - conditions:
         - alias: UNTAG
           condition: template
@@ -715,6 +851,34 @@ script:
               event:
                 kind: label_mutation
                 action: "{{ action }}"
+                labels: "{{ _untag_label_ids }}"
+          # Re-arm the watchers whose template triggers read a label that just changed
+          # (#10716); see tag above.
+          - variables:
+              _rearm_ids: >-
+                {%- set watch = {
+                  'zen_climate_envelope_watcher': ['exterior', 'zen_quiet_hours'],
+                  '1755840000001': ['secure_on_arm', 'exterior', 'cover_wind', 'main_weather', 'zen_weather', 'zen_room_state', 'alarm_panel', 'zen_quiet_hours', 'appliance', 'appliance_sentry']
+                } -%}
+                {%- set ns = namespace(o=[]) -%}
+                {%- for aid, labs in watch.items() if (labs | select('in', _untag_label_ids) | list | count) > 0 -%}
+                  {%- for s in states.automation | selectattr('attributes.id', 'eq', aid) | selectattr('state', 'eq', 'on') -%}{%- set ns.o = ns.o + [s.entity_id] -%}{%- endfor -%}
+                {%- endfor -%}
+                {{ ns.o }}
+          - if: "{{ _rearm_ids | count > 0 }}"
+            then:
+              - action: automation.turn_off
+                continue_on_error: true
+                target:
+                  entity_id: "{{ _rearm_ids }}"
+                data:
+                  stop_actions: false
+              - action: automation.turn_on
+                continue_on_error: true
+                target:
+                  entity_id: "{{ _rearm_ids }}"
+          - variables:
+              response: "{{ response | combine({'rearmed_watchers': _rearm_ids}) }}"
       - conditions:
         - alias: RESET (soft)
           condition: template
@@ -1142,13 +1306,13 @@ script:
                 caller_token: '{{ caller_token }}'
         - if:
           - condition: template
-            value_template: '{{ target_area_list | length != 1 or not have_target_ents }}'
+            value_template: '{{ target_area_list | length != 1 or (not have_target_ents and target_dev_list | length == 0) }}'
           then:
           - variables:
               response:
                 status: error
                 error: bad_targets
-                message: "area_assign requires exactly one target_areas entry and at least one target_entities entry (an entity can only be in one area)."
+                message: "area_assign requires exactly one target_areas entry and at least one target_entities or target_devices entry (an entity or device can only be in one area)."
                 caller_token: '{{ caller_token }}'
         - if:
           - condition: template
@@ -1171,17 +1335,72 @@ script:
                   message: "homeassistant.add_entity_to_area not found -- requires Spook. Check the Spook integration is installed and current."
                   caller_token: '{{ caller_token }}'
             else:
-            - action: homeassistant.add_entity_to_area
-              data:
-                area_id: '{{ target_area_list[0] }}'
-                entity_id: '{{ target_ent_list }}'
+            # #10749: entity first, one at a time, so one refusal does not
+            # stop the rest. HA refuses an entity with no name of its own
+            # (a vacuum, for one); such an entity, and any device asked for
+            # in target_devices, is placed through its device instead. The
+            # answer is the area each one actually reads back, not the ask.
             - variables:
+                _aa_area: '{{ target_area_list[0] }}'
+                _aa_bad_devs: >-
+                  {%- set ns = namespace(b=[]) -%}
+                  {%- for d in target_dev_list -%}
+                    {%- if not (d is string and device_attr(d, 'id') is not none) -%}{%- set ns.b = ns.b + [d | string] -%}{%- endif -%}
+                  {%- endfor -%}
+                  {{ ns.b }}
+            - repeat:
+                for_each: '{{ target_ent_list }}'
+                sequence:
+                  - action: homeassistant.add_entity_to_area
+                    continue_on_error: true
+                    data:
+                      area_id: '{{ _aa_area }}'
+                      entity_id: '{{ repeat.item }}'
+            - variables:
+                _aa_need_dev: >-
+                  {%- set ns = namespace(d=[]) -%}
+                  {%- for e in target_ent_list -%}
+                    {%- set d = device_id(e) -%}
+                    {%- if area_id(e) != _aa_area and d and d not in ns.d -%}{%- set ns.d = ns.d + [d] -%}{%- endif -%}
+                  {%- endfor -%}
+                  {%- for d in target_dev_list if d not in ns.d and d not in _aa_bad_devs -%}{%- set ns.d = ns.d + [d] -%}{%- endfor -%}
+                  {{ ns.d }}
+            - repeat:
+                for_each: '{{ _aa_need_dev }}'
+                sequence:
+                  - action: homeassistant.add_device_to_area
+                    continue_on_error: true
+                    data:
+                      area_id: '{{ _aa_area }}'
+                      device_id: '{{ repeat.item }}'
+            - variables:
+                _aa_ent_report: >-
+                  {%- set ns = namespace(ok=[], bad=[]) -%}
+                  {%- for e in target_ent_list -%}
+                    {%- if area_id(e) == _aa_area -%}{%- set ns.ok = ns.ok + [e] -%}{%- else -%}{%- set ns.bad = ns.bad + [e] -%}{%- endif -%}
+                  {%- endfor -%}
+                  {{ {'ok': ns.ok, 'failed': ns.bad} }}
+                _aa_dev_report: >-
+                  {%- set ns = namespace(ok=[], bad=[]) -%}
+                  {%- for d in _aa_need_dev -%}
+                    {%- if device_attr(d, 'area_id') == _aa_area -%}{%- set ns.ok = ns.ok + [d] -%}{%- else -%}{%- set ns.bad = ns.bad + [d] -%}{%- endif -%}
+                  {%- endfor -%}
+                  {{ {'ok': ns.ok, 'failed': ns.bad} }}
+            - variables:
+                _aa_all_ok: "{{ (_aa_ent_report.failed | length == 0) and (_aa_dev_report.failed | length == 0) and (_aa_bad_devs | length == 0) }}"
                 response:
-                  status: ok
+                  status: "{{ 'ok' if _aa_all_ok else 'error' }}"
+                  error: "{{ none if _aa_all_ok else ('unknown_device' if _aa_bad_devs | length > 0 else 'not_assigned') }}"
                   action: area_assign
-                  area_id: '{{ target_area_list[0] }}'
+                  area_id: '{{ _aa_area }}'
                   entity_id: '{{ target_ent_list }}'
-                  message: "{{ target_ent_list | length }} entit{{ 'y' if target_ent_list | length == 1 else 'ies' }} assigned to area {{ target_area_list[0] }}."
+                  entities_assigned: '{{ _aa_ent_report.ok }}'
+                  entities_failed: '{{ _aa_ent_report.failed }}'
+                  devices_assigned: '{{ _aa_dev_report.ok }}'
+                  devices_failed: '{{ _aa_dev_report.failed }}'
+                  devices_unknown: '{{ _aa_bad_devs }}'
+                  message: >-
+                    {{ (_aa_ent_report.ok | length) }} of {{ target_ent_list | length }} entities and {{ (_aa_dev_report.ok | length) }} device(s) now read area {{ _aa_area }}.{{ ' Not placed: ' ~ ((_aa_ent_report.failed + _aa_dev_report.failed + _aa_bad_devs) | join(', ')) ~ '.' if not _aa_all_ok else '' }}
                   caller_token: '{{ caller_token }}'
             - event: zen_event
               event_data:
@@ -1319,6 +1538,17 @@ script:
         required: false
         selector:
           entity:
+            multiple: true
+      target_devices:
+        description: >-
+          area_assign only: device_ids to move into the one target_areas
+          entry. Use it when an entity has no name of its own (HA then
+          refuses an entity area, e.g. a vacuum), or to move every entity of
+          a device. area_assign also falls back to an entity's device on its
+          own when the entity cannot take an area.
+        required: false
+        selector:
+          device:
             multiple: true
       target_areas:
         description: >-

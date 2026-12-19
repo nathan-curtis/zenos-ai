@@ -1,4 +1,16 @@
-# Flynn — Stepgate Sentinel & Bootstrap Engine — 5.4.6
+# Flynn — Stepgate Sentinel & Bootstrap Engine — 5.6.0
+
+> **2026.12.0 (5.6.0):** the Stepgate Sentinel asks CertAdmin for certificate maintenance once per boot census, after each new cert index build, and at least daily. It always applies and never extends or revives a grant; the result is saved in the scratchpad cabinet key `_cert_maint_report`. No new automation. See [expiry, renewal and maintenance](../getting_started/security_certification_manual.md#68-expiry-renewal-and-maintenance). Flynn OOBE 5.6.0 no longer asks for the retired parity bundle: `complete` asks once per stock bundle that holds a missing cert.
+
+> **2026.12.0 (5.5.1):** a reset or restored install registers its components on its own. Flynn creates the `zen_kfc_provider` label with the others (it never did, so after a reset nothing could label a component provider and Oracle, Scribe and the summaries found none), and the component seed also runs when no script carries that label.
+
+> **2026.12.0 (5.5.0):** optional automatic Cortex upgrades. See [Cortex currency](#cortex-currency).
+
+> **2026.12.0 (5.4.9 to 5.4.11):** the three summarizer kill switches and the decision switch (`input_boolean.zen_decision_enabled`) carry `zen_system` and `zen_never_expose`, so Ectoplasm refuses to expose them and Flynn keeps them unexposed: operator-only, with no agent path. Flynn creates `zen_never_expose` if it's missing. On `ha_start`, an install where every gate is green now runs `flynn_assign_labels` before it exits, so default helper labels added in a release reach a healthy install too.
+
+> **2026.12.0 (5.4.8):** the boot warmup force (a full-fleet `summary_force` 30 s after start) is gone. Start-up already runs the rollup, and the Scheduler's [cold start](zen_dojotools_scheduler_readme.md#cold-start) fills any component with no kata.
+
+> **2026.12.0 (5.4.7):** each mounted history cabinet gets its `history` root drawer, the drawer the parent's history mount points at. It was never created, so `fleet` showed the history mounts as broken. A missing root counts as history work, so an existing install gets it on the next pass.
 
 > **2026.11.1 (5.4.2 to 5.4.6):** the Sentinel's boot calls into identity (household and family membership, partner links, the identity manifest, the ACL migration, the cert cache refresh and the persona name write) go through its own admin door, [`zen_admintools_identity_writer`](zen_admintools_identity_writer_readme.md), not the agent-facing Identity tool, so gating Identity can't stop a boot. Flynn starts the KFC bootstrap (found by its automation id, so a fresh install's entity name doesn't matter) once the Dojo cabinet is online and holds no component, so a fresh or reset install needn't wait until 00:01 for its components. If none appear, run `zen_dojotools_manifest mode=bootstrap_kfc`.
 
@@ -271,6 +283,20 @@ Creates a persistent notification:
 > *"ZenOS-AI: System Ready — Everything's looking good. All gates green. Handing off to the real talent."*
 
 ---
+
+## Cortex currency
+
+*(5.5.0)* Flynn checks whether the installed Cortex is older than the one bundled with the release, in the Stepgate's maintenance lane (never during warm-up or the `ha_start` pass). It asks the Prompt Loader's read-only `mode=versions`.
+
+| Switch | Installed Cortex is behind |
+|---|---|
+| `input_boolean.zen_cortex_auto_upgrade` **off** (the default on a new install) | One Settings > Repairs item, "ZenOS: a newer Cortex is available", naming both versions and how to upgrade: run the Prompt Loader as the operator with `mode=load cortex_version=latest`, or turn the switch on. |
+| **on** | Flynn loads the bundled Cortex itself, at most once an hour. The repair clears once a later read shows the installed Cortex current. |
+
+- The switch is operator only (`zen_system`, `zen_never_expose`), so no agent tool can expose or change it, and it keeps its setting across restarts.
+- It never downgrades: a newer or hand-picked Cortex is left alone. Missing, unreadable or inconsistent Cortex data is reported, never treated as older.
+- Flynn's first-run content step no longer reloads the Cortex over one that is already installed.
+- Flynn labels new helpers at Home Assistant start. After a plain reload, rather than a restart, the new switch can be unlabelled until the next start.
 
 ## Agent Builder (`script.flynn_build_agent`)
 

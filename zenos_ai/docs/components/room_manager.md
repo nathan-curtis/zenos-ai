@@ -1,6 +1,27 @@
 # ZenOS-AI Room Manager (RoomReg)
 
-**Version:** 5.19.1
+**Version:** 5.35.9
+
+> **2026.12.0 (5.32.0 to 5.35.4):** Room Manager publishes household-safe Display readouts: `room_overview` for one registered area, `rooms_overview` for one to eight areas, `room_setup_status` (the coverage map and switch status, read-only) and a house-scoped `home_overview` that leads with the v3 room states and the timer at capture, then the last fired scene. A house with no registered rooms answers `no_rooms`. See [Display](../scripts/zen_dojotools_display_readme.md). The safety-product stock read goes through Inventory.
+
+
+> **2026.12.0 (5.31.1):** the `+calendar` slice lists a calendar it couldn't read under `unreadable_calendars`, with a note that its events are unknown, not empty.
+
+> **2026.12.0 (5.30.2, 5.31.0):** a rise in urgency alone refreshes the summary. `mode=state_sensor_areas` lists the area each room-state sensor has and, with `confirm_action=true`, fills a missing one (never changing a sensor already in another area), so area-based questions find the room. Run it after adding a room: a template blueprint can't name an area, so the area lives in the registry.
+
+> **2026.12.0 (5.24.0 to 5.30.1):** four more decision questions and scheduled support. Plain occupancy is settled by the room's sensors without a model, and answers about an unchanged room are reused for 3 minutes. `mode=summary` is much faster: it no longer gathers what only `home_overview` reports (weather, power and water, schedule, presence, vacuum, inventory, lenses, notices). With decision mode on, the summary is checked hourly and on room changes, runs only when enough has changed since the last one, and is never older than 4 hours. With To Do missing, the task and schedule parts say so.
+
+> **2026.12.0 (5.21.0, 5.22.0):** Room Manager is an [Oracle](../scripts/zen_dojotools_oracle_readme.md) host (KF6.5 preview): `resummary_warranted`, and per room `room_occupancy` and `hold_review`. `mode=decision` lists its decision templates and `mode=decision_bind` binds the evidence for Oracle. Nothing existing changed, and nothing happens unless the operator turns decision mode on. See [Decisions (KF6.5)](#decisions-kf65).
+
+> **2026.12.0 (5.20.2, 5.20.3):** `setup` creates the `room_occupancy` root drawer in the target cabinet, and moves its data with the location: every `room_occupancy` drawer the household holds is copied to the target and compared value for value before the household originals are removed and the pointer written. A conflict, an unconfirmed copy or an unfinished removal stops `setup` with no pointer written, so the tree is never split between two cabinets.
+
+> **2026.12.0 (5.20.1):** `home_overview` finds the weather entity by `main_weather` first (the Weather tool's label) and still reads `zen_weather`, so one label serves every tool.
+
+> **2026.12.0 (5.20.0):** `mode=hvac_coverage` says which areas each air handler serves and what is not covered. The designation is labels only: an air handler is the label `hvac_air_handler` or `hvac_air_handler_<n>` (the label its Grocy machine group carries, so Plant `mode=managed managed_labels=<label>` shows the equipment, parts and chores), put on every area the unit serves and on its thermostats. Two units can cover one area; the `_part` and `_chore` labels belong to the machine, not to coverage. Registered, non-exterior rooms in no unit's coverage are `uncovered_areas`; a unit with no areas is `units_without_areas`; a climate entity under no unit is `thermostats_unassigned` (spa and thermal loads are skipped). Read, no cert. The optional notice, `hvac_coverage_notice_enabled` (default off, `zenos.room.behavior_control`), adds the coverage line to `home_overview` (`domain_summaries.hvac_coverage`) and a `hvac_coverage_gap` reason (urgency 1, ambient) to `summary`.
+
+> **2026.12.0 (5.19.3):** `summary` reports `occupied_while_away` (urgency 3) and `away_occupied_rooms[]` when the panel is armed Away and a room reads occupied, engaged or asleep (lights or media alone do not count, and a vacuum downgrade is not Away); `all_quiet` is false then. The `autovac` block of `home_overview` gains `run_state` (`active`, `queued`, `idle`), `run_on_away` and `security_downgrade`. Security Manager can also notify on it (`notify_occupied_while_away`, off by default).
+
+> **2026.12.0 (5.19.2):** the `security` block of `home_overview` and `summary` carries a temporary security override when one exists: `temporary_override` (the record), `stuck_overrides` (one that outlived its time and was not ended) and `override_line`, a plain sentence such as "Security is temporarily armed home instead of armed away; it should return about 10:53.", read from Security Manager `lens`. With no override the block is unchanged.
 
 > **2026.11.1 (5.18.4 to 5.19.1):** `mode=summary` is the scored, read-only seed of the `room_manager` component (urgency 0 to 5, reasons, active rooms, attention, open doors and windows, maintenance), behind `zenos.presence.read` like `home_overview`. The component seeds from the tool's own `kfc_manifest`, and `mode=setup` no longer ships a second copy through Scribe. A refused call stays refused: `summary` passes the onboarding gate's refusal through instead of answering it as a summary.
 
@@ -76,7 +97,7 @@ mode=set  area=<area_id>  walls=4  description="Main living space"
 For rooms that don't exist in HA yet, use `area_create` — it creates the HA area, applies `room_layout`, and optionally inits topology in one call:
 
 ```
-mode=area_create  area_name="Room Name"  description="Rear bedroom"
+mode=area_create  area_name_new="Room Name"  description="Rear bedroom"
 ```
 
 **Settling delay:** `area_create` waits 1.5 seconds after HA area creation before writing topology. HA sometimes needs this window to fully register the area — without it, back-to-back `area_create` calls in OOBE can fire topology writes before the area is resolvable.
@@ -113,9 +134,10 @@ Room state is **off until you turn it on**. Nothing in setup, onboarding, or an 
 | `boundary_link` | Non-passable shared boundary (drywall, partition, floor/ceiling). Writes both sides. Requires `boundary_link_sound_tx` and `boundary_link_light_tx`. |
 | `boundary_unlink` | Remove boundary link between two areas. |
 | `emergency` | Crisis snapshot for the whole home or a specific room. `scenario=fire\|burglar\|weather\|medical\|general`. Returns `guidance{action,advisory}`, `exits[]`, `shelter{primary/secondary/avoid}` (floor-tagged), `safety_equipment[]`, `hazards[]`, `likely_occupied[]`, `location{name,address,zip_code,gps}`, `rally_point`. Pass `area=` to add `from_room{room_exits,adjacent_exits,nearest_shelter}`. |
-| `setup_coverage` | Read-only report of how much of the house Room Manager knows: per area registered, layout, managed, floor and exits, plus the household address and rally point. Returns a color (green, yellow, red), `incomplete[]` and a `next_step`. Same definition as `sensor.zen_room_manager_health`. Informational only; nothing is gated on it. |
+| `setup_coverage` | Read-only report of how much of the house Room Manager knows: per area registered, layout, managed, floor and exits, plus the household address and rally point. Returns a color (green, yellow, red), `incomplete[]` and a `next_step`. Same definition as `sensor.zen_room_manager_health`. Informational only; nothing is gated on it. An area labeled `zen_rm_ignore` is left out of the counts and the list and appears under `ignored` (area_id, name) with `ignored_count`. |
+| `hvac_coverage` | Which areas each air handler serves and what is not covered; `hvac_coverage_notice_enabled` turns the optional overview line on or off. See the 5.20.0 note. |
 | `home_overview` | Whole-house snapshot: `signal{}`, `alerts{}`, `domain_summaries{}`, `floors[]`, `weather{}`, `plant{}`, `home_mode`, `utility_index{}`. Optional: `include_notices=true`, `include_presence=true`. No `area=` needed. |
-| `area_create` | Create a new HA area, apply `room_layout` label, and optionally init topology in one call. `area_name=` required. `floor_id_new=`, `description=`, `walls=` optional. Pre-flight guard: if the area already exists, returns clean `{status: error}` with a "use area_update or mode=set" hint — no exception, chat survives. Invalid `floor_id_new` also returns clean error with valid floor list. |
+| `area_create` | Create a new HA area, apply `room_layout` label, and optionally init topology in one call. `area_name_new=` required (5.23.0; it was `area_name`, which crashed every call). `floor_id_new=`, `description=`, `walls=` optional. Pre-flight guard: if the area already exists, returns clean `{status: error}` with a "use area_update or mode=set" hint — no exception, chat survives. Invalid `floor_id_new` also returns clean error with valid floor list. |
 | `area_update` | Update floor assignment, topology, and compiled description (`area_note` + adjacency). `area=` required. Rename, icon, and picture must be set via HA Settings → Areas UI (Spook has no `update_area` service — response includes `ha_ui_advisory` when these are requested). Invalid `floor_id_new` returns clean error with valid floor list. |
 | `area_delete` | Delete HA area and remove from room_topology. `area=` required. `confirm_action=true` required. |
 | `utility` | Manage utility_index in household cabinet. `utility_action=list\|get\|set\|delete`. `utility_type=electric\|gas\|water\|...` required for get/set/delete. |
@@ -124,6 +146,8 @@ Room state is **off until you turn it on**. Nothing in setup, onboarding, or an 
 | `room_status_set` | Write housekeeping status for a room: `clean`/`dirty`/`in_service`/`occupied`. `area=` and `room_status=` required. Decoupled from any guest-stay lifecycle — HA-local operational state only. See below. |
 | `room_status_get` | Read housekeeping status. `area=` optional — omit for all rooms, pass for one. Areas never set return `status: unknown`, not a default of `clean`. See below. |
 | `role_audit` | Read-only, no cert. `area=` required. Walks every `zen_mm_*`/`zen_lm_*`/`zen_display_target` role label on entities belonging to the room (by registry `area_id` OR by carrying the room's own slug label) and flags `ambiguous_role` (2+ holders, no `primary` tiebreak), `area_mismatch` (holder's registry area_id disagrees with the room label), and `stale_state` (holder currently unavailable/unknown). `zen_mm_shadow` is exempt — legitimate global/suppressed-by-design entities aren't a real ambiguous-role bug. The cross-domain tagging/registry health check for "why is this room's automation acting weird" without five separate `inspect`/`discover` calls. |
+| `decision` | Room Manager's decision templates, for [Oracle](../scripts/zen_dojotools_oracle_readme.md). Zero inference. See [Decisions](#decisions-kf65). |
+| `decision_bind` | Called by Oracle, not by an agent: binds the evidence for a decision template. Needs `zenos.presence.read`. |
 | `setup` | Deploy Room Manager KFC to dojo cabinet via Scribe. `confirm_action: true` required. Returns preview if omitted. |
 | `help` | Full reference: purpose, when_to_call, seed_steps, domain_routing, schema, context_slices, concepts, modes. |
 
@@ -376,6 +400,31 @@ All three are optional and additive — omitting them preserves existing values 
 
 ---
 
+## Decisions (KF6.5)
+
+Room Manager is a host for [Oracle](../scripts/zen_dojotools_oracle_readme.md), the decision service (KF6.5 preview, off until the operator turns decision mode on).
+
+- **`resummary_warranted`** binds the summary seed beside the last `room_manager` kata. It scores the drift since the last full summary: 5 or more is `refresh` and under 2 is `keep`, without a model. An area Room Manager doesn't know is `unsupported_scope`, never widened to the whole house. With no prior kata it's `refresh` without a model.
+- **Room evidence** also reads the label `bed_occupancy` (an occupied bed sensor counts as a person; an unreadable one is unknown, never empty) and the household's presence model (`zen_presence_room`; names are not sent to the model).
+- **`room_occupancy` and `hold_review`** read the room's own v3 room-state sensor (labeled `zen_room_state`, matched by `room_state_room`), with no summary. The raw room state comes back as `observed`, beside the judgment and never replaced by it. A life-safety state (emergency, smoke, leak, trouble) is never judged: `insufficient_evidence`.
+
+| Template | Asks (and what's settled without a model) | Outcomes | Input |
+|---|---|---|---|
+| `resummary_warranted` | Does the house's room picture differ enough from the last room summary that a fresh one is warranted? | `keep` / `refresh` (refreshes the `room_manager` kata) | `area=` optional |
+| `room_occupancy` | Is one room (area=) occupied, vacant, or is the evidence ambiguous? Read from the room's own state sensor, without the full summary. The raw state comes back as observed, beside the judgment. A life-safety state is never judged. | `occupied` / `vacant` / `ambiguous` (a choice) | `area=` required |
+| `hold_review` | Is a room's Hold (area=) expected, or worth a look? A room not in Hold is not_in_hold without a model. The raw state comes back as observed. A life-safety state is never judged. | `expected` / `investigate` / `not_in_hold` | `area=` required |
+| `room_status` | One room in one call: is it occupied, is anything wrong, and who is likely there? `decision.results` adds `issue` and `who`, a kind of person and never an identity. A vacant room with nothing open and no signal is settled without a model. | `occupied` / `vacant` / `ambiguous` (a choice) | `area=` required |
+| `disturbance` | Would changing the lights or audio in a room disturb someone in it or next to it? Nobody in reach is `clear` and someone asleep in the room is `may_disturb`, without a model. | `may_disturb` / `clear` | `area=` required, `subject=` optional |
+| `guest_ready` | Is a room ready for a guest? Dirty, in service or occupied is `not_ready` without a model. | `ready` / `not_ready` | `area=` required, `subject=` optional |
+| `event_disposition` | What should happen with a room event? Safety wording or an active safety state is `notify` without a model. Nothing is sent, and mandatory alerts are unaffected. | `notify` / `briefing` / `none` (a choice) | `subject=` required, `area=` optional |
+
+Every template's model question is one `noul` at 0.6 and 0.35 unless the table says it's a choice (the chosen option wins at 0.5 or more). Anything in between, or a missing reading, is `insufficient_evidence`, never a confident answer. Each answer is advice: nothing is changed by a decision.
+
+**Certs:** `zenos.decision.use`, `zenos.decision.component.room_manager` (level 1, declared in the tool's `tool_manifest`) and `zenos.presence.read`, plus the operator's decision switch. Decide through [Oracle](../scripts/zen_dojotools_oracle_readme.md): `zen_dojotools_oracle mode=decide host=room_manager decision_template=<id>`.
+
+Decide through Oracle, never through Room Manager: Room Manager is queued, and Oracle calls back into it to bind. The summary's reduction step leaves a bound decision answer alone.
+
+---
 ## home_overview — Whole-House Snapshot
 
 Returns everything needed for AI home-state reasoning in a single call.
@@ -419,7 +468,7 @@ Per-floor grouping of rooms with room_count and rooms[].
 
 ### `weather{}`
 
-Current conditions from the entity labeled `zen_weather` (or first available `weather.*`).
+Current conditions from the entity labeled `main_weather` (the Weather tool's label; `zen_weather` is still read), or the first available `weather.*`.
 
 | Field | Content |
 |-------|---------|
@@ -496,6 +545,9 @@ Person-keyed dict, one entry per person who resolves to a real HA
 | `confidence` | `high` / `medium` / `low` |
 | `source` | `bayesian` (a live Bayesian sensor cleared threshold) or `last_confident_fallback` (no sensor currently confident — falling back to the last known room) |
 | `entity` | The underlying `zen_presence_room`-labeled sensor |
+| `reason`, `input_room`, `sub_zone` | (5.35.7) Read from the sensor's own attributes when it carries them, `unknown` when it doesn't. `sub_zone` is the finer position inside the room. |
+
+**Reported, not confirmed (5.35.7).** A presence sensor whose own state is unknown or unavailable, but whose `input_room` attribute names a room and whose `input_reason` is `active`, gives that room a `presence_reported` entry in its room evidence: confidence `reported`, a `reason` and a `sub_zone`, and no names. It is evidence only. The occupancy shortcut still needs a live Bayesian source at high confidence, so a reported room settles nothing by itself. Without those attributes nothing new appears.
 
 Untracked people (no `person.*` entity) and tracked-but-away people are
 simply **absent** from the dict — not shown with a null/unknown entry.
@@ -503,7 +555,7 @@ simply **absent** from the dict — not shown with a null/unknown entry.
 This field is deliberately opaque to whatever implementation populates
 the `zen_presence_room`-labeled sensors it reads — any install
 satisfying the label contract (state = room slug, `attributes.confidence`,
-`attributes.source`) is picked up automatically, no code change needed
+`attributes.source`; optionally `reason`, `input_room`, `input_reason` and `sub_zone`) is picked up automatically, no code change needed
 here. Same data is also available reverse
 (who's in room X) via the Lens Bus `presence` provider's `area_id` anchor
 — see `library/lenses.md`.
@@ -521,6 +573,8 @@ Tag any entity with `zen_rm_ignore` to suppress it from all `home_overview` disc
 Useful for entities that exist and are functional but should not appear in whole-home rollups — test sensors, duplicate meters, auxiliary devices that would skew aggregates.
 
 The ignore list is read once at `home_overview` start and applied uniformly via `reject('in', _rm_ignored)` filters.
+
+**Areas too (5.35.9).** The same label on an AREA tells Room Manager to leave that area out of `setup_coverage`: the counts, `areas_total`, the `incomplete` list, the color and `next_step`. Use it for virtual areas and anywhere that will never be a managed room. The areas are listed under `ignored` (area_id, name) with `ignored_count`, in `setup_coverage`, the `home_overview` health block and `sensor.zen_room_manager_health`. Home Assistant's own area and entity visibility is untouched, and an unlabeled incomplete area is still flagged. The label must exist in Home Assistant; remove it from an area and the area counts again.
 
 ---
 

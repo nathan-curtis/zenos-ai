@@ -1,6 +1,9 @@
 # zen_dojotools_zenzork
 
-**ZenZork Adventure Engine** — v2.0.0 (Prologue + Episode 1)
+**ZenZork Adventure Engine** — v2.3.0 (Prologue + Episode 1)
+
+> **2026.12.0 (2.3.0):** the narrator's model call asks for `zenos.inference.generate`. It is logged until `seed_cert_mode` is on enforce, then skipped and the engine's own text stands.
+
 **File:** `packages/zenos_ai/dojotools/dojotools_zenzork.yaml`
 **Sidecar data:** `packages/zenos_ai/dojotools/.zenzork_quests/` — `quest_defs.json`,
 `book_lore.json`, `genie_codes.json`, `chapter_releases.json`,

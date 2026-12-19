@@ -1,4 +1,12 @@
-# Zen DojoTools Scribe — v5.15.1
+# Zen DojoTools Scribe — v5.23.0
+
+> **2026.12.0 (5.23.0):** a decision template may be a [plan](#plan-templates-v5230) instead of questions.
+
+> **2026.12.0 (5.22.1, 5.22.2):** `enable` and `disable` are in the mode selector, so a strict-schema caller can choose them. `mode=help thinking_guide` carries the authoring guide: decisions, approval and reapproval, acts and `act_live`, when not to author a component, evidence and governors.
+
+> **2026.12.0 (5.17.0 to 5.22.0):** a component can carry a [decision](#decision-v5170), asked by [Oracle](zen_dojotools_oracle_readme.md#authored-hosts) and by the Scheduler before the component's summary. Enabling one records an approval and asks for its certs; editing it parks the component. A decision may declare an [act](#declared-act-v5220), and `mode=enable act_live=true` turns live acts on after a phone approval.
+
+> **2026.12.0 (5.16.0, 5.16.1):** with decision mode on, turning on a component that can be [decision gated](zen_dojotools_scheduler_readme.md#the-decision-gate) also asks for the scheduler-stage certs the gate needs, one ask per cert, keeping the stages and level already held.
 
 > **2026.11.1 (5.15.0):** `enable` and `disable` work on every component, including tool-owned live mounts that `bootstrap_kfc` registered from a tool's `kfc_manifest`. Turning an act component on runs the preflight that asks for its emit cert.
 
@@ -190,6 +198,32 @@ When publishing a KFC, `seed` and `area_seed` are preserved in the Dojo drawer. 
 - `seed` — tool-first, tool output is the context. Right when Room Manager, Plant, or a domain tool returns richer context than a label query.
 - `area_seed` — like `seed` but spatial. One KFC definition fires per-room with `{{area_id}}` injected. Right for room-scoped ambient awareness.
 
+### Decision (v5.17.0+)
+
+`decision` (JSON) gives a component a decision, so [Oracle](zen_dojotools_oracle_readme.md#authored-hosts) can judge whether a change matters, and the Scheduler can ask it before the component's summary runs.
+
+- **Shape:** 1 to 3 `noul` templates, each with outcomes (including `insufficient_evidence`), thresholds, house scope and no required fields. The component's own seed is the evidence, so there is nothing else to bind.
+- **`summary_target`** is empty or the component's own key. Naming any other component is refused. The component is saved **scheduled** (v5.21.0), so the Scheduler's [decision gate](zen_dojotools_scheduler_readme.md#the-decision-gate) asks it before its summary when its template has a `keep` outcome.
+- **Checked at publish.** `new_thought`, `publish_kfc` and `republish_kfc` check the decision and write nothing when it is invalid (`decision_invalid`).
+- **Parked.** A published component with a decision starts off (`meta.enabled` false) until `mode=enable`.
+- **Enable is the approval** (v5.18.0). It records `meta.approved`: the responsible agent and a revision of the decision and the seed. With decision mode on, the preflight (v5.19.0) also asks for `zenos.decision.use` and the component's own `zenos.decision.component.<key>` at stages `i` and `c`, and its read cert at `c`.
+- **An edit parks it** (v5.18.0, v5.20.0). Changing the decision or the seed turns the component off, clears the approval and revokes its decision cert from the agent that approved it. Disabling alone keeps the certs.
+
+### Plan templates (v5.23.0)
+
+A decision template may hold a `plan` (an [Oracle compose](zen_dojotools_oracle_readme.md#compose) plan, an object of at most 6000 characters) and a `policy {yes_outcome, no_outcome}` instead of `questions`. Publish checks that it has no questions and that the plan is valid, and writes nothing when it isn't.
+
+- **The plan is part of the approval.** Editing it parks the component and revokes the approval, as with the rest of a decision.
+- **Enable asks for more.** Besides `zenos.decision.use` and the component's own cert, it asks for the level 3 `zenos.decision.use` grant a plan needs and each inner host's decision cert.
+- **What runs** is the stored, approved plan, unattended, as [Oracle describes](zen_dojotools_oracle_readme.md#plan-templates).
+
+### Declared act (v5.22.0)
+
+A decision may declare `act {tool, args[, pick_arg]}`: a `zen_dojotools` tool the act rail can send to (never the Ninja, the dispatcher or the router). The act is part of the approved revision, so changing it parks the component. See [decision-picked acts](zen_dojotools_oracle_readme.md#decision-picked-acts).
+
+- **`act_live` is the operator's.** A publish cannot carry `meta.act_live`. `mode=enable act_live=true` asks the household admin on the phone; `act_live=false` needs no ask. A stale approval switches it off with the rest.
+- **Off means preview.** With it off, the whole path runs and logs what would have been sent, and nothing is sent.
+
 ### Safety
 
 | Field | Default | Purpose |
@@ -328,6 +362,7 @@ Scribe is non-destructive by default:
 
 | Version | Change |
 |---------|--------|
+| v5.17.0 to v5.22.0 | Authored decisions: the `decision` field, parked until enabled, approval at enable, an edit parks and revokes, scheduled by default, a declared `act`, `act_live` |
 | v5.15.1 | `new_thought` and `formalize_scroll` count as touching a live KFC when the drawer already at the key is a KFC, so overwriting one needs `zenos.knowledge.kfc_publish` like the other KFC writes. New keys and non-KFC drawers stay open. |
 | v5.15.0 | A tool-owned live mount counts as a KFC drawer, so `enable` and `disable` work on every component. A mount with no seed (`alert_manager`) was refused as not a Scribe artifact. |
 | v5.14.0 | The preflight doesn't report `never_fires` for a cache slot (`role: cache`). |

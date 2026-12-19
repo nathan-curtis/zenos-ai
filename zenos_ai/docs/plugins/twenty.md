@@ -1,6 +1,11 @@
 # ZenOS-AI Rolodex (Twenty CRM) Plugin
 
-**Version:** 1.15.4  
+**Version:** 1.16.8
+
+> **2026.12.0 (1.16.6, 1.16.7):** the hot tub update time is read from the Spa Master kata drawer. `vendor_link` writes the Grocy `crm_company_id` link through Inventory `link_field_set` and answers `linked` only when the stored value reads back; the Grocy side needs `zenos.knowledge.inventory_asset_edit` level 1.
+
+
+> **2026.12.0 (1.16.5):** an unreadable calendar is not answered as "no events". `stays_list` and `appointments_list` answer `status: error`, `error: calendar_unreadable` and `result.calendar_unreadable: true`; `active_stay_prefs` and `active_appointment` answer `active: null` (unknown, not false) with `calendar_unreadable: true`; `timeline` lists that source as failed. `timeline` also read each calendar's answer in a form that never held events, so its stays and appointments were always empty; it now reads the events.
 
 > **2026.11.1 (1.15.3, 1.15.4):** `configure` asks a person (a live ack) before the stored token is sent to a URL that isn't the stored one, and any `configure` with `config_json` needs `zenos.system.home_config_write` level 1. Before 1.15.3, a caller could point the integration at a host it controls and receive the token. `inspect` stays open.
 **Package:** `packages/zenos_ai/plugins/twenty/twenty.yaml`  
@@ -27,6 +32,13 @@ Rolodex is the contact and company CRM surface for ZenOS-AI, backed by the Twent
 - Area vendor lookup via HA label matching
 - HA person entity linking for live presence enrichment
 - Schema-level Grocy↔CRM binding (`vendor_link`) via `crm_company_id` userfield on Grocy shopping lists and shopping locations
+
+A Grocy list or location can point to a specific Rolodex company through
+`vendor_link`. Read the existing list and check its `crm_company_id` before
+changing the relationship. A list link is a supplier reference. Kitchen's
+retailer store is configured independently. Product-to-retailer associations
+are tracked in Radar #10995, and optional retailer store metadata is tracked
+in #10994.
 
 The plugin follows the same two-layer pattern as Grocy and Mealie:
 
@@ -123,6 +135,7 @@ These modes route to HA calendar and todo entities discovered at call time by la
 | `stay_create` | Create a stay. `area_id` is hard-validated against real HA areas. An overlapping active stay in the same room warns by default; set `block_on_overlap: true` to hard-block instead. | `item_id` (guest contact UUID — resolve via `contact_find`/`contact_create` first), `area_id`, `start_date` |
 | `stay_get` | Fetch a single stay record. | `item_id` |
 | `stays_active_list` | Front-desk view — every stay not yet `RELEASED` (`RESERVED` + `ACTIVE`). Optional `area_id` scopes to one room. | — |
+| `summary` | (1.16.0) One scored, read-only answer about guests from one read of up to 100 stays: `urgency` 0 to 5, `action_required` (3 or more), `reasons[]` (`checkout_not_released` 3: within 48 hours of a checkout that was never released, so the turnover never went out; `crm_unreachable` 2; `arriving_within_24h` 2; `departing_within_24h` 1; `guests_staying` 1; `stale_unreleased` 1: unreleased for more than 48 hours, an old record to tidy; `not_configured` 0 when Twenty is not set up), `attention[]` with rooms and dates (no names: `active_stay_prefs` answers who and what they need), `counts`. The seed of the `rolodex` KFC, which now runs hourly (ambient); the background summary needs `zenos.rolodex.read`. | — |
 | `stay_release` | Checkout. Idempotent — a stay already `RELEASED` with `turnoverSpawned: true` is a no-op, not a re-fire. Always dispatches a baseline turnover chore via Taskmaster (upgraded to a deep-clean variant on allergen-flagged guests or stays of 3+ nights); no Radar tickets are auto-created — humans escalate anything found. Also checks whether the hot tub was active during the stay window and, if so, dispatches a separate "hot tub recheck" chore. Does not touch the guest contact or any chores already spawned by a prior release. | `item_id` |
 | `stay_delete` | Delete a stay record. Twenty soft-deletes to trash (recoverable there for a retention window), not an immediate hard purge. | `item_id` |
 | `stay_amenity_add` | Mid-stay housekeeping task (e.g. "Fresh towels", "Welcome basket") — a dated, location-tied task distinct from the checkout turnover. Use `amenity` for the task title and `day_offset` (days after check-in, `0` = day of check-in) for timing. | `item_id`, `amenity` |
@@ -203,7 +216,7 @@ Tags are comma-separated label slugs, e.g. `plumber,vendor,active`.
 |------|-------------|
 | `configure` | Set Twenty URL + CRM routing labels in cabinet. With no `config_json`, inspects current config. |
 | `provision_schema` | Idempotent deploy of the ZenOS CRM schema to Twenty. Creates whatever is missing: `haLabels` on People and Companies, `haPersonId` and `guestPrefs` (JSON string) on People, and four custom objects with their fields for the property-operations modes above: `stay`, `reservation`, `appointment` and `serviceRequest`. The response lists each field under `created` (made this run), `skipped` (already present) or `failed`; a re-run on a complete schema returns an empty `created`. A built-in People or Companies object it cannot find is reported in `failed`. Stamps `crm_schema` to the household cabinet only when nothing failed. Safe to re-run. |
-| `vendor_link` | Link a CRM company UUID to a Grocy `shopping_list` or `shopping_location` via `crm_company_id` userfield. Makes the vendor chain schema-level and permanent. Requires `item_id`, `grocy_entity` (`shopping_lists` or `shopping_locations`), `grocy_id`. |
+| `vendor_link` | Link a CRM company UUID to a Grocy `shopping_list` or `shopping_location` via `crm_company_id` userfield. Makes the vendor chain schema-level and permanent. Requires `item_id`, `grocy_entity` (`shopping_lists` or `shopping_locations`), `grocy_id`. | The Grocy side is written by Inventory `link_field_set`, so it needs `zenos.knowledge.inventory_asset_edit` level 1 until Rolodex has its own write cert.
 | `stacks_by_anchor` | Lens bus provider entry point — returns bounded CRM evidence for a company or person anchor. Consumed by the ZenOS lens dispatch layer. `content_redacted: true` always. |
 
 ---

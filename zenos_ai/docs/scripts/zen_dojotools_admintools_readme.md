@@ -1,6 +1,6 @@
 # Zen DojoTools AdminTools
 
-**Script versions** (per-script `tool_manifest`, canonical): `reset_template` 5.2.0 · `reset_labels` 1.1.0 · `cabinetadmin` 4.9.0 · `cabinetadmin_factory` 1.1.0 · `prompt_loader` 45.7 · `run_repair` 5.2.0.
+**Script versions** (per-script `tool_manifest`, canonical): `reset_template` 5.2.1 · `reset_labels` 1.1.1 · `cabinetadmin` 4.10.1 · `cabinetadmin_factory` 1.1.1 · `prompt_loader` 50.0 (5.21.5) · `run_repair` 5.2.1.
 
 *Ring-2 administrative tools: component registration, cabinet repair, template management, and prompt configuration*
 
@@ -24,10 +24,10 @@ For KFC component registration (writing Dojo drawers), use `zen_dojotools_scribe
 |---|---|---|---|
 | `zen_admintools_reset_template` | 5.2.0 | **No** | Press zen_template and kfc_template into cabinets |
 | `zen_admintools_reset_labels` | 1.1.0 | No | Nuclear: delete all zen_ labels and assignments, trigger Flynn rebuild. Label delete cert and a live ack on every call |
-| `zen_admintools_cabinetadmin` | 4.9.0 | No | Inspect, restore, reset, hammer, init, repair_volumeinfo, or reset_all (every cabinet and label, or the Ring-0 cabinets) |
+| `zen_admintools_cabinetadmin` | 4.10.0 | No | Inspect, restore, reset, hammer, init, repair_volumeinfo, or reset_all (every cabinet and label, or the Ring-0 cabinets) |
 | `zen_admintools_cabinetadmin_factory` | 1.x | No | Factory-stamp or repair a cabinet's VolumeInfo drawer |
 | `zen_admintools_kfc_migration_press` | 1.1.0 | No | One-time migration: seed scheduling fields into KFC drawers |
-| `zen_admintools_prompt_loader` | 46.0 | No (never exposed) | Load versioned Cortex, Directives, and Purpose (v46 = Open Door (default/latest), v45 = Open Door, v44 = Open Door). Also manages `zen_summarizer_act_whitelist`, `zen_summarizer_seed_whitelist`, and `fc_mount_callout_whitelist` via `mode=whitelist`, the FileCabinet lock via `mode=fc_acl_mode`, and the read-cert switch via `mode=seed_cert_mode` (both console only). Declares `never_expose`: it is never exposed to the agent. |
+| `zen_admintools_prompt_loader` | 50.0 | No (never exposed) | Load versioned Cortex, Directives, and Purpose (v50 = True North (default/latest), v49 and v48 = True North; v46 retired). Also manages `zen_summarizer_act_whitelist`, `zen_summarizer_seed_whitelist`, and `fc_mount_callout_whitelist` via `mode=whitelist`, the FileCabinet lock via `mode=fc_acl_mode`, and the read-cert switch via `mode=seed_cert_mode` (both console only). Declares `never_expose`: it is never exposed to the agent. |
 | `zen_admintools_run_repair` | 5.2.0 | **No** | Human-confirmed passthrough to identity `acl_migrate` (the one repair action) |
 
 > **KFC registration:** `zen_dojotools_kungfu_writer` has been removed. Use `zen_dojotools_scribe` — see `dojotools_scribe.yaml` for full documentation.
@@ -83,6 +83,12 @@ Flynn re-engages automatically: `zen_label_health` flips to `critical` → Stepg
 ### Full Nuclear Reset
 
 To completely rebuild from scratch (cabinets + labels), one call is enough: `zen_admintools_cabinetadmin` with `mode: reset_all` (default `scope: all`) wipes every cabinet and every `zen_` label, and Flynn rebuilds the install as a fresh one. Run it with `dry_run: true` first. See [reset_all](#reset_all-scope-and-dry-run) below.
+
+**After `reset_all` (scope all):**
+
+1. The wipe finishes, then Home Assistant **restarts by itself** (see below). The call's answer may never arrive, because the restart cuts the connection. The wipe has already completed.
+2. After the restart, Flynn rebuilds. It waits out its five-minute warm-up window, so expect the cabinets about five and a half minutes after boot, then the labels, the component providers and the Cortex.
+3. Then run setup and onboarding as on a fresh install. Throw the console override and re-request certs, as the wipe cleared them.
 
 ---
 
@@ -184,6 +190,8 @@ Either way it needs `confirm: true` and a live household-admin yes on every call
 `dry_run: true` answers `status: dry_run` with `targets`, `target_count`, `skipped_empty`, `labels` and `label_count`, and writes nothing. Run it first.
 
 A clear the cabinet writer refuses is not hidden: the answer is `status: partial` with a `failed` list of `{cabinet, answer}`.
+
+**It restarts Home Assistant (4.10.0).** When the wipe finishes, `restart_ha` (default `true` for `scope: all`, `false` for `scope: core`) restarts Home Assistant, because a wipe that leaves it running leaves the running system out of step with its emptied cabinets. `restart_ha: false` keeps it running. The live approval names the restart, `dry_run` answers `will_restart`, and the restart goes ahead only after the config check passes; a failed check is reported and Home Assistant is left running.
 
 The wipe also clears the console override and every cert, which live in those cabinets: throw the override from the console and re-request certs afterwards. Flynn sets the system cabinet up again as on a fresh install, so the FileCabinet lock arms and then locks once the ACL migration runs.
 
@@ -295,7 +303,7 @@ On every run, the prompt loader also stamps `meta.mounted: true` on syscab — e
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `mode` | select | `load` | `load` — stamp Purpose/Directives/Cortex into syscab. `whitelist` — manage act or seed whitelists. `fc_acl_mode` — the FileCabinet lock (see below). `lens_registry` — the one writer for household lens providers. `codex_registry` — the one writer for household finance codices (`list`/`get`/`register`/`unregister`). Runs queued, up to 25 at once. |
-| `cortex_version` | select | `latest` | `latest` or `46` = Open Door (current), `45` = Open Door, `44` = Open Door. Only used when `mode=load`. |
+| `cortex_version` | select | `latest` | `latest` or `50` = True North, `49` = True North, `48` = True North. Slot 46 is gone. `mode=versions` (read only) reports what is installed against the latest. Only used when `mode=load`. |
 | `sim_mode_allowed` | boolean | — | Stamped into `integrations_config.identity.sim_mode_allowed` only when it is unset; an existing value is never changed. Omitted, the stamp follows Flynn's `input_boolean.zenos_sim_mode_override` (Flynn also keeps the two in step on every boot). `false` fails closed on any simulated/shunted identity result until real Authentik/OIDC (SP1) is live (see `zen_dojotools_identity resolve_caller_identity`). |
 | `whitelist_type` | select | — | `mode=whitelist` only. `act` = `zen_summarizer_act_whitelist`. `seed` = `zen_summarizer_seed_whitelist`. |
 | `action_type` | select | `list` | `mode=whitelist`: `list` \| `add` \| `remove` \| `reset`. `mode=fc_acl_mode`: `status` (default) \| `audit` \| `enforce`. |
@@ -305,11 +313,11 @@ Use the `cortex_version` field to select which version to load. The three primit
 
 | Version | Codename | Notes |
 |---|---|---|
-| `46` / `latest` | Open Door | v45's text. Its `os_release` stamp carries only `cortex`, `cortex_codename` and `pressed_at`; 45 and earlier also wrote a hand-kept list of component versions that had gone stale. |
-| `45` | Open Door | v44 with one fix: the `core_tools` list names the real log viewer, `script.zen_dojotools_ha_log_viewer`. Purpose and Directives carry the same text as v44 under a v45 header. |
-| `44` | Open Door | v43 plus one clarification: Assist entity exposure is a routing switch, not an existence signal. An entity that is not exposed but is enabled in Home Assistant is still real and current through the Index and DojoTools. Its `core_tools` list names a log viewer that does not exist; v45 corrects it. |
+| `50` / `latest` | True North | Cortex 49 with one change, in the ROUTING directive: Home Assistant's own `GetLiveContext` is not used on this system. The agent is told not to call it, never to relay its advice to expose entities, never to read its error as an entity being missing, to use the index as the way this system finds things, and to say "not found" when the index returns nothing. |
+| `49` | True North | Cortex 48 plus one directive, COGNITIVE ROUTING (see the version history). |
+| `48` | True North | ROUTING is the first directive; RULE ZERO is gone. The cortex carries only what the agent steers by. |
 
-Selecting `latest` or passing no `cortex_version` loads v46. The v43 'Rule Zero' slot is retired. A load writes purpose, directives, cortex, and `os_release` to the system cabinet with a one-second pause between writes, so consecutive `set_variable` events can't overwrite each other.
+Selecting `latest` or passing no `cortex_version` loads v50. The v43 'Rule Zero' slot is retired. A load writes purpose, directives, cortex, and `os_release` to the system cabinet with a one-second pause between writes, so consecutive `set_variable` events can't overwrite each other.
 
 The response carries a `write_report`, one entry per key (`purpose`, `directives`, `cortex`, `os_release`) with `status` (`ok`/`failed`), `ts_ok`, `content_ok`, `actual`, and `expected`. A key is `ok` only if its timestamp moved and its content carries the version that was loaded. If any key failed, the overall `status` is `error`.
 
@@ -417,13 +425,24 @@ Run when a cabinet fails identity's ACL schema check (identity answers `acl_sche
 
 | Version | Change |
 |---------|--------|
+| v5.21.5 | `action_type` is described as the sub-action under a mode (for example `whitelist`: `list`, `add`, `remove`), not an alias; description only. |
+| v5.21.4 | The dependency list of each tool in this file now matches the tools it really calls (Cabinet Admin, Cabinet Admin factory, Reset Template, Reset Labels, Run Repair and the Prompt Loader). Manifest report only. |
+| v5.21.3 | `codex_registry` refuses a mode another script already claims (`mode_claimed:<case>:<key>`), except the shared housekeeping modes. |
+| v5.21.2 | The Prompt Loader reports its own script version as 50.0 in its `tool_manifest` (it still said 48.0). Report string only. |
+| v5.21.1 | `mode=versions` reads the installed Cortex however it is stored, so the check no longer answers `unreadable` for a healthy install. |
+| v5.21.0 | prompt_loader 50.0: cortex 50 (True North) is cortex 49 with the `GetLiveContext` guidance rewritten (see the version table). Slots 50, 49 and 48 (46 retired). |
+| v5.20.0 | `prompt_loader mode=seed_cert_mode` reads `seed_requirements` and `seed_components` from `cert_audit`; the `zenos_agent_parity` bundle is retired. `enforce` asks once per stock bundle that holds a missing cert: onboarding (read certs, stages `is`), background (model spend, `isc`), autonomous (emit, `ise`). Status and apply answers use `seed_certs`, `seed_missing`, `seed_asked` and `seed_asks`. |
+| v5.19.0 | cabinetadmin 4.10.0: `reset_all` restarts Home Assistant when it finishes (`restart_ha`, `will_restart`). See [reset_all](#reset_all-scope-and-dry-run). |
+| v5.18.0 | prompt_loader `mode=versions`, read only: the latest bundled Cortex version and codename, the supported slots, and how the installed Cortex compares (`current`, `behind`, `ahead`, `missing`, `unreadable` or `inconsistent`). Flynn's [automatic Cortex upgrades](zen_flynn_readme.md#cortex-currency) use it. |
+| v5.17.0 | prompt_loader 49.0: cortex 49 (True North) is cortex 48 plus one directive, COGNITIVE ROUTING: Index to discover, specialists for facts, the Ninja and Kata for context, Oracle for bounded judgments, `compose` before inventing, a direct request to the owning tool, a recurring need proposed as a parked Scribe component and enabled only when asked and approved, missing evidence reported and never invented. Slots 46, 48 and 49 (45 retired). |
+| v5.16.0 | prompt_loader 48.0: cortex 48 (True North). ROUTING is the first directive (RULE ZERO is gone): the specialist first, help for a capability you don't recognize, a miss on the native side doesn't mean the thing doesn't exist, a denial ends the action on every route, and a clean return from a tool is not proof the action happened. The cortex carries only what she steers by. `latest` = 48; slot 44 retired (slots 45, 46, 48). |
 | v5.15.1 | An unset `sim_mode_allowed` is stamped on by default; only an explicit off on `input_boolean.zenos_sim_mode_override` stamps false. Intentional: if the switch goes missing, the system fails secure. |
 | v5.15.0 | Help is the default. `prompt_loader`: a bare call or `mode=help` answers help and writes nothing; the load runs only for `mode=load`, and an unknown mode is refused (it used to fall through to the load and re-stamp every prompt slot). `reset_template`, `reset_labels`, `cabinetadmin_factory` and `run_repair` answer `mode=help` like a bare call. |
 | v5.14.0 | prompt_loader 46.0: cortex 46 (Open Door), the same text as 45. `os_release` carries only `cortex`, `cortex_codename` and `pressed_at`. `latest` = 46; slot 43 retired (slots 44, 45, 46). |
 | v5.13.0 | prompt_loader 45.7: the `seed_cert_mode` enforce parity ask uses stages `ise`. |
 | v5.12.0 | prompt_loader 45.6 declares `mcp_exposed=false` and `never_expose`: it holds the lock switches and the cortex. Anything that exposes entities must refuse it. |
 | v5.11.0 | prompt_loader 45.5: switching `seed_cert_mode` to enforce stamps the katas of summaries whose read cert is missing, so their data leaves the prompt at once. |
-| v5.10.0 | prompt_loader 45.4: `mode=seed_cert_mode` (`status`, `audit`, `enforce`; console only). `status` lists the parity certs still missing; `enforce` asks for parity once. See [Read certs and parity](../getting_started/security_certification_manual.md#66-read-certs-and-parity). |
+| v5.10.0 | prompt_loader 45.4: `mode=seed_cert_mode` (`status`, `audit`, `enforce`; console only). `status` lists the parity certs still missing; `enforce` asks for parity once (retired in v5.20.0). See [Read certs](../getting_started/security_certification_manual.md#66-read-certs-and-seed-requirements). |
 | v5.9.0 | reset_template 5.2.0: `kfc_template` schema 1.5.0 (existing installs re-press it). Its notes give the KF6 rules: `meta.requires` is enforced on the responsible agent with stage `s`, and `suggested_act_event` needs the emit-stage cert. |
 | v5.8.0 | cabinetadmin 4.9.0: `reset_all` takes `scope` (`all`, the default: every cabinet and every `zen_` label; `core`: the Ring-0 cabinets) and `dry_run`; `scope: all` also needs the label delete cert; a refused clear is reported (`partial`). reset_labels 1.1.0: the label delete cert at level 2 and a live ack on every call. |
 | v5.7.0 | prompt_loader 45.3: `mode=fc_acl_mode`, the console-only FileCabinet lock switch. |

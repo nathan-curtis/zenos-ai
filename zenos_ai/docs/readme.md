@@ -1,6 +1,6 @@
 # 📘 **ZenOS-AI Documentation Hub**
 
-> **Current stable:** 2026.11.2 'This Is Spinal Tap' | **Previous:** 2026.11.1 'This Is Spinal Tap' | **Legacy line:** 2026.9.1 'Steel Magnolia' and 2026.8.1 'Chef' | **License:** MIT
+> **Current stable:** 2026.12.0 'Home Alone' | **Previous:** 2026.11.2 'This Is Spinal Tap' | **Legacy line:** 2026.9.1 'Steel Magnolia' and 2026.8.1 'Chef' | **License:** MIT
 >
 > *Public releases follow Home Assistant's `YYYY.M.patch` convention: `2026.11.0` is the November release. A new month resets to `.0`.*
 
@@ -14,6 +14,7 @@
 
 | Release | Notes |
 |---|---|
+| 2026.12.0 'Home Alone' | [Release notes](releases/home_alone.md) · [Read this before upgrading](releases/home_alone.md#read-this-before-upgrading) |
 | 2026.11.0 'This Is Spinal Tap' | [Release notes](releases/spinal_tap.md) · [Read this before upgrading](releases/spinal_tap.md#read-this-before-upgrading) |
 | 2026.10 'Tron' (10.0, 10.1, 10.2) | [Release notes](releases/tron.md) |
 | 2026.9 'Steel Magnolia' (9.0, 9.1) | [Release notes](releases/steel_magnolia.md) |
@@ -96,6 +97,8 @@ Reference docs for every major ZenOS-AI tool. Each covers modes, discovery, para
 * [`components/room_manager_v3_reflex.md`](components/room_manager_v3_reflex.md) — Room Manager v3 & REFLEX: per-room state cascade, wasp-hold, entertaining/guest hold, asleep window, REFLEX event bus
 * [`plugins/emporia_vue_codex.md`](plugins/emporia_vue_codex.md) — Plant Codex: Emporia Vue circuit-level energy monitoring
 * [`plugins/eg4_web_monitor_codex.md`](plugins/eg4_web_monitor_codex.md) — Plant Codex: EG4 Web Monitor solar/battery monitoring
+* [`plugins/plant_water_codex.md`](plugins/plant_water_codex.md) — Plant Codex: water (leaks, shutoffs, flow, softener, sump), the `water` component
+* [`plugins/plant_electrical_codex.md`](plugins/plant_electrical_codex.md) — Plant Codex: electrical (panel, circuits, load), the `electrical` component
 * [`plugins/span_panel_codex.md`](plugins/span_panel_codex.md) — Plant Codex: SPAN Panel circuit-level energy monitoring
 * [`components/plant_manager.md`](components/plant_manager.md) — Plant Manager: electric, water, gas, HVAC, mechanical, circuits, managed, validate, label_suggest (SPAN/Emporia circuit labeling)
 * [`components/media_manager.md`](components/media_manager.md) — Media Manager (NyxMau5): whole-home discovery, source management, intent routing
@@ -246,6 +249,9 @@ Includes:
 * [`zen_dojotools_todo_readme.md`](scripts/zen_dojotools_todo_readme.md) — Todo: HA todo + MS365 tasks, bulk complete, discoverability
 * [`zen_dojotools_calendar_readme.md`](scripts/zen_dojotools_calendar_readme.md) — Calendar: full CRUD, MS365 native APIs, label-targeted reads, wildcard discovery
 * [`zen_dojotools_utilities_readme.md`](scripts/zen_dojotools_utilities_readme.md) — Utilities: calculator, dice roller, announce, wait, canonical HA domain tools (select/boolean/number/text/climate/water_heater/datetime/zones/timekeeper)
+* [`zen_dojotools_climate_readme.md`](scripts/zen_dojotools_climate_readme.md) — Climate: GET+SET for climate and fan entities, topology context, `zenos.actuation.climate_control` gate
+* [`zen_dojotools_oracle_readme.md`](scripts/zen_dojotools_oracle_readme.md) — Oracle (KF6.5 prototype, off by default): typed judgments through `ai_task.evaluate`, host templates and advisory `ask`; it never acts
+* [`zen_dojotools_weather_readme.md`](scripts/zen_dojotools_weather_readme.md) — Weather: current conditions and forecast with a locked schema, flags for rain, snow, freeze, heat, wind and storm, scored summary, `zenos.weather.read`
 * [`zen_dojotools_office_readme.md`](scripts/zen_dojotools_office_readme.md)
 * [`zen_dojotools_event_emitter_readme.md`](scripts/zen_dojotools_event_emitter_readme.md)
 * [`readme.md`](scripts/readme.md) – Overview

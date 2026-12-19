@@ -1,8 +1,8 @@
 # OOBE — Out-of-Box Experience
 
-> **Version:** 2026.11.1 | **Last Updated:** Nov 2026
+> **Version:** 2026.12.0 | **Last Updated:** Dec 2026
 
-> **2026.11.1 (OOBE 5.5.0 to 5.5.2): one ask.** `mode=run` asks once, at the start, for the `zenos_agent_onboarding` bundle: the backstage pass and basic certs, steward at level 1, and the parity certs, behind one live acknowledgement. The setup steps then run through the gated tools with no exemption. A component's own certs (the vacuum, the spa, the printer) are asked for when you turn that component on, not here. `complete` writes its done flag last, so done means the pass and parity are really in place. A household with no phone to approve on uses the console override in the [Install Guide](install.md).
+> **2026.11.1 (OOBE 5.5.0 to 5.5.2): one ask.** `mode=run` asks once, at the start, for the `zenos_agent_onboarding` bundle: the backstage pass, the Basic certs and the Steward certs at level 1 (37 in all, including the read certs the background summaries need), behind one live acknowledgement. The setup steps then run through the gated tools with no exemption. A component's own certs (the vacuum, the spa, the printer) are asked for when you turn that component on, not here. `complete` writes its done flag last, so done means the pass and the read certs are really in place. A household with no phone to approve on uses the console override in the [Install Guide](install.md).
 
 *First-boot onboarding protocol for ZenOS-AI*
 
@@ -44,7 +44,7 @@ flowchart TD
 
 Flynn manages OOBE detection automatically at boot (Gate 3.5). There are two entry paths.
 
-**First, you approve your agent.** Before any setup step, `zen_flynn_oobe mode=run` asks you to approve the agent: one push to your phone for the `zenos_agent_basic` bundle, which carries `zenos.agent.basic`, the agent's backstage pass. Until you say yes, the setup steps' tools refuse the agent, and `run` answers `approval_required` and nothing else. The push goes to `notify.admin_devices` ([Install Step 3.5](install.md#step-35--set-up-your-mobile-notification-path)). If it can't reach you, use the console override ([If no push can reach you](install.md#if-no-push-can-reach-you)). An agent that finished onboarding but was never approved gets one "waiting for approval" notice from Flynn, and answers as itself in the meantime.
+**First, you approve your agent.** Before any setup step, `zen_flynn_oobe mode=run` asks you to approve the agent: one push to your phone for the `zenos_agent_onboarding` bundle (the Basic and Steward certs, 37 in all), which carries `zenos.agent.basic`, the agent's backstage pass. If Flynn can't read the bundle, it asks for `zenos_agent_basic` alone. Until you say yes, the setup steps' tools refuse the agent, and `run` answers `approval_required` and nothing else. The push goes to `notify.admin_devices` ([Install Step 3.5](install.md#step-35--set-up-your-mobile-notification-path)). If it can't reach you, use the console override ([If no push can reach you](install.md#if-no-push-can-reach-you)). An agent that finished onboarding but was never approved gets one "waiting for approval" notice from Flynn, and answers as itself in the meantime.
 
 **Path 1 — Conversational (recommended)**
 
@@ -78,7 +78,7 @@ The AI:
 1. **Deploys the Room Manager KFC** — `zen_dojotools_room_manager mode=setup confirm_action=true` (one-time, safe to re-run)
 2. **Discovers existing HA areas** — queries the compact index and `mode=list` to see which areas are already RM-registered
 3. **Presents the list** — confirms what it found, asks what's missing or in the wrong place
-4. **Creates missing rooms** — for areas not yet in HA, calls `mode=area_create area_name='Room Name'` — creates the HA area, applies the `room_layout` label, and initializes topology in one call
+4. **Creates missing rooms** — for areas not yet in HA, calls `mode=area_create area_name_new='Room Name'` — creates the HA area, applies the `room_layout` label, and initializes topology in one call
 5. **Registers each room** — `mode=set area=X description='...'` — auto-applies `room_layout`; no separate label step needed
 6. **Links adjacency** — for each room, asks what it connects to directly; calls `mode=link area=X area_b=Y portal_type=door|archway|passage` — `adjacent[]` is derived automatically from portals, never built by hand
 7. **Maps exterior exits** — doors/windows to outside get `exterior: true exit: true`; emergency exits get `emerg_exit: true`
@@ -195,9 +195,9 @@ The script itself is not a general-purpose dojotool — it is surfaced only thro
 
 | Mode | What It Does |
 |---|---|
-| `run` | Asks you to approve the agent (the `zenos_agent_basic` bundle, one live ack) when it doesn't hold `zenos.agent.basic` yet, then returns the full onboarding protocol. Declined or timed out: `approval_required`, and no protocol |
+| `run` | Asks you to approve the agent (the `zenos_agent_onboarding` bundle, one live ack) when it doesn't hold `zenos.agent.basic` yet, then returns the full onboarding protocol. Declined or timed out: `approval_required`, and no protocol |
 | `status` | Reports current OOBE state (complete flag, persona name, pending status), `badge_held`, and whether admission is granted or pending |
-| `complete` | Writes the `_oobe_complete` flag to the AI user cabinet. If the badge is still missing, it asks for the bundle, then the badge alone. Still missing after that: `admission_pending`, with `next_step` pointing at `run`. Declining doesn't undo completion |
+| `complete` | Writes the `_oobe_complete` flag to the AI user cabinet. If the badge is still missing, it asks for the bundle, then the badge alone. Still missing after that: `admission_pending`, with `next_step` pointing at `run`. Declining doesn't undo completion. On a fresh install, the first completion switches the read-cert gate to enforce and asks once for each stock bundle that holds a missing cert (in practice the background bundle, for model spend). See the [certification manual](security_certification_manual.md#66-read-certs-and-seed-requirements) |
 
 ### Status response
 
@@ -207,6 +207,8 @@ The script itself is not a general-purpose dojotool — it is surfaced only thro
   "mode": "status",
   "oobe_complete": false,
   "oobe_pending": true,
+  "badge_held": false,
+  "admission": "pending",
   "persona_name": "your AI",
   "ai_cabinet": "sensor.zenos_default_ai_user_cabinet"
 }
@@ -232,7 +234,7 @@ The protocol enforces these constraints on the AI's behavior:
 
 To re-run OOBE on an existing install:
 
-1. Delete the `_oobe_complete` drawer from the AI user cabinet via `zen_dojotools_filecabinet` (`mode: delete`, `key: _oobe_complete`)
+1. Delete the `_oobe_complete` drawer from the AI user cabinet via `zen_dojotools_filecabinet` (`mode: delete`, `path: _oobe_complete`, `volume_entity_id` set to the AI user cabinet)
 2. Restart HA — Flynn Gate 3.5 will detect the missing flag and re-enter the OOBE flow
 
 Or call `zen_flynn_oobe` with `mode: complete` to re-stamp the flag after manual edits without re-running the full protocol.

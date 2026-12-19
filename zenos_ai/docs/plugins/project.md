@@ -4,6 +4,8 @@
 **Package:** `packages/zenos_ai/plugins/project/project.yaml`  
 **Primary script:** `zen_dojotools_project`
 
+> **Status: not shipped.** The Project plugin package (`packages/zenos_ai/plugins/project/project.yaml`) was removed from the release in 2026.7.0 and is not in 2026.12.0. The `zen_dojotools_project` script does not exist in a current install. This page is a design spec for a possible future component and is not implemented.
+
 ---
 
 ## Overview

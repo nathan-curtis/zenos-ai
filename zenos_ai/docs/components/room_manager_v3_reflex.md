@@ -94,40 +94,46 @@ never requires touching either file.
    declaration** — it's a template `select`, not an `input_select` helper
    like the legacy `room_control` it replaced (see §22 "Full Disconnect"
    for why the swap happened). Its state comes from the household
-   cabinet, not from HA's own entity storage — picking an option doesn't
-   set the state directly, it fires an event and the dispatch script
-   does the actual write, so validation (e.g. Hold's restricted exit
-   list) lives in exactly one place instead of being duplicated wherever
-   something wants to change a room's control value:
+   cabinet (found by its `Zen Household Cabinet` label), not from HA's own
+   entity storage, and picking an option doesn't set the state directly: it
+   calls `room_control_set`, which does the write. The `template:` item has
+   its own trigger, so the select re-reads whenever the household cabinet
+   changes or Home Assistant starts. The options list is where the "Hold can
+   only exit to these five values" rule is enforced: while the current value
+   is `Hold` the select offers only Hold, Auto, Vacant, Paused and Asleep.
+   `room_control_set` itself only checks that the value is one of the nine
+   valid states:
    ```yaml
    template:
-     - select:
-         - name: "<Room> Control Manager"
-           unique_id: <room>_control_manager_cab
-           options:
-             - Auto
-             - Vacant
-             - Occupied
-             - Engaged
-             - Asleep
-             - Hold
-             - Paused
-             - Automation
-             - Cleaning
+     - trigger:
+         - trigger: state
+           entity_id: sensor.zenos_default_household_cabinet
+         - trigger: homeassistant
+           event: start
+       select:
+         - name: "<Room Title> Control Manager"
+           unique_id: <room>_control_manager_cab_select
+           icon: mdi:tune
            state: >-
              {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
-             {%- set hh = (label_entities('Zen Household Cabinet') | select('match', 'sensor\\.') | list | first) | default('', true) -%}
-             {%- set drawer = CABS.cabinet_drawer_value_mounted(hh, 'room_control_manager', {}) | from_json({}) -%}
-             {{ drawer.get('<room>', 'Auto') }}
+             {%- set _hh = label_entities('Zen Household Cabinet') | select('match', 'sensor\\.') | list | first | default('', true) -%}
+             {{ CABS.cabinet_drawer_value_mounted(_hh, 'room_control/<room>', 'Auto') | from_json if _hh != '' else 'Auto' }}
+           options: >-
+             {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+             {%- set _hh = label_entities('Zen Household Cabinet') | select('match', 'sensor\\.') | list | first | default('', true) -%}
+             {%- set _rcm_cur = CABS.cabinet_drawer_value_mounted(_hh, 'room_control/<room>', 'Auto') | from_json if _hh != '' else 'Auto' -%}
+             {%- if _rcm_cur == 'Hold' -%}
+               {{ ['Hold', 'Auto', 'Vacant', 'Paused', 'Asleep'] }}
+             {%- else -%}
+               {{ ['Auto', 'Vacant', 'Occupied', 'Engaged', 'Asleep', 'Hold', 'Paused', 'Automation', 'Cleaning'] }}
+             {%- endif -%}
            select_option:
-             - event: zen_event
-               event_data:
-                 event:
-                   kind: room_control_request
-                   metadata:
-                     room: <room>
-                     requested: "{{ option }}"
-                     source: manual
+             - action: script.zen_dojotools_room_manager
+               data:
+                 mode: room_control_set
+                 area: <room>
+                 room_control_state: "{{ option }}"
+                 caller_token: "<room>_control_manager_select"
    ```
    Then tag the entity itself with two labels: `room_control_manager` and
    the room's own label (same as everything else in this system). The
@@ -148,24 +154,28 @@ never requires touching either file.
    sequenceDiagram
        participant You as Human / AI
        participant Select as select.<room>_control_manager
-       participant Bus as zen_event bus
-       participant Dispatch as zen_room_manager_dispatch
-       participant Cabinet as Household Cabinet<br/>drawer: room_control_manager
+       participant RM as zen_dojotools_room_manager<br/>mode=room_control_set
+       participant Cabinet as Household Cabinet<br/>key: room_control/<area>
        participant Sensor as sensor.<room>_state
 
        You->>Select: pick "Asleep"
-       Select->>Bus: fire zen_event<br/>kind=room_control_request<br/>{room, requested: Asleep}
-       Bus->>Dispatch: reflex_event trigger
-       Dispatch->>Dispatch: validate against allowed<br/>exits for current value
-       Dispatch->>Cabinet: upsert {<room>: Asleep}
-       Cabinet-->>Select: state: template re-reads drawer
-       Select-->>Sensor: states(room_control_manager select) = Asleep
+       Select->>RM: select_option calls room_control_set<br/>{area, room_control_state}
+       RM->>RM: validate the value, check the cert,<br/>live ack to clear Paused
+       RM->>Cabinet: write the room's own key
+       RM->>Sensor: zen_room_refresh {room}
        Sensor-->>Sensor: manual override tier wins,<br/>state = asleep
    ```
    The select never writes its own state — it only ever asks. Everything
-   that actually changes state goes through the dispatch script, which
-   is what keeps the "Hold can only exit to these five values" rule
-   (Architecture §25.7) enforced in one place instead of every caller having to know it.
+   that actually changes state goes through
+   `zen_dojotools_room_manager mode=room_control_set`, the one choke point.
+   It validates the value, and it requires `zenos.room.behavior_control` for
+   every write of a value other than Paused. Clearing a room out of Paused
+   additionally needs a live acknowledgement and `zenos.room.control_override`;
+   both are required. It writes the room's own `room_control/<area>` key (a
+   per-room key, so two writes never race over one shared drawer) and then
+   fires `zen_room_refresh` so the sensor recomputes at once. The older
+   path, a `zen_event` of kind `room_control_request` handled by the dispatch
+   automation, is no longer what shipped room files use.
 
 2. **Deploy the state sensor** via the shared template blueprint:
    ```yaml
@@ -179,18 +189,25 @@ never requires touching either file.
            trigger_entities:
              - <every entity this room's cascade reads — see below>
    ```
-   `trigger_entities` is the authoritative live-reactivity list — anything
-   tagged for this room but missing from here will not cause the sensor to
-   re-evaluate when it changes. Include every signal entity, every timer,
-   every latch, the `room_control_manager` select, and every duration
-   input_number you declared in step 1.
+   Signals of the covered classes (`motion`, `occupied`, `bed_occupancy`,
+   `engaged`, `wasp_door`, `window`, `garage_door` and window coverings) are
+   matched automatically: the sensor has purpose triggers scoped by the
+   room's own label, so they need no entry here. `trigger_entities` is the
+   list for everything else, and a class outside the covered set will not
+   cause the sensor to re-evaluate unless it is listed: `asleep`,
+   `asleep_hold`, `hold`, the latches, `hvac_vent`, `vent_temperature`,
+   `zone_presence`, the room timer, the control select, `entertaining_hold`,
+   `guest_hold`, `autosleep_schedule`, and every duration input_number you
+   declared in step 1. (Home Assistant's state trigger cannot take a label,
+   which is why those still need a literal list.) `zen_dojotools_room_manager
+   mode=trigger_audit` shows which is which for a room.
 
 3. **Apply labels.** This is the entire "configuration" surface:
 
 | Label | Applied to | Effect |
 |---|---|---|
 | `<room>` (matches area_id) | The state sensor + every helper | Ties everything to this room. Auto-applied to the sensor by `self_label_resync` on next resync; helpers need it too. |
-| `zen_room_state` | The state sensor | Marks it as the room's authoritative state sensor — auto-applied by `self_label_resync`, don't apply by hand unless bootstrapping a room whose sensor name doesn't match either naming convention. |
+| `zen_room_state` | The state sensor | Marks it as the room's authoritative state sensor — auto-applied by `self_label_resync`, which finds each live sensor by its `room_state_room` attribute, whatever it's named. It also takes the label back from a dead leftover: an unavailable entity with no `room_state_room` whose room has a live sensor (only that label; room labels and registry rows stay). |
 | `motion` | Motion binary_sensor(s) | Drives `occupied`; motion *edges* also drive nightlight while asleep |
 | `occupied` | Presence binary_sensor(s) | Drives `occupied` |
 | `engaged` | media_player(s), monitored docks | Drives `engaged` on start; on stop, arms the shared timer's engaged→occupied decay |
@@ -224,7 +241,7 @@ never requires touching either file.
 
 | Entity | Convention | Feature |
 |---|---|---|
-| `timer.<room>_tv_sleep_timer` | fixed | TV Sleep Timer |
+| `timer.<room>_tv_sleep_timer` | fixed; `self_label_resync` gives it the `tv_sleep_timer` label, which its expiry fires from | TV Sleep Timer |
 | `input_number.<room>_tv_sleep_minutes` | fixed | TV Sleep Timer duration |
 | `input_number.<room>_fan_delay_minutes` | fixed | Vent Fan on-delay |
 | `input_number.<room>_fan_min_runtime_seconds` | fixed | Vent Fan min-runtime before off |
@@ -323,6 +340,8 @@ they're not interchangeable:
   mandatory live ack described below — Paused is never casually
   breakable, regardless of which mode is used to try.
 
+**A pause never lifts itself.** Nothing in the system clears `Paused` on its own, not motion, not a refresh and not a restart. Only a person does, by setting the room to another value through the gate below.
+
 **Clearing `Paused` — the unpause gate.** Setting `Paused` is open to any
 agent, no friction (raising a safety flag never needs permission).
 Clearing a room OUT of Paused (via either mode above) always requires a
@@ -355,9 +374,10 @@ whole-home rollup) and both advisory-only — neither ever auto-applies
 anything, `confirm_action` has no effect on either:
 
 **`trigger_audit`** — per-class `tagged_wired` vs `tagged_gap`. Separates
-classes covered by a purpose-trigger platform (motion/door/lock/media/
-window/garage_door/cover — matched automatically via `target: label_id`,
-no explicit listing needed) from classes that still require the entity to
+classes covered by a purpose-trigger platform (motion, occupied,
+bed_occupancy, engaged, wasp_door, window, garage_door and window
+coverings — matched automatically via `target: label_id`, no explicit
+listing needed) from classes that still require the entity to
 be listed in `trigger_entities` by hand for the sensor to react to it.
 
 **`coverage_map`** — the unified room-readiness view: `label_discover`'s
@@ -393,6 +413,12 @@ daypart filter if nothing matches with it applied.
 scene always wins over the fallback. `vacant`/`asleep`/`paused`/`automation`
 never inherit.
 
+**When it fires.** The room-state blueprint publishes the `room_state_changed` event itself, only on a real transition (the public event emitter refuses that kind, so nothing else can fire it). On that event the dispatch automation runs the scene call first, ahead of hold-release, the parent and child cascades and the occupancy mirror, which still run after it in the same run. There is no wait before the call: the first eligible request fires at once, and the fade rides on the scene call itself.
+
+**The two-second gate.** Lights' `reflex_sync` and `nightlight_scene_sync` deny a scene call when any of the room's REFLEX scenes was activated less than 2 seconds ago. The answer is `gated: true` with the elapsed time; at exactly 2 seconds, later, or with no earlier activation, the call fires, and every fire reports `gate_elapsed_s`. The gate is stateless (nothing is written, queued or replayed, and a denial never extends the window), a dry run skips it, and a force refire through `room_control_set` meets it too. A second request inside the window does not fire. Two requests that evaluate at the same instant, before Home Assistant updates the scene's timestamp, can both fire.
+
+**A change of time of day.** When `sensor.zen_home_mode` changes between two of the dayparts above (startup and unknown or unavailable do not count), the dispatch automation re-checks each room labelled `zen_room_state`. A room that is vacant, occupied, engaged or on hold, with no manual control and not paused, gets the new daypart's scene when it differs from the old daypart's scene; rooms that are asleep, paused or under manual control are skipped, and identical fallbacks fire nothing. It runs only when REFLEX is enabled, covers at most 60 rooms, and changes no timer, override or occupancy. A dry run emits `reflex_dry_run`.
+
 **Checking the tool did this labeling correctly** (rather than tagging by
 hand): `zen_dojotools_room_manager mode=reflex_wire area=<room>` — shows
 candidate scenes already matched by name/label/area_id, the full
@@ -420,10 +446,14 @@ on `reflex_wire`'s own candidate-scan read side.
 ## Troubleshooting
 
 **"Room sensor never leaves vacant"**
-Check `trigger_entities` on the room's `room_state.yaml` blueprint call —
-if the signal entity isn't listed there, the sensor won't re-evaluate when
-it changes. A bare label retag is not enough; the entity must be in the
-trigger list.
+Check the signal's class. A covered class (`motion`, `occupied`,
+`bed_occupancy`, `engaged`, `wasp_door`, `window`, `garage_door`, window
+coverings) needs only its class label and the room's own label; the sensor
+reacts through its purpose triggers. Any other class also has to be listed in
+`trigger_entities` on the room's `room_state.yaml` blueprint call, because a
+label alone can't wake the sensor for it. Run
+`zen_dojotools_room_manager mode=trigger_audit area=<room>` to see
+`tagged_wired` against `tagged_gap` per class.
 
 **"Room control resets itself after I set it to Automation"**
 That's `control_burnout` doing its job — a burnout timer tagged for this
@@ -437,12 +467,10 @@ not `input_number.<room>_delay_minutes` or similar. These are existence
 checks, not fuzzy matches; a typo is a silent no-op, not an error.
 
 **"New room's sensor isn't picking up its `zen_room_state` label"**
-Its friendly name must resolve to one of exactly two live entity_id
-conventions: `sensor.<room>_state` or `sensor.<room>_room_state`. If the
-sensor was deployed with a friendly_name that produces neither (an unusual
-slug collision), self-label won't find it — tag `zen_room_state` + the
-room's label by hand once, and it will be maintained (shunted, not
-re-applied) from then on.
+`self_label_resync` finds room sensors by their `room_state_room`
+attribute (dispatcher rev 14), so the entity_id doesn't matter. The sensor
+must be live and carry `room_state_room`; a sensor from an older template
+without that attribute isn't found. Run a resync after deploying it.
 
 **"How do I check if REFLEX is actually acting on state changes, without risking a wrong scene firing"**
 Set both `reflex_enable` AND `reflex_dry_run` on (via the labeled switch

@@ -1,7 +1,7 @@
 # ZenOS Plant Codex — Emporia Vue
 
 **Integration:** [`magico13/ha-emporia-vue`](https://github.com/magico13/ha-emporia-vue) (HACS custom component)
-**Consumes into:** `zen_dojotools_plant` (Plant Manager) — label-first discovery, no new code required
+**Consumes into:** `zen_dojotools_plant` (Plant Manager) — label-first discovery, no new code required. Since 2026.12.0 the electrical modes (`electric`, `circuits`, `circuit_draw`) run in the [Plant Electrical Codex](plant_electrical_codex.md) (`zen_codex_plant_electrical`), which Plant dispatches to; without it they answer `not_configured`.
 **Status:** First Plant Codex — reference for wiring any panel-level energy monitor into Plant Manager's existing waterfall
 
 ---

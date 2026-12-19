@@ -1,4 +1,26 @@
-# Zen DojoTools Manifest — v6.18.0 (ZenOS-AI 2026.11.1)
+# Zen DojoTools Manifest — v6.29.4 (ZenOS-AI 2026.12.0)
+
+> **2026.12.0 (6.25.0 to 6.29.0): certificate bundles.** `cert_audit` derives `zenos_agent_basic`, `zenos_agent_steward` and `zenos_agent_advanced` from one approved per-member policy (`bundle_policy` in `zen_identity.jinja`) instead of from bundle tags, and `zenos_agent_onboarding` is Basic plus Steward. The parity bundle is retired: `cert_audit` and the saved index return `seed_requirements` (the certs the enabled summaries, acts and model spend need, a computed list nothing grants) and `seed_components` (summary to cert and level), and the asks go through the stock bundles. The answer also names the standard bundles (`bundles_standard`, never the household's custom ones). The saved cert index keeps each cert's allowed stages (`cert_st`), declared maximum level (`cert_max`), the catalog entry of certs declared by Persona Editor and CertAdmin (`catalog_excluded`) and each bundle's member list (`bundle_members`), so readiness, maintenance and delegated bundle edits work from the index without a full scan.
+
+> **2026.12.0 (6.24.0):** each `component_certs` row now carries two separate answers beside the existing `status` and `counts`, which are unchanged. `authority` says what the certs allow: `ok`, `blocks_run` (a stage s cert is missing), `blocks_act` (a stage e cert is missing, so the act is refused) or `audit_gap` (a cert missing only for the audit), with the missing certs. `operational` says what the component is doing: its `state` (`ok`, `off`, `cache`, `never_fires`, `act_broken`), whether it is enabled, its role, whether its triggers are `registered`, `partly_unregistered`, `unregistered` or `registry_unknown`, how its seed is declared (`declared`, `legacy_index` or `none`), and its freshness (`observed` with the age of its last run in minutes, or `unknown`). A component that is off no longer hides a missing cert, and a cert gap no longer hides that a component is off. Nothing is written.
+
+> **2026.12.0 (6.23.0):** the modes and flags that write now check who is calling. `publish`, `bootstrap_stacks`, `bootstrap_kfc`, `health_refresh` and `autotag`, and `repair` with `confirm`, `label_audit` with `auto_create` and `confirm`, and `all` with `force_refresh`, run without a check only when no user started the call (boot, the daily and reload automations, Flynn). A call a user started needs the existing `zenos.system.cabinet_admin` cert (level 1); there is no new cert, and a refused write has changed nothing. Every read stays open: the listings, the audits, `cert_audit`'s derived catalog (a cache), `act_directory`, `display_templates`, `component_certs`, `toolmap`, `mcp_sync` and the help modes.
+
+> **2026.12.0 (6.21.0 to 6.22.1):** new read mode `display_templates` lists the household Display templates that registered KFC providers declare (id, owner, audience, scope, the fields each needs), without binding or writing. `host=` is an exact KFC component key, `display_template=` narrows one host to one template, and `offset=next_offset` continues a long list.
+
+> **2026.12.0 (6.20.6):** `cert_audit`'s derived `zenos_agent_parity` bundle (retired in 6.29.0) now includes the three model-spend certs. The stock bundle `zenos_agent_background` is tagged on the certs themselves, so `cert_audit` needs no change for it.
+
+> **2026.12.0 (6.20.5):** `bootstrap_kfc` creates the `zen_kfc_provider` label when it doesn't exist, with no cert. A reset or a new install has none, and `bootstrap_kfc` only tagged providers when the label was already there, so it tagged nothing and answered `label_missing`.
+
+> **2026.12.0 (6.20.1 to 6.20.4):** `bootstrap_kfc` stores a component's `disposition_policy` (see [the Dispatcher](zen_dojotools_dispatcher_readme.md#disposition-policy)). `act_directory` no longer over-advertises: a shared implementation label (`dojotools`, `zen_kfc_provider`, `tools`, `zen`) never makes an act apply, and an area or device anchor matches no act.
+
+> **2026.12.0 (6.20.0):** new read mode `act_directory` lists the acts the house can be asked to take, and a full `cert_audit` now also saves which tools declare an act. See [`act_directory`](#act_directory).
+
+> **2026.12.0 (6.19.2):** `structure` counts the lens providers it returns; an unreadable registry gives no count and status `partial`.
+
+> **2026.12.0 (6.19.0, 6.19.1):** `cert_audit` takes `scan_tools=` to read only the named tools, and a full audit saves which tools declare each cert and bundle. `bootstrap_kfc` keeps a component's declared `staleness_minutes` on its mounted drawer.
+
+> **2026.12.0 (6.18.1):** `bootstrap_kfc` scans only provider scripts that exist. A removed provider's orphaned registry entry kept its label, and the call to it ended the bootstrap.
 
 > **2026.11.1 (6.17.0, 6.18.0):** `cert_audit` derives the `zenos_agent_onboarding` bundle (basic, steward and parity), the one common set Flynn's OOBE asks for first. `bootstrap_kfc` compares a tool's declared seed with the stored mount's and rewrites the mount when it changed, so a corrected seed reaches an existing install.
 
@@ -62,9 +84,12 @@ The `mode` field routes the broker to the appropriate subsystem. Default is `cab
 | `bootstrap_kfc` | Auto-registers KFC self-declaring tools. Calls `kfc_manifest` on each provider, writes live drawer mounts into the dojo cabinet, including each component's declared `pipeline_tier` (default `keeper`). A changed tier, or a changed `meta.requires` (6.9.0), triggers a rewrite; only `requires` is compared in `meta`, so a component disabled through Scribe stays disabled. Finds providers by the `zen_kfc_provider` label or by a `tool_manifest` that declares `kfc_manifest` (via Toolscan), tags any that lack the label, and registers the union; the result reports `labeled_now` and `label_missing`. Fires on `homeassistant_start` + daily `00:01`. See [Building a KFC — KF6](../kung_fu/building_a_kfc.md#kf6-two-ways-in-one-contract). |
 | `health_refresh` | Runs a full per-tool compliance scan and caches the result to the `_health_report` cabinet drawer. `mode=health` reads this cache first, falling back to a live check only if the cache is absent. |
 | `domains` | Live tool/domain/peers graph — which tool owns which domain and what else shares that domain. |
+| `toolmap` | The declared dependency graph of the tools: one node per tool with a rollup (`green`, `degraded`, `self_contained` or `unknown`) and one edge per declared dependency. Read. See [`mode=toolmap`](#modetoolmap--the-dependency-map). |
 | `audit_help` | Scans every discovered `zen_*` tool against the help standard (reference: `dojotools_locks.yaml`). Compliant requires **both** `mode=help` returning `{status: help, message: <non-empty string>}` (envelope-aware — unwraps `.result`; `zen_dojotools_index`'s composite help is a documented passthru exception) **and** `mode=tool_manifest` returning a complete manifest (`tool`, `version`, `display_name`, `required_labels`, `health`). `gap_detail` reports `[tool, help_ok, manifest_ok]` so you can see which half failed. Internal-only `zen_sutra_*`/`zen_stack_*`/`zen_codex_*` tools aren't agent-callable (each is fronted by a compliant `zen_dojotools_*` host), so they're skipped without live calls and reported under `exempt`/`exempt_tools`, never `gap`/`gap_tools` — a fully compliant page reports `gap: 0`. Paged via `page`/`page_size`. |
 | `label_audit` | Read-only gap scan: calls `tool_manifest` on every discovered `zen_*` tool, aggregates `missing_required_labels`/`missing_optional_labels` (`include_optional` default `true`). Reports gaps, creates nothing. Scans the full tool roster including `admintools` (see below). |
 | `cert_audit` (`my_certs` included) | Same fan-out shape as `label_audit`, for KFC certifications instead of labels — calls `tool_manifest` on every discovered tool (full roster including `admintools`) and aggregates whatever each one self-declares in its own `certs_required` field into `catalog: {cert_name: {declared_by: [tools], display_name, description, detail, max_level, gates, live_ack_required_for, grant_via}}`. `description` is the short plain line the approval prompt shows; `detail` is the long form. A short-form entry (`{cert, level, modes}`) is filled in with its gates, description and `max_level`. `exclude=` adds tools to skip, which certadmin uses so a grant doesn't recurse. This is the live replacement for a hand-maintained cert catalog file — `zen_dojotools_persona_editor`'s `cert_grant`/`cert_revoke` read this to validate a cert name isn't a flat typo before the real gate (a live household-admin ack) fires. Catalog membership is a spell-check, never the security boundary — a tool can self-declare whatever it wants here; what actually validates the claim is the live ack, unchanged. `status: issues_found` plus a populated `conflicts` array is the one real authoring bug this catches without an external file to typo-check against: the same cert name declared by two or more tools with a mismatched `max_level`. A tool declaring `certs_required` needs no separate registration step anywhere else — calculated fresh on every call, nothing to keep in sync. `my_certs` cross-references the catalog against `target=`'s actual holdings — held/level/scope per cert — read through `zen_admintools_certadmin mode=cert_list`, the same path `persona_editor` uses. `target=` optional, defaults to the default AI user. One call now answers both "what cert types exist" (`catalog`) and "what do I hold" (`my_certs`); `my_certs_note` is populated if the certadmin read fails, and the response still returns `catalog` alone in that case. |
+| `act_directory` | (6.20.0) The acts the house can be asked to take, read live from each owner tool. See [`act_directory`](#act_directory). Read, no cert. |
+| `display_templates` | (6.21.0) The household Display templates registered KFC providers declare: id, owner, audience, scope, required and optional fields. `host=`, `display_template=`, `limit=` (page size, 1 to 50, default and maximum 50), `offset=` (continue with `next_offset`). Read, no cert, no binding. |
 | `repair` | Confirm-gated remediation — wraps `label_audit`'s scan, creates missing labels and syncs KFC-bound label description/icon/color. Scans the full tool roster including `admintools`. See [`mode=repair`](#moderepair--label-remediation) below. |
 | `all` | Full system manifest. Calls subsystems directly and aggregates. If `force_refresh: true`, runs `publish` first to refresh cached drawers. |
 | `tool_manifest` | Self-description. See below. |
@@ -89,6 +114,16 @@ The `mode` field routes the broker to the appropriate subsystem. Default is `cab
 | `force_labels` | `repair` | Rewrite only the named KFC label(s). Requires `force_ack`. |
 | `force_ack` | `repair` | Must be the exact literal string `yes I meant to do that` for `force`/`force_labels` to take effect — anything else silently downgrades to the safe skip-existing default. |
 | `caller_token` | all | Governance stub — echoed in response. |
+
+
+### act_directory
+
+`mode=act_directory` (6.20.0) answers "what can the house be asked to do on its own?" It reads each owner tool's `tool_manifest` `act {mode, args}` and its emit cert (stage `e`), and returns one list. Each entry has the act's id, its owner, a description, each argument (type, `required`, `set_by`, and the options the owner reports now, at most 50), the emit cert, whether the household agent holds it, whether the master switch (`input_boolean.zen_action_emission_enabled`) is on, the owner's readiness and a revision.
+
+- An act applies through its exact tool owner or an owner label that isn't generic. A shared implementation label (`dojotools`, `zen_kfc_provider`, `tools`, `zen`) never counts, and an area or device anchor matches no act, because where a tool sits isn't what an act is for.
+- `name=` narrows it to one tool. `anchor_type=tool|label|entity|device|area_id` with `anchor_ids=` (comma separated or a JSON list, at most 20) narrows it to the owners that apply.
+- Which tools declare an act comes from the index a full `cert_audit` saves (key `acts`), so run a full audit after installing a tool that declares one. [Inspect](zen_dojotools_inspect_readme.md) shows the same index as `domain_context.act_options`.
+- **Discovery only.** No model call, no provider call, no write and no grant request. An owner that isn't exposed to the agent is neither listed nor counted. Listing an act is not permission to take it: the [act emitter](zen_dojotools_act_emitter_readme.md) still decides at emission.
 
 ---
 
@@ -220,6 +255,49 @@ color: blue
 Response variable: `result` (containing `system_manifest`).
 
 ---
+
+## `mode=toolmap` — the dependency map
+
+`mode=toolmap` draws the map of which tool calls which. A tool that calls other tools lists them in its `tool_manifest` (`dependencies`, each with the tool, a `required` flag and a `uses` sentence saying what the call is for and, in most lists, what the caller loses without it). A tool with no list has not declared one; that is not proof it calls nothing. The map reads those lists and sets each edge against the health the same scan collected. It is a read and one scan: the scanner asks each tool in scope for its `tool_manifest` once, and the map adds no calls of its own.
+
+What it shows is declared, not observed: a coupling that runs over the event bus instead of a direct call is not shown, and the `zen_root_*` REST wrappers have no `tool_manifest`, so they are not nodes and carry no edges.
+
+The scan covers the scripts named `zen_dojotools_*`, `zen_admintools_*`, `zen_stack_*`, `zen_sutra_*` and `zen_codex_*`. The Manifest itself is left out of the scan (a script cannot call itself), so an edge to it reads `excluded` and never degrades a caller.
+
+| Field | Meaning |
+|---|---|
+| `target` | The tool to scope the scan to. Omit it, or pass `full=true`, for the whole system. |
+| `depth` | Hops to follow through the declared dependencies, 0 to 10. Default 1, the tool and its direct dependencies. 0 scans only the tool: it lists the tool's declared edges, but every dependency reads `missing`. |
+
+Each node carries an `operational` rollup:
+
+| Rollup | Meaning |
+|---|---|
+| `green` | The tool reports itself configured and `ok`, has at least one declared dependency, and every required dependency is `ok`, `unknown` or `excluded` in the same scan. |
+| `degraded` | The tool reports itself not configured, warned, disabled or unavailable (a tool that does not answer `tool_manifest` reads `unavailable`), or a required dependency is missing from the scan or unhealthy. `reasons` says which. |
+| `self_contained` | The tool declares no dependencies and is healthy. It is a leaf, or has not declared its calls yet. |
+| `unknown` | The tool's `tool_manifest` answers `ok` but carries no `health` block, so nothing is known either way. It is not treated as unhealthy, and an unknown dependency never degrades the tool that calls it. A tool with unknown health and a failing required dependency still reads `degraded`. |
+
+Each node also carries `tool`, `health`, `mcp_exposed`, `kfc_active`, `dependency_count`, `operational` and `reasons`. The answer adds `scanned` (the number of nodes), `scope` (the target and depth), `generated_at` and a `note`.
+
+Each edge carries `from`, `to`, `required`, `uses` and an `edge_status`: `ok`, `unhealthy`, `unknown`, `missing` (the dependency is outside the scan) or `excluded` (the dependency is the Manifest, which the scan leaves out). A scan of one tool lists dependencies outside the scan as `missing`. At `depth=0` every dependency is `missing`, so a tool with required dependencies reads `degraded` there; use it to read the declared edge list. At `depth=1` the direct dependencies are scanned, but their own dependencies are not, so a neighbour can read `degraded` for that reason alone. Read a dependency's own health from a scan that targets it. The `summary` counts the nodes in each rollup.
+
+Optional dependencies add edges but never degrade a caller: a tool that works without one and only loses a feature declares it with `required: false`. Their edge still reads `unhealthy`, `unknown` or `missing`; it just does not change the caller's rollup.
+
+A trimmed answer for `mode=toolmap target=zen_dojotools_timekeeper depth=0`: both edges read `missing` at depth 0, and the tool still reads `green` because both are optional.
+
+```yaml
+edges:
+  - {from: zen_dojotools_timekeeper, to: zen_dojotools_identity, required: false, edge_status: missing,
+     uses: "resolve_caller_identity gates timer and alarm changes; without it those changes refuse and the time reads still work."}
+  - {from: zen_dojotools_timekeeper, to: zen_sutra_ha_api, required: false, edge_status: missing,
+     uses: "Calls Home Assistant timer services through the API sutra; without it timers cannot be started or changed."}
+nodes:
+  - {tool: zen_dojotools_timekeeper, health: {configured: true, status: ok}, dependency_count: 2, operational: green, reasons: []}
+scanned: 1
+scope: "target=zen_dojotools_timekeeper depth=0"
+summary: {green: 1, degraded: 0, self_contained: 0, unknown: 0}
+```
 
 ## Cabinet Scanning (`mode=cabinets`)
 

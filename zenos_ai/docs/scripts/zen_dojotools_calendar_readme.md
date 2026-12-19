@@ -1,5 +1,7 @@
 # Zen DojoTools Calendar — v1.3.1
 
+> **2026.12.0 (tool 5.5.0):** a calendar that can't be read is never reported as empty. Reading several calendars carries on past a bad one: `status` is `success`, `partial` (some unreadable, listed in `unreadable_calendars`, each with a reason, `unavailable` or `read_failed`) or `error` with `calendar_unreadable` (none readable). `create`, `update` and `delete` on an unavailable calendar answer `calendar_unavailable` and write nothing.
+
 *HA Calendar domain CRUD. Split from `dojotools_office.yaml` (2026-05-15).*
 
 ---

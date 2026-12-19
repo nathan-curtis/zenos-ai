@@ -1,6 +1,6 @@
 # ZenOS-AI: Install Guide
 
-> **Version:** 2026.11.1 | **Last Updated:** Nov 2026
+> **Version:** 2026.12.0 | **Last Updated:** Dec 2026
 
 *What this covers: getting the ZenOS-AI files into your Home Assistant install, confirming it started up correctly, and making sure your phone can actually receive the notifications the system will depend on almost immediately. By the end, Flynn (the system's own startup checker — see [Concepts](concepts.md)) will confirm everything loaded, and you'll be ready to talk to your AI for the first time in [First Run](first_run.md).*
 
@@ -10,10 +10,11 @@
 
 ## Prerequisites
 
-- **Home Assistant** 2025.x or newer
+- **Home Assistant** 2026.8.0 or newer (the oldest release Spook 5.1 supports), and **2026.12.2 or newer is strongly recommended** for its patch. If you use Nabu Casa to reach your install from outside your home, 2026.12.2 is required.
 - **Spook Integration** Installable through HACS. [Spook Install instructions](https://spook.boo/installation/)
   > **On Home Assistant 2026.11, install Spook 5.12.0.** It's tested with ZenOS on 2026.11. Avoid 5.6.0 to 5.11.1: 5.6.0 to 5.10.0 fail to load on 2026.11, and 5.11.0 and 5.11.1 freeze a ZenOS install for 30 to 40 seconds at a time. See the ZenOS Spook advisory in the [README](../../../README.md).
   > **No Microsoft 365 Teams?** Spook will flag a ghost warning about `script.zen_dojotools_teams` referencing `sensor.homeassistant_chat` and `sensor.homeassistant_status`. These entities only exist with the M365 Teams integration. The warning is harmless — ignore it, or suppress it by assigning a `watchman_ignore` label to those entities.
+- **Newer Home Assistant for some features.** Oracle needs 2026.11 and an AI Task entity that supports evaluation. Native satellite timer lists (Timekeeper) and the `history` mode (History) need 2026.12. Everything else runs without them, and a feature that needs a newer Home Assistant answers that it isn't available.
 - **A conversation agent** configured in HA with a tool-calling capable model. Models smaller than ~8B parameters or with short context windows are not recommended — ZenOS-AI prompts are large and tool use is required.
 - **The Home Assistant Companion App**, installed on your phone and logged into this HA instance, with notification permission granted. Step 3.5 below walks through confirming this works — do it before you finish this guide, not after. As of 2026.9.0 this isn't optional infrastructure: every certification grant (locks, alarm, covers, infra, room overrides) requires a real push notification reaching a real device, with no fallback, every time.
 - SSH or filesystem access to your HA config directory
@@ -40,6 +41,8 @@ blueprints/template/zenos/room_state.yaml  →  <ha_config>/blueprints/template/
 ```
 
 If `packages/`, `custom_templates/`, or `blueprints/template/zenos/` directories don't exist in your HA config yet, create them.
+
+> **Copy the hidden folders too.** Several folders under `packages/zenos_ai/dojotools/` start with a dot (`.spa_presets`, `.autovac_presets`, `.autovac_presets_staged`, `.zenzork_loot`, `.zenzork_quests`), and so does the file `.autovac_hw_codes.yaml`. A file manager or `cp -r *` can skip them. Spa Master, Autovac and ZenZork load their presets and content from there.
 
 ---
 
@@ -99,6 +102,10 @@ Generate a token at **Profile → Security → Long-Lived Access Tokens** in you
 > paperless_ngx_token: "Token <paperless-ngx-api-token>"
 > twenty_bearer: "Bearer <twenty-crm-api-token>"
 > firefly_iii_bearer: "Bearer <firefly-iii-personal-access-token>"
+> portainer_token: "<portainer-access-token>"
+>
+> # Kitchen retailer availability (Scavio package, optional)
+> scavio_auth: "Bearer <scavio-api-key>"
 > ```
 > **Not using a plugin?** Add a dummy value anyway (`"unused"`) — HA will fail to load if the key is referenced but absent.
 >
@@ -271,8 +278,10 @@ A full restart is required for packages and templates to load. A configuration r
 
 After restart, watch the **Notifications** panel. Within a minute you should see one of:
 
-- **"ZenOS-AI: System Ready"** — all gates passed, system initialized
-- **"ZenOS-AI: Welcome — Let's name your AI"** — system initialized, OOBE pending (this is normal on first install)
+- **"ZenOS-AI: Ready — let's name your agent"**: system initialized, OOBE pending (this is normal on first install)
+- **"ZenOS-AI: Your agent is waiting for approval"**: setup is done but the agent has not been approved yet; ask it to run `zen_flynn_oobe mode=run` again
+- **"ZenOS-AI: All green — your agent is ready"** (or **"Agent is ready (settling)"** while the Monastery catches up): all gates passed
+- **"ZenOS-AI: Almost there — restart needed"**: Flynn just created the labels; restart once more
 - Nothing visible yet — check `sensor.zen_agent_health` and `sensor.zen_cabinet_health` in Developer Tools → States
 
 If you see errors in the HA logs related to missing labels or cabinets, wait for Flynn to finish — it runs automatically and is self-correcting.
@@ -287,7 +296,7 @@ Check these sensors in **Developer Tools → States**:
 |---|---|
 | `sensor.zen_label_health` | `ok` |
 | `sensor.zen_cabinet_health` | `ok` |
-| `sensor.zen_agent_health` | `ok` once an agent can boot: the conversation agent from Step 5 is set and available, and the default AI cabinet exists |
+| `sensor.zen_agent_health` | `onboarding_required` once an agent can boot (the conversation agent from Step 5 is set and available, and the default AI cabinet exists) but has not been approved yet; `ok` after you approve it at the start of onboarding |
 | `sensor.zen_monastery_health` | `disabled` on a fresh install. The summarizers ship off and you enable them during first run. |
 
 `sensor.zen_agent_health` answers one question: can an agent boot? It rolls up label health, cabinet health, and the agent checks, and nothing else. The summarizers do not affect it. A disabled or degraded Monastery shows in `sensor.zen_monastery_health` and `sensor.zen_flynn_health`, and in the agent sensor's `reason` attribute as a non-blocking note.
@@ -298,12 +307,16 @@ If `sensor.zen_agent_health` is not `ok`, its `reason` attribute says why:
 |---|---|---|
 | `error` | "Conversation agent not configured or unavailable" | Set `input_text.zenos_conversation_agent` (Step 5) to an available `conversation.*` entity |
 | `error` | "No bootable agent found" | The default AI cabinet is not assigned yet. Let Flynn finish, then run [first run](first_run.md) |
+| `onboarding_required` | The agent can boot but does not hold its backstage pass | Run onboarding and approve the agent ([first run](first_run.md)); `reason` says to run `zen_flynn_oobe mode=run` |
+| `restricted` | A background component was refused for a cert, or identity policy blocks every cert check | Read `reason`; it says whether a grant fixes it or a person has to change the policy |
 | `warn` | A label health problem | Check `sensor.zen_label_health` and its attributes |
 | `critical` | Labels or cabinets in a critical state | Check `sensor.zen_flynn_health`; its `next_step` attribute says what to fix |
 
 Continue to [first_run.md](first_run.md) to complete OOBE and enable the summarizers.
 
 If any other sensor shows `warn` or `error`, check its attributes for detail. Flynn will attempt self-repair on the next HA restart or health sensor change.
+
+**Upgrading from 2026.11?** Read [Read this before upgrading](../releases/home_alone.md#read-this-before-upgrading) first: it lists the reload order, the new folders and templates, and the bundles you'll be asked to approve.
 
 **Your agent needs its backstage pass.** Until you approve it at the start of onboarding, every ZenOS tool answers the agent with help and `guarded: onboarding_required`, and points it at `zen_flynn_oobe mode=run`. Home Assistant can't tell a dashboard button or your own Developer Tools call from the agent, so those are refused too until then. Approve the agent first; the plugin configure calls below work after that. See the [Security & Certification manual, Section 2.5](security_certification_manual.md#25-the-backstage-pass-zenosagentbasic).
 
@@ -331,6 +344,7 @@ Each plugin gets its server URL one of two ways. A few read an `input_text` URL 
 | Grocy | `plugins/grocy/grocy.yaml` | Grocy instance + `input_text.grocy_url` | `grocy_api_key` |
 | Kitchen Sync | `plugins/mealie/kitchen_sync.yaml` | Mealie + Grocy both installed | — |
 | Firefly III | `plugins/firefly_iii/firefly_iii.yaml` | Firefly III instance + `input_text.firefly_url` | `firefly_iii_bearer` |
+| Battery Notes | `plugins/battery_notes/battery_notes.yaml` | The HACS "Battery Notes" integration, installed and configured. See [Battery Notes](../plugins/battery_notes.md). | — |
 
 The rest have no URL helper. Their URL lives in the household cabinet's `integrations_config` drawer, written by a configure call. Your AI can make the MCP-exposed calls for you. Run the internal ones yourself from **Developer Tools → Actions**. Either way, the dojotools configure calls work only once your agent has its backstage pass:
 
@@ -339,8 +353,9 @@ The rest have no URL helper. Their URL lives in the household cabinet's `integra
 | Zammad (Radar) | `plugins/zammad/zammad.yaml` | `zen_dojotools_servicedesk` `mode: configure`, `input_json: {"url": "http://your-zammad-host/"}` | `integrations_config.fulfillment.url` | `zammad_token` |
 | Twenty CRM (Rolodex) | `plugins/twenty/twenty.yaml` | `zen_dojotools_rolodex` `mode: configure`, `config_json: {"url": "https://your-twenty-host"}`. The older `input_text.twenty_url` helper still works as a fallback until you run configure. | `integrations_config.twenty.url` | `twenty_bearer` |
 | Paperless-NGX | `plugins/paperless_ngx/paperless_ngx.yaml` | `zen_dojotools_library` `section: stacks`, `mode: stacks_configure`, `input_json: {"action": "set", "url": "https://your-paperless-host"}` | `integrations_config.paperless_ngx.url` | `paperless_ngx_token` |
-| Wiki.js | `plugins/wiki_js/dojotools_wikijs.yaml` | `script.zen_root_wikijs` `action_type: configure`, `base_url: https://your-wiki-host` (internal, not MCP-exposed) | `integrations_config.wikijs.url` | `wikijs_token_bearer` |
+| Wiki.js | `plugins/wiki_js/dojotools_wikijs.yaml` and `plugins/wiki_js/wiki_js_rest_commands.yaml` | `script.zen_root_wikijs` `action_type: configure`, `base_url: https://your-wiki-host` (internal, not MCP-exposed) | `integrations_config.wikijs.url` | `wikijs_token_bearer` |
 | Portainer | `plugins/portainer/portainer.yaml` | `script.zen_admintools_portainer_acl` `mode: config_set`, `url: https://your-portainer-host:9443`, `confirm: true` (admin, not MCP-exposed). Containers stay uncontrollable until you also set `controllable_containers`. | `integrations_config.portainer.url` | `portainer_token` |
+| Scavio (optional, Kitchen retailer availability) | `plugins/scavio/scavio.yaml` | Nothing to configure. Install it only with `scavio_auth` set; Kitchen authorizes the requests and owns the configured store. See [Mealie](../plugins/mealie.md). | — | `scavio_auth` |
 
 One more plugin is not configured at all:
 

@@ -1,4 +1,6 @@
-# Zen DojoTools Labels — v5.10.0
+# Zen DojoTools Labels — v5.14.1
+
+> **2026.12.0 (5.13.0, 5.14.0):** the `zen_plant_auto_shutoff` label (the set of devices the leak responder may shut off) is guarded. Tagging, untagging, creating, updating or deleting it needs `zenos.plant.auto_shutoff_config_edit` level 1, and it can only be tagged onto a `switch` or a `valve`: any other target is refused with `plant_shutoff_bad_target` before any change. Other labels stay open, and a call no user started passes. An `install` that really runs (`confirm: true`) needs `zenos.registry.label_lifecycle_control` level 2 and a fresh live acknowledgement, like `reset` (the preview stays open). Level 1 `label_lifecycle_control` is in no standard bundle any more; a grant already held stays until you review it, and nothing is revoked.
 
 *Create, read, update, delete, and assign labels in the Home Assistant label index*
 
@@ -200,7 +202,9 @@ confirm: true
 
 ### `area_assign`
 
-Assigns an entity's **entity-registry area override** (Spook's `homeassistant.add_entity_to_area`) — distinct from labels entirely. Requires `confirm: true`, at least one `target_entities` entry, and exactly one `target_areas` entry (an entity can only belong to one area). Rejects more than one area or zero entities.
+Assigns an entity's **entity-registry area override** (Spook's `homeassistant.add_entity_to_area`) — distinct from labels entirely. Requires `confirm: true`, at least one `target_entities` or `target_devices` entry, and exactly one `target_areas` entry (an entity can only belong to one area).
+
+**Devices (5.12.0):** `target_devices` places devices. An entity Home Assistant won't place because it has no name of its own (a vacuum, for one) is moved through its device. Entities are placed one at a time, so one refusal doesn't stop the rest. The answer is the area each entity and device actually reads back, and an unknown device or entity is an error.
 
 ```yaml
 action_type: area_assign
@@ -329,7 +333,7 @@ Checklist when adding a component:
 1. Create the label (`create`)
 2. Tag all relevant entities (`tag`)
 3. Reference the label in the KFC drawer (`zen_dojotools_scribe`)
-4. Dry-run with `force_summary` (post=false) and verify the Kata has data
+4. Dry-run the Ninja (`post_to_kata_cabinet: false`) and verify the Kata has data
 
 ---
 

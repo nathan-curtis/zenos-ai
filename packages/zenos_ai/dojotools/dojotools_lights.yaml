@@ -1,5 +1,7 @@
 ###############################################################################
-# zen_dojotools_lights v2.8.3 (codename: ZenLux)
+# zen_dojotools_lights v2.8.5 (codename: ZenLux)
+# v2.8.5 (#101097): reflex_sync and nightlight_scene_sync deny a scene call when any of the room's REFLEX scenes was activated less than 2 seconds ago (gated true, with the elapsed time); a call at 2 seconds or later, or with no prior activation, fires, and every fire reports gate_elapsed_s. Stateless: nothing is written, queued or replayed, and a dry run skips the gate.
+# v2.8.4 (#101059): the Lights tool_manifest declares its real direct tool calls as dependencies (it declared none, so the toolmap reported it self_contained). Required: the FileCabinet sutra and Identity. Optional: the HA API sutra, Labels, Covers and Room Manager. Manifest report only; no mode, gate, read or write behavior changed.
 # v2.8.3: prefs_sweep is a write mode (#10698): it applies stored prefs to every room
 #   and ran with no lighting_control cert and no room-lock check. It now goes through
 #   the same cert gate as the other write modes (the default agent holds it).
@@ -408,7 +410,21 @@ script:
                     summary='Lights and scenes by room, role, or intent',
                     display_name='Lights',
                     tier='dojotools',
-                    version='2.8.3',
+                    version='2.8.5',
+                    dependencies=[
+                        {'tool': 'zen_sutra_filecabinet', 'required': true,
+                         'uses': 'Keeps lighting prefs, scenes and room settings in the household cabinet (get, upsert); without it prefs cannot be read or saved.'},
+                        {'tool': 'zen_dojotools_identity', 'required': true,
+                         'uses': 'resolve_caller_identity checks the caller before cert-gated lighting changes; without it those modes refuse.'},
+                        {'tool': 'zen_sutra_ha_api', 'required': false,
+                         'uses': 'Calls Home Assistant light services through the API sutra for some scene actions; without it those scene actions are skipped.'},
+                        {'tool': 'zen_dojotools_labels', 'required': false,
+                         'uses': 'Setup tags and creates the lighting labels; without it labels are not applied.'},
+                        {'tool': 'zen_dojotools_covers', 'required': false,
+                         'uses': 'scene_set moves the covers that belong to a scene; without it the scene changes lights only.'},
+                        {'tool': 'zen_dojotools_room_manager', 'required': false,
+                         'uses': 'reflex_wire connects a room reflex to a lighting scene; without it the reflex is not wired.'}
+                    ],
                     health={'configured': true, 'status': 'ok', 'notes': []},
                     required_labels=['dojotools'],
                     optional_labels=['light', 'zen_home_mode'],
@@ -1105,7 +1121,7 @@ script:
                         manifest declaration. mode=help — this reference.
                       tool: zen_dojotools_lights
                       codename: ZenLux
-                      version: "2.8.3"
+                      version: "2.8.5"
                       summary: >-
                         Say 'set the office to work mode' and this tool handles it.
                         Discover room layout once, teach a pref, apply it forever.
@@ -1192,7 +1208,7 @@ script:
                         To surface ZenLux in ninja_summarizer: add
                         'zen_dojotools_lights_called' to
                         zen_summarizer_act_whitelist.allowed_events in
-                        dojotools_summarizers.yaml — ask Nyx when ready.
+                        dojotools_summarizers.yaml.
                       caller_token: "{{ _caller_token }}"
             - conditions: "{{ _mode == 'discover' }}"
               sequence:
@@ -1919,6 +1935,37 @@ script:
                               state: "{{ _zl_current_state }}"
                               home_mode: "{{ _zl_mode_slug }}"
                               message: "No scene_{{ _zl_current_state }} wired for this room/mode. Use zen_dojotools_room_manager mode=reflex_wire area={{ _room_area_id }} to see gaps."
+                    # REFLEX two-second gate (#101097): stateless, no write, helper, lock or timer. The latest
+                    # activation of ANY of this room's REFLEX scenes (the previous scene counts when the target
+                    # changes) is read from the scene entities themselves. Under 2 s ago -> deny and return;
+                    # exactly 2 s, longer, or no prior activation -> fire at once. A denial never extends the window.
+                    - if: "{{ result is not defined and not _dry_run }}"
+                      then:
+                        - variables:
+                            _zl_gate: >-
+                              {%- from 'zenos_ai/room_manager_helpers.jinja' import rm_reflex_scene_activity -%}
+                              {%- set act = rm_reflex_scene_activity(label_entities(_room_area_id)) | from_json -%}
+                              {%- set ns = namespace(t=none) -%}
+                              {%- for f in act.fired -%}
+                                {%- set t = as_timestamp(f.last_fired, none) -%}
+                                {%- if t is not none and (ns.t is none or t > ns.t) -%}{%- set ns.t = t -%}{%- endif -%}
+                              {%- endfor -%}
+                              {%- set el = (as_timestamp(now()) - ns.t) if ns.t is not none else none -%}
+                              {{ {'denied': (el is not none and el >= 0 and el < 2), 'elapsed_s': ((el | round(3)) if el is not none else none)} }}
+                        - if: "{{ _zl_gate.denied }}"
+                          then:
+                            - variables:
+                                result:
+                                  ok: true
+                                  tool: zen_dojotools_lights
+                                  mode: reflex_sync
+                                  room: "{{ _room_area_id }}"
+                                  state: "{{ _zl_current_state }}"
+                                  gated: true
+                                  reason: "a scene for this room was activated {{ _zl_gate.elapsed_s }} s ago (under 2 s); not fired"
+                                  scene_fired: ""
+                                  dry_run: "{{ _dry_run }}"
+                                  caller_token: "{{ _caller_token }}"
                     - if: "{{ result is not defined }}"
                       then:
                       - if: "{{ not _dry_run }}"
@@ -1949,6 +1996,7 @@ script:
                             state: "{{ _zl_current_state }}"
                             home_mode: "{{ _zl_mode_slug }}"
                             scene_fired: "{{ _zl_scene_to_fire }}"
+                            gate_elapsed_s: "{{ _zl_gate.elapsed_s if _zl_gate is defined else none }}"
                             dry_run: "{{ _dry_run }}"
                             caller_token: "{{ _caller_token }}"
             # ── NIGHTLIGHT_SCENE_SYNC ──────────────────────────────────────────
@@ -1996,6 +2044,33 @@ script:
                             error: no_scene_wired
                             room: "{{ _room_area_id }}"
                             message: "No scene_nightlight wired for this room/mode."
+                  # REFLEX two-second gate (#101097): same stateless check as reflex_sync (see there).
+                  - if: "{{ result is not defined and not _dry_run }}"
+                    then:
+                      - variables:
+                          _nls_gate: >-
+                            {%- from 'zenos_ai/room_manager_helpers.jinja' import rm_reflex_scene_activity -%}
+                            {%- set act = rm_reflex_scene_activity(label_entities(_room_area_id)) | from_json -%}
+                            {%- set ns = namespace(t=none) -%}
+                            {%- for f in act.fired -%}
+                              {%- set t = as_timestamp(f.last_fired, none) -%}
+                              {%- if t is not none and (ns.t is none or t > ns.t) -%}{%- set ns.t = t -%}{%- endif -%}
+                            {%- endfor -%}
+                            {%- set el = (as_timestamp(now()) - ns.t) if ns.t is not none else none -%}
+                            {{ {'denied': (el is not none and el >= 0 and el < 2), 'elapsed_s': ((el | round(3)) if el is not none else none)} }}
+                      - if: "{{ _nls_gate.denied }}"
+                        then:
+                          - variables:
+                              result:
+                                ok: true
+                                tool: zen_dojotools_lights
+                                mode: nightlight_scene_sync
+                                room: "{{ _room_area_id }}"
+                                gated: true
+                                reason: "a scene for this room was activated {{ _nls_gate.elapsed_s }} s ago (under 2 s); not fired"
+                                scene_fired: ""
+                                dry_run: "{{ _dry_run }}"
+                                caller_token: "{{ _caller_token }}"
                   - if: "{{ result is not defined }}"
                     then:
                     - if: "{{ not _dry_run }}"
@@ -2016,6 +2091,7 @@ script:
                           mode: nightlight_scene_sync
                           room: "{{ _room_area_id }}"
                           scene_fired: "{{ _nls_scene_to_fire | trim }}"
+                          gate_elapsed_s: "{{ _nls_gate.elapsed_s if _nls_gate is defined else none }}"
                           dry_run: "{{ _dry_run }}"
                           caller_token: "{{ _caller_token }}"
             - conditions: "{{ _mode == 'brightness_set' }}"
