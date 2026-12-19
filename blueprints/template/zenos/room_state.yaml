@@ -254,6 +254,16 @@ trigger:
     event_type: zen_room_refresh
     event_data:
       room: !input room
+  # TIMER HANDOFF BRIDGE DEADLINE. _handoff_bridge_hi holds the room at Occupied for 5 s after the room timer goes
+  # idle with an engaged or asleep class. Nothing re-renders the sensor when that window ends, so this does, 6 s
+  # after any trigger entity (the room timer is one) settles idle. If the handoff landed the timer is active again
+  # and this never fires; if it never landed the room falls to Vacant here. Not an evidence trigger.
+  - trigger: state
+    id: handoff_bridge
+    entity_id: !input trigger_entities
+    to: idle
+    for:
+      seconds: 6
   - trigger: homeassistant
     event: start
   # PURPOSE-TRIGGER + LABEL TARGET -- the long-term direction is reducing
@@ -1034,6 +1044,23 @@ variables:
       {%- endfor -%}
     {%- endif -%}
     {{ ns.found }}
+  # TIMER HANDOFF BRIDGE. Engaged and asleep never expire into Vacant: the room timer finishing hands the room
+  # to Occupied (the dispatcher's timer_finished branch swaps the class and restarts the timer, a cabinet write
+  # that lands up to ~3 s after the timer goes idle). For that gap the timer is idle and nothing holds the room, so
+  # it used to read Vacant and REFLEX fired the lights-off scene on an occupied room. This keeps the room at
+  # Occupied while the timer has been idle for less than _bridge_s and its class is still engaged or asleep (the
+  # class the expiry is about to hand off). Wall-clock bounded, like _child_occ_hi: if the handoff never lands,
+  # the handoff_bridge trigger re-renders at the end of the window and the room falls to Vacant. A manual
+  # Vacant is the override tier and a hold is a higher tier, both resolve above this; a real Occupied expiry
+  # (class occupied) is not bridged. The room's own previous state must be engaged, asleep or occupied.
+  _handoff_bridge_hi: >-
+    {%- set _bridge_s = 5 -%}
+    {%- set _prev = states(_self_entity_id) -%}
+    {{ _room_timer != ''
+       and states(_room_timer) == 'idle'
+       and _room_timer_class in ['engaged', 'asleep']
+       and _prev in ['engaged', 'asleep', 'occupied']
+       and (as_timestamp(now()) - as_timestamp(states[_room_timer].last_changed, 0)) < _bridge_s }}
   # LAST-TRIGGER EXPLAINABILITY (2026-08-05, design note: "say I'm this way
   # because this just happened, last triggered ent"). Among a tier's
   # source entities, find whichever CURRENTLY truthy one changed most
@@ -1187,7 +1214,7 @@ variables:
       hold
     {%- elif _engaged_hi -%}
       engaged
-    {%- elif _occ_hi or _child_occ_hi -%}
+    {%- elif _occ_hi or _child_occ_hi or _handoff_bridge_hi -%}
       occupied
     {%- else -%}
       vacant
@@ -1296,7 +1323,7 @@ sensor:
       # (emergency outranks it in the cascade but doesn't erase it).
       engaged_active: "{{ _engaged_hi }}"
       engaged_on_excluded_entities: "{{ _engaged_state_on_excluded_ents if _engaged_state_on_excluded_ents | count > 0 else none }}"
-      occupied_active: "{{ _occ_hi or _child_occ_hi or _hold_hi }}"
+      occupied_active: "{{ _occ_hi or _child_occ_hi or _hold_hi or _handoff_bridge_hi }}"
       # Distinct from occupied_active, which can stay true
       # off a held/decaying timer long after motion itself cleared. This
       # is the raw live level-check: is a source entity truthy right now.
@@ -1443,6 +1470,8 @@ sensor:
           {{ _occ_last_trigger }}
         {%- elif _child_occ_hi -%}
           {{ {'reason': 'cascaded up from a child room currently occupied', 'child_rooms': child_rooms} }}
+        {%- elif _handoff_bridge_hi -%}
+          {{ {'reason': 'room timer expired (class: ' ~ _room_timer_class ~ ') and is handing off to Occupied', 'timer_entity': _room_timer, 'timer_last_changed': states[_room_timer].last_changed.isoformat()} }}
         {%- else -%}
           {{ none }}
         {%- endif -%}
