@@ -1,5 +1,7 @@
 # Zen DojoTools Summarizers — Ninja Summarizer v5.17.0 · SuperSummary v4.10.1
 
+> **2027.1.0:** (5.19.0, 5.20.0) the Ninja keeps its run records in the scratchpad cabinet, not Kata, and every Ninja and SuperSummary run is told the date in words.
+
 > **2026.12.0 (Ninja 5.17.0):** a component whose [`disposition_policy`](zen_dojotools_dispatcher_readme.md#disposition-policy) allows `exception_ticket` must declare `exception_conditions`. The Ninja asks for a ticket only when a declared condition is true now and has held for its minutes (the first by key), carrying that key and not the model's urgency or `action_required`. With none declared or none true, no ticket is asked for, and the generic `action_required` request is skipped for such a component. A summary chain's request carries `chain_target`.
 
 > **2026.12.0 (Ninja 5.14.0 to 5.16.0):** a declared summary chain below the push floor reaches the act gate, so an urgency-1 refresh that a component chains to another actually runs, through every layer (5.14.0). The Ninja holds a component to its [`disposition_policy`](zen_dojotools_dispatcher_readme.md#disposition-policy): a malformed policy, or one without `exception_ticket`, sends no urgency-handler call below the life-safety bypass, and one without `summary_refresh` refuses a chain act (5.15.0). A policy with `household_task` conditions gets one routine-task request per posted kata, read from the stored definition and never from the model (5.16.0).

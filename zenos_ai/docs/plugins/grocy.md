@@ -1,5 +1,7 @@
 # ZenOS-AI Grocy Inventory Component
 
+> **2027.1.0:** `batteries_due`, `battery_overdue`, `product_unit_audit` and `stock_area_volatile` are paged (100 by default, 250 at most), and `catalog_find_by_tag` always answers a page and takes `name_contains`. `products_merge` refuses a source that still holds stock. Intake skips stock already at the intake location. Chores derive "due" from the next estimated run again. Plant's managed machines claim chores by explicit link: run `userfields_deploy` once for the chore `ha_labels` field.
+
 **Version:** 5.19.2  
 
 > **2027.1.0 (5.19.0 to 5.19.1):** shelf-life profiles. A product points at one named rule for how long its kind keeps, and the effective best-before values are written into the product's own defaults, so every purchase path gets them. Eight profiles ship and the tool sets them (and the schema) up itself. New modes `shelf_profile_list`, `shelf_profile_get`, `shelf_profile_set`, `shelf_profile_seed`, `shelf_audit`, `shelf_classify`, `shelf_apply`, `bulk_product_meta_update` and `bulk_stock_entry_update`. See [Shelf-life profiles](../../../packages/zenos_ai/plugins/grocy/dojotools_inventory_readme.md#shelf-life-profiles-5190).

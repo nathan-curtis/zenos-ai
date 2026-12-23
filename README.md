@@ -84,6 +84,10 @@ The year started with cabinets and a scheduler. It ends with a house that knows 
 
 ---
 
+**In development: 2027.1.0 'Hot Tub Time Machine'.** So far it adds a House Phone tool, gives disarm its own cert, holds and verifies unattended garage and gate closes, and raises the cabinet size cap. Not released yet; see the [draft release notes](zenos_ai/docs/releases/hot_tub_time_machine.md).
+
+---
+
 ## Where We're Heading in 2027
 
 2026 asked how far Home Assistant's built-in structure can go: packages, scripts, templates and labels, with no custom code. Pretty far, it turns out, and we're now hitting hard limits in the platform itself. 2027 is about what comes after that. These are directions, not promises.

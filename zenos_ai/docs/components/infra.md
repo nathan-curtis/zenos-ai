@@ -38,7 +38,7 @@ As of v1.3.0, it also carries a **container-control codex**: an optional, admin-
 | `updates` | Pending container image updates (WUD sensors) + pending HA platform updates |
 | `certs` | Full SSL certificate expiry table, sorted soonest-first |
 | `ha` | HA supervisor health — OS/core/supervisor update flags, host disk, CPU/mem %, addon status |
-| `log` | Quick peek: last 30 log lines + a search for start/stop/reload/ERROR/WARNING. For deep search or paging, use `zen_dojotools_ha_log_viewer` directly |
+| `log` | Quick peek: last 30 log lines + a search for start/stop/reload/ERROR/WARNING. For deep search or paging, use `zen_dojotools_ha_log_viewer` directly. Needs cert `zenos.system.log_read` (2027.1.0) |
 | `discover` | Dump raw label→entity bindings — debug/setup only |
 | `help` | Full mode + field reference |
 | `tool_manifest` | Standard manifest response (`mcp_exposed: true`, `risk_class: read_soft_plus_gated_container_control`) |

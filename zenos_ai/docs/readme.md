@@ -14,6 +14,7 @@
 
 | Release | Notes |
 |---|---|
+| 2027.1.0 'Hot Tub Time Machine' (in development) | [Release notes](releases/hot_tub_time_machine.md) · [Read this before upgrading](releases/hot_tub_time_machine.md#read-this-before-upgrading) |
 | 2026.12.0 'Home Alone' | [Release notes](releases/home_alone.md) · [Read this before upgrading](releases/home_alone.md#read-this-before-upgrading) |
 | 2026.11.0 'This Is Spinal Tap' | [Release notes](releases/spinal_tap.md) · [Read this before upgrading](releases/spinal_tap.md#read-this-before-upgrading) |
 | 2026.10 'Tron' (10.0, 10.1, 10.2) | [Release notes](releases/tron.md) |

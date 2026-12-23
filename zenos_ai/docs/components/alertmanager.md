@@ -1,5 +1,7 @@
 # ZenOS-AI AlertManager
 
+> **2027.1.0:** (5.8.0) `mode=alert_scan` is a read-only check of every `alert_manager` entity that returns only those in an alert state (`limit` default 40, at most 50, with `offset`). It seeds the Alert Manager summary, which before saw only the first 25 labeled entities.
+
 **Version:** 5.7.2
 
 > **2026.11.1 (5.7.0):** the `alert_manager` component is off on a fresh install. It sends notifications, so turning it on is where the emit cert `zenos.comms.dispatch` is asked for: `zen_dojotools_scribe mode=enable key=alert_manager artifact_class=kfc`. An upgraded install keeps whatever it stores.

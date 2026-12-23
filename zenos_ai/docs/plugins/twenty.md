@@ -1,5 +1,7 @@
 # ZenOS-AI Rolodex (Twenty CRM) Plugin
 
+> **2027.1.0:** (1.16.9) creating or updating a contact or company with a phone number works again.
+
 **Version:** 1.16.8
 
 > **2026.12.0 (1.16.6, 1.16.7):** the hot tub update time is read from the Spa Master kata drawer. `vendor_link` writes the Grocy `crm_company_id` link through Inventory `link_field_set` and answers `linked` only when the stored value reads back; the Grocy side needs `zenos.knowledge.inventory_asset_edit` level 1.

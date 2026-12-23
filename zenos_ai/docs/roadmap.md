@@ -10,6 +10,14 @@ ZenOS-AI is a cabinet-centric AI framework for deterministic, inspectable househ
 
 > **Versioning:** Public ZenOS releases follow Home Assistant's `YYYY.M.patch` convention. Each new month starts at `.0`. Internal architecture versioning (`4.5.x` series) is retained in commit history and internal tooling.
 
+**2027.1.0 'Hot Tub Time Machine' — In development**
+
+So far: the House Phone tool, a separate cert for disarming, held and verified garage and gate closes, a cert for reading the log, a larger cabinet cap, paged long reads, Z-Wave mesh management, lighting snapshots and a Service Desk work model. The list will change.
+
+See: [Release Notes — Hot Tub Time Machine](releases/hot_tub_time_machine.md)
+
+---
+
 **2026.12.0 'Home Alone' — Shipped 2026-12-19, current Stable**
 
 The house left home alone: Security Manager becomes the house's security (readiness, coverage, a night arm that checks first, arming that locks the doors, temporary overrides with a record, vacuum sync, dusk and arrival lighting, exterior covers, the appliance sentry), the Oracle decision service with decisions and plans you author, Autovac decisions, Climate's envelope offer, a new Weather tool, and every tool brought up to caps with a scored summary and a read cert of its own. Each new behavior is off until you turn it on.

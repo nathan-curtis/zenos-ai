@@ -1,5 +1,7 @@
 # ZenOS Plant Codex: Electrical
 
+> **2027.1.0:** (1.1.0) energy and power are converted from each sensor's stated unit (Wh, kWh or MWh for energy). `circuits sort_by=energy` ranks breaker circuits only: a sensor with a panel `tabs` attribute or the `branch_circuit` label. Label a whole-panel or feed-through meter `main_lug`, `feed_through_lug` or `utility_main`; unlabeled meters are listed under `unclassified`.
+
 **Script:** `zen_codex_plant_electrical` (v1.0.2)
 **File:** `packages/zenos_ai/dojotools/zen_codex_plant_electrical.yaml`
 **Reached through:** [`zen_dojotools_plant`](../components/plant_manager.md) (`electric`, `circuits`, `circuit_draw`, `electrical_summary`, `electrical_inspect`, and the electric block `overview` and `validate` read)
