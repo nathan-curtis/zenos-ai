@@ -344,7 +344,7 @@ If Friday performs an action, reads something, correlates entities, inspects a d
 
 ---
 
-## 36. Zen DojoTools Telephony (House Phone) — v1.3.4 (2027.1.0)
+## 36. Zen DojoTools Telephony (House Phone) — v1.3.7 (2027.1.0)
 **File:** [`zen_dojotools_telephony_readme.md`](zen_dojotools_telephony_readme.md)
 
 Finds the house phone, reports its state, calls approved destinations, answers, and speaks. It does nothing until a line is set up with `mode=setup`, and inbound is off by default. Separate certs for reading call history, calling and answering. Needs the SIP integration.

@@ -1,6 +1,6 @@
 # zen_dojotools_telephony (House Phone)
 
-Version 1.3.4. Finds the house phone, reports its state, calls approved people, answers, and speaks.
+Version 1.3.7. Finds the house phone, reports its state, calls approved people, answers, and speaks.
 
 ## Modes
 
@@ -107,11 +107,19 @@ Anything that is not a key under `destinations`; SIP URIs; emergency and N11 ser
 
 A Rolodex contact must carry the whole number. A stored number without its country code is dialed as it is written.
 
+**Who can change the list.** The calling cert is the control: an agent without `zenos.comms.telephony.call` cannot dial. The destination list is a cabinet drawer, so an agent that holds the cert and can write drawers can change who it may call. Grant the cert with that in mind.
+
+## If outside calls fail with 404
+
+Extensions ring but an outside number is refused with `404 Not Found`: check that the phone system lets this extension place outside calls (UniFi Talk: assign it to the outbound call group). After changing that, reconfigure the SIP integration in Home Assistant and enter the credentials again, so it registers afresh. A registration made before the change may keep being refused.
+
 ## Unattended answering
 
 `zen_telephony_inbound` answers only when all of these hold: `enabled`, `inbound_policy.enabled`, `restricted_pipeline_confirmed`, a registered bound line with do-not-disturb off, a caller matching a destination with `allow_inbound`, and the household Prime holding `zenos.comms.telephony.answer` with its own profile. Otherwise the phone rings.
 
-**Read before turning it on.** Caller ID can be spoofed, so it screens callers and proves nothing about who they are. ZenOS cannot verify what a pipeline's agent is able to do: `restricted_pipeline_confirmed` is your statement that its conversation agent has no house control and no private data. If you cannot say that, leave inbound off. The same applies to `assist` on outgoing calls.
+**Recommended: answer with an agent that controls nothing, or very little.** Give the phone its own Assist pipeline whose conversation agent has no, or only limited, control of the house and no private data.
+
+**The risk.** Caller ID can be spoofed, so it screens callers and proves nothing about who they are. Anyone who gets through can ask the agent to do whatever its pipeline allows. ZenOS cannot verify what a pipeline's agent is able to do: `restricted_pipeline_confirmed` is your statement that you have limited it. Which pipeline to use is your decision. The same applies to `assist` on outgoing calls, where whoever picks up is talking to the agent.
 
 Also turn off the provider's own auto-answer and IVR, which would bypass these checks.
 
