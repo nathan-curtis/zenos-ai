@@ -42,13 +42,16 @@ mode=integration_entities integration=emporia_vue`** rather than guessing —
 Emporia app channel names are user-chosen and will vary household to
 household.
 
-**Unit caveat:** Emporia's Energy sensor is **kWh**, not Wh. Plant Manager's
-`consumed_energy` label description says "sorted by lifetime Wh" — read that
-as "cumulative energy, unit-aware," not literally raw watt-hours. If you
-apply `consumed_energy` to an Emporia kWh sensor, sanity-check the resulting
-`circuits` mode ordering makes sense (it should — sort order is unaffected by
-a consistent unit scale factor across all channels) rather than assuming the
-displayed magnitude is watt-hours.
+**Units (2027.1):** Emporia's Energy sensor is **kWh**. Plant converts it from
+the unit the sensor states (Wh, kWh or MWh), so `lifetime_wh` really is
+watt-hours. A sensor with a missing or different unit is skipped with a
+warning; no scale is guessed.
+
+**Circuit roles (2027.1, migration):** `circuits` by energy ranks breaker
+circuits only. Emporia sensors have no panel `tabs` attribute, so label each
+circuit channel `branch_circuit`, and label a whole-panel or feed-through
+meter `main_lug`, `feed_through_lug` or `utility_main`. Unlabeled meters are
+listed under `unclassified` and are not ranked.
 
 **No true "lifetime" scale exists.** Emporia's largest scale is `1Y`
 (yearly), not a true all-time cumulative counter. For Plant Manager's

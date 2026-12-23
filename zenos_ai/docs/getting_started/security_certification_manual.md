@@ -97,6 +97,7 @@ Every certification has a short plain `description`, written for the phone appro
 | `zenos.actuation.lock_control` | Lock any door and unlock interior doors |
 | `zenos.actuation.scene_handling` | Save and set up room scenes |
 | `zenos.actuation.security_control` | Arm the alarm and change alarm alerts |
+| `zenos.actuation.security_disarm` | Disarm the alarm (asks you each time unless you scope it out) |
 | `zenos.actuation.spa_control` | Run the hot tub: jets, lights, heat and cover |
 | `zenos.actuation.water_heater_control` | Change water heater settings |
 | `zenos.alerts.camera_policy_edit` | Change which camera events alert you |
@@ -108,6 +109,9 @@ Every certification has a short plain `description`, written for the phone appro
 | `zenos.climate.read` | Read the whole-house thermostat picture for the background summary |
 | `zenos.comms.dispatch` | Send you notifications (emergencies always go through) |
 | `zenos.comms.pii_disclosure` | Send messages and add events or tasks for you; level 2 also edits the mail safe list |
+| `zenos.comms.telephony.answer` | Answer the house phone, set do-not-disturb, and talk on an incoming call |
+| `zenos.comms.telephony.call` | Call an approved destination from the house phone and talk on that call |
+| `zenos.comms.telephony.read` | Read the house phone's recent calls, numbers masked |
 | `zenos.comms.teams_control` | Change your Teams status |
 | `zenos.comms.todo_control` | Add and edit to-do items; level 2 also deletes |
 | `zenos.finance.account_control` | Delete finance accounts |
@@ -161,6 +165,7 @@ Every certification has a short plain `description`, written for the phone appro
 | `zenos.system.cabinet_lifecycle_control` | Set up and repair the assistant's storage |
 | `zenos.system.enforcement_cutover` | Move the read-cert gate from audit to enforce (asks you each time) |
 | `zenos.system.home_config_write` | Change home mode, quiet hours and schedules |
+| `zenos.system.log_read` | Read the Home Assistant log |
 | `zenos.system.reload_restart` | Restart or reload Home Assistant |
 | `zenos.weather.read` | Read the weather and forecast for the background summary |
 | `zenos.service.admin` | Change the service desk (Zammad) configuration (level 2, interactive stage) |
@@ -196,6 +201,7 @@ A narrower grant held at the same or a lower level than the broader one it sits 
 - `zenos_agent_onboarding`: Basic and Steward together, 37 distinct certs (the spa and weather reads are in both). It is what Flynn's OOBE asks for first, behind one live ack.
 - `zenos_agent_background` (2026.12.0): the model-spend and decision certs together, twelve in all: `zenos.inference.summarize`, `zenos.inference.vision`, `zenos.inference.generate`, `zenos.decision.use`, and the decision cert of each built-in host (`zenos.decision.component.` plus `autovac`, `electrical`, `room_manager`, `servicedesk`, `spamaster`, `taskmaster`, `water` and `weather`). Read certs stay out. It is granted with stages `isc` by default, so one approval covers summaries (`s`), interactive use (`i`) and scheduled decisions (`c`), and each member takes only the stages its tool allows. **Mind the level.** A bundle grant gives every member the same level, capped at that member's maximum (`cert_level`, default 2). Most members top out at 1, but `zenos.decision.use` goes to 3, so a default grant gives it level 2, which also allows free-form `ask` (advisory only). Pass `cert_level=1` to keep it at 1. A component you author with Scribe is not in the bundle: it asks for its own cert when you enable it.
 - `zenos_agent_autonomous` (2026.11.0): every cert whose tool allows the Ninja emit stage: `zenos.comms.dispatch`, `zenos.security.camera_scan` and `zenos.pipeline.chain`. It is derived, not hand-kept, so a tool that later allows that stage joins on its own. Granting it adds the interactive and Ninja emit stages (`ie`), so the agent can send the summarizer's routine notifications in the background. See [Stages](#64-stages).
+- `zenos_telecom_basic` (2027.1.0): `zenos.comms.telephony.call`, `zenos.comms.telephony.answer` and `zenos.system.home_config_write`. The last one is not limited to the phone.
 - Admin certifications (cabinets, reload/restart, infrastructure, finance, registry purge, plant auto-shutoff, KFC publish, PII whitelist) are never bundled.
 
 ---
@@ -435,7 +441,7 @@ No phone? The console override stands in for the approval, the same as any other
 |---|---|---|---|
 | `zen_dojotools_locks` | `zenos.actuation.lock_control` | Lock, and unlock any non-exterior target | Unlock any `ext_lock`-labeled (exterior) target |
 | `zen_dojotools_covers` | `zenos.actuation.cover_control` | Close any cover; open any non-barrier cover | Open a barrier-class cover (garage door, exterior door, gate) |
-| `zen_dojotools_security_manager` | `zenos.actuation.security_control` | Arm; change alert policy | Disarm |
+| `zen_dojotools_security_manager` | `zenos.actuation.security_control` (arm, alert policy); `zenos.actuation.security_disarm` (disarm) | Arm; change alert policy | Disarm |
 | `zen_dojotools_infra` (container-control codex) | `zenos.infra.container_control` | Restart/start a container (level ≥ 2 by default) | Stop/remove a container (level ≥ 3 by default) |
 | `zen_dojotools_room_manager` | `zenos.room.control_override` | — (no cert-only tier; see next column) | Move a room out of a human-set Paused state |
 | `zen_dojotools_room_manager` | `zenos.spatial.room_topology_edit` | Structural edits: `set`/`setup`/`area_create`/`area_update`/`link`/`unlink`/`boundary_link`/`boundary_unlink`/`room_zone_set`/`room_zone_remove`/`landmark_set`/`landmark_remove` (level 1); `area_delete` (level 2) | — |

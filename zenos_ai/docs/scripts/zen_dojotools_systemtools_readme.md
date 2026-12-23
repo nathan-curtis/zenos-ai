@@ -4,7 +4,7 @@
 
 > **2026.12.0 (5.6.2):** an unknown-icon repair is reported as `cosmetic`, not as a missing dependency, so it can't block approval guidance. A real missing service still is a missing dependency.
 
-*`zen_dojotools_ha_log_viewer` v1.1.0 · `zen_dojotools_event_emitter` v1.0.0 (same file).*
+*`zen_dojotools_ha_log_viewer` v1.5.0 · `zen_dojotools_event_emitter` v1.0.0 (same file).*
 
 *HA lifecycle management, log reading, event emission, and home mode — MCP-exposed*
 
@@ -242,6 +242,8 @@ Use `script.zen_admintools_run_repair` with `confirm_action: true` for human-app
 ## zen_dojotools_ha_log_viewer
 
 Log reader with five access modes. Automatically detects HA 2025.11+ journal mode (no log file) and returns guidance rather than an error.
+
+**Cert (2027.1.0, 1.5.0):** every read mode needs `zenos.system.log_read` level 1, checked before anything is read. A refusal is `status=error` with `can_request`.
 
 ### Input Fields
 

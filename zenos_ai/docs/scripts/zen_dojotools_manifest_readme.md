@@ -319,12 +319,12 @@ No repairs. No rewrites. No silent mutations. The cabinet scanner is strictly an
 
 **Health** (runtime-only, never stored):
 - `ready` — all conditions nominal
-- `warning` — capacity threshold exceeded (default: 80%)
+- `warning` — capacity threshold exceeded (163,840 characters, about 83%)
 - `error` — GUID mismatch or unreadable volume
 
 Write access is blocked on: read-only flag, schema version mismatch, storage warning. Read access is blocked only in severe cases.
 
-**Capacity** — character-based, max 131,072 chars per volume, warning at 80%.
+**Capacity** — character-based, max 196,608 chars per volume, warning at 163,840.
 
 ### Output shape (per volume)
 
@@ -348,7 +348,7 @@ Write access is blocked on: read-only flag, schema version mismatch, storage war
     },
     "capacity": {
       "chars_used": 0,
-      "chars_max": 131072,
+      "chars_max": 196608,
       "percent_used": 0.0,
       "warning": false
     },

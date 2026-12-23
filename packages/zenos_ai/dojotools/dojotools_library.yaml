@@ -1,6 +1,9 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Library
-# Version: 6.17.3
+# Version: 6.18.1
+# v6.18.1 (#101162): every catalog_item row is read; items past the first 500 were dropped.
+# v6.18.0 (#101162): works are read a page at a time through one anchored loop (title lookups ask for the
+#   title only); catalog browse, find and search answer 100 items at a time (limit, offset, has_more).
 # v6.17.3 (#101059): the dependency on the REST wrapper zen_root_wikijs is removed from the Library manifest: the root has no tool_manifest, so the toolmap could not read it. The Wiki.js stack is still probed through its own tool. Manifest report only; no mode, gate, read or write behavior changed (#101059).
 # v6.17.2 (#101059): the Library tool_manifest declares its real direct tool calls as dependencies (it declared none, so the toolmap reported it self_contained). Required: Inventory (the Grocy catalog the Library is built on), Identity and the FileCabinet sutra. Optional: the Paperless, Radar and Wiki.js stacks, FileCabinet, Rolodex, Service Desk, SystemTools and the Prompt Loader (each behind a presence check or continue_on_error). Manifest report only; no mode, gate, read or write behavior changed.
 # v6.17.1 (#10864): the stacks_edit cert is declared with max_level 2, because stacks_configure writes already needed level 2 while the declaration said 1 (FileCabinet declares 2 for the wiki stack). The gate detail names the level 2 stacks_configure write. No behavior change, no bundle member, no default level 2.
@@ -622,7 +625,7 @@ script:
               result:
                 status: ok
                 tool: zen_dojotools_library
-                version: "6.17.3"
+                version: "6.18.1"
                 mode: kfc_manifest
                 count: 1
                 caller_token: "{{ caller_token | default('') }}"
@@ -814,7 +817,7 @@ script:
               result:
                 status: info
                 tool: zen_dojotools_library
-                version: "6.17.3"
+                version: "6.18.1"
                 mode: help
                 description: >-
                   Two departments in one tool. section=stacks: knowledge broker and Lens owner: 
@@ -3082,28 +3085,78 @@ script:
                     mode: browse
                     message: "catalog_item userentity not found. Run inventory mode=userfields_deploy."
                     caller_token: "{{ caller_token_norm }}"
-            - if:
+            - variables:
+                _it_ue: "{{ _ct_ue_item_id }}"
+                _it_rows: []
+                _it_page: 1
+                _it_more: true
+# Every catalog_item row, a page at a time (*lib_items). Set _it_ue, _it_rows, _it_page and _it_more first.
+            - &lib_items
+              if:
                 - condition: template
                   value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
               then:
-                - action: script.zen_dojotools_inventory
-                  response_variable: _ct_obj_raw
-                  continue_on_error: true
-                  data:
-                    mode: userobjects_list
-                    userentity_id: "{{ _ct_ue_item_id }}"
-                    per_page: 500
-                    page: 1
-            - if:
+                - repeat:
+                    while:
+                      - condition: template
+                        value_template: "{{ _it_more and _it_page | int <= 40 }}"
+                    sequence:
+                      - action: script.zen_dojotools_inventory
+                        response_variable: _it_raw
+                        continue_on_error: true
+                        data:
+                          mode: userobjects_list
+                          userentity_id: "{{ _it_ue }}"
+                          per_page: 500
+                          page: "{{ _it_page }}"
+                      - variables:
+                          _it_rows: "{{ _it_rows + (_it_raw.get('userobjects', []) if _it_raw is mapping else []) }}"
+                          _it_more: "{{ _it_raw is mapping and _it_raw.get('has_more', false) | string | lower == 'true' }}"
+                          _it_page: "{{ _it_page | int + 1 }}"
+            - variables:
+                _ct_obj_raw:
+                  userobjects: "{{ _it_rows }}"
+            - variables:
+                _wk_labels: "{{ _ct_ha_label }}"
+                _wk_name: ""
+                _wk_rows: []
+                _wk_page: 1
+                _wk_more: true
+# Works are read here once and reused (*lib_works): every matching product, a page at a time,
+# empty fields dropped. Set _wk_labels, _wk_name, _wk_rows, _wk_page and _wk_more first.
+            - &lib_works
+              if:
                 - condition: template
                   value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
               then:
-                - action: script.zen_dojotools_inventory
-                  response_variable: _ct_products_raw
-                  continue_on_error: true
-                  data:
-                    mode: catalog_find_by_tag
-                    ha_labels: "{{ _ct_ha_label }}"
+                - repeat:
+                    while:
+                      - condition: template
+                        value_template: "{{ _wk_more and _wk_page | int <= 40 }}"
+                    sequence:
+                      - action: script.zen_dojotools_inventory
+                        response_variable: _wk_raw
+                        continue_on_error: true
+                        data:
+                          mode: catalog_find_by_tag
+                          ha_labels: "{{ _wk_labels }}"
+                          name_contains: "{{ _wk_name }}"
+                          per_page: 250
+                          page: "{{ _wk_page }}"
+                      - variables:
+                          _wk_rows: >-
+                            {%- set ns = namespace(r=_wk_rows) -%}
+                            {%- for p in (_wk_raw.get('products', []) if _wk_raw is mapping else []) if p is mapping -%}
+                              {%- set d = namespace(d={}) -%}
+                              {%- for k, v in p.items() if v is not none and v | string != '' -%}{%- set d.d = dict(d.d, **{k: v}) -%}{%- endfor -%}
+                              {%- set ns.r = ns.r + [d.d] -%}
+                            {%- endfor -%}
+                            {{ ns.r }}
+                          _wk_more: "{{ _wk_raw is mapping and _wk_raw.get('has_more', false) | string | lower == 'true' }}"
+                          _wk_page: "{{ _wk_page | int + 1 }}"
+            - variables:
+                _ct_products_raw:
+                  products: "{{ _wk_rows }}"
             - variables:
                 _ct_obj_ids: >-
                   {%- set c = _ct_obj_raw.get('userobjects', []) if _ct_obj_raw is mapping else [] -%}
@@ -3148,7 +3201,7 @@ script:
                 # {'limit': 10} returned all 18 items instead of
                 # 10. total_count is kept separate from the (now possibly
                 # truncated) count/items per the intended behavior.
-                _ct_limit: "{{ (input_data.get('limit', input_data.get('per_page', 0)) | int(0)) if input_data is mapping else 0 }}"
+                _ct_limit: "{{ ((input_data.get('limit', input_data.get('per_page', 0)) | int(0)) if input_data is mapping else 0) or 100 }}"
                 _ct_offset: "{{ ([(input_data.get('offset', 0) | int(0)) if input_data is mapping else 0, 0] | max) }}"
             - variables:
                 _ct_paged: >-
@@ -3166,6 +3219,8 @@ script:
                   count: "{{ _ct_paged | length }}"
                   total_count: "{{ _ct_final | length }}"
                   items: "{{ _ct_paged }}"
+                  offset: "{{ _ct_offset | int }}"
+                  has_more: "{{ (_ct_offset | int) + (_ct_limit | int) < (_ct_final | length) }}"
                   caller_token: "{{ caller_token_norm }}"
 
           - conditions:
@@ -3187,28 +3242,25 @@ script:
                   {%- set c = _ct_ue_raw.get('userentities', []) if _ct_ue_raw is mapping else [] -%}
                   {%- set c = c if c is sequence and c is not string else [] -%}
                   {{ c[0].get('id') | int if c | length > 0 and c[0] is mapping else none }}
-            - if:
-                - condition: template
-                  value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
-              then:
-                - action: script.zen_dojotools_inventory
-                  response_variable: _ct_obj_raw
-                  continue_on_error: true
-                  data:
-                    mode: userobjects_list
-                    userentity_id: "{{ _ct_ue_item_id }}"
-                    per_page: 500
-                    page: 1
-            - if:
-                - condition: template
-                  value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
-              then:
-                - action: script.zen_dojotools_inventory
-                  response_variable: _ct_products_raw
-                  continue_on_error: true
-                  data:
-                    mode: catalog_find_by_tag
-                    ha_labels: "{{ _ct_ha_label }}"
+            - variables:
+                _it_ue: "{{ _ct_ue_item_id }}"
+                _it_rows: []
+                _it_page: 1
+                _it_more: true
+            - *lib_items
+            - variables:
+                _ct_obj_raw:
+                  userobjects: "{{ _it_rows }}"
+            - variables:
+                _wk_labels: "{{ _ct_ha_label }}"
+                _wk_name: "{{ (input_data.get('title', '') or '') | trim if input_data is mapping else '' }}"
+                _wk_rows: []
+                _wk_page: 1
+                _wk_more: true
+            - *lib_works
+            - variables:
+                _ct_products_raw:
+                  products: "{{ _wk_rows }}"
             - variables:
                 _ct_obj_ids: >-
                   {%- set c = _ct_obj_raw.get('userobjects', []) if _ct_obj_raw is mapping else [] -%}
@@ -3275,8 +3327,11 @@ script:
                   mode: find
                   item_type: "{{ _ct_item_type }}"
                   filters: "{{ _ct_filters }}"
-                  count: "{{ _ct_final | length }}"
-                  items: "{{ _ct_final }}"
+                  count: "{{ _ct_final[([(input_data.get('offset', 0) | int(0)) if input_data is mapping else 0, 0] | max) : ([(input_data.get('offset', 0) | int(0)) if input_data is mapping else 0, 0] | max) + (((input_data.get('limit', input_data.get('per_page', 0)) | int(0)) if input_data is mapping else 0) or 100)] | length }}"
+                  total_count: "{{ _ct_final | length }}"
+                  offset: "{{ [(input_data.get('offset', 0) | int(0)) if input_data is mapping else 0, 0] | max }}"
+                  has_more: "{{ ([(input_data.get('offset', 0) | int(0)) if input_data is mapping else 0, 0] | max) + (((input_data.get('limit', input_data.get('per_page', 0)) | int(0)) if input_data is mapping else 0) or 100) < (_ct_final | length) }}"
+                  items: "{{ _ct_final[([(input_data.get('offset', 0) | int(0)) if input_data is mapping else 0, 0] | max) : ([(input_data.get('offset', 0) | int(0)) if input_data is mapping else 0, 0] | max) + (((input_data.get('limit', input_data.get('per_page', 0)) | int(0)) if input_data is mapping else 0) or 100)] }}"
                   caller_token: "{{ caller_token_norm }}"
 
           - conditions:
@@ -3298,28 +3353,25 @@ script:
                   {%- set c = _ct_ue_raw.get('userentities', []) if _ct_ue_raw is mapping else [] -%}
                   {%- set c = c if c is sequence and c is not string else [] -%}
                   {{ c[0].get('id') | int if c | length > 0 and c[0] is mapping else none }}
-            - if:
-                - condition: template
-                  value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
-              then:
-                - action: script.zen_dojotools_inventory
-                  response_variable: _ct_obj_raw
-                  continue_on_error: true
-                  data:
-                    mode: userobjects_list
-                    userentity_id: "{{ _ct_ue_item_id }}"
-                    per_page: 500
-                    page: 1
-            - if:
-                - condition: template
-                  value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
-              then:
-                - action: script.zen_dojotools_inventory
-                  response_variable: _ct_products_raw
-                  continue_on_error: true
-                  data:
-                    mode: catalog_find_by_tag
-                    ha_labels: "{{ _ct_ha_label }}"
+            - variables:
+                _it_ue: "{{ _ct_ue_item_id }}"
+                _it_rows: []
+                _it_page: 1
+                _it_more: true
+            - *lib_items
+            - variables:
+                _ct_obj_raw:
+                  userobjects: "{{ _it_rows }}"
+            - variables:
+                _wk_labels: "{{ _ct_ha_label }}"
+                _wk_name: ""
+                _wk_rows: []
+                _wk_page: 1
+                _wk_more: true
+            - *lib_works
+            - variables:
+                _ct_products_raw:
+                  products: "{{ _wk_rows }}"
             - variables:
                 _ct_obj_ids: >-
                   {%- set c = _ct_obj_raw.get('userobjects', []) if _ct_obj_raw is mapping else [] -%}
@@ -3373,8 +3425,11 @@ script:
                   mode: search
                   item_type: "{{ _ct_item_type }}"
                   query: "{{ _ct_q }}"
-                  count: "{{ _ct_final | length }}"
-                  items: "{{ _ct_final }}"
+                  count: "{{ _ct_final[([(input_data.get('offset', 0) | int(0)) if input_data is mapping else 0, 0] | max) : ([(input_data.get('offset', 0) | int(0)) if input_data is mapping else 0, 0] | max) + (((input_data.get('limit', input_data.get('per_page', 0)) | int(0)) if input_data is mapping else 0) or 100)] | length }}"
+                  total_count: "{{ _ct_final | length }}"
+                  offset: "{{ [(input_data.get('offset', 0) | int(0)) if input_data is mapping else 0, 0] | max }}"
+                  has_more: "{{ ([(input_data.get('offset', 0) | int(0)) if input_data is mapping else 0, 0] | max) + (((input_data.get('limit', input_data.get('per_page', 0)) | int(0)) if input_data is mapping else 0) or 100) < (_ct_final | length) }}"
+                  items: "{{ _ct_final[([(input_data.get('offset', 0) | int(0)) if input_data is mapping else 0, 0] | max) : ([(input_data.get('offset', 0) | int(0)) if input_data is mapping else 0, 0] | max) + (((input_data.get('limit', input_data.get('per_page', 0)) | int(0)) if input_data is mapping else 0) or 100)] }}"
                   caller_token: "{{ caller_token_norm }}"
 
           # ── catalog add ───────────────────────────────────────────────────────
@@ -3535,16 +3590,16 @@ script:
             # ── title-based dedup + BOM import (skipped if barcode resolved) ──
             - if: "{{ _ca_product_id is none or _ca_product_id | int(0) == 0 }}"
               then:
-              - if:
-                  - condition: template
-                    value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
-                then:
-                  - action: script.zen_dojotools_inventory
-                    response_variable: _ca_existing_raw
-                    continue_on_error: true
-                    data:
-                      mode: catalog_find_by_tag
-                      ha_labels: "{{ _ct_ha_label }}"
+              - variables:
+                  _wk_labels: "{{ _ct_ha_label }}"
+                  _wk_name: "{{ _ca_title | string }}"
+                  _wk_rows: []
+                  _wk_page: 1
+                  _wk_more: true
+              - *lib_works
+              - variables:
+                  _ca_existing_raw:
+                    products: "{{ _wk_rows }}"
               - variables:
                   _ca_existing: >-
                     {%- set r = _ca_existing_raw if _ca_existing_raw is mapping else {} -%}
@@ -3913,28 +3968,25 @@ script:
                     {%- set c = _cl_ue_raw.get('userentities', []) if _cl_ue_raw is mapping else [] -%}
                     {%- set c = c if c is sequence and c is not string else [] -%}
                     {{ c[0].get('id') | int if c | length > 0 and c[0] is mapping else none }}
-              - if:
-                  - condition: template
-                    value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
-                then:
-                  - action: script.zen_dojotools_inventory
-                    response_variable: _cl_obj_raw
-                    continue_on_error: true
-                    data:
-                      mode: userobjects_list
-                      userentity_id: "{{ _cl_ue_id }}"
-                      per_page: 500
-                      page: 1
-              - if:
-                  - condition: template
-                    value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
-                then:
-                  - action: script.zen_dojotools_inventory
-                    response_variable: _cl_products_raw
-                    continue_on_error: true
-                    data:
-                      mode: catalog_find_by_tag
-                      ha_labels: "{{ _ct_ha_label }}"
+              - variables:
+                  _it_ue: "{{ _cl_ue_id }}"
+                  _it_rows: []
+                  _it_page: 1
+                  _it_more: true
+              - *lib_items
+              - variables:
+                  _cl_obj_raw:
+                    userobjects: "{{ _it_rows }}"
+              - variables:
+                  _wk_labels: "{{ _ct_ha_label }}"
+                  _wk_name: "{{ _cl_title | default('', true) }}"
+                  _wk_rows: []
+                  _wk_page: 1
+                  _wk_more: true
+              - *lib_works
+              - variables:
+                  _cl_products_raw:
+                    products: "{{ _wk_rows }}"
               - variables:
                   _cl_obj_ids: >-
                     {%- set c = _cl_obj_raw.get('userobjects', []) if _cl_obj_raw is mapping else [] -%}
@@ -4132,28 +4184,25 @@ script:
                     {%- set c = _cr_ue_raw.get('userentities', []) if _cr_ue_raw is mapping else [] -%}
                     {%- set c = c if c is sequence and c is not string else [] -%}
                     {{ c[0].get('id') | int if c | length > 0 and c[0] is mapping else none }}
-              - if:
-                  - condition: template
-                    value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
-                then:
-                  - action: script.zen_dojotools_inventory
-                    response_variable: _cr_obj_raw
-                    continue_on_error: true
-                    data:
-                      mode: userobjects_list
-                      userentity_id: "{{ _cr_ue_id }}"
-                      per_page: 500
-                      page: 1
-              - if:
-                  - condition: template
-                    value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
-                then:
-                  - action: script.zen_dojotools_inventory
-                    response_variable: _cr_products_raw
-                    continue_on_error: true
-                    data:
-                      mode: catalog_find_by_tag
-                      ha_labels: "{{ _ct_ha_label }}"
+              - variables:
+                  _it_ue: "{{ _cr_ue_id }}"
+                  _it_rows: []
+                  _it_page: 1
+                  _it_more: true
+              - *lib_items
+              - variables:
+                  _cr_obj_raw:
+                    userobjects: "{{ _it_rows }}"
+              - variables:
+                  _wk_labels: "{{ _ct_ha_label }}"
+                  _wk_name: "{{ _cr_title | default('', true) }}"
+                  _wk_rows: []
+                  _wk_page: 1
+                  _wk_more: true
+              - *lib_works
+              - variables:
+                  _cr_products_raw:
+                    products: "{{ _wk_rows }}"
               - variables:
                   _cr_obj_ids: >-
                     {%- set c = _cr_obj_raw.get('userobjects', []) if _cr_obj_raw is mapping else [] -%}
@@ -4443,28 +4492,25 @@ script:
                     {%- set c = _mv_ue_raw.get('userentities', []) if _mv_ue_raw is mapping else [] -%}
                     {%- set c = c if c is sequence and c is not string else [] -%}
                     {{ c[0].get('id') | int if c | length > 0 and c[0] is mapping else none }}
-              - if:
-                  - condition: template
-                    value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
-                then:
-                  - action: script.zen_dojotools_inventory
-                    response_variable: _mv_obj_raw
-                    continue_on_error: true
-                    data:
-                      mode: userobjects_list
-                      userentity_id: "{{ _mv_ue_id }}"
-                      per_page: 500
-                      page: 1
-              - if:
-                  - condition: template
-                    value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
-                then:
-                  - action: script.zen_dojotools_inventory
-                    response_variable: _mv_products_raw
-                    continue_on_error: true
-                    data:
-                      mode: catalog_find_by_tag
-                      ha_labels: "{{ _ct_ha_label }}"
+              - variables:
+                  _it_ue: "{{ _mv_ue_id }}"
+                  _it_rows: []
+                  _it_page: 1
+                  _it_more: true
+              - *lib_items
+              - variables:
+                  _mv_obj_raw:
+                    userobjects: "{{ _it_rows }}"
+              - variables:
+                  _wk_labels: "{{ _ct_ha_label }}"
+                  _wk_name: "{{ _mv_title | default('', true) }}"
+                  _wk_rows: []
+                  _wk_page: 1
+                  _wk_more: true
+              - *lib_works
+              - variables:
+                  _mv_products_raw:
+                    products: "{{ _wk_rows }}"
               - variables:
                   _mv_obj_ids: >-
                     {%- set c = _mv_obj_raw.get('userobjects', []) if _mv_obj_raw is mapping else [] -%}
@@ -4788,16 +4834,16 @@ script:
                   {%- endfor -%}
                   {{ ns.ids }}
             # ── step 3: known catalog product_ids (via HA label — catalog_add stamps the label) ──
-            - if:
-                - condition: template
-                  value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
-              then:
-                - action: script.zen_dojotools_inventory
-                  response_variable: _ip_cat_raw
-                  continue_on_error: true
-                  data:
-                    mode: catalog_find_by_tag
-                    ha_labels: book
+            - variables:
+                _wk_labels: book
+                _wk_name: ""
+                _wk_rows: []
+                _wk_page: 1
+                _wk_more: true
+            - *lib_works
+            - variables:
+                _ip_cat_raw:
+                  products: "{{ _wk_rows }}"
             - variables:
                 _ip_cataloged_ids: >-
                   {%- set r = _ip_cat_raw if _ip_cat_raw is mapping else {} -%}
@@ -4911,18 +4957,15 @@ script:
               {%- set c = _ba_ue_raw.get('userentities', []) if _ba_ue_raw is mapping else [] -%}
               {%- set c = c if c is sequence and c is not string else [] -%}
               {{ c[0].get('id') | int if c | length > 0 and c[0] is mapping else none }}
-        - if:
-            - condition: template
-              value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
-          then:
-            - action: script.zen_dojotools_inventory
-              response_variable: _ba_obj_raw
-              continue_on_error: true
-              data:
-                mode: userobjects_list
-                userentity_id: "{{ _ba_ue_id }}"
-                per_page: 500
-                page: 1
+        - variables:
+            _it_ue: "{{ _ba_ue_id }}"
+            _it_rows: []
+            _it_page: 1
+            _it_more: true
+        - *lib_items
+        - variables:
+            _ba_obj_raw:
+              userobjects: "{{ _it_rows }}"
         - variables:
             _ba_obj_ids: >-
               {%- set c = _ba_obj_raw.get('userobjects', []) if _ba_obj_raw is mapping else [] -%}
@@ -5051,16 +5094,16 @@ script:
             _ba_types_present: "{{ (_ba_evidence_acc | default([])) | map(attribute='content') | map(attribute='item_type') | reject('in', ['', none]) | unique | list }}"
         - if: "{{ _ba_types_present | count > 0 }}"
           then:
-          - if:
-              - condition: template
-                value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
-            then:
-              - action: script.zen_dojotools_inventory
-                response_variable: _ba_products_raw
-                continue_on_error: true
-                data:
-                  mode: catalog_find_by_tag
-                  ha_labels: "{{ _ba_types_present | join(',') }}"
+          - variables:
+              _wk_labels: "{{ _ba_types_present | join(',') }}"
+              _wk_name: ""
+              _wk_rows: []
+              _wk_page: 1
+              _wk_more: true
+          - *lib_works
+          - variables:
+              _ba_products_raw:
+                products: "{{ _wk_rows }}"
         - variables:
             _ba_evidence_acc: >-
               {%- set plist = _ba_products_raw if (_ba_products_raw is defined and _ba_products_raw is mapping) else {} -%}

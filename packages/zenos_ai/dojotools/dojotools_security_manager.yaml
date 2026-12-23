@@ -1,6 +1,7 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Security Manager
-# Version: 5.35.0
+# Version: 5.36.0
+# v5.36.0 (#101161): disarm needs its own zenos.actuation.security_disarm cert. A cover close is read back (new internal action cover_verify) and recorded as closed, still open or unknown, with no retry. A close nobody asked for is held when someone just got home, the room by the door reads in use or is not reporting, or the door did not close last time. With cover_night_close_enabled off the Night transition closes nothing.
 # v5.35.0 (#101131 Sev A): the only automatic disarm is an unlock by CODE. A bare lock.unlocked (lock_unlocked trigger) no longer disarms anything: it reports not_performed_unlock_has_no_method and the panel keeps its normal entry sequence. New trigger lock_code_unlocked on Keymaster's keymaster_lock_state_changed (state unlocked): with lock_disarm_enabled on (default off) and auto_arm_enabled, a lock labeled ext_lock unlocked with code_slot_num above 0 whose slot has a name disarms armed_home, armed_away or armed_night and writes a disarmed_by_code ledger line. A key, slot 0, an unnamed slot, a non-exterior lock or any other panel state leaves the panel armed (reason not_performed_<why>). Arrival, occupancy, geofence and home-mode changes still never disarm.
 # v5.34.6 (#101131): the Night-transition cover close waits cover_night_dwell_minutes (default 5, 0 is immediate) before it closes a watched cover, so a person passing through a garage door is not met by it closing at once. The Night state trigger carries the delay as a for: and the handler reads the covers when it fires; leaving Night inside the dwell cancels it.
 # v5.34.5 (#101131 Sev A): arrival never disarms. The auto_arm_check branch that disarmed an armed_away panel on any positive home count (zone.home 0 to 1, a false arrival included) no longer calls alarm_disarm; it reports disarm: not_performed_arrival_cannot_disarm. Disarm stays its own independently authorized operation (public disarm with identity and acknowledgment, or a valid door-lock keypad code). Interim stop for the P1; the keypad-only arrival contract and the safe garage ingress are still to build per the ticket.
@@ -340,7 +341,7 @@ script:
       room_manager mode=get context_slices=+security. Read (read_state, query,
       readiness, override_list, activity, lens, get_policy, and auto_arm_config with
       no patch) is always open; arm/set_alert_policy/auto_arm_config with a patch
-      require the zenos.actuation.security_control cert; disarm additionally requires a
+      require the zenos.actuation.security_control cert; disarm requires its own zenos.actuation.security_disarm cert and a
       fresh live household-admin ack every call. action=help for the full
       reference.
 
@@ -352,8 +353,15 @@ script:
         required: false
         selector:
           select:
-            options: [read_state, query, readiness, coverage, summary, override_list, activity, lens, arm, disarm, get_policy, set_alert_policy, auto_arm_check, auto_arm_config, override_set, override_end, override_sweep, ledger_add, help]
+            options: [read_state, query, readiness, coverage, summary, override_list, activity, lens, arm, disarm, get_policy, set_alert_policy, auto_arm_check, auto_arm_config, override_set, override_end, override_sweep, ledger_add, cover_verify, help]
         default: read_state
+
+      cover_check:
+        name: Cover Check
+        description: "Internal: what cover_verify reads back (ids, source, reason, wind, sleep). Set by the cover close handler."
+        required: false
+        selector:
+          object:
 
       auto_arm_trigger:
         name: Auto-Arm Trigger Source
@@ -646,7 +654,7 @@ script:
                     summary='Alarm panel, perimeter, and auto-arm',
                     display_name='Security Manager',
                     tier='dojotools',
-                    version='5.34.4',
+                    version='5.36.0',
                     health={'configured': true, 'status': 'ok', 'notes': []},
                     required_labels=['dojotools', 'zen_kfc_provider'],
                     optional_labels=['security_manager', 'alarm', 'secure_on_arm', 'exterior', 'cover_wind', 'appliance', 'appliance_sentry'],
@@ -694,6 +702,7 @@ script:
                       'override_end': 'internal: the behavior that owns an override only',
                       'override_sweep': 'internal: the Zen Security Sentry only',
                       'ledger_add': 'internal: the behavior that acted only',
+                      'cover_verify': 'internal: the cover close handler only',
                       'help': 'this reference'
                     },
                     seed_modes=['summary@zenos.security.read:1'],
@@ -705,11 +714,18 @@ script:
                       'cert': 'zenos.actuation.security_control',
                       'bundle': ['zenos_agent_advanced'],
                       'display_name': 'Security Control',
-                      'description': "Arm the alarm and change alarm alerts", 'detail': 'Alarm panel arm/disarm and alert-policy changes via zen_dojotools_security_manager.',
+                      'description': "Arm the alarm and change alarm alerts", 'detail': 'Alarm panel arming, settings and alert-policy changes via zen_dojotools_security_manager. It does not disarm.',
                       'max_level': 1,
-                      'gates': ['action=arm (cert only)', 'action=set_alert_policy (cert only)', 'action=auto_arm_config with an auto_arm_patch (cert only; no patch is a read)', 'action=disarm (cert, and a live ack every call)'],
-                      'live_ack_required_for': ['action=disarm -- every call, cert alone is never sufficient'],
+                      'gates': ['action=arm (cert only)', 'action=set_alert_policy (cert only)', 'action=auto_arm_config with an auto_arm_patch (cert only; no patch is a read)'],
                       'grant_via': "persona_editor mode=cert_req_grant cert_component=zenos.actuation.security_control (or zen_dojotools_identity mode=cert_list to see current status)"
+                    }, {
+                      'cert': 'zenos.actuation.security_disarm',
+                      'display_name': 'Security Disarm',
+                      'description': "Disarm the alarm", 'detail': 'Disarm the alarm panel via zen_dojotools_security_manager. Granted on its own: it is in no bundle and security_control does not include it.',
+                      'max_level': 1,
+                      'gates': ['action=disarm (cert, and a live ack every call)'],
+                      'live_ack_required_for': ['action=disarm -- every call, cert alone is never sufficient'],
+                      'grant_via': "persona_editor mode=cert_req_grant cert_component=zenos.actuation.security_disarm (or zen_dojotools_identity mode=cert_list to see current status)"
                     }, {
                       'cert': 'zenos.security.read',
                       'bundle': ['zenos_agent_advanced'],
@@ -1623,6 +1639,108 @@ script:
             # key: two writers in the same instant can lose one line, which is the
             # accepted cost of a plain list (the ledger is an aid, not a record of
             # legal weight; overrides carry their own state).
+            # ── COVER_VERIFY (internal) — did the close actually happen (#101161) ──
+            # Started, not awaited, by the close handler. Reads the covers back
+            # and records closed, still open or unknown. A cover that did not
+            # close is remembered and not closed again until it moves.
+            - conditions: "{{ _action == 'cover_verify' }}"
+              sequence:
+                - variables:
+                    _cc: "{{ cover_check if (cover_check is defined and cover_check is mapping) else {} }}"
+                    _cc_user: "{{ (context.user_id if context is defined else '') or '' }}"
+                - choose:
+                    - conditions: "{{ _cc_user != '' or (_cc.get('ids', []) | count) == 0 }}"
+                      sequence:
+                        - variables:
+                            result:
+                              status: error
+                              action: cover_verify
+                              reason: "guarded: cover_verify is internal; only the cover close handler starts it."
+                  default:
+                    - wait_template: "{{ expand(_cc.ids) | selectattr('state', 'eq', 'closed') | list | count == _cc.ids | count }}"
+                      timeout: "00:01:30"
+                      continue_on_timeout: true
+                    - variables:
+                        _hh_cab: "{{ states('sensor.zen_default_household_cabinet_resolved') }}"
+                        _cc_closed: "{{ expand(_cc.ids) | selectattr('state', 'eq', 'closed') | map(attribute='entity_id') | list }}"
+                        _cc_open: "{{ expand(_cc.ids) | selectattr('state', 'in', ['open', 'opening', 'closing']) | map(attribute='entity_id') | list }}"
+                    - variables:
+                        _cc_unknown: "{{ _cc.ids | reject('in', _cc_closed) | reject('in', _cc_open) | list }}"
+                    - variables:
+                        _cc_say: >-
+                          {%- macro names(l) -%}{%- for e in l -%}{{ state_attr(e, 'friendly_name') or e }}{{ ', ' if not loop.last }}{%- endfor -%}{%- endmacro -%}
+                          {%- set ns = namespace(out=[]) -%}
+                          {%- if _cc_closed | count > 0 -%}{%- set ns.out = ns.out + ['closed ' ~ names(_cc_closed)] -%}{%- endif -%}
+                          {%- if _cc_open | count > 0 -%}{%- set ns.out = ns.out + ['told ' ~ names(_cc_open) ~ ' to close but it still reads open'] -%}{%- endif -%}
+                          {%- if _cc_unknown | count > 0 -%}{%- set ns.out = ns.out + ['told ' ~ names(_cc_unknown) ~ ' to close but cannot tell whether it did'] -%}{%- endif -%}
+                          {{ ns.out | join('; ') }}
+                        _cc_failed: "{{ (_cc_open + _cc_unknown) | count > 0 }}"
+                    - action: script.zen_dojotools_security_manager
+                      continue_on_error: true
+                      data:
+                        action: ledger_add
+                        ledger_kind: "{{ 'cover_close_failed' if _cc_failed | bool(false) else 'cover_closed' }}"
+                        ledger_source: "{{ _cc.get('source', 'cover') }}"
+                        ledger_summary: "I {{ _cc_say }} ({{ _cc.get('reason', '') }}){{ '. I will not try again.' if _cc_failed | bool(false) else '.' }}"
+                    - if: "{{ _cc_failed | bool(false) }}"
+                      then:
+                        - action: script.zen_sutra_filecabinet
+                          continue_on_error: true
+                          data:
+                            mode: upsert
+                            write_mode: replace
+                            force_action: true
+                            volume_entity_id: ["sensor.zenos_scratchpad_cabinet"]
+                            key: _security_cover_failed
+                            value: >-
+                              {%- set d = (state_attr('sensor.zenos_scratchpad_cabinet', 'variables') or {}).get('_security_cover_failed', {}) -%}
+                              {%- set v = d.get('value', d) if d is mapping else {} -%}
+                              {%- set v = (v | from_json({})) if v is string else v -%}
+                              {%- set ns = namespace(o=(v if v is mapping else {})) -%}
+                              {%- for e in _cc_open + _cc_unknown -%}{%- set ns.o = dict(ns.o, **{e: as_timestamp(now())}) -%}{%- endfor -%}
+                              {{ ns.o | tojson }}
+                            caller_token: "{{ _token }}/security_manager_cover_failed"
+                      else:
+                        - event: zen_event
+                          event_data:
+                            event:
+                              kind: priority_inject_clear
+                              provider_id: security_cover_open
+                    - if: "{{ _cc.get('sleep', false) | bool(false) }}"
+                      then:
+                        - variables:
+                            _cc_sm: >-
+                              {%- set d = (state_attr(_hh_cab, 'variables') or {}).get('security_manager', {}) -%}
+                              {{ d.get('value', d) if d is mapping else {} }}
+                        - action: script.zen_sutra_filecabinet
+                          continue_on_error: true
+                          data:
+                            mode: update
+                            write_mode: replace
+                            force_action: true
+                            volume_entity_id: ["{{ _hh_cab }}"]
+                            key: security_manager
+                            value: >-
+                              {%- set prev = _cc_sm.get('_cover_note', '') or '' -%}
+                              {{ _cc_sm | combine({'_cover_note': ((prev ~ ' ') if prev != '' else '') ~ 'Overnight I ' ~ _cc_say ~ '.'}) | tojson }}
+                            caller_token: "{{ _token }}/security_manager_cover_note"
+                      else:
+                        - if: "{{ _cc_failed | bool(false) }}"
+                          then:
+                            - action: script.zen_dojotools_announce
+                              continue_on_error: true
+                              data:
+                                message: "I {{ _cc_say }}. Please check it."
+                                urgency: 6
+                                caller_token: security_manager_cover
+                    - variables:
+                        result:
+                          status: "{{ 'error' if _cc_failed | bool(false) else 'ok' }}"
+                          action: cover_verify
+                          closed: "{{ _cc_closed }}"
+                          still_open: "{{ _cc_open }}"
+                          unknown: "{{ _cc_unknown }}"
+
             - conditions: "{{ _action == 'ledger_add' }}"
               sequence:
                 - variables:
@@ -2410,10 +2528,10 @@ script:
                                   means: "What happens while the house is awake: ask (announce and ask on the phone, close only on a Yes; default), ask_then_close (close unless someone says No within five minutes; the door's own obstruction sensing is its job), close (close and say so), notify (only say so). A question works once, lasts 15 minutes and is cancelled by any change to these settings."
                                 cover_secure_close_enabled:
                                   value: "{{ _sm_val.get('_auto_arm_config', {}).get('cover_secure_close_enabled', true) | bool(true) }}"
-                                  means: "The secure-stance close handler. Default on, and it only acts while cover_watch_enabled is on. On: in a secure stance cover_armed_policy replaces cover_day_policy, and a cover left open while the house sleeps, or still open at the Night transition, closes quietly. Off: a secure stance uses cover_day_policy, and nothing closes overnight unless cover_night_close_enabled is on."
+                                  means: "The secure-stance close handler. Default on, and it only acts while cover_watch_enabled is on. On: in a secure stance cover_armed_policy replaces cover_day_policy, and a cover left open while the house sleeps closes quietly. It never closes at the Night transition: only cover_night_close_enabled does. Off: a secure stance uses cover_day_policy, and nothing closes overnight unless cover_night_close_enabled is on."
                                 cover_armed_policy:
                                   value: "{{ _sm_val.get('_auto_arm_config', {}).get('cover_armed_policy', 'ask_then_close') }}"
-                                  means: "With cover_secure_close_enabled on, replaces cover_day_policy in a secure stance: the alarm panel armed (any mode), or the home mode Away, Night or Night-Late. Default ask_then_close (ask, and close if nobody says No within five minutes); set ask to keep Yes-only. While the house sleeps, ask_then_close and close close quietly, with a note on waking, and so does the Night transition."
+                                  means: "With cover_secure_close_enabled on, replaces cover_day_policy in a secure stance: the alarm panel armed (any mode), or the home mode Away, Night or Night-Late. Default ask_then_close (ask, and close if nobody says No within five minutes); set ask to keep Yes-only. While the house sleeps, ask_then_close and close close quietly, with a note on waking. A close nobody asked for is held when someone just got home, the room by the door reads in use, or the door did not close last time."
                                 secure_stance_now:
                                   value: >-
                                     {%- set p = label_entities('alarm_panel') | select('match', 'alarm_control_panel\\.') | list | first | default('none', true) -%}
@@ -2854,7 +2972,7 @@ script:
                                 {%- if not _cv_wind_on or (_cv_open | count) == 0 -%}none
                                 {%- elif _cv_sleep -%}{{ 'close' if _cv_wind_pol in ['ask_then_close', 'close'] else 'none' }}
                                 {%- else -%}{{ m.get(_cv_wind_pol, 'ask') }}{%- endif -%}
-                              {%- elif t == 'cover_night' -%}{{ 'close' if ((_cv_night_on or _cv_secure_closes) and (_cv_open | count) > 0) else 'none' }}
+                              {%- elif t == 'cover_night' -%}{{ 'close' if (_cv_night_on and (_cv_open | count) > 0) else 'none' }}
                               {%- elif t == 'cover_ack' and _cv_ctx.startswith('cover_') and (_cv_open | count) > 0 -%}
                                 {%- set a = _cv_ack.get('ack_action', '') | string | lower -%}
                                 {#- Recheck at actuation: the watch that asked must still be on,
@@ -2899,46 +3017,96 @@ script:
 
                         # Close: the covers still open, then the ledger, the agent's line
                         # cleared, and a word to the house (saved for the morning while it sleeps).
+                        # (#101161) A close nobody asked for is held, not retried, when
+                        # someone may be passing: a resident just got home, the room the
+                        # door is in reads in use or is not reporting, who is home cannot
+                        # be told, or the door did not close last time and has not moved
+                        # since. A Yes from a person is their own call and is not held.
                         - if: "{{ _cv_plan == 'close' and _cv_spent | bool(false) }}"
                           then:
-                            - action: cover.close_cover
-                              continue_on_error: true
-                              target:
-                                entity_id: "{{ _cv_open }}"
-                            - action: script.zen_dojotools_security_manager
-                              continue_on_error: true
-                              data:
-                                action: ledger_add
-                                ledger_kind: cover_closed
-                                ledger_source: "{{ 'cover_' ~ _cv_why }}"
-                                ledger_summary: >-
-                                  Closed {{ _cv_names }} ({{ {'wind': 'damaging wind', 'night': 'the house went to sleep with it open', 'left_open': 'left open since ' ~ _cv_since}.get(_cv_why) }}{{ '; the household said yes' if _aa_trigger == 'cover_ack' and (_cv_ack.get('ack_action', '') | lower) == 'yes' else ('; nobody answered and the setting closes then' if _aa_trigger == 'cover_ack' else '') }}).
-                            - event: zen_event
-                              event_data:
-                                event:
-                                  kind: priority_inject_clear
-                                  provider_id: security_cover_open
-                            - if: "{{ _cv_sleep }}"
+                            - variables:
+                                _cv_hold: >-
+                                  {%- set yes = _aa_trigger == 'cover_ack' and (_cv_ack.get('ack_action', '') | string | lower) == 'yes' -%}
+                                  {%- set since = as_timestamp(now()) - 60 * ([_aa_cfg.get('cover_night_dwell_minutes', 5) | int(5), 5] | max) -%}
+                                  {%- set ns = namespace(why='') -%}
+                                  {%- if not yes -%}
+                                    {%- set failed = (state_attr('sensor.zenos_scratchpad_cabinet', 'variables') or {}).get('_security_cover_failed', {}) -%}
+                                    {%- set failed = failed.get('value', failed) if failed is mapping else {} -%}
+                                    {%- set failed = (failed | from_json({})) if failed is string else failed -%}
+                                    {%- for s in expand(_cv_open) if failed is mapping and s.entity_id in failed and as_timestamp(s.last_changed) <= (failed[s.entity_id] | float(0)) -%}
+                                      {%- set ns.why = s.name ~ ' did not close last time' -%}
+                                    {%- endfor -%}
+                                    {%- set rooms = _cv_open | map('area_id') | reject('none') | list -%}
+                                    {%- for r in expand(label_entities('zen_room_state')) if area_id(r.entity_id) in rooms -%}
+                                      {%- if r.state in ['unknown', 'unavailable'] -%}{%- set ns.why = 'the room sensor by the door is not reporting' -%}
+                                      {%- elif r.state in ['occupied', 'engaged'] -%}{%- set ns.why = 'the ' ~ area_name(r.entity_id) ~ ' reads in use' -%}{%- endif -%}
+                                    {%- endfor -%}
+                                    {%- for p in states.person if p.state == 'home' and as_timestamp(p.last_changed) > since -%}
+                                      {%- set ns.why = 'someone just got home' -%}
+                                    {%- endfor -%}
+                                    {%- if states('zone.home') in ['unknown', 'unavailable'] -%}{%- set ns.why = 'I cannot tell who is home' -%}{%- endif -%}
+                                  {%- endif -%}
+                                  {{ ns.why }}
+                                _cv_reason: >-
+                                  {{ {'wind': 'damaging wind', 'night': 'the house went to sleep with it open', 'left_open': 'left open since ' ~ _cv_since}.get(_cv_why) }}{{ '; the household said yes' if _aa_trigger == 'cover_ack' and (_cv_ack.get('ack_action', '') | lower) == 'yes' else ('; nobody answered and the setting closes then' if _aa_trigger == 'cover_ack' else '') }}
+                            - if: "{{ _cv_hold == '' }}"
                               then:
-                                - action: script.zen_sutra_filecabinet
+                                - action: cover.close_cover
                                   continue_on_error: true
+                                  target:
+                                    entity_id: "{{ _cv_open }}"
+                                # Not awaited: a door takes a while, and this automation is
+                                # queued, so a keypad disarm must not sit behind it.
+                                - action: script.turn_on
+                                  continue_on_error: true
+                                  target:
+                                    entity_id: script.zen_dojotools_security_manager
                                   data:
-                                    mode: update
-                                    write_mode: replace
-                                    force_action: true
-                                    volume_entity_id: ["{{ _hh_cab }}"]
-                                    key: security_manager
-                                    value: >-
-                                      {%- set prev = _sm_val.get('_cover_note', '') or '' -%}
-                                      {{ _sm_val | combine({'_cover_note': ((prev ~ ' ') if prev != '' else '') ~ 'Overnight I closed ' ~ _cv_names ~ ' (' ~ ('damaging wind' if _cv_why == 'wind' else 'it was open when the house went to sleep') ~ ').'}) | tojson }}
-                                    caller_token: "{{ _token }}/security_manager_cover_note"
+                                    variables:
+                                      action: cover_verify
+                                      cover_check:
+                                        ids: "{{ _cv_open }}"
+                                        source: "{{ 'cover_' ~ _cv_why }}"
+                                        reason: "{{ _cv_reason }}"
+                                        wind: "{{ _cv_why == 'wind' }}"
+                                        sleep: "{{ _cv_sleep | bool(false) }}"
+                                - if: "{{ not (_cv_sleep | bool(false)) }}"
+                                  then:
+                                    - action: script.zen_dojotools_announce
+                                      continue_on_error: true
+                                      data:
+                                        message: "Closing {{ _cv_names }}{{ ' because of the wind' if _cv_why == 'wind' else '' }}."
+                                        urgency: 4
+                                        caller_token: security_manager_cover
                               else:
-                                - action: script.zen_dojotools_announce
+                                - action: script.zen_dojotools_security_manager
                                   continue_on_error: true
                                   data:
-                                    message: "Closing {{ _cv_names }}{{ ' because of the wind' if _cv_why == 'wind' else '' }}."
-                                    urgency: 4
-                                    caller_token: security_manager_cover
+                                    action: ledger_add
+                                    ledger_kind: cover_close_held
+                                    ledger_source: "{{ 'cover_' ~ _cv_why }}"
+                                    ledger_summary: "Left {{ _cv_names }} open: {{ _cv_hold }}."
+                                - if: "{{ _cv_sleep | bool(false) }}"
+                                  then:
+                                    - action: script.zen_sutra_filecabinet
+                                      continue_on_error: true
+                                      data:
+                                        mode: update
+                                        write_mode: replace
+                                        force_action: true
+                                        volume_entity_id: ["{{ _hh_cab }}"]
+                                        key: security_manager
+                                        value: >-
+                                          {%- set prev = _sm_val.get('_cover_note', '') or '' -%}
+                                          {{ _sm_val | combine({'_cover_note': ((prev ~ ' ') if prev != '' else '') ~ 'Overnight I left ' ~ _cv_names ~ ' open: ' ~ _cv_hold ~ '.'}) | tojson }}
+                                        caller_token: "{{ _token }}/security_manager_cover_note"
+                                  else:
+                                    - action: script.zen_dojotools_announce
+                                      continue_on_error: true
+                                      data:
+                                        message: "Leaving {{ _cv_names }} open: {{ _cv_hold }}."
+                                        urgency: 4
+                                        caller_token: security_manager_cover
 
                         # Ask: say it in the house and send the Yes/No through the
                         # dispatcher (no wait here). The answer comes back as cover_ack;
@@ -4334,7 +4502,7 @@ script:
                                       arm_mode: "{{ _arm_mode }}"
                                       entity_id: "{{ _arm_panel_entity }}"
                                       state: "{{ states(_arm_panel_entity) }}"
-            # ── DISARM (d) — security_control cert AND a fresh live ack, ALWAYS ──
+            # ── DISARM (d) — security_disarm cert AND a fresh live ack, ALWAYS ──
             # Direct security analog of locks' exterior-unlock gate: disarming
             # reduces security, so cert alone is never enough, no matter how
             # recently it was granted -- every disarm call asks the household
@@ -4382,7 +4550,7 @@ script:
                       continue_on_error: true
                       data:
                         mode: resolve_caller_identity
-                        required_cert: zenos.actuation.security_control
+                        required_cert: zenos.actuation.security_disarm
                         required_cert_level: 1
                         target_entity: disarm
                         caller_token: "{{ _token }}"
@@ -4407,17 +4575,17 @@ script:
                                     {%- if _disarm_policy_status != 'allowed' -%}
                                       resolve_caller_identity did not return an allowed identity -- action denied.
                                     {%- else -%}
-                                      zenos.actuation.security_control cert level {{ _disarm_cert_level }} is below the required minimum (1) to disarm the panel.
+                                      zenos.actuation.security_disarm cert level {{ _disarm_cert_level }} is below the required minimum (1) to disarm the panel.
                                     {%- endif -%}
                                   can_request: "{{ _disarm_policy_status == 'allowed' }}"
                                   request_via:
                                     tool: zen_dojotools_persona_editor
                                     mode: cert_req_grant
-                                    cert_component: zenos.actuation.security_control
+                                    cert_component: zenos.actuation.security_disarm
                                     cert_level: 1
                                     note: "Fires a live household-admin approval push -- see zen_dojotools_identity mode=cert_list for current status."
                       default:
-                        # ── Scoped override: admin can grant security_control
+                        # ── Scoped override: admin can grant security_disarm
                         # with cert_scope=["disarm"] to stop the every-call ask
                         # entirely (same "begrudging override" mechanism as
                         # locks' per-door scope). Panel is singular
@@ -4435,7 +4603,7 @@ script:
                                   action: disarm
                                   error: cert_scope_denied
                                   detail: >-
-                                    zenos.actuation.security_control cert_scope explicitly denies disarm --
+                                    zenos.actuation.security_disarm cert_scope explicitly denies disarm --
                                     an admin has scoped this action out via cert_req_grant. No ack
                                     is offered; removing the denial requires cert_req_grant
                                     cert_scope=[{"entity":"disarm","acl":"remove"}].
@@ -4451,7 +4619,7 @@ script:
                                   (panel currently {{ states(_disarm_panel_entity) }}). Disarming reduces home
                                   security. No standing override on file, so asking every time
                                   as designed. Approve this one disarm? (Tip: grant cert_req_grant
-                                  cert_component=zenos.actuation.security_control cert_scope=["disarm"] via
+                                  cert_component=zenos.actuation.security_disarm cert_scope=["disarm"] via
                                   persona_editor if you want disarm to stop asking.)
                                 caller_token: "{{ _token }}"
                             - variables:
@@ -4521,7 +4689,7 @@ script:
                       get_policy: "Read _alert_policy from the household cabinet security_manager drawer, optionally scoped. Read, no cert."
                       arm: "Arm the panel. Requires arm_mode= (away|home|night|vacation). Requires zenos.actuation.security_control cert."
                       set_alert_policy: "Merge policy_patch (JSON) into _alert_policy. Requires zenos.actuation.security_control cert."
-                      disarm: "Disarm the panel. Requires zenos.actuation.security_control cert PLUS a fresh live household-admin acknowledgment every call."
+                      disarm: "Disarm the panel. Requires zenos.actuation.security_disarm cert PLUS a fresh live household-admin acknowledgment every call."
                       auto_arm_config: "Read the auto-arm settings (no auto_arm_patch: returns the stored config, no cert) or write them (auto_arm_patch JSON, partial merge: requires zenos.actuation.security_control cert)."
                       help: "This reference."
                 - variables:
@@ -4552,7 +4720,7 @@ script:
                         get_policy: "Read _alert_policy from the household cabinet security_manager drawer, optionally scoped. Read, no cert."
                         arm: "Arm the panel. Requires arm_mode= (away|home|night|vacation). Requires zenos.actuation.security_control cert."
                         set_alert_policy: "Merge policy_patch (JSON) into _alert_policy -- partial update, existing keys not in the patch are preserved. Requires zenos.actuation.security_control cert."
-                        disarm: "Disarm the panel. Requires zenos.actuation.security_control cert PLUS a fresh live household-admin acknowledgment every single call -- never reusable across calls."
+                        disarm: "Disarm the panel. Requires zenos.actuation.security_disarm cert PLUS a fresh live household-admin acknowledgment every single call -- never reusable across calls."
                         auto_arm_check: "Internal -- fired by the companion automation on occupancy/vacuum-cycle triggers, not intended for direct agent calls. Evaluates the auto-arm config against auto_arm_trigger and arms/disarms accordingly."
                         auto_arm_config: "Read the auto-arm settings (no auto_arm_patch: returns the stored config and the Sentry's state, no cert, nothing changed) or write them (auto_arm_patch JSON, partial merge -- auto_arm_enabled, vac_arm_override_enabled, night_arm_enabled, mode_away_arm_enabled, and related flags; see the auto_arm_patch field description for the full key list; requires zenos.actuation.security_control cert)."
                         help: "This reference."
@@ -4564,9 +4732,9 @@ script:
                         auto_arm_trigger: "Internal -- which event fired auto_arm_check (occupancy|vac_started|vac_docked|override_expired|and the panel, lock and home-mode triggers). Set by the companion automation, not for direct agent calls."
                       cert_gates:
                         read_tier: "read_state, query, readiness, coverage, override_list, activity, lens, get_policy -- always open, no cert."
-                        internal_tier: "auto_arm_check, override_set, override_end, override_sweep, ledger_add -- refused from any session that has a user; only the automations that own a behavior call them."
+                        internal_tier: "auto_arm_check, override_set, override_end, override_sweep, ledger_add, cover_verify -- refused from any session that has a user; only the automations that own a behavior call them."
                         act_tier: "arm, set_alert_policy, and auto_arm_config with an auto_arm_patch -- require the zenos.actuation.security_control cert (same resolve_caller_identity chokepoint as locks' zenos.actuation.lock_control). auto_arm_config with no patch is a read and needs no cert."
-                        disarm_tier: "disarm -- zenos.actuation.security_control cert PLUS a fresh live household-admin ack every single call, never reusable."
+                        disarm_tier: "disarm -- zenos.actuation.security_disarm cert (separate: security_control never disarms) PLUS a fresh live household-admin ack every single call, never reusable."
           default:
             # ── READ_STATE (r, default) — device tree walk ───────────────────────
             # Byte-for-byte the same classification logic as before this pass --

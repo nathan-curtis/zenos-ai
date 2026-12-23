@@ -1,0 +1,1592 @@
+###############################################################################
+# ZenOS-AI DojoTools: Telephony (House Phone)
+# Version: 1.3.4
+# v1.3.4: the agent may end a call itself from a conversation on it.
+# v1.3.3: waits 1.5 s after the answer before speaking or starting Assist, so the first words are heard.
+# v1.3.2: a call counts as connected only once the phone leaves ringing. call_active is on while dialing and ringing, so messages played to nobody and incoming calls could not be answered.
+# v1.3.1: the call and answer certs, with home_config_write, make up the zenos_telecom_basic bundle.
+# v1.3.1: lines report their extension and outside (POTS) number; setup lists
+#   the phones to choose from, can bind a further line, stores outside_number
+#   and says what is still missing; not-set-up refusals point to mode=setup.
+# v1.2.0 (#101164): mode=setup writes telephony_config and a member's
+#   telephony_endpoint. Preview unless confirm_action=true. Needs
+#   zenos.system.home_config_write; anything that lets more calls happen also
+#   asks a live approval. It starts disabled and never drops what is there.
+# v1.1.0 (#101165, #101166, #101167, #101168): dial, answer, hangup, speak,
+#   assist and dnd. Separate certs zenos.comms.telephony.call and
+#   zenos.comms.telephony.answer, in no bundle. Nothing actuates unless
+#   telephony_config.enabled is true (hangup excepted: it only ends a call).
+#   Only approved destinations are dialed. Spoken text goes through tts.speak,
+#   never the provider's message field (which renders it as a template).
+#   One session per line (zen_sutra_telephony_session, queued); the call
+#   lifecycle runs in zen_sutra_telephony_call; automation zen_telephony_inbound
+#   answers only when inbound_policy says so.
+# v1.0.0 (#101164): discover, health, status, history.
+# Provider: the sip integration (hass-sip), optional.
+# Configuration is the household drawer telephony_config; mode=setup is the
+# only mode here that writes it.
+###############################################################################
+
+script:
+  zen_dojotools_telephony:
+    alias: Zen DojoTools Telephony
+    description: >-
+      House Phone. Read: discover, health, status, history (cert
+      zenos.comms.telephony.read). Act: dial an approved destination (cert
+      zenos.comms.telephony.call), answer (cert zenos.comms.telephony.answer),
+      hangup, speak, assist, dnd. setup initializes and changes the phone
+      config (preview unless confirm_action=true). dial returns as soon as the call is started,
+      not when it is answered. help, tool_manifest.
+    icon: mdi:phone
+    mode: parallel
+    max: 10
+    fields:
+      mode:
+        name: Mode
+        default: help
+        selector:
+          select:
+            options:
+              - help
+              - discover
+              - health
+              - status
+              - history
+              - dial
+              - answer
+              - hangup
+              - speak
+              - assist
+              - dnd
+              - setup
+              - tool_manifest
+      target:
+        name: Destination
+        description: "mode=dial: a key under telephony_config destinations. Never a number."
+        selector:
+          text:
+      message:
+        name: Message
+        description: "mode=speak, or said once when a dial or answer connects. Spoken as written."
+        selector:
+          text:
+            multiline: true
+      assist:
+        name: Converse
+        description: "mode=dial or answer: start a voice conversation once connected."
+        default: false
+        selector:
+          boolean:
+      state:
+        name: Do Not Disturb
+        description: "mode=dnd: on or off."
+        selector:
+          select:
+            options: ['on', 'off']
+      confirm_action:
+        name: Confirm
+        description: "mode=setup: write the change. Without it, only a preview."
+        default: false
+        selector:
+          boolean:
+      principal:
+        name: Household Member
+        description: "mode=setup: a user cabinet sensor. With target, the destination is their station."
+        selector:
+          text:
+      contact:
+        name: Rolodex Contact
+        description: "mode=setup: Rolodex contact id for the destination named by target."
+        selector:
+          text:
+      number:
+        name: Number
+        description: "mode=setup: only without Rolodex."
+        selector:
+          text:
+      outside_number:
+        name: Outside Number
+        description: "mode=setup: the public (POTS) number of the line named by line."
+        selector:
+          text:
+      station:
+        name: Station
+        description: "mode=setup with principal: that member's PBX extension (3 to 6 digits)."
+        selector:
+          text:
+      remove:
+        name: Remove Destination
+        description: "mode=setup with target: delete that destination."
+        selector:
+          boolean:
+      enabled:
+        name: Enable Calling
+        description: "mode=setup: turn the control modes on or off."
+        selector:
+          boolean:
+      inbound_enabled:
+        name: Unattended Answering
+        selector:
+          boolean:
+      allow_inbound:
+        name: May Call In
+        description: "mode=setup with target: this caller may be answered unattended."
+        selector:
+          boolean:
+      pipeline_confirmed:
+        name: Restricted Pipeline Confirmed
+        description: "mode=setup: you state the phone pipeline has no house control or private data."
+        selector:
+          boolean:
+      tts_engine:
+        name: Voice Engine
+        description: "mode=setup: tts entity for the calling persona."
+        selector:
+          text:
+      voice:
+        selector:
+          text:
+      language:
+        selector:
+          text:
+      pipeline_id:
+        name: Assist Pipeline
+        selector:
+          text:
+      phone_entity:
+        name: Phone Entity
+        description: "mode=setup: which phone to bind, only when there are several."
+        selector:
+          text:
+      line:
+        name: Line Alias
+        description: "A line alias from telephony_config. Omit for the default or only line."
+        selector:
+          text:
+      limit:
+        name: Limit
+        description: "Most rows to return (default 10, max 20)."
+        default: 10
+        selector:
+          number:
+            min: 1
+            max: 20
+      offset:
+        name: Offset
+        default: 0
+        selector:
+          number:
+            min: 0
+            max: 500
+      caller_token:
+        name: Caller Token
+        description: "Opaque audit token echoed in response."
+        selector:
+          text:
+    sequence:
+      - variables:
+          _mode: "{{ mode | default('help', true) | string | lower | trim }}"
+          _token: "{{ caller_token | default('', true) }}"
+          _line: "{{ line | default('', true) | string | trim }}"
+          _target: "{{ target | default('', true) | string | trim }}"
+          _message: "{{ message | default('', true) | string | trim }}"
+          _assist: "{{ assist | default(false, true) | bool(false) }}"
+          _dnd: "{{ 'on' if state is defined and state in [true, 'on'] else ('off' if state is defined and state in [false, 'off'] else '') }}"
+          _limit: "{{ [1, [20, limit | default(10, true) | int(10)] | min] | max }}"
+          _offset: "{{ [0, offset | default(0, true) | int(0)] | max }}"
+
+      # Single exit: every block sets `result`; one stop at the bottom.
+      # Onboarding gate (zen_os_1 entry_gate).
+      - variables:
+          _gate: >-
+            {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+            {{ OS.entry_gate((context.user_id if context is defined else '') or '', 'zen_dojotools_telephony', _mode) | from_json({'pass': false, 'reason': 'guarded: the onboarding gate could not be read'}) }}
+      - if: "{{ not _gate.get('pass', false) }}"
+        then:
+          - variables:
+              result:
+                status: error
+                reason: "{{ _gate.reason }}"
+                next_step: "{{ _gate.next_step | default(none) }}"
+          - action: system_log.write
+            data:
+              level: warning
+              logger: zen_entry_gate
+              message: "{{ _gate.get('log') or 'onboarding gate refused a call (gate result unreadable)' }}"
+
+      - if: "{{ result is not defined and _mode == 'help' }}"
+        then:
+          - variables:
+              result:
+                status: help
+                message: "House Phone. Control modes need telephony_config enabled: true and their cert."
+                cases:
+                  discover:
+                    intent: "Which phone lines exist and which entity plays which part."
+                    needs: []
+                    optional: [limit, offset]
+                    example: {mode: discover}
+                  health:
+                    intent: "Is the phone usable: line_state plus telephony_config findings."
+                    needs: []
+                    optional: [limit, offset]
+                    example: {mode: health}
+                  status:
+                    intent: "Current registration, call activity and do-not-disturb per line. No caller details."
+                    needs: []
+                    optional: [line, limit, offset]
+                    example: {mode: status}
+                  history:
+                    intent: "Recent calls, newest first, numbers masked. The provider keeps at most 20 and loses them on restart."
+                    needs: ['zenos.comms.telephony.read']
+                    optional: [line, limit, offset]
+                    example: {mode: history, limit: 5}
+                  dial:
+                    intent: "Call an approved destination. Returns once the call is started; watch status for the outcome."
+                    needs: [target, 'zenos.comms.telephony.call']
+                    optional: [message, assist, line]
+                    example: {mode: dial, target: family, message: "Dinner is ready."}
+                  answer:
+                    intent: "Answer a ringing call."
+                    needs: ['zenos.comms.telephony.answer']
+                    optional: [message, assist, line]
+                    example: {mode: answer}
+                  hangup:
+                    intent: "End or decline the current call."
+                    needs: ['the call or answer cert that matches the call direction']
+                    optional: [line]
+                    example: {mode: hangup}
+                  speak:
+                    intent: "Say a sentence into the connected call, in the calling persona's configured voice."
+                    needs: [message, 'the call or answer cert that matches the call direction']
+                    optional: [line]
+                    example: {mode: speak, message: "One moment."}
+                  assist:
+                    intent: "Start a voice conversation on the connected call."
+                    needs: ['restricted pipeline confirmed in telephony_config', 'the call or answer cert that matches the call direction']
+                    optional: [line]
+                    example: {mode: assist}
+                  setup:
+                    intent: "Initialize the phone config, then add destinations, voice and switches. Preview unless confirm_action=true."
+                    needs: ['zenos.system.home_config_write (to write)', 'live approval for anything that allows more calls']
+                    optional: [confirm_action, outside_number, target, principal, contact, number, station, remove, enabled, tts_engine, voice, language, pipeline_id, inbound_enabled, allow_inbound, pipeline_confirmed, line, phone_entity]
+                    example: {mode: setup, confirm_action: true}
+                  dnd:
+                    intent: "Turn do-not-disturb on or off."
+                    needs: [state, 'zenos.comms.telephony.answer']
+                    optional: [line]
+                    example: {mode: dnd, state: 'on'}
+                  tool_manifest:
+                    intent: "Identity, health and certs."
+                    needs: []
+                    example: {mode: tool_manifest}
+                config_drawer:
+                  where: "Household cabinet, drawer telephony_config. Written by mode=setup."
+                  keys: [enabled, provider, default_line, lines, destinations, inbound_policy, assist_profiles, limits]
+                  contacts: "destinations.<key>.contact is a Rolodex contact id. Without Rolodex, destinations.<key>.number. A household member on the PBX: destinations.<key>.principal is their user cabinet, whose telephony_endpoint drawer holds extension."
+
+      - if: "{{ result is not defined and _mode not in ['discover', 'health', 'status', 'history', 'dial', 'answer', 'hangup', 'speak', 'assist', 'dnd', 'setup', 'tool_manifest'] }}"
+        then:
+          - variables:
+              result:
+                status: error
+                error: unknown_mode
+                message: "mode must be help, discover, health, status, history, dial, answer, hangup, speak, assist, dnd, setup or tool_manifest."
+
+      # ── Discovery and config, shared by every remaining mode ──────────────
+      - if: "{{ result is not defined }}"
+        then:
+          - action: script.zen_dojotools_inspect
+            response_variable: _ins_raw
+            continue_on_error: true
+            data:
+              mode: integration_entities
+              integration: sip
+              entity_id: []
+              caller_token: "{{ _token }}"
+          - variables:
+              _ins: >-
+                {%- set r = _ins_raw if _ins_raw is defined and _ins_raw is mapping else {} -%}
+                {{ r.get('result') if r.get('result') is mapping else {} }}
+              _cfg: >-
+                {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+                {{ CABS.cabinet_drawer_value(states('sensor.zen_default_household_cabinet_resolved'), 'telephony_config', {}) | from_json({}) }}
+          - variables:
+              _scan_ok: "{{ _ins is mapping and _ins.get('entity_ids') is not none }}"
+              _ids: "{{ (_ins.get('entity_ids') or []) if _ins is mapping else [] }}"
+              _cfg_present: "{{ _cfg is mapping and _cfg | length > 0 }}"
+              _rolodex: "{{ states.script.zen_dojotools_rolodex is not none }}"
+              _cfg_lines: "{{ _cfg.get('lines') if _cfg is mapping and _cfg.get('lines') is mapping else {} }}"
+          - variables:
+              # One line per device that has a media_player. Parts are found by
+              # what they are; suffixes only where nothing else tells them apart.
+              _lines: >-
+                {%- set ns = namespace(out=[]) -%}
+                {%- for p in _ids if p.startswith('media_player.') -%}
+                  {%- set dev = device_id(p) -%}
+                  {%- set r = namespace(m={'phone': p}) -%}
+                  {%- for e in _ids if e != p and device_id(e) == dev -%}
+                    {%- set d = e.split('.')[0] -%}
+                    {%- set k = '' -%}
+                    {%- if d == 'switch' -%}{%- set k = 'dnd' -%}
+                    {%- elif d == 'event' -%}{%- set k = 'events' -%}
+                    {%- elif d == 'sensor' and 'unregistered' in (state_attr(e, 'options') or []) -%}{%- set k = 'registration' -%}
+                    {%- elif d == 'sensor' and state_attr(e, 'call_history') is not none -%}{%- set k = 'last_call' -%}
+                    {%- else -%}
+                      {%- set sx = namespace(k='') -%}
+                      {%- for s in ['call_active', 'bidirectional_audio', 'negotiated_codec', 'call_audio', 'last_call_reason', 'answer', 'hang_up'] if e.endswith('_' ~ s) -%}{%- set sx.k = s -%}{%- endfor -%}
+                      {%- set k = sx.k -%}
+                    {%- endif -%}
+                    {%- if k -%}{%- set r.m = dict(r.m, **{k: e}) -%}{%- endif -%}
+                  {%- endfor -%}
+                  {%- set a = namespace(v='') -%}
+                  {%- for name, spec in _cfg_lines.items() if spec is mapping and (spec.get('entity_id') == p or spec.get('device_id') == dev) -%}
+                    {%- set a.v = name -%}
+                  {%- endfor -%}
+                  {%- set reg = states(r.m.registration) if r.m.registration is defined else 'unknown' -%}
+                  {%- set ext = state_attr(r.m.registration, 'username') if r.m.registration is defined else none -%}
+                  {%- set spec = _cfg_lines.get(a.v) if a.v and _cfg_lines.get(a.v) is mapping else {} -%}
+                  {%- set st = 'unavailable' if (states(p) == 'unavailable' or reg in ['unavailable', 'unknown']) else ('ok' if reg == 'registered' else 'unregistered') -%}
+                  {%- set ns.out = ns.out + [{'line': a.v or none, 'device_id': dev, 'line_state': st, 'registration': reg, 'entities': r.m,
+                                         'extension': ext | string if ext is not none else none,
+                                         'outside_number': spec.get('outside_number') | string if spec.get('outside_number') else none}] -%}
+                {%- endfor -%}
+                {{ ns.out }}
+          - variables:
+              _findings: >-
+                {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+                {%- set ns = namespace(f=[]) -%}
+                {%- if _cfg_present -%}
+                  {%- if _cfg.get('enabled', false) not in [true, false] -%}{%- set ns.f = ns.f + ['enabled must be true or false'] -%}{%- endif -%}
+                  {%- if _cfg.get('provider', 'sip') != 'sip' -%}{%- set ns.f = ns.f + ['provider must be sip'] -%}{%- endif -%}
+                  {%- for k in ['lines', 'destinations', 'inbound_policy', 'assist_profiles', 'limits'] if _cfg.get(k) is not none and _cfg.get(k) is not mapping -%}
+                    {%- set ns.f = ns.f + [k ~ ' must be a mapping'] -%}
+                  {%- endfor -%}
+                  {%- set bound = _lines | map(attribute='line') | select() | list -%}
+                  {%- for name in _cfg_lines if name not in bound -%}
+                    {%- set ns.f = ns.f + ['lines.' ~ name ~ ' matches no discovered line'] -%}
+                  {%- endfor -%}
+                  {%- if _cfg.get('default_line') and _cfg.get('default_line') not in _cfg_lines -%}
+                    {%- set ns.f = ns.f + ['default_line is not in lines'] -%}
+                  {%- endif -%}
+                  {%- set dests = _cfg.get('destinations') if _cfg.get('destinations') is mapping else {} -%}
+                  {%- for name, d in dests.items() -%}
+                    {%- if d is not mapping -%}
+                      {%- set ns.f = ns.f + ['destinations.' ~ name ~ ' must be a mapping'] -%}
+                    {%- elif d.get('principal') -%}
+                      {%- set ep = CABS.cabinet_drawer_value(d.get('principal') | string, 'telephony_endpoint', {}) | from_json({}) -%}
+                      {%- if d.get('number') or d.get('contact') -%}
+                        {%- set ns.f = ns.f + ['destinations.' ~ name ~ ' has a principal; drop contact and number'] -%}
+                      {%- elif not (ep is mapping and ep.get('extension', '') | string | regex_match('^[0-9]{3,6}$')) -%}
+                        {%- set ns.f = ns.f + ['destinations.' ~ name ~ ' principal has no telephony_endpoint extension'] -%}
+                      {%- endif -%}
+                    {%- elif _rolodex and (not d.get('contact') or d.get('number')) -%}
+                      {%- set ns.f = ns.f + ['destinations.' ~ name ~ ' needs a Rolodex contact and no number'] -%}
+                    {%- elif not _rolodex and not d.get('number') -%}
+                      {%- set ns.f = ns.f + ['destinations.' ~ name ~ ' needs a number (Rolodex is not installed)'] -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                  {%- set profs = _cfg.get('assist_profiles') if _cfg.get('assist_profiles') is mapping else {} -%}
+                  {%- for name, p in profs.items() -%}
+                    {%- if p is not mapping or states(p.get('tts_engine', '') | string) in ['unknown', 'unavailable'] and not p.get('tts_engine') -%}
+                      {%- set ns.f = ns.f + ['assist_profiles.' ~ name ~ ' needs a tts_engine'] -%}
+                    {%- elif states[p.get('tts_engine')] is none -%}
+                      {%- set ns.f = ns.f + ['assist_profiles.' ~ name ~ ' tts_engine does not exist'] -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                  {%- if (_cfg | to_json | lower) | regex_search('"[a-z_]*(password|secret|token|pin)[a-z_]*":') -%}
+                    {%- set ns.f = ns.f + ['the drawer has a password, secret, token or pin field; remove it'] -%}
+                  {%- endif -%}
+                {%- endif -%}
+                {{ ns.f }}
+              _default_alias: "{{ _cfg.get('default_line', '') if _cfg is mapping else '' }}"
+          - variables:
+              _state: >-
+                {%- if not _scan_ok -%}unknown
+                {%- elif _ids | length == 0 -%}{{ 'missing' if _cfg_lines | length > 0 else 'not_installed' }}
+                {%- elif _lines | length == 0 -%}missing
+                {%- else -%}
+                  {%- set want = _default_alias -%}
+                  {%- set pick = _lines | selectattr('line', 'eq', want) | list if want else (_lines if _lines | length == 1 else []) -%}
+                  {%- if pick | length == 1 -%}{{ pick[0].line_state }}
+                  {%- elif want -%}missing
+                  {%- else -%}ambiguous{%- endif -%}
+                {%- endif -%}
+          - variables:
+              _state: "{{ _state | trim }}"
+          - variables:
+              _health: >-
+                {%- set st = 'unknown' if _state == 'unknown' else ('ok' if (_state in ['ok', 'not_installed'] and _findings | length == 0) else 'degraded') -%}
+                {%- set notes = ['line_state: ' ~ _state] + _findings[:5] -%}
+                {%- if _state == 'not_installed' -%}{%- set notes = notes + ['No sip integration. Telephony is optional; nothing to fix.'] -%}{%- endif -%}
+                {{ {'configured': _scan_ok, 'status': st, 'notes': notes} }}
+
+      # ── tool_manifest ─────────────────────────────────────────────────────
+      - if: "{{ result is not defined and _mode == 'tool_manifest' }}"
+        then:
+          - variables:
+              result: >-
+                {%- import 'zenos_ai/zenos_manifest.jinja' as MF -%}
+                {%- set _tm = MF.tool_manifest(
+                    tool='zen_dojotools_telephony',
+                    summary='House Phone: line state, calls to approved contacts, answering, speech',
+                    display_name='Telephony - House Phone',
+                    tier='dojotools',
+                    version='1.3.4',
+                    dependencies=[
+                        {'tool': 'zen_dojotools_inspect', 'required': true,
+                         'uses': 'Finds the phone entities (integration_entities); without it no line is found.'},
+                        {'tool': 'zen_dojotools_identity', 'required': false,
+                         'uses': 'Checks the telephony certs; without it history and every control mode refuse.'},
+                        {'tool': 'zen_sutra_filecabinet', 'required': false,
+                         'uses': 'Stores the one-call-per-line session; without it dial and answer refuse.'},
+                        {'tool': 'zen_dojotools_rolodex', 'required': false,
+                         'uses': 'Looks up the number of an approved contact; without it the number comes from telephony_config.'},
+                        {'tool': 'zen_dojotools_event_emitter', 'required': false,
+                         'uses': 'Records call state changes; without it they are not recorded.'}
+                    ],
+                    health=_health,
+                    required_labels=['dojotools'],
+                    optional_labels=[],
+                    consumes=['line', 'target', 'message'],
+                    returns=['lines', 'line_state', 'calls', 'session_id'],
+                    modes={'discover': 'Phone lines and their entities', 'health': 'Line state and config findings',
+                           'status': 'Registration and call activity, no caller details',
+                           'history': 'Recent calls, numbers masked (cert gated)',
+                           'dial': 'Call an approved destination (cert gated)', 'answer': 'Answer a ringing call (cert gated)',
+                           'hangup': 'End the current call', 'speak': 'Say text into the call', 'assist': 'Voice conversation on the call',
+                           'dnd': 'Do-not-disturb on or off', 'setup': 'Initialize and change the phone config (preview first)',
+                           'help': 'This reference', 'tool_manifest': 'Tool identity and capabilities'},
+                    icon='mdi:phone',
+                    mcp_exposed=true,
+                    stripe=3,
+                    impact='soft',
+                    caller_token=_token
+                ) | from_json -%}
+                {{- _tm | combine({'certs_required': [{
+                      'cert': 'zenos.comms.telephony.read',
+                      'display_name': 'Phone History Read',
+                      'description': "Read recent phone calls",
+                      'detail': 'Who called and when, from zen_dojotools_telephony mode=history. Numbers are masked, contact names are shown. In no bundle: grant it only on purpose.',
+                      'max_level': 1,
+                      'level': 1,
+                      'modes': ['history'],
+                      'st_ok': 'i',
+                      'gates': ['mode=history'],
+                      'live_ack_required_for': [],
+                      'grant_via': 'persona_editor mode=cert_req_grant cert_component=zenos.comms.telephony.read'
+                    }, {
+                      'cert': 'zenos.comms.telephony.call', 'bundle': ['zenos_telecom_basic'],
+                      'display_name': 'Phone Calling',
+                      'description': "Call approved contacts from the house phone",
+                      'detail': 'mode=dial, and hangup, speak and assist on a call this house placed. Only destinations in telephony_config. Bundle zenos_telecom_basic.',
+                      'max_level': 1, 'level': 1, 'modes': ['dial', 'hangup', 'speak', 'assist'], 'st_ok': 'i',
+                      'gates': ['mode=dial', 'mode=hangup, speak, assist on an outgoing call'],
+                      'live_ack_required_for': [],
+                      'grant_via': 'persona_editor mode=cert_req_grant cert_component=zenos.comms.telephony.call'
+                    }, {
+                      'cert': 'zenos.comms.telephony.answer', 'bundle': ['zenos_telecom_basic'],
+                      'display_name': 'Phone Answering',
+                      'description': "Answer the house phone",
+                      'detail': 'mode=answer and dnd, hangup, speak and assist on an incoming call, and unattended answering by the household Prime when inbound_policy allows it. Bundle zenos_telecom_basic.',
+                      'max_level': 1, 'level': 1, 'modes': ['answer', 'dnd', 'hangup', 'speak', 'assist'], 'st_ok': 'i',
+                      'gates': ['mode=answer', 'mode=dnd', 'mode=hangup, speak, assist on an incoming call', 'zen_telephony_inbound (unattended answering)'],
+                      'live_ack_required_for': [],
+                      'grant_via': 'persona_editor mode=cert_req_grant cert_component=zenos.comms.telephony.answer'
+                    }]}) -}}
+
+      # ── discover ──────────────────────────────────────────────────────────
+      - if: "{{ result is not defined and _mode == 'discover' }}"
+        then:
+          - variables:
+              result:
+                status: ok
+                provider: sip
+                line_state: "{{ _state }}"
+                line_count: "{{ _lines | length }}"
+                entity_count: "{{ _ids | length }}"
+                lines: "{{ _lines[_offset : _offset + _limit] }}"
+                offset: "{{ _offset }}"
+
+      # ── health ────────────────────────────────────────────────────────────
+      - if: "{{ result is not defined and _mode == 'health' }}"
+        then:
+          # Provider version feature check: are the services there?
+          - action: script.zen_sutra_ha_api
+            continue_on_error: true
+            response_variable: _svc_raw
+            data:
+              mode: services
+              has_service: sip.dial
+          - variables:
+              _svc: >-
+                {%- set r = _svc_raw if _svc_raw is defined and _svc_raw is mapping else {} -%}
+                {{ r.get('result') if r.get('result') is mapping else r }}
+          - variables:
+              result:
+                status: ok
+                line_state: "{{ _state }}"
+                health: "{{ _health }}"
+                config:
+                  present: "{{ _cfg_present }}"
+                  enabled: "{{ _cfg_present and _cfg.get('enabled') is sameas true }}"
+                  findings: "{{ _findings[:20] }}"
+                  finding_count: "{{ _findings | length }}"
+                dial_service: >-
+                  {%- if _svc.get('api_ok') is sameas true -%}{{ 'present' if _svc.get('found') is sameas true else 'absent' }}
+                  {%- else -%}unknown{%- endif -%}
+                not_checked: ['assist pipelines']
+                next: "{{ none if _cfg_present else 'The phone is not set up. Run mode=setup to preview it.' }}"
+                lines: >-
+                  {%- set ns = namespace(o=[]) -%}
+                  {%- for l in _lines[_offset : _offset + _limit] -%}
+                    {%- set ns.o = ns.o + [{'line': l.line, 'extension': l.extension, 'outside_number': l.outside_number, 'device_id': l.device_id, 'line_state': l.line_state}] -%}
+                  {%- endfor -%}
+                  {{ ns.o }}
+
+      # ── setup: the only writer of the phone config ────────────────────────
+      - if: "{{ result is not defined and _mode == 'setup' }}"
+        then:
+          - variables:
+              _hh: "{{ states('sensor.zen_default_household_cabinet_resolved') }}"
+              _confirm: "{{ confirm_action | default(false, true) | bool(false) }}"
+          - variables:
+              # An unreadable drawer must never be replaced with defaults.
+              _readable: >-
+                {%- set v = state_attr(_hh, 'variables') -%}
+                {{ v is mapping and (v.get('telephony_config') is none or _cfg | length > 0) }}
+              _phone_pick: >-
+                {%- set want = phone_entity | default('', true) | string | trim -%}
+                {%- set hit = _lines | selectattr('entities.phone', 'eq', want) | list if want else _lines -%}
+                {{ hit[0].entities.phone if hit | length == 1 else '' }}
+          - variables:
+              _plan: >-
+                {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+                {%- set ns = namespace(err='', changes=[], opens=[]) -%}
+                {%- set old = _cfg if _cfg is mapping else {} -%}
+                {%- set alias = _line or old.get('default_line') or 'house' -%}
+                {%- set lines = old.get('lines') if old.get('lines') is mapping else {} -%}
+                {%- set on = old.get('enabled') is sameas true -%}
+                {%- if not lines or alias not in lines -%}
+                  {%- set taken = _lines | selectattr('entities.phone', 'eq', _phone_pick) | map(attribute='line') | select() | list if _phone_pick else [] -%}
+                  {%- if _phone_pick and not taken -%}
+                    {%- set lines = dict(lines, **{alias: {'entity_id': _phone_pick}}) -%}
+                    {%- set ns.changes = ns.changes + ['bind line ' ~ alias] -%}
+                    {%- if on -%}{%- set ns.opens = ns.opens + ['add the line ' ~ alias] -%}{%- endif -%}
+                  {%- elif taken -%}
+                    {%- set ns.err = 'That phone is already line ' ~ taken[0] ~ '.' -%}
+                  {%- elif _lines | length > 1 -%}
+                    {%- set ns.err = 'choose' -%}
+                  {%- else -%}
+                    {%- set ns.err = 'No phone to bind. Set up the sip integration first.' -%}
+                  {%- endif -%}
+                {%- endif -%}
+                {%- set num = outside_number | default('', true) | string | trim -%}
+                {%- if num and alias in lines -%}
+                  {%- if not num | regex_match('^[+]?[0-9 ().-]{3,24}$') -%}
+                    {%- set ns.err = 'outside_number is not a phone number.' -%}
+                  {%- elif lines[alias].get('outside_number') | string != num -%}
+                    {%- set lines = dict(lines, **{alias: dict(lines[alias], outside_number=num)}) -%}
+                    {%- set ns.changes = ns.changes + ['set the outside number of line ' ~ alias] -%}
+                  {%- endif -%}
+                {%- endif -%}
+                {%- set dests = old.get('destinations') if old.get('destinations') is mapping else {} -%}
+                {%- set pol = old.get('inbound_policy') if old.get('inbound_policy') is mapping else {'enabled': false, 'restricted_pipeline_confirmed': false} -%}
+                {%- set profs = old.get('assist_profiles') if old.get('assist_profiles') is mapping else {} -%}
+                {%- if not old -%}{%- set ns.changes = ns.changes + ['create the config, calling off, inbound off'] -%}{%- endif -%}
+
+                {%- set pr = principal | default('', true) | string | trim -%}
+                {%- set ct = contact | default('', true) | string | trim -%}
+                {%- set nm = number | default('', true) | string | trim -%}
+                {%- set st = station | default('', true) | string | trim -%}
+                {%- if pr and pr not in label_entities('zen_cabinet') -%}{%- set ns.err = 'principal is not a ZenOS cabinet.' -%}{%- endif -%}
+                {%- if st and not (pr and st | regex_match('^[0-9]{3,6}$')) -%}{%- set ns.err = 'station needs principal and 3 to 6 digits.' -%}{%- endif -%}
+                {%- if st -%}
+                  {%- set ns.changes = ns.changes + ['set station of ' ~ pr] -%}
+                  {%- set ns.opens = ns.opens + ['set the phone station of ' ~ pr] -%}
+                {%- endif -%}
+
+                {%- if _target -%}
+                  {%- set cur = dests.get(_target) if dests.get(_target) is mapping else {} -%}
+                  {%- if remove | default(false, true) | bool(false) -%}
+                    {%- set keep = namespace(d={}) -%}
+                    {%- for k, v in dests.items() if k != _target -%}{%- set keep.d = dict(keep.d, **{k: v}) -%}{%- endfor -%}
+                    {%- set dests = keep.d -%}
+                    {%- set ns.changes = ns.changes + ['remove destination ' ~ _target] -%}
+                  {%- else -%}
+                    {%- if nm and _rolodex -%}{%- set ns.err = 'Rolodex is installed: give contact, not number.' -%}{%- endif -%}
+                    {%- if ct and not _rolodex -%}{%- set ns.err = 'Rolodex is not installed: give number.' -%}{%- endif -%}
+                    {%- if [pr, ct, nm] | select() | list | length > 1 -%}{%- set ns.err = 'Give only one of principal, contact or number.' -%}{%- endif -%}
+                    {%- set base = {'principal': pr} if pr else ({'contact': ct} if ct else ({'number': nm} if nm else {})) -%}
+                    {%- if not base and not cur -%}{%- set ns.err = 'A new destination needs principal, contact or number.' -%}{%- endif -%}
+                    {%- set new = cur if not base else dict(base, allow_inbound=cur.get('allow_inbound', false)) -%}
+                    {%- if allow_inbound is defined and allow_inbound is not none and allow_inbound | string != '' -%}
+                      {%- set new = dict(new, allow_inbound=allow_inbound | bool(false)) -%}
+                    {%- endif -%}
+                    {%- if new != cur -%}
+                      {%- set ns.changes = ns.changes + ['set destination ' ~ _target] -%}
+                      {%- if base and (cur.get('principal') != base.get('principal') or cur.get('contact') != base.get('contact') or cur.get('number') != base.get('number')) -%}
+                        {%- set ns.opens = ns.opens + ['allow calls to ' ~ _target] -%}
+                      {%- endif -%}
+                      {%- if new.get('allow_inbound') and not cur.get('allow_inbound') -%}
+                        {%- set ns.opens = ns.opens + ['let ' ~ _target ~ ' be answered unattended'] -%}
+                      {%- endif -%}
+                    {%- endif -%}
+                    {%- set dests = dict(dests, **{_target: new}) -%}
+                  {%- endif -%}
+                {%- endif -%}
+
+                {%- if enabled is defined and enabled is not none and enabled | string != '' -%}
+                  {%- set want = enabled | bool(false) -%}
+                  {%- if want != on -%}
+                    {%- set ns.changes = ns.changes + ['calling ' ~ ('on' if want else 'off')] -%}
+                    {%- if want -%}{%- set ns.opens = ns.opens + ['turn calling on'] -%}{%- endif -%}
+                    {%- set on = want -%}
+                  {%- endif -%}
+                {%- endif -%}
+                {%- set pn = namespace(d=pol) -%}
+                {%- for field, key, label in [(inbound_enabled | default(none), 'enabled', 'unattended answering'),
+                                              (pipeline_confirmed | default(none), 'restricted_pipeline_confirmed', 'the pipeline confirmation')] -%}
+                  {%- if field is not none and field | string != '' -%}
+                    {%- set want = field | bool(false) -%}
+                    {%- if want != (pn.d.get(key) is sameas true) -%}
+                      {%- set ns.changes = ns.changes + [label ~ (' on' if want else ' off')] -%}
+                      {%- if want -%}{%- set ns.opens = ns.opens + ['turn on ' ~ label] -%}{%- endif -%}
+                      {%- set pn.d = dict(pn.d, **{key: want}) -%}
+                    {%- endif -%}
+                  {%- endif -%}
+                {%- endfor -%}
+
+                {%- set add = namespace(d={}) -%}
+                {%- for k, v in [('tts_engine', tts_engine | default('', true)), ('voice', voice | default('', true)),
+                                 ('language', language | default('', true)), ('pipeline_id', pipeline_id | default('', true))] if v | string | trim != '' -%}
+                  {%- set add.d = dict(add.d, **{k: v | string | trim}) -%}
+                {%- endfor -%}
+                {%- if add.d -%}
+                  {%- set who = states('sensor.zen_default_ai_user_cabinet_resolved') -%}
+                  {%- set cur = profs.get(who) if profs.get(who) is mapping else {} -%}
+                  {%- set new = dict(cur, **add.d) -%}
+                  {%- if add.d.get('tts_engine') and states[add.d.tts_engine] is none -%}{%- set ns.err = 'tts_engine does not exist.' -%}{%- endif -%}
+                  {%- if new != cur -%}
+                    {%- set ns.changes = ns.changes + ['set the voice profile of ' ~ who] -%}
+                    {%- if new.get('pipeline_id') != cur.get('pipeline_id') -%}{%- set ns.opens = ns.opens + ['change the phone conversation pipeline'] -%}{%- endif -%}
+                    {%- set profs = dict(profs, **{who: new}) -%}
+                  {%- endif -%}
+                {%- endif -%}
+
+                {%- set doc = dict(old, enabled=on, provider='sip', default_line=old.get('default_line') or alias, lines=lines,
+                                   destinations=dests, inbound_policy=pn.d, assist_profiles=profs,
+                                   limits=old.get('limits') if old.get('limits') is mapping else {}) -%}
+                {{ {'err': ns.err, 'changes': ns.changes, 'opens': ns.opens, 'doc': doc, 'station': st, 'principal': pr} }}
+          - variables:
+              _phones: >-
+                {%- set ns = namespace(o=[]) -%}
+                {%- set cfg = _plan.doc.get('lines', {}) -%}
+                {%- for l in _lines[:10] -%}
+                  {%- set a = namespace(v=l.line) -%}
+                  {%- for k, v in cfg.items() if v.get('entity_id') == l.entities.phone -%}{%- set a.v = k -%}{%- endfor -%}
+                  {%- set num = cfg.get(a.v, {}).get('outside_number') if a.v else none -%}
+                  {%- set ns.o = ns.o + [{'line': a.v, 'phone_entity': l.entities.phone, 'extension': l.extension,
+                                          'outside_number': num | string if num else none, 'registration': l.registration}] -%}
+                {%- endfor -%}
+                {{ ns.o }}
+              _missing: >-
+                {%- set ns = namespace(o=[]) -%}
+                {%- set d = _plan.doc -%}
+                {%- for k, v in d.get('lines', {}).items() if not v.get('outside_number') -%}
+                  {%- set ns.o = ns.o + ['outside number of line ' ~ k ~ ': ask the household, pass line=' ~ k ~ ' outside_number='] -%}
+                {%- endfor -%}
+                {%- if not d.get('destinations') -%}{%- set ns.o = ns.o + ['a destination: target= with contact=, principal= or number='] -%}{%- endif -%}
+                {%- if not d.get('assist_profiles') -%}{%- set ns.o = ns.o + ['a voice: tts_engine='] -%}{%- endif -%}
+                {%- if d.get('enabled') is not sameas true -%}{%- set ns.o = ns.o + ['calling is off: enabled=true'] -%}{%- endif -%}
+                {{ ns.o }}
+              _preview: >-
+                {%- set ns = namespace(d={}) -%}
+                {%- for k, v in _plan.doc.get('destinations', {}).items() -%}
+                  {%- set ns.d = dict(ns.d, **{k: (dict(v, number='***') if v is mapping and v.get('number') else v)}) -%}
+                {%- endfor -%}
+                {{ dict(_plan.doc, destinations=ns.d) }}
+          - if: "{{ not _readable }}"
+            then:
+              - variables:
+                  result: {status: error, error: config_unreadable, message: "The household drawer could not be read. Nothing was written."}
+            else:
+              - if: "{{ _plan.err != '' }}"
+                then:
+                  - variables:
+                      result: >-
+                        {%- if _plan.err == 'choose' -%}
+                          {{ {'status': 'ok', 'state': 'choose_line', 'written': false, 'phones': _phones,
+                              'next': 'Ask which phone to set up, then pass phone_entity= (and line= to name it).'} }}
+                        {%- else -%}
+                          {{ {'status': 'error', 'error': 'setup_refused', 'message': _plan.err, 'phones': _phones} }}
+                        {%- endif -%}
+                else:
+                  - if: "{{ not _confirm or _plan.changes | length == 0 }}"
+                    then:
+                      - variables:
+                          result:
+                            status: ok
+                            state: "{{ 'preview' if _plan.changes | length > 0 else 'nothing_to_change' }}"
+                            written: false
+                            changes: "{{ _plan.changes }}"
+                            needs_approval: "{{ _plan.opens }}"
+                            config: "{{ _preview }}"
+                            phones: "{{ _phones }}"
+                            missing: "{{ _missing }}"
+                            next: "{{ 'Repeat with confirm_action=true to write.' if _plan.changes | length > 0 else 'Fill in what is missing.' }}"
+      - if: "{{ result is not defined and _mode == 'setup' }}"
+        then:
+          - action: script.zen_dojotools_identity
+            response_variable: _id_raw
+            continue_on_error: true
+            data:
+              mode: resolve_caller_identity
+              required_cert: zenos.system.home_config_write
+              required_cert_level: 1
+              caller_token: "{{ _token }}"
+          - variables:
+              _id: >-
+                {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+                {{ OS.resolve_identity_fields(_id_raw | default({})) | from_json }}
+          - if: "{{ not (_id.authorized is sameas true and _id.policy_status == 'allowed') }}"
+            then:
+              - variables:
+                  result: >-
+                    {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+                    {{ OS.cert_denial(_id.policy_status, _id.authorized, _id.cert_level, 'zenos.system.home_config_write', 1, 'mode=setup', _id.block_reason) | from_json }}
+      - if: "{{ result is not defined and _mode == 'setup' and _plan.opens | length > 0 }}"
+        then:
+          - action: script.zen_dojotools_identity
+            response_variable: _ack
+            continue_on_error: true
+            data:
+              mode: request_live_ack
+              ack_message: "Phone setup wants to: {{ _plan.opens | join('; ') }}. Approve?"
+              ack_max_wait_seconds: 90
+              caller_token: "{{ _token }}"
+          - if: "{{ not (_ack is defined and _ack is mapping and _ack.get('approved', false) | bool(false)) }}"
+            then:
+              - variables:
+                  result: {status: error, error: not_approved, message: "The change was not approved. Nothing was written."}
+      - if: "{{ result is not defined and _mode == 'setup' }}"
+        then:
+          - action: script.zen_sutra_filecabinet
+            response_variable: _w
+            continue_on_error: true
+            data:
+              mode: upsert
+              write_mode: replace
+              volume_entity_id: "{{ _hh }}"
+              key: telephony_config
+              title: Telephony configuration
+              value: "{{ _plan.doc | tojson }}"
+          - if: "{{ _plan.station != '' }}"
+            then:
+              - action: script.zen_sutra_filecabinet
+                response_variable: _w2
+                continue_on_error: true
+                data:
+                  mode: upsert
+                  write_mode: replace
+                  volume_entity_id: "{{ _plan.principal }}"
+                  key: telephony_endpoint
+                  title: Telephony station
+                  value: "{{ {'extension': _plan.station | string} | tojson }}"
+          - variables:
+              _wok: >-
+                {%- set ok = namespace(v=true) -%}
+                {%- for w in ([_w | default({})] + ([_w2 | default({})] if _plan.station != '' else [])) -%}
+                  {%- set r = w if w is mapping else {} -%}
+                  {%- set r = r.get('result') if r.get('result') is mapping else r -%}
+                  {%- if r.get('status') != 'success' -%}{%- set ok.v = false -%}{%- endif -%}
+                {%- endfor -%}
+                {{ ok.v }}
+          - variables:
+              result:
+                status: "{{ 'ok' if _wok else 'error' }}"
+                error: "{{ none if _wok else 'write_failed' }}"
+                written: "{{ _wok }}"
+                changes: "{{ _plan.changes }}"
+                phones: "{{ _phones }}"
+                missing: "{{ _missing }}"
+                config: "{{ _preview }}"
+
+      # ── status, history and control: pick the line ─────────────────────────
+      - if: "{{ result is not defined and _mode in ['status', 'history', 'dial', 'answer', 'hangup', 'speak', 'assist', 'dnd'] }}"
+        then:
+          - variables:
+              _want: "{{ _line or _default_alias }}"
+          - variables:
+              _picked: "{{ _lines | selectattr('line', 'eq', _want) | list if _want else _lines }}"
+          - if: "{{ _want != '' and _picked | length == 0 }}"
+            then:
+              - variables:
+                  result:
+                    status: error
+                    error: line_not_found
+                    line_state: "{{ _state }}"
+                    message: "No discovered line has the alias '{{ _want }}'."
+
+      - if: "{{ result is not defined and _mode == 'status' }}"
+        then:
+          - variables:
+              result:
+                status: ok
+                line_state: "{{ _state }}"
+                line_count: "{{ _picked | length }}"
+                offset: "{{ _offset }}"
+                lines: >-
+                  {%- set ns = namespace(o=[]) -%}
+                  {%- for l in _picked[_offset : _offset + _limit] -%}
+                    {%- set e = l.entities -%}
+                    {%- set ns.o = ns.o + [{
+                          'line': l.line,
+                          'extension': l.extension,
+                          'outside_number': l.outside_number,
+                          'line_state': l.line_state,
+                          'registration': l.registration,
+                          'phone': states(e.phone),
+                          'call_active': is_state(e.call_active, 'on') if e.call_active is defined else none,
+                          'do_not_disturb': is_state(e.dnd, 'on') if e.dnd is defined else none,
+                          'codec': states(e.negotiated_codec) if e.negotiated_codec is defined else none
+                        }] -%}
+                  {%- endfor -%}
+                  {{ ns.o }}
+
+      # ── history: cert gated, fail closed ──────────────────────────────────
+      - if: "{{ result is not defined and _mode == 'history' }}"
+        then:
+          - if: "{{ _picked | length != 1 or _picked[0].entities.last_call is not defined }}"
+            then:
+              - variables:
+                  result:
+                    status: error
+                    error: "{{ 'line_ambiguous' if _picked | length > 1 else 'no_call_log' }}"
+                    line_state: "{{ _state }}"
+                    message: "{{ 'Name one line with line=.' if _picked | length > 1 else 'No call log to read.' }}"
+
+      - if: "{{ result is not defined and _mode == 'history' }}"
+        then:
+          - action: script.zen_dojotools_identity
+            response_variable: _id_raw
+            continue_on_error: true
+            data:
+              mode: resolve_caller_identity
+              required_cert: zenos.comms.telephony.read
+              required_cert_level: 1
+              target_entity: "{{ _picked[0].entities.phone }}"
+              caller_token: "{{ _token }}"
+          - variables:
+              _id: >-
+                {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+                {{ OS.resolve_identity_fields(_id_raw | default({})) | from_json }}
+          - if: "{{ not (_id.authorized is sameas true and _id.policy_status == 'allowed' and _id.scope_decision != 'deny') }}"
+            then:
+              - variables:
+                  result: >-
+                    {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+                    {%- set d = OS.cert_denial(_id.policy_status, _id.authorized, _id.cert_level, 'zenos.comms.telephony.read', 1, 'mode=history', _id.block_reason) | from_json -%}
+                    {{ {'status': 'error', 'error': 'scope_denied', 'message': 'This agent is denied this line.'} if _id.scope_decision == 'deny' else d }}
+
+      - if: "{{ result is not defined and _mode == 'history' }}"
+        then:
+          - variables:
+              _log: "{{ state_attr(_picked[0].entities.last_call, 'call_history') or [] }}"
+          - variables:
+              result:
+                status: ok
+                line: "{{ _picked[0].line }}"
+                total: "{{ _log | length }}"
+                offset: "{{ _offset }}"
+                note: "Newest first. The provider keeps at most 20 calls and clears them on restart."
+                calls: >-
+                  {#- Anything with 5 or more digits is masked, in the name too:
+                      the provider puts the number there when no contact matches. -#}
+                  {%- set ns = namespace(o=[]) -%}
+                  {%- for c in _log[_offset : _offset + _limit] -%}
+                    {%- set num = c.get('number', '') | string -%}
+                    {%- set dg = num.split('@')[0] | regex_replace('[^0-9]', '') -%}
+                    {%- set nm = c.get('name', '') | string -%}
+                    {%- set ns.o = ns.o + [{
+                          'timestamp': c.get('timestamp'),
+                          'direction': c.get('direction'),
+                          'status': c.get('status'),
+                          'duration_seconds': c.get('duration'),
+                          'end_reason': (c.get('reason') | string)[:40],
+                          'number': ('***' ~ dg[-4:]) if dg | length > 6 else '***',
+                          'name': none if (nm | regex_replace('[^0-9]', '')) | length >= 5 else nm[:60]
+                        }] -%}
+                  {%- endfor -%}
+                  {{ ns.o }}
+
+      # ── Control modes: line, enable switch, cert, then the act ─────────────
+      - if: "{{ result is not defined and _mode in ['dial', 'answer', 'hangup', 'speak', 'assist', 'dnd'] }}"
+        then:
+          - if: "{{ _picked | length != 1 }}"
+            then:
+              - variables:
+                  result: {status: error, error: "{{ 'line_ambiguous' if _picked | length > 1 else 'no_line' }}", line_state: "{{ _state }}", message: "Exactly one line is needed. Set default_line or pass line=."}
+            else:
+              - variables:
+                  _ln: "{{ _picked[0] }}"
+              - variables:
+                  _phone: "{{ _ln.entities.phone }}"
+                  _line_key: "{{ _ln.device_id }}"
+                  _active: "{{ _ln.entities.call_active is defined and is_state(_ln.entities.call_active, 'on') }}"
+                  _connected: "{{ is_state(_ln.entities.phone, ['idle', 'playing']) }}"
+                  _direction: "{{ state_attr(_ln.entities.phone, 'call_direction') | string | lower }}"
+                  _sess: >-
+                    {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+                    {%- set cab = (label_entities('zen_scratchpad_cabinet') + label_entities('zen_index_cabinet')) | select('match', 'sensor\\.') | list | first | default('') -%}
+                    {%- set all = CABS.cabinet_drawer_value(cab, 'telephony_sessions', {}) | from_json({}) -%}
+                    {{ all.get(_ln.device_id, {}) if all is mapping else {} }}
+              - variables:
+                  _ringing: "{{ _direction == 'incoming' and _active and not _connected }}"
+                  _need: >-
+                    {%- if _mode == 'dial' -%}zenos.comms.telephony.call
+                    {%- elif _mode in ['answer', 'dnd'] -%}zenos.comms.telephony.answer
+                    {%- else -%}{{ 'zenos.comms.telephony.answer' if _direction == 'incoming' else 'zenos.comms.telephony.call' }}{%- endif -%}
+              - if: "{{ _mode != 'hangup' and not (_cfg_present and _cfg.get('enabled') is sameas true) }}"
+                then:
+                  - variables:
+                      result: {status: error, error: disabled, message: "telephony_config.enabled is not true. Nothing was done. Run mode=setup to see what is missing."}
+
+      - if: "{{ result is not defined and _mode in ['dial', 'answer', 'hangup', 'speak', 'assist', 'dnd'] }}"
+        then:
+          - action: script.zen_dojotools_identity
+            response_variable: _id_raw
+            continue_on_error: true
+            data:
+              mode: resolve_caller_identity
+              required_cert: "{{ _need | trim }}"
+              required_cert_level: 1
+              target_entity: "{{ _phone }}"
+              caller_token: "{{ _token }}"
+          - variables:
+              _id: >-
+                {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+                {{ OS.resolve_identity_fields(_id_raw | default({})) | from_json }}
+              _persona: >-
+                {%- set r = _id_raw if _id_raw is defined and _id_raw is mapping else {} -%}
+                {%- set ri = r.get('resolved_identity') if r.get('resolved_identity') is mapping else {} -%}
+                {{ ri.get('entity_id', '') }}
+          - if: "{{ not (_id.authorized is sameas true and _id.policy_status == 'allowed' and _id.scope_decision != 'deny') }}"
+            then:
+              - variables:
+                  result: >-
+                    {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+                    {%- set d = OS.cert_denial(_id.policy_status, _id.authorized, _id.cert_level, _need | trim, 1, 'mode=' ~ _mode, _id.block_reason) | from_json -%}
+                    {{ {'status': 'error', 'error': 'scope_denied', 'message': 'This agent is denied this line.'} if _id.scope_decision == 'deny' else d }}
+
+      # Voice profile of the calling persona. No fallback to another persona.
+      - if: "{{ result is not defined and _mode in ['dial', 'answer', 'speak', 'assist'] }}"
+        then:
+          - variables:
+              _profile: >-
+                {%- set all = _cfg.get('assist_profiles') if _cfg.get('assist_profiles') is mapping else {} -%}
+                {{ all.get(_persona) if all.get(_persona) is mapping else {} }}
+              _inbound_cfg: "{{ _cfg.get('inbound_policy') if _cfg.get('inbound_policy') is mapping else {} }}"
+          - variables:
+              _wants_tts: "{{ _mode == 'speak' or (_mode in ['dial', 'answer'] and _message != '') }}"
+              _wants_assist: "{{ _mode == 'assist' or (_mode in ['dial', 'answer'] and _assist) }}"
+          - if: "{{ _mode == 'speak' and _message == '' }}"
+            then:
+              - variables:
+                  result: {status: error, error: message_required, message: "speak needs message."}
+            else:
+              - if: "{{ _wants_tts and not _profile.get('tts_engine') }}"
+                then:
+                  - variables:
+                      result: {status: error, error: no_voice_profile, message: "assist_profiles has no tts_engine for this persona. Nothing was done. mode=setup tts_engine= sets it."}
+                else:
+                  - if: "{{ _wants_assist and not (_profile.get('pipeline_id') and _inbound_cfg.get('restricted_pipeline_confirmed') is sameas true) }}"
+                    then:
+                      - variables:
+                          result: {status: error, error: assist_not_approved, message: "A conversation needs a pipeline_id for this persona and inbound_policy.restricted_pipeline_confirmed: true. The other party is untrusted."}
+
+      # ── dial: the destination is a key in the config, never a number ───────
+      - if: "{{ result is not defined and _mode == 'dial' }}"
+        then:
+          - variables:
+              _dest: >-
+                {%- set all = _cfg.get('destinations') if _cfg.get('destinations') is mapping else {} -%}
+                {{ all.get(_target) if all.get(_target) is mapping else {} }}
+          - if: "{{ _dest | length == 0 }}"
+            then:
+              - variables:
+                  result: {status: error, error: destination_not_approved, message: "target is not a key in telephony_config destinations. mode=setup adds one."}
+            else:
+              - if: "{{ _rolodex and not _dest.get('principal') }}"
+                then:
+                  - action: script.zen_dojotools_rolodex
+                    continue_on_error: true
+                    response_variable: _contact_raw
+                    data:
+                      mode: contact_get
+                      item_id: "{{ _dest.get('contact', '') }}"
+              - variables:
+                  # 'n:' keeps it a string: HA would turn +44... into an integer
+                  # and the + that marks it international would be lost.
+                  _raw_number: >-
+                    n:{%- if _dest.get('principal') -%}
+                      {#- A household member's PBX station, from their user cabinet. Extension length only. -#}
+                      {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+                      {%- set ep = CABS.cabinet_drawer_value(_dest.get('principal') | string, 'telephony_endpoint', {}) | from_json({}) -%}
+                      {%- set x = (ep.get('extension', '') if ep is mapping else '') | string -%}
+                      {{ x if x | regex_match('^[0-9]{3,6}$') else '' }}
+                    {%- elif _rolodex -%}
+                      {%- set r = _contact_raw if _contact_raw is defined and _contact_raw is mapping else {} -%}
+                      {%- set r = r.get('result') if r.get('result') is mapping else r -%}
+                      {{ r.get('phone', '') }}
+                    {%- else -%}{{ _dest.get('number', '') }}{%- endif -%}
+              - variables:
+                  # Digits only. No URIs, emergency, service or premium numbers.
+                  _number: >-
+                    {%- set t = (_raw_number | string)[2:] | trim | regex_replace('[ ().-]', '') -%}
+                    {%- set intl_ok = (_cfg.get('limits') or {}).get('allow_international') is sameas true -%}
+                    {%- if t | regex_match('^\\+?[0-9]{3,15}$') -%}
+                      {%- set d = t | regex_replace('^\\+', '') -%}
+                      {%- set d = ('011' ~ d) if (t.startswith('+') and not d.startswith('1')) else d -%}
+                      {%- set nanp = d[1:] if (d | length == 11 and d.startswith('1')) else d -%}
+                      {%- if d in ['000', '112', '999', '933', '988', '211', '311', '411', '511', '611', '711', '811', '911']
+                             or d.startswith('911') and d | length < 7
+                             or (d | length >= 10 and (nanp.startswith('900') or nanp[3:6] == '976'))
+                             or (d.startswith('00') and d | length > 6 or d.startswith('011')) and not intl_ok -%}
+                      {%- else -%}{{ d }}{%- endif -%}
+                    {%- endif -%}
+              - if: "{{ _number | string | trim == '' }}"
+                then:
+                  - variables:
+                      result: {status: error, error: number_refused, message: "The approved destination has no number that may be dialed."}
+
+      - if: "{{ result is not defined and _mode == 'dial' and _ln.line_state != 'ok' }}"
+        then:
+          - variables:
+              result: {status: error, error: line_not_ready, line_state: "{{ _ln.line_state }}", message: "The line is not registered."}
+      - if: "{{ result is not defined and _mode == 'dial' and (_active or _ringing) }}"
+        then:
+          - variables:
+              result: {status: error, error: line_busy, message: "A call is already on the line."}
+      - if: "{{ result is not defined and _mode == 'answer' and not _ringing }}"
+        then:
+          - variables:
+              result: {status: error, error: not_ringing, message: "No incoming call is ringing."}
+      - if: "{{ result is not defined and _mode in ['speak', 'assist'] and not _connected }}"
+        then:
+          - variables:
+              result: {status: error, error: no_call, message: "No call is connected."}
+      - if: "{{ result is not defined and _mode in ['speak', 'assist'] and _sess.get('state') == 'assist_active' }}"
+        then:
+          - variables:
+              result: {status: error, error: assist_active, message: "A voice conversation is running on this call."}
+
+      # ── dial / answer: claim the line, hand the call to the worker ─────────
+      - if: "{{ result is not defined and _mode in ['dial', 'answer'] }}"
+        then:
+          - variables:
+              _sid: "tel-{{ now().timestamp() | int }}-{{ range(1000, 9999) | random }}"
+          - action: script.zen_sutra_telephony_session
+            continue_on_error: true
+            response_variable: _claim
+            data:
+              op: claim
+              line_key: "{{ _line_key }}"
+              session_id: "{{ _sid }}"
+              direction: "{{ 'outbound' if _mode == 'dial' else 'inbound' }}"
+              persona: "{{ _persona }}"
+              target: "{{ _target }}"
+              line_alias: "{{ _ln.line or '' }}"
+              max_per_hour: "{{ (_cfg.get('limits') or {}).get('max_calls_per_hour', 6) }}"
+              max_seconds: "{{ (_cfg.get('limits') or {}).get('max_call_seconds', 300) }}"
+          - if: "{{ not (_claim is defined and _claim.get('ok') is sameas true) }}"
+            then:
+              - variables:
+                  result: {status: error, error: "{{ (_claim | default({})).get('reason', 'session_unavailable') }}", message: "The line could not be claimed. Nothing was done."}
+            else:
+              - action: script.turn_on
+                target:
+                  entity_id: script.zen_sutra_telephony_call
+                data:
+                  variables:
+                    job: "{{ _mode }}"
+                    session_id: "{{ _sid }}"
+                    line_key: "{{ _line_key }}"
+                    phone: "{{ _phone }}"
+                    call_active: "{{ _ln.entities.call_active | default('') }}"
+                    number: "{{ _number if _mode == 'dial' else '' }}"
+                    message: "{{ _message }}"
+                    assist: "{{ _assist }}"
+                    profile: "{{ _profile }}"
+                    ring_timeout: "{{ [10, [60, (_cfg.get('limits') or {}).get('ring_timeout', 30) | int(30)] | min] | max }}"
+                    max_seconds: "{{ [30, [1800, (_cfg.get('limits') or {}).get('max_call_seconds', 300) | int(300)] | min] | max }}"
+              - variables:
+                  result:
+                    status: ok
+                    session_id: "{{ _sid }}"
+                    state: "{{ 'dialing' if _mode == 'dial' else 'answering' }}"
+                    target: "{{ _target }}"
+                    note: "Started, not completed. mode=status shows what happens; answered or heard is not implied."
+
+      - if: "{{ result is not defined and _mode == 'speak' }}"
+        then:
+          - action: tts.speak
+            target:
+              entity_id: "{{ _profile.get('tts_engine') }}"
+            data: >-
+              {%- set d = {'media_player_entity_id': _phone, 'message': _message | string} -%}
+              {%- if _profile.get('language') -%}{%- set d = dict(d, language=_profile.get('language')) -%}{%- endif -%}
+              {%- if _profile.get('voice') -%}{%- set d = dict(d, options={'voice': _profile.get('voice')}) -%}{%- endif -%}
+              {{ d }}
+          - variables:
+              result: {status: ok, state: speech_sent, note: "Sent to the call. That it was heard is not implied."}
+
+      - if: "{{ result is not defined and _mode == 'assist' }}"
+        then:
+          - action: sip.start_assist
+            target:
+              entity_id: "{{ _phone }}"
+            data:
+              pipeline_id: "{{ _profile.get('pipeline_id') }}"
+              max_turns: 10
+              max_silent_turns: 2
+              silence_seconds: 1.2
+              processing_tone: true
+              hangup_on_end: true
+              allow_llm_hangup: true
+          - variables:
+              result: {status: ok, state: assist_requested}
+
+      - if: "{{ result is not defined and _mode == 'hangup' }}"
+        then:
+          - if: "{{ not (_active or _ringing or _sess.get('state') in ['claimed', 'dialing']) }}"
+            then:
+              - variables:
+                  result: {status: error, error: no_call, message: "There is no call to end."}
+            else:
+              - action: sip.hangup
+                target:
+                  entity_id: "{{ _phone }}"
+              - if: "{{ _sess.get('session_id', '') != '' }}"
+                then:
+                  - action: script.zen_sutra_telephony_session
+                    continue_on_error: true
+                    response_variable: _rel
+                    data:
+                      op: release
+                      line_key: "{{ _line_key }}"
+                      session_id: "{{ _sess.get('session_id') }}"
+                      state: ended
+                      reason: hung_up_by_agent
+              - variables:
+                  result: {status: ok, state: hangup_sent}
+
+      - if: "{{ result is not defined and _mode == 'dnd' }}"
+        then:
+          - if: "{{ _dnd == '' or _ln.entities.dnd is not defined }}"
+            then:
+              - variables:
+                  result: {status: error, error: "{{ 'state_required' if _dnd == '' else 'no_dnd_switch' }}", message: "dnd needs state on or off and a do-not-disturb switch."}
+            else:
+              - action: "switch.turn_{{ _dnd }}"
+                target:
+                  entity_id: "{{ _ln.entities.dnd }}"
+              - variables:
+                  result: {status: ok, do_not_disturb: "{{ _dnd == 'on' }}"}
+
+      # ── Single exit ───────────────────────────────────────────────────────
+      - variables:
+          result: >-
+            {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+            {{- OS.envelope(
+              status='error' if (result is mapping and result.get('status') == 'error') else 'success',
+              mode=_mode,
+              result=result,
+              tool='zen_dojotools_telephony',
+              caller_token=_token
+            ) | from_json -}}
+      - stop: Zen DojoTools Telephony response
+        response_variable: result
+
+  # ═══════════════════════════════════════════════════════════════════════════
+  # Internal. Not for MCP or Assist exposure.
+  # One call per line. Queued, so claim is read-check-write without races.
+  # State: scratchpad drawer telephony_sessions. No numbers are stored.
+  # ═══════════════════════════════════════════════════════════════════════════
+  zen_sutra_telephony_session:
+    alias: Zen Sutra Telephony Session
+    description: "Internal to Telephony: owns the one-call-per-line session record."
+    mode: queued
+    max: 20
+    sequence:
+      - if: "{{ mode | default('') == 'tool_manifest' }}"
+        then:
+          - variables:
+              out: >-
+                {%- import 'zenos_ai/zenos_manifest.jinja' as MF -%}
+                {{ MF.tool_manifest(tool='zen_sutra_telephony_session', display_name='Telephony Session', tier='sutra', version='1.0.0',
+                   summary='Internal: one call per line', health={'configured': true, 'status': 'ok', 'notes': []},
+                   mcp_exposed=false, stripe=3, impact='soft') | from_json }}
+          - stop: manifest
+            response_variable: out
+      - variables:
+          _op: "{{ op | default('') }}"
+          _cab: "{{ (label_entities('zen_scratchpad_cabinet') + label_entities('zen_index_cabinet')) | select('match', 'sensor\\.') | list | first | default('') }}"
+      - variables:
+          _doc: >-
+            {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+            {%- set d = CABS.cabinet_drawer_value(_cab, 'telephony_sessions', {}) | from_json({}) -%}
+            {{ d if d is mapping else {} }}
+      - variables:
+          _plan: >-
+            {%- set now_ts = now().timestamp() | int -%}
+            {%- set key = line_key | default('') | string -%}
+            {%- set sid = session_id | default('') | string -%}
+            {%- set cur = _doc.get(key, {}) if _doc.get(key) is mapping else {} -%}
+            {%- set live = cur.get('state') in ['claimed', 'dialing', 'ringing', 'connected', 'speaking', 'assist_active']
+                           and now_ts - (cur.get('updated', 0) | int(0)) < (cur.get('max_seconds', 300) | int(300)) + 120 -%}
+            {%- set recent = _doc.get('_outbound', []) | select('gt', now_ts - 3600) | list -%}
+            {%- if _cab == '' -%}{{ {'ok': false, 'reason': 'no_scratch_cabinet'} }}
+            {%- elif _op == 'claim' -%}
+              {%- if live -%}{{ {'ok': false, 'reason': 'line_busy'} }}
+              {%- elif direction == 'outbound' and recent | length >= (max_per_hour | default(6) | int(6)) -%}{{ {'ok': false, 'reason': 'rate_limited'} }}
+              {%- else -%}
+                {%- set rec = {'session_id': sid, 'direction': direction, 'persona': persona | default(''), 'target': target | default(''),
+                               'line': line_alias | default(''), 'state': 'claimed', 'reason': '', 'max_seconds': max_seconds | default(300) | int(300),
+                               'started': now_ts, 'updated': now_ts} -%}
+                {%- set doc = dict(_doc, **{key: rec}) -%}
+                {%- if direction == 'outbound' -%}{%- set doc = dict(doc, _outbound=recent + [now_ts]) -%}{%- endif -%}
+                {{ {'ok': true, 'doc': doc, 'rec': rec} }}
+              {%- endif -%}
+            {%- elif _op in ['set', 'release'] -%}
+              {%- if cur.get('session_id') != sid or not live -%}{{ {'ok': false, 'reason': 'not_owner'} }}
+              {%- else -%}
+                {%- set rec = dict(cur, state=state | default('ended'), reason=reason | default('') | string, updated=now_ts) -%}
+                {{ {'ok': true, 'doc': dict(_doc, **{key: rec}), 'rec': rec} }}
+              {%- endif -%}
+            {%- elif _op == 'expire_all' -%}
+              {%- set ns = namespace(doc=_doc, n=0) -%}
+              {%- for k, v in _doc.items() if v is mapping and v.get('state') not in ['ended', 'failed'] -%}
+                {%- set ns.doc = dict(ns.doc, **{k: dict(v, state='failed', reason='restart', updated=now_ts)}) -%}
+                {%- set ns.n = ns.n + 1 -%}
+              {%- endfor -%}
+              {{ {'ok': ns.n > 0, 'reason': 'nothing_open', 'doc': ns.doc} }}
+            {%- else -%}{{ {'ok': false, 'reason': 'unknown_op'} }}{%- endif -%}
+      - if: "{{ _plan.get('ok') is sameas true }}"
+        then:
+          - action: script.zen_sutra_filecabinet
+            continue_on_error: true
+            response_variable: _w
+            data:
+              mode: upsert
+              write_mode: replace
+              volume_entity_id: "{{ _cab }}"
+              key: telephony_sessions
+              title: Telephony sessions
+              value: "{{ _plan.doc | tojson }}"
+          - variables:
+              _wok: >-
+                {%- set r = _w if _w is defined and _w is mapping else {} -%}
+                {%- set r = r.get('result') if r.get('result') is mapping else r -%}
+                {{ r.get('status') == 'success' }}
+          - if: "{{ _wok and _plan.get('rec') is mapping }}"
+            then:
+              - action: script.zen_dojotools_event_emitter
+                continue_on_error: true
+                data:
+                  mode: emit
+                  component: telephony
+                  kind: telephony_state
+                  severity: info
+                  summary: "Phone {{ _plan.rec.direction }} call: {{ _plan.rec.state }}"
+                  metadata: >-
+                    {{ {'session_id': _plan.rec.session_id, 'line': _plan.rec.line, 'persona': _plan.rec.persona,
+                        'direction': _plan.rec.direction, 'state': _plan.rec.state, 'reason': _plan.rec.reason} }}
+      - variables:
+          out: >-
+            {{ {'ok': _plan.get('ok') is sameas true and _wok | default(false),
+                'reason': _plan.get('reason') if _plan.get('ok') is not sameas true else ('' if _wok | default(false) else 'write_failed')} }}
+      - stop: session
+        response_variable: out
+
+  # The call itself. Every step first checks that this session still owns the
+  # line, and that the provider's call has not been replaced since it connected
+  # (there is no per-call id). Never retries, never redials.
+  zen_sutra_telephony_call:
+    alias: Zen Sutra Telephony Call
+    description: "Internal to Telephony: runs one call from start to hang-up."
+    mode: parallel
+    max: 4
+    trace:
+      stored_traces: 0
+    sequence:
+      - if: "{{ mode | default('') == 'tool_manifest' }}"
+        then:
+          - variables:
+              out: >-
+                {%- import 'zenos_ai/zenos_manifest.jinja' as MF -%}
+                {{ MF.tool_manifest(tool='zen_sutra_telephony_call', display_name='Telephony Call Worker', tier='sutra', version='1.0.0',
+                   summary='Internal: call lifecycle', health={'configured': true, 'status': 'ok', 'notes': []},
+                   mcp_exposed=false, stripe=3, impact='soft') | from_json }}
+          - stop: manifest
+            response_variable: out
+      - variables:
+          _owner: >-
+            {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+            {%- set cab = (label_entities('zen_scratchpad_cabinet') + label_entities('zen_index_cabinet')) | select('match', 'sensor\\.') | list | first | default('') -%}
+            {%- set all = CABS.cabinet_drawer_value(cab, 'telephony_sessions', {}) | from_json({}) -%}
+            {%- set c = all.get(line_key | default(''), {}) if all is mapping else {} -%}
+            {{ c.get('session_id') == session_id | default('none') and c.get('state') == 'claimed' }}
+      - condition: template
+        value_template: "{{ _owner }}"
+      - variables:
+          _device: "{{ device_id(phone) }}"
+      - action: script.zen_sutra_telephony_session
+        data: {op: set, line_key: "{{ line_key }}", session_id: "{{ session_id }}", state: "{{ 'dialing' if job == 'dial' else 'ringing' }}"}
+      - if: "{{ job == 'dial' }}"
+        then:
+          - action: sip.dial
+            continue_on_error: true
+            target:
+              entity_id: "{{ phone }}"
+            data:
+              number: "{{ number }}"
+              ring_timeout: "{{ ring_timeout }}"
+        else:
+          - action: sip.answer
+            continue_on_error: true
+            target:
+              entity_id: "{{ phone }}"
+      - if: "{{ not is_state(phone, ['idle', 'playing']) }}"
+        then:
+          - wait_for_trigger:
+              - trigger: template
+                value_template: "{{ is_state(phone, ['idle', 'playing']) }}"
+                id: connected
+              - trigger: event
+                event_type: sip_call_ended
+                id: ended
+            timeout:
+              seconds: "{{ (ring_timeout | int) + 10 }}"
+            continue_on_timeout: true
+          - variables:
+              _end_reason: >-
+                {%- if wait.trigger is none -%}no_answer
+                {%- elif wait.trigger.id == 'ended' and wait.trigger.event.data.get('device_id') == _device -%}{{ wait.trigger.event.data.get('reason', 'ended') }}
+                {%- else -%}{%- endif -%}
+      - if: "{{ not is_state(phone, ['idle', 'playing']) }}"
+        then:
+          - if: "{{ _end_reason | default('') | trim in ['', 'no_answer'] }}"
+            then:
+              - action: sip.hangup
+                continue_on_error: true
+                target:
+                  entity_id: "{{ phone }}"
+          - action: script.zen_sutra_telephony_session
+            data: {op: release, line_key: "{{ line_key }}", session_id: "{{ session_id }}", state: failed, reason: "{{ _end_reason | default('not_connected', true) | trim }}"}
+          - stop: not connected
+      - variables:
+          _mark: "{{ states[call_active].last_changed.timestamp() }}"
+      - action: script.zen_sutra_telephony_session
+        response_variable: _s
+        data: {op: set, line_key: "{{ line_key }}", session_id: "{{ session_id }}", state: connected}
+      - condition: template
+        value_template: "{{ _s.get('ok') is sameas true }}"
+
+      # Give the handset time to open its audio, or the first words are lost.
+      - delay:
+          milliseconds: 1500
+      - if: "{{ message | default('') | string != '' and is_state(phone, ['idle', 'playing']) }}"
+        then:
+          - action: tts.speak
+            continue_on_error: true
+            target:
+              entity_id: "{{ profile.get('tts_engine') }}"
+            data: >-
+              {%- set d = {'media_player_entity_id': phone, 'message': message | string} -%}
+              {%- if profile.get('language') -%}{%- set d = dict(d, language=profile.get('language')) -%}{%- endif -%}
+              {%- if profile.get('voice') -%}{%- set d = dict(d, options={'voice': profile.get('voice')}) -%}{%- endif -%}
+              {{ d }}
+          - wait_for_trigger:
+              - trigger: event
+                event_type: sip_playback_done
+                id: played
+              - trigger: event
+                event_type: sip_call_ended
+                id: ended
+            timeout:
+              seconds: 90
+            continue_on_timeout: true
+
+      # Still ours, and still the same provider call?
+      - variables:
+          _same: "{{ is_state(call_active, 'on') and states[call_active].last_changed.timestamp() == _mark | float }}"
+      - if: "{{ _same and assist | default(false) | bool(false) }}"
+        then:
+          - action: script.zen_sutra_telephony_session
+            response_variable: _s
+            data: {op: set, line_key: "{{ line_key }}", session_id: "{{ session_id }}", state: assist_active}
+          - condition: template
+            value_template: "{{ _s.get('ok') is sameas true }}"
+          - action: sip.start_assist
+            continue_on_error: true
+            target:
+              entity_id: "{{ phone }}"
+            data:
+              pipeline_id: "{{ profile.get('pipeline_id') }}"
+              conversation_id: "{{ session_id }}"
+              max_turns: 10
+              max_silent_turns: 2
+              silence_seconds: 1.2
+              processing_tone: true
+              hangup_on_end: true
+              allow_llm_hangup: true
+      # A conversation, or a call with nothing to say, stays up until either end
+      # hangs up or the time limit. A one-shot message hangs up now.
+      - if: "{{ _same and (assist | default(false) | bool(false) or message | default('') | string == '') }}"
+        then:
+          - wait_template: "{{ not is_state(call_active, 'on') or states[call_active].last_changed.timestamp() != _mark | float }}"
+            timeout:
+              seconds: "{{ max_seconds }}"
+            continue_on_timeout: true
+      - variables:
+          _same: "{{ is_state(call_active, 'on') and states[call_active].last_changed.timestamp() == _mark | float }}"
+      - action: script.zen_sutra_telephony_session
+        response_variable: _done
+        data: {op: release, line_key: "{{ line_key }}", session_id: "{{ session_id }}", state: ended, reason: "{{ 'completed' if _same else 'call_ended' }}"}
+      - if: "{{ _same and _done.get('ok') is sameas true }}"
+        then:
+          - action: sip.hangup
+            continue_on_error: true
+            target:
+              entity_id: "{{ phone }}"
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Unattended answering. Does nothing unless telephony_config has enabled,
+# inbound_policy.enabled and inbound_policy.restricted_pipeline_confirmed all
+# true, the caller is an approved destination with allow_inbound, and the
+# household Prime holds zenos.comms.telephony.answer with its own voice profile.
+# Anything else: the phone just rings.
+# ═══════════════════════════════════════════════════════════════════════════
+automation:
+  - id: zen_telephony_inbound
+    alias: Zen Telephony Inbound
+    mode: queued
+    max: 5
+    trace:
+      stored_traces: 0
+    triggers:
+      - trigger: event
+        event_type: sip_incoming_call
+        id: incoming
+      - trigger: homeassistant
+        event: start
+        id: start
+    actions:
+      - if: "{{ trigger.id == 'start' }}"
+        then:
+          # Sessions do not survive a restart. Nothing is redialed or replayed.
+          - action: script.zen_sutra_telephony_session
+            continue_on_error: true
+            data: {op: expire_all}
+          - stop: started
+      - variables:
+          _cfg: >-
+            {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+            {{ CABS.cabinet_drawer_value(states('sensor.zen_default_household_cabinet_resolved'), 'telephony_config', {}) | from_json({}) }}
+      - variables:
+          _pol: "{{ _cfg.get('inbound_policy') if _cfg is mapping and _cfg.get('inbound_policy') is mapping else {} }}"
+      - condition: template
+        value_template: "{{ _cfg.get('enabled') is sameas true and _pol.get('enabled') is sameas true and _pol.get('restricted_pipeline_confirmed') is sameas true }}"
+      - action: script.zen_dojotools_telephony
+        response_variable: _disc
+        data: {mode: discover, limit: 20}
+      - variables:
+          _ln: >-
+            {%- set r = _disc.get('result', {}) if _disc is mapping else {} -%}
+            {%- set want = _cfg.get('default_line', '') -%}
+            {%- set hit = (r.get('lines') or []) | selectattr('device_id', 'eq', trigger.event.data.get('device_id')) | list -%}
+            {%- set l = hit[0] if hit else {} -%}
+            {{ l if l and l.get('line') and (not want or l.get('line') == want or l.get('line') in (_pol.get('lines') or [])) else {} }}
+      - condition: template
+        value_template: >-
+          {{ _ln | length > 0 and _ln.line_state == 'ok' and _ln.entities.call_active is defined
+             and not is_state(_ln.entities.phone, ['idle', 'playing'])
+             and not (_ln.entities.dnd is defined and is_state(_ln.entities.dnd, 'on')) }}
+      - variables:
+          _caller: "{{ 'x' ~ (trigger.event.data.get('caller', '') | string).split('@')[0] | regex_replace('[^0-9]', '') }}"
+          _allowed: >-
+            {%- set ns = namespace(o=[]) -%}
+            {%- for k, d in (_cfg.get('destinations') or {}).items() if d is mapping and d.get('allow_inbound') is sameas true -%}
+              {%- set ns.o = ns.o + [{'key': k, 'principal': d.get('principal', ''), 'contact': d.get('contact', ''), 'number': d.get('number', '') | string}] -%}
+            {%- endfor -%}
+            {{ ns.o[:10] }}
+          _match: ""
+      - repeat:
+          for_each: "{{ _allowed }}"
+          sequence:
+            - if: "{{ states.script.zen_dojotools_rolodex is not none and not repeat.item.principal }}"
+              then:
+                - action: script.zen_dojotools_rolodex
+                  continue_on_error: true
+                  response_variable: _c
+                  data: {mode: contact_get, item_id: "{{ repeat.item.contact }}"}
+            - variables:
+                _match: >-
+                  {%- if repeat.item.principal -%}
+                    {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+                    {%- set ep = CABS.cabinet_drawer_value(repeat.item.principal | string, 'telephony_endpoint', {}) | from_json({}) -%}
+                    {%- set n = (ep.get('extension', '') if ep is mapping else '') | string -%}
+                  {%- elif states.script.zen_dojotools_rolodex is not none -%}
+                    {%- set r = _c if _c is defined and _c is mapping else {} -%}
+                    {%- set r = r.get('result') if r.get('result') is mapping else r -%}
+                    {%- set n = r.get('phone', '') | string -%}
+                  {%- else -%}{%- set n = repeat.item.number -%}{%- endif -%}
+                  {%- set n = n | regex_replace('[^0-9]', '') -%}
+                  {%- set c = (_caller | string)[1:] -%}
+                  {%- if _match %}{{ _match }}
+                  {%- elif n and c and (n == c or (n | length >= 10 and c | length >= 10 and n[-10:] == c[-10:])) %}{{ repeat.item.key }}{% endif -%}
+      - condition: template
+        value_template: "{{ _match | default('') | trim != '' }}"
+      - variables:
+          _prime: >-
+            {%- import 'zenos_ai/zen_identity.jinja' as ID -%}
+            {%- set a = ID.responsible_agent() | from_json -%}
+            {%- set h = ID.cert_held(a.entity_id, 'zenos.comms.telephony.answer', 1, 'i') | from_json({}) if a.entity_id else {} -%}
+            {{ {'entity_id': a.entity_id, 'ok': a.onboarded and h.get('held', false)} }}
+          _profiles: "{{ _cfg.get('assist_profiles') if _cfg.get('assist_profiles') is mapping else {} }}"
+      - variables:
+          _profile: "{{ _profiles.get(_prime.entity_id) if _profiles.get(_prime.entity_id) is mapping else {} }}"
+      - condition: template
+        value_template: "{{ _prime.ok is sameas true and _profile.get('tts_engine', '') != '' and _profile.get('pipeline_id', '') != '' }}"
+      - variables:
+          _sid: "tel-{{ now().timestamp() | int }}-{{ range(1000, 9999) | random }}"
+      - action: script.zen_sutra_telephony_session
+        response_variable: _claim
+        data:
+          op: claim
+          line_key: "{{ _ln.device_id }}"
+          session_id: "{{ _sid }}"
+          direction: inbound
+          persona: "{{ _prime.entity_id }}"
+          target: "{{ _match | trim }}"
+          line_alias: "{{ _ln.line }}"
+          max_seconds: "{{ (_cfg.get('limits') or {}).get('max_call_seconds', 300) }}"
+      - condition: template
+        value_template: "{{ _claim.get('ok') is sameas true }}"
+      - action: script.turn_on
+        target:
+          entity_id: script.zen_sutra_telephony_call
+        data:
+          variables:
+            job: answer
+            session_id: "{{ _sid }}"
+            line_key: "{{ _ln.device_id }}"
+            phone: "{{ _ln.entities.phone }}"
+            call_active: "{{ _ln.entities.call_active }}"
+            number: ""
+            message: "{{ _profile.get('greeting', 'Hello.') }}"
+            assist: true
+            profile: "{{ _profile }}"
+            ring_timeout: 15
+            max_seconds: "{{ [30, [1800, (_cfg.get('limits') or {}).get('max_call_seconds', 300) | int(300)] | min] | max }}"

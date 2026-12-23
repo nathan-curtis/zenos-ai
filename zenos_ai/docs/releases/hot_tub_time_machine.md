@@ -22,6 +22,10 @@ This page is a work in progress. Items appear below as they are built.
 
 ## Added
 
+### House Phone
+
+- **A new tool.** It finds the house phone, reports its state, calls approved people, answers, speaks and can hold a voice conversation. It does nothing until you set up a line, and inbound is off by default. Needs the SIP integration. A desk extension call is proven; outside-line calls and answering are not yet. See [House Phone](../scripts/zen_dojotools_telephony_readme.md).
+
 ### Inventory (Grocy plugin)
 
 - **Shelf-life profiles** (schema 1.6.0). See [Inventory](../plugins/grocy.md).
@@ -44,6 +48,15 @@ This page is a work in progress. Items appear below as they are built.
 
 ## Changed
 
+- **Disarm has its own cert.** `zenos.actuation.security_control` no longer disarms. See [Security Manager](../components/security_manager.md).
+- **Unattended garage and gate closes are held** when someone just got home, the room by the door is in use or not reporting, who is home is unknown, or the last close failed. Every close is read back.
+- **Reading the Home Assistant log needs `zenos.system.log_read`.**
+- **Cabinets hold more.** The cap is 196,608 bytes, with a soft warning at 163,840.
+- **Long lists are paged.** Library browse, find and search answer 100 at a time, and so do the battery, unit audit and area volatile reads (250 at most). A caller that relied on getting everything must page.
+- **Plant converts electrical values from each sensor's stated unit** and ranks breaker circuits only. Label circuits and meters as the [Emporia](../plugins/emporia_vue_codex.md) and [SPAN](../plugins/span_panel_codex.md) guides say.
+- **Plant's managed chores are claimed by explicit link.** Run `userfields_deploy` once for the chore `ha_labels` field.
+- **Camera snapshots older than 7 days are deleted** at midnight.
+- **`now_playing` with no room** lists what is playing across the whole home.
 - **Rooms pick their scene once, with one rule.** The dispatch, ZenLux and Room Manager's `reflex_wire` all use it, so the scene that fires is the scene the readout shows. The nightlight is one scene per room, and its timer runs as long as the room's occupied timer. One setting now moves the occupied, engaged and nightlight timers together. See [the REFLEX doc](../components/room_manager_v3_reflex.md#wiring-reflex-scenes).
 - **`home_overview` is compact by default.** About a seventh of the size. Pass `extended=true` for the full answer. `summary` is unchanged. See [Room Manager](../components/room_manager.md).
 - **Print Shop checks the printer you name.** A `printer_entity` that is not a usable printer is refused with a reason, never swapped for the default printer. See [Print Shop](../scripts/zen_dojotools_print_readme.md#target-guard).
@@ -55,6 +68,13 @@ This page is a work in progress. Items appear below as they are built.
 
 ## Fixed
 
+- **Alert Manager checks every labeled entity**, not only the first 25. It may report alerts it was missing.
+- **Rolodex saves phone numbers again.**
+- **Chores report due again.**
+- **Product merge refuses a source that still holds stock.**
+- **Intake skips stock already at the intake location.**
+- **CRM tasks** are completed and listed on the right list.
+- **Summary run records** no longer take up space in the Kata cabinet.
 - **A sleeping room stays asleep.** The night-to-wake window used to end sleep while a sleep sensor still read on, and motion could cancel the asleep timer with the bed occupied. Now only a sleep sensor reading off ends sleep, and motion goes to the nightlight.
 - **The TV sleep timer no longer aborts** when one of its power-off targets cannot turn off. It logs that one and carries on. Its length is the room's `tv_sleep_minutes`, else the timer's own length, else 20 minutes.
 - **A room timer's countdown is right.** Timers in `get +timers` and `home_overview` read `finishes_at`; Home Assistant leaves `remaining` at the full length while a timer runs.
@@ -69,5 +89,8 @@ This page is a work in progress. Items appear below as they are built.
 - **Reload order:** templates, template entities, automations, then scripts. The shared scene and timer rules, the Media Manager read and the Radar rules are Jinja macro files, so templates come first. Reloading template entities re-renders every room-state sensor in the house.
 - **Spook 6.0.0 or later** is needed for Z-Wave mesh management and lighting snapshots. On older Spook each answers `spook_version_required`. Without it, make the nightlight scene in the Home Assistant UI and tag it `scene_nightlight` plus the room.
 - **`child_rooms` takes full entity ids** (`sensor.powder_room_state`). A bare name now fails the template config at load and disables that one room sensor, and `ha_config_check` still passes. Read the log after a template reload; `home_overview` lists bad entries under `roomstate_wiring.child_rooms_invalid`.
+- **Grant what moved.** Disarm needs `zenos.actuation.security_disarm`, and log reads need `zenos.system.log_read`. Neither is in a bundle.
+- **Night close is now opt-in.** With `cover_night_close_enabled` off, turning to Night closes nothing.
+- **Restart Home Assistant once** for the snapshot cleanup and the new cabinet cap.
 - **Certs:** `zenos.infra.zwave_control` is now max level 3, and `zenos.lighting.scene_snapshot_control` is new (max level 2). See the [certification manual](../getting_started/security_certification_manual.md).
 - **Service Desk:** run `radar_setup action=schema dry_run=true`, then without `dry_run`, on a new install to deploy the typed fields. A saved view or automation in Zammad that filters on a legacy release tag is not readable from the API; check them there.

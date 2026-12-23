@@ -1,6 +1,9 @@
 ###############################################################################
 # ZenOS-AI Alert Manager
-# Version: 5.7.2
+# Version: 5.8.0
+# v5.8.0: mode=alert_scan (read only) checks every alert_manager entity and
+#   answers only what is in an alert state, and seeds the Alert Manager KFC
+#   with it. The index path saw the first 25 of however many were labeled.
 # v5.7.2 (#101059): the alertmanager tool_manifest declares its real direct tool calls as dependencies (it declared none, so the toolmap reported it self_contained). Required: filecabinet. Optional: display, identity. Manifest report only; no mode, gate, read or write behavior changed.
 # v5.7.1: the header's notify_target example lists the real channels (persistent,
 #   postman, zen_display, any notify service name, comma-composed) instead of
@@ -796,11 +799,11 @@ script:
       full field reference, severity pipeline, and notify_target guide.
     fields:
       mode:
-        description: "list | fire | clear | clear_all | get_response | get_policy | set_policy | ack | check_ack | revoke_ack | help | tool_manifest | kfc_manifest"
+        description: "list | fire | clear | clear_all | get_response | get_policy | set_policy | ack | check_ack | revoke_ack | alert_scan | help | tool_manifest | kfc_manifest"
         required: true
         selector:
           select:
-            options: [list, fire, clear, clear_all, get_response, get_policy, set_policy, ack, check_ack, revoke_ack, help, tool_manifest, kfc_manifest]
+            options: [list, fire, clear, clear_all, get_response, get_policy, set_policy, ack, check_ack, revoke_ack, alert_scan, help, tool_manifest, kfc_manifest]
       alert_key:
         description: "Unique dedup slug in _zen_active_alerts (fire / clear)"
         selector:
@@ -926,6 +929,18 @@ script:
           callers reading the ack entry, nothing more.
         selector:
           text:
+      limit:
+        description: "alert_scan only. Most deviations to return (default 40, max 50)."
+        selector:
+          number:
+            min: 1
+            max: 50
+      offset:
+        description: "alert_scan only. Deviations to skip."
+        selector:
+          number:
+            min: 0
+            max: 500
       ttl_days:
         description: "ack only. Days until the ack auto-expires. Default 7 (matches #10460 ack-drawer precedent)."
         selector:
@@ -957,7 +972,7 @@ script:
                     summary='Fire, list, clear, and route household alerts',
                     display_name='Alert Manager',
                     tier='dojotools',
-                    version='5.7.2',
+                    version='5.8.0',
                     dependencies=[
                         {'tool': 'zen_sutra_filecabinet', 'required': true,
                          'uses': 'Keeps alert records, acknowledgements and policy in the household cabinet (get, update, create); without it alerts cannot be stored or answered.'},
@@ -967,6 +982,7 @@ script:
                          'uses': 'resolve_caller_identity checks the caller for cert-gated alert changes; without it those modes refuse and the rest still runs.'}
                     ],
                     health={'configured': true, 'status': 'ok', 'notes': []},
+                    seed_modes=['alert_scan'],
                     required_labels=['dojotools', 'zen_kfc_provider'],
                     optional_labels=['alert_manager', 'alerts'],
                     consumes=['alert_config'],
@@ -996,16 +1012,17 @@ script:
                 component_instructions: >-
                   You are reading the home alert surface. This component aggregates alerts from all subsystems and determines whether action is required.
                   DATA ACCESS:
-                    review_data.results[] — all labeled entities. Each entry has:
-                      entity_id, friendly_name, state, attributes, last_changed, domain.
-                      labels: dict {slug: description} — keys are label slugs applied to this
-                        entity, values are description strings (empty if no description set).
-                        Iterate keys for label membership; read value for authoritative semantics.
-                    Persistent notifications: domain: persistent_notification.
-                      state: 'notifying' = active. attributes.message = text.
-                    review_data.domain_context.home_mode — current home mode string.
-                    review_data.domain_context.alarm — alarm panel state if available.
-                      States: disarmed / armed_home / armed_away / triggered / pending.
+                    The data is the alert_scan answer. Every alert_manager entity was
+                    already checked against its rule; do not re-derive or re-count.
+                    total / checked / with_rule: what was covered.
+                    deviations[]: the ONLY entities in an alert state: entity_id, name,
+                      state, rule, severity[], since. deviation_count is the whole
+                      number; more=true means the list is one page of it.
+                    silent[]: unavailable or unknown, not counted as deviating.
+                    no_rule[]: [entity_id, state] with no alert rule: context only.
+                    rule_notes: a rule's own description; it wins over the text below.
+                    home_mode, alarm[] ([entity_id, state]; disarmed / armed_home /
+                      armed_away / triggered / pending).
 
                   LABEL SEMANTICS:
                     The alert_when_* label family is self-describing — the label name encodes
@@ -1105,6 +1122,10 @@ script:
                     - Treat as informational context only regardless of alert_when_* label
                     If a SAFETY-CLASS entity (smoke, CO, leak, alarm) happens to be
                     implemented as a master switch, the safety rule wins.
+                seed:
+                  tool: zen_dojotools_alertmanager
+                  params:
+                    mode: alert_scan
                 trigger_subscriptions:
                 - ha_start
                 - daily_midnight
@@ -1145,7 +1166,7 @@ script:
               result:
                 status: ok
                 tool: zen_dojotools_alertmanager
-                version: "5.7.2"
+                version: "5.8.0"
                 mode: kfc_manifest
                 kfc: "{{ _kfc_out }}"
                 count: "{{ _kfc_out | length }}"
@@ -1187,6 +1208,59 @@ script:
       - if: "{{ result is not defined }}"
         then:
         - choose:
+
+            # ── alert_scan: every labeled entity, only what deviates ───────────
+            - conditions: "{{ _mode == 'alert_scan' }}"
+              sequence:
+                - variables:
+                    result: >-
+                      {%- set ns = namespace(dev=[], silent=[], other=[], watched=0, rules=[]) -%}
+                      {%- set all = label_entities('alert_manager') | sort -%}
+                      {%- for e in all -%}
+                        {%- set st = states(e) -%}
+                        {%- set lb = labels(e) | list -%}
+                        {%- set rule = lb | select('match', '^alert_when_(off|on|not_off|under_[0-9]+)$') | list | first | default('') -%}
+                        {%- set dc = state_attr(e, 'device_class') -%}
+                        {%- if not rule and e.startswith('binary_sensor.') and dc in ['moisture', 'smoke', 'gas', 'carbon_monoxide'] -%}
+                          {%- set rule = 'safety_class' -%}
+                        {%- endif -%}
+                        {%- set bad = false -%}
+                        {%- if rule == 'alert_when_off' -%}{%- set bad = st in ['off', 'unavailable'] -%}
+                        {%- elif rule in ['alert_when_on', 'safety_class'] -%}{%- set bad = st in ['on', 'problem', 'detected'] -%}
+                        {%- elif rule == 'alert_when_not_off' -%}{%- set bad = st != 'off' -%}
+                        {%- elif rule -%}
+                          {%- set n = st | float(none) -%}
+                          {%- set bad = n is none or n < (rule.split('_') | last | float) -%}
+                        {%- endif -%}
+                        {%- if rule -%}
+                          {%- set ns.watched = ns.watched + 1 -%}
+                          {%- if rule not in ns.rules -%}{%- set ns.rules = ns.rules + [rule] -%}{%- endif -%}
+                        {%- endif -%}
+                        {%- if bad -%}
+                          {%- set sev = lb | select('in', ['critical', 'urgent', 'warning', 'information']) | list -%}
+                          {%- set ns.dev = ns.dev + [{'entity_id': e, 'name': state_attr(e, 'friendly_name'), 'state': st, 'rule': rule,
+                                                      'severity': sev, 'since': (states[e].last_changed | as_local).isoformat() if states[e] else none}] -%}
+                        {%- elif st in ['unavailable', 'unknown'] -%}
+                          {%- set ns.silent = ns.silent + [e] -%}
+                        {%- elif not rule -%}
+                          {%- set ns.other = ns.other + [[e, st[:40]]] -%}
+                        {%- endif -%}
+                      {%- endfor -%}
+                      {%- set off = offset | default(0, true) | int(0) -%}
+                      {%- set lim = [[limit | default(40, true) | int(40), 1] | max, 50] | min -%}
+                      {%- set notes = namespace(d={}) -%}
+                      {%- for r in ns.rules if label_description(r) -%}
+                        {%- set notes.d = dict(notes.d, **{r: label_description(r)[:160]}) -%}
+                      {%- endfor -%}
+                      {%- set alarm = namespace(o=[]) -%}
+                      {%- for a in states.alarm_control_panel -%}{%- set alarm.o = alarm.o + [[a.entity_id, a.state]] -%}{%- endfor -%}
+                      {{ {'success': true, 'mode': 'alert_scan', 'total': all | count, 'checked': all | count, 'with_rule': ns.watched,
+                          'deviation_count': ns.dev | count, 'deviations': ns.dev[off:off + lim], 'offset': off,
+                          'more': ns.dev | count > off + lim,
+                          'silent_count': ns.silent | count, 'silent': ns.silent[:20],
+                          'no_rule_count': ns.other | count, 'no_rule': ns.other[:25],
+                          'rule_notes': notes.d,
+                          'home_mode': states('input_select.zen_home_mode'), 'alarm': alarm.o[:4]} }}
 
             # ── list ──────────────────────────────────────────────────────────────
             - conditions: "{{ _mode == 'list' }}"
@@ -1956,6 +2030,7 @@ script:
                             'waiting_for_the_human_answer': 'Never poll this tool directly. Use zen_dojotools_identity mode=request_live_ack (ack_notify_target= same values as notify_target above, comma-composable) -- it fires AND polls for you.'
                           },
                           'modes': {
+                            'alert_scan': 'Read only: every alert_manager entity checked against its rule; answers the deviations, paged with limit and offset. Seeds the Alert Manager KFC.',
                             'list': {
                               'desc': 'Read active alert roster and priority inject slot.',
                               'fields': 'none required',
@@ -2021,7 +2096,7 @@ script:
             - variables:
                 result: >-
                   {{ {'success': false, 'error': 'unknown_mode', 'mode': _mode,
-                      'valid_modes': ['list','fire','clear','clear_all','get_policy','set_policy','help'],
+                      'valid_modes': ['list','fire','clear','clear_all','get_policy','set_policy','alert_scan','help'],
                       'caller_token': _caller_token} | tojson | from_json }}
 
       - variables:

@@ -341,3 +341,10 @@ The one place a background act is gated and sent: the Ninja's act rail as its ow
 # Summary
 
 If Friday performs an action, reads something, correlates entities, inspects a device, updates a drawer, or leaves a breadcrumb — it came from here.
+
+---
+
+## 36. Zen DojoTools Telephony (House Phone) — v1.3.4 (2027.1.0)
+**File:** [`zen_dojotools_telephony_readme.md`](zen_dojotools_telephony_readme.md)
+
+Finds the house phone, reports its state, calls approved destinations, answers, and speaks. It does nothing until a line is set up with `mode=setup`, and inbound is off by default. Separate certs for reading call history, calling and answering. Needs the SIP integration.

@@ -684,7 +684,7 @@ Writes blocked when:
 Every write uses `wait_template` (30-second timeout) to confirm the updated timestamp is visible in state before returning. `write_verified: true` in the response means the post-write read confirmed the change landed. Otherwise the answer is `status: error`, `code: write_unverified`, and a warning is logged.
 
 ### Cabinet Guards
-The cabinet itself refuses a write past its 128 KB size cap, and a write to a cabinet whose contents are unknown at boot, leaving the cabinet as it was. FileCabinet answers `write_unverified`.
+The cabinet itself refuses a write past its size cap (196,608 bytes, with a soft warning at 163,840), and a write to a cabinet whose contents are unknown at boot, leaving the cabinet as it was. FileCabinet answers `write_unverified`.
 
 ### Move Safety
 For `move`, the destination write is verified before the source is deleted. If the destination write times out, the operation returns `status: partial` and leaves the source intact. No data loss on timeout.

@@ -1,6 +1,10 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Plant Codex -- Electrical
-# zen_codex_plant_electrical (v1.0.2)
+# zen_codex_plant_electrical (v1.1.0)
+# v1.1.0 (#101078, #101079): power, energy and tariff values are converted from
+#   the unit each sensor states (W/kW, Wh/kWh/MWh, USD/Wh|kWh|MWh); a missing or
+#   unsupported unit is unknown. mode=circuits by energy ranks breaker circuits
+#   only; panel totals and unclassified meters are listed separately.
 # v1.0.2 (#101067): the codex answers mode=tool_manifest (status ok, tier codex, feature_key electrical, modes, and a health block: configured is true when electrical sources exist, the same test electrical_summary uses) so the ToolMap reads it from its manifest instead of as unavailable. No other mode changes.
 # v1.0.1: circuit_high_draw only when the rating is unknown or the circuit is past 50% of it
 #   (a 3.9 kW spa feed on a 60 A double-pole circuit is 27%, not an anomaly).
@@ -129,9 +133,15 @@ script:
           _circuit_eids: >-
             {{ (_mp + _sp) | unique | list | select('search', '_current$')
                | reject('search', 'upstream|downstream|l1_current|l2_current|breaker_rating') | list }}
+      # #101078: a value is converted only from the unit its sensor states. A
+      # missing or unsupported unit reads as unknown; no scale is inferred.
+      - variables:
+          _ec_pw: {'mW': 0.001, 'W': 1, 'kW': 1000, 'MW': 1000000}
+          _ec_en: {'Wh': 1, 'kWh': 1000, 'MWh': 1000000}
+          _ec_tr: {'USD/Wh': 1, 'USD/kWh': 0.001, 'USD/MWh': 0.000001}
       - variables:
           _site_power_w: >-
-            {%- set s = states(_site_power_eid) if _site_power_eid != '' else 'unavailable' -%}{{ s | float(none) if s not in ['unavailable','unknown',''] else none }}
+            {%- set v = states(_site_power_eid) | float(none) if _site_power_eid != '' else none -%}{%- set u = state_attr(_site_power_eid, 'unit_of_measurement') if _site_power_eid != '' else none -%}{{ v * _ec_pw[u] if v is not none and u in _ec_pw else none }}
           _l1_v: >-
             {%- set s = states(_l1_eid) if _l1_eid != '' else 'unavailable' -%}{{ s | float(none) if s not in ['unavailable','unknown',''] else none }}
           _l2_v: >-
@@ -139,25 +149,42 @@ script:
           _breaker_a: >-
             {%- set s = states(_brk_eid) if _brk_eid != '' else 'unavailable' -%}{{ s | float(none) if s not in ['unavailable','unknown',''] else none }}
           _bd_wh: >-
-            {%- set s = states(_bd_eid) if _bd_eid != '' else 'unavailable' -%}{{ s | float(none) if s not in ['unavailable','unknown',''] else none }}
+            {%- set v = states(_bd_eid) | float(none) if _bd_eid != '' else none -%}{%- set u = state_attr(_bd_eid, 'unit_of_measurement') if _bd_eid != '' else none -%}{{ v * _ec_en[u] if v is not none and u in _ec_en else none }}
           _bm_wh: >-
-            {%- set s = states(_bm_eid) if _bm_eid != '' else 'unavailable' -%}{{ s | float(none) if s not in ['unavailable','unknown',''] else none }}
+            {%- set v = states(_bm_eid) | float(none) if _bm_eid != '' else none -%}{%- set u = state_attr(_bm_eid, 'unit_of_measurement') if _bm_eid != '' else none -%}{{ v * _ec_en[u] if v is not none and u in _ec_en else none }}
           _bw_wh: >-
-            {%- set s = states(_bw_eid) if _bw_eid != '' else 'unavailable' -%}{{ s | float(none) if s not in ['unavailable','unknown',''] else none }}
+            {%- set v = states(_bw_eid) | float(none) if _bw_eid != '' else none -%}{%- set u = state_attr(_bw_eid, 'unit_of_measurement') if _bw_eid != '' else none -%}{{ v * _ec_en[u] if v is not none and u in _ec_en else none }}
           _tariff_usd_wh: >-
-            {%- set s = states(_tariff_eid) if _tariff_eid != '' else 'unavailable' -%}{{ s | float(none) if s not in ['unavailable','unknown',''] else none }}
+            {%- set v = states(_tariff_eid) | float(none) if _tariff_eid != '' else none -%}{%- set u = state_attr(_tariff_eid, 'unit_of_measurement') if _tariff_eid != '' else none -%}{{ v * _ec_tr[u] if v is not none and u in _ec_tr else none }}
           _peak: >-
             {%- set s = states(_peak_eid) if _peak_eid != '' else 'unavailable' -%}{{ (s == 'on') if s not in ['unavailable','unknown',''] else none }}
           _fossil_pct: >-
             {%- set s = states(_fossil_eid) if _fossil_eid != '' else 'unavailable' -%}{{ s | float(none) if s not in ['unavailable','unknown',''] else none }}
           _solar_available: "{{ (_zp_pv | count) > 0 or (_zp_bp | count) > 0 or (_zp_soc | count) > 0 or (_zp_grid | count) > 0 or _zp_offgrid != '' }}"
+      # A sum with one source in an unsupported unit is unknown, not a partial
+      # total. A source that is not reporting counts as 0, as before.
+      - variables:
+          _solar_sums: >-
+            {%- set out = {} -%}
+            {%- for key, group in [('pv', _zp_pv), ('battery', _zp_bp), ('grid', _zp_grid)] -%}
+              {%- set ns = namespace(t=0, bad=false) -%}
+              {%- for e in group -%}
+                {%- set v = states(e) | float(none) -%}
+                {%- if v is not none -%}
+                  {%- set u = state_attr(e, 'unit_of_measurement') -%}
+                  {%- if u in _ec_pw -%}{%- set ns.t = ns.t + v * _ec_pw[u] -%}{%- else -%}{%- set ns.bad = true -%}{%- endif -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {%- set out = dict(out, **{key: (ns.t | round(0)) if (group | count > 0 and not ns.bad) else none}) -%}
+            {%- endfor -%}
+            {{ out }}
       - variables:
           _solar_block: >-
             {%- if _solar_available -%}
-              {{ {'pv_power_w': ((_zp_pv | map('states') | map('float', 0) | list | sum) | round(0)) if _zp_pv | count > 0 else none,
-                  'battery_power_w': ((_zp_bp | map('states') | map('float', 0) | list | sum) | round(0)) if _zp_bp | count > 0 else none,
+              {{ {'pv_power_w': _solar_sums.pv,
+                  'battery_power_w': _solar_sums.battery,
                   'battery_soc_pct': (((_zp_soc | map('states') | map('float', 0) | list | sum) / (_zp_soc | count)) | round(1)) if _zp_soc | count > 0 else none,
-                  'grid_power_w': ((_zp_grid | map('states') | map('float', 0) | list | sum) | round(0)) if _zp_grid | count > 0 else none,
+                  'grid_power_w': _solar_sums.grid,
                   'grid_connected': (not is_state(_zp_offgrid, 'on')) if _zp_offgrid != '' else none,
                   'inverter_count': _zp_pv | count, 'battery_bank_count': _zp_soc | count} }}
             {%- else -%}{{ none }}{%- endif -%}
@@ -228,7 +255,7 @@ script:
                 status: ok
                 tool: zen_codex_plant_electrical
                 summary: "Internal: Plant electrical codex (whole-home power, circuits, electrical summary)"
-                version: '1.0.2'
+                version: '1.1.0'
                 display_name: Plant Electrical
                 tier: codex
                 domain: plant
@@ -258,7 +285,7 @@ script:
                 tool: zen_codex_plant_electrical
                 modes:
                   electric: "Whole-home power, energy, tariff, voltages, main breaker, panel status and features."
-                  circuits: "Circuits by lifetime energy (sort_by=energy) or live current (sort_by=current)."
+                  circuits: "Circuits by lifetime energy (sort_by=energy) or live current (sort_by=current). By energy, circuits lists breaker circuits only (panel tabs attribute or branch_circuit label), totals lists panel/feed-through meters (main_lug, feed_through_lug, utility_main), unclassified lists the rest; each list is capped at circuit_limit and summary carries the full counts."
                   circuit_draw: "Draw against breaker rating per circuit, relay state and who opened it."
                   electrical_summary: "One scored, read-only electrical answer: urgency 0-5 and reasons."
                   electrical_inspect: "One circuit or panel sensor."
@@ -274,11 +301,11 @@ script:
                 mode: electric_block
                 block: "{{ _elec_block }}"
                 validate_slots:
-                  site_power: {'entity_id': "{{ _site_power_eid }}", 'pinned': "{{ _zp_site_power != '' }}", 'raw_state': "{{ states(_site_power_eid) if _site_power_eid != '' else none }}", 'ok': "{{ _site_power_w is not none }}"}
-                  tariff: {'entity_id': "{{ _tariff_eid }}", 'pinned': "{{ _zp_tariff != '' }}", 'raw_state': "{{ states(_tariff_eid) if _tariff_eid != '' else none }}", 'ok': "{{ _tariff_usd_wh is not none }}"}
-                  billing_daily: {'entity_id': "{{ _bd_eid }}", 'pinned': "{{ _zp_bd != '' }}", 'raw_state': "{{ states(_bd_eid) if _bd_eid != '' else none }}", 'ok': "{{ _bd_wh is not none }}"}
-                  billing_weekly: {'entity_id': "{{ _bw_eid }}", 'pinned': "{{ _zp_bw != '' }}", 'raw_state': "{{ states(_bw_eid) if _bw_eid != '' else none }}", 'ok': "{{ _bw_wh is not none }}"}
-                  billing_monthly: {'entity_id': "{{ _bm_eid }}", 'pinned': "{{ _zp_bm != '' }}", 'raw_state': "{{ states(_bm_eid) if _bm_eid != '' else none }}", 'ok': "{{ _bm_wh is not none }}"}
+                  site_power: {'entity_id': "{{ _site_power_eid }}", 'pinned': "{{ _zp_site_power != '' }}", 'raw_state': "{{ states(_site_power_eid) if _site_power_eid != '' else none }}", 'ok': "{{ _site_power_w is not none }}", 'unit': "{{ state_attr(_site_power_eid, 'unit_of_measurement') if _site_power_eid != '' else none }}", 'normalized': "{{ _site_power_w }}", 'normalized_unit': 'W'}
+                  tariff: {'entity_id': "{{ _tariff_eid }}", 'pinned': "{{ _zp_tariff != '' }}", 'raw_state': "{{ states(_tariff_eid) if _tariff_eid != '' else none }}", 'ok': "{{ _tariff_usd_wh is not none }}", 'unit': "{{ state_attr(_tariff_eid, 'unit_of_measurement') if _tariff_eid != '' else none }}", 'normalized': "{{ _tariff_usd_wh }}", 'normalized_unit': 'USD/Wh'}
+                  billing_daily: {'entity_id': "{{ _bd_eid }}", 'pinned': "{{ _zp_bd != '' }}", 'raw_state': "{{ states(_bd_eid) if _bd_eid != '' else none }}", 'ok': "{{ _bd_wh is not none }}", 'unit': "{{ state_attr(_bd_eid, 'unit_of_measurement') if _bd_eid != '' else none }}", 'normalized': "{{ _bd_wh }}", 'normalized_unit': 'Wh'}
+                  billing_weekly: {'entity_id': "{{ _bw_eid }}", 'pinned': "{{ _zp_bw != '' }}", 'raw_state': "{{ states(_bw_eid) if _bw_eid != '' else none }}", 'ok': "{{ _bw_wh is not none }}", 'unit': "{{ state_attr(_bw_eid, 'unit_of_measurement') if _bw_eid != '' else none }}", 'normalized': "{{ _bw_wh }}", 'normalized_unit': 'Wh'}
+                  billing_monthly: {'entity_id': "{{ _bm_eid }}", 'pinned': "{{ _zp_bm != '' }}", 'raw_state': "{{ states(_bm_eid) if _bm_eid != '' else none }}", 'ok': "{{ _bm_wh is not none }}", 'unit': "{{ state_attr(_bm_eid, 'unit_of_measurement') if _bm_eid != '' else none }}", 'normalized': "{{ _bm_wh }}", 'normalized_unit': 'Wh'}
                   grid_carbon: {'entity_id': "{{ _fossil_eid }}", 'pinned': "{{ _zp_carbon != '' }}", 'raw_state': "{{ states(_fossil_eid) if _fossil_eid != '' else none }}", 'ok': "{{ _fossil_pct is not none }}"}
                   l1_voltage: {'entity_id': "{{ _l1_eid }}", 'pinned': false, 'raw_state': "{{ states(_l1_eid) if _l1_eid != '' else none }}", 'ok': "{{ _l1_v is not none }}"}
                   l2_voltage: {'entity_id': "{{ _l2_eid }}", 'pinned': false, 'raw_state': "{{ states(_l2_eid) if _l2_eid != '' else none }}", 'ok': "{{ _l2_v is not none }}"}
@@ -330,27 +357,58 @@ script:
                   {%- endfor -%}
                   {{ ns.rows | sort(attribute='current_a', reverse=true) | list }}
                 {%- else -%}
+                  {#- #101079: role from explicit data only. Panel totals carry a
+                      lug or utility_main label; a breaker circuit carries the
+                      panel's tabs attribute or the branch_circuit label. #}
                   {%- for eid in _consumed -%}
-                    {%- set wh = states(eid) | float(-1) -%}
-                    {%- if wh >= 0 -%}
+                    {%- set raw = states(eid) | float(-1) -%}
+                    {%- set u = state_attr(eid, 'unit_of_measurement') -%}
+                    {%- if raw >= 0 and u in _ec_en -%}
+                      {%- set wh = raw * _ec_en[u] -%}
                       {%- set name = ((([device_name(eid) if device_id(eid) else '', entity_name(eid)] | select | unique | join(' ')) if entity_name is defined else '') or (state_attr(eid, 'friendly_name') | default(eid, true))) -%}
-                      {%- set ns.rows = ns.rows + [{'entity_id': eid, 'name': name, 'lifetime_wh': wh, 'lifetime_kwh': (wh / 1000) | round(2)}] -%}
+                      {%- set l = labels(eid) | default([], true) -%}
+                      {%- if 'main_lug' in l or 'feed_through_lug' in l or 'utility_main' in l -%}{%- set role = 'total' -%}
+                      {%- elif state_attr(eid, 'tabs') or 'branch_circuit' in l -%}{%- set role = 'branch' -%}
+                      {%- else -%}{%- set role = 'unclassified' -%}{%- endif -%}
+                      {%- set ns.rows = ns.rows + [{'entity_id': eid, 'name': name, 'role': role, 'native_unit': u, 'lifetime_wh': wh, 'lifetime_kwh': (wh / 1000) | round(2)}] -%}
                     {%- endif -%}
                   {%- endfor -%}
                   {{ ns.rows | sort(attribute='lifetime_wh', reverse=true) | list }}
                 {%- endif -%}
+              _c_unit_unknown: >-
+                {%- set ns = namespace(e=[]) -%}
+                {%- if _c_sort != 'current' -%}
+                  {%- for eid in _consumed if states(eid) | float(-1) >= 0 and state_attr(eid, 'unit_of_measurement') not in _ec_en -%}
+                    {%- set ns.e = ns.e + [eid] -%}
+                  {%- endfor -%}
+                {%- endif -%}
+                {{ ns.e }}
+          - variables:
+              _c_branch: "{{ _c_rows if _c_sort == 'current' else _c_rows | selectattr('role', 'eq', 'branch') | list }}"
+              _c_totals: "{{ [] if _c_sort == 'current' else _c_rows | selectattr('role', 'eq', 'total') | list }}"
+              _c_unclassified: "{{ [] if _c_sort == 'current' else _c_rows | selectattr('role', 'eq', 'unclassified') | list }}"
           - variables:
               _ec_result:
                 status: ok
                 mode: circuits
                 summary:
-                  total_circuits: "{{ _circuit_eids | count if _c_sort == 'current' else _consumed | count }}"
+                  total_circuits: "{{ _circuit_eids | count if _c_sort == 'current' else _c_branch | count }}"
                   whole_home_w: "{{ _site_power_w }}"
                   sort_by: "{{ _c_sort }}"
                   limit: "{{ _c_limit }}"
+                  branch_sum_kwh: "{{ none if _c_sort == 'current' else (_c_branch | sum(attribute='lifetime_wh') / 1000) | round(3) }}"
+                  total_meter_count: "{{ _c_totals | count }}"
+                  unclassified_count: "{{ _c_unclassified | count }}"
+                  unit_unknown_count: "{{ _c_unit_unknown | count }}"
                 entities:
-                  circuits: "{{ _c_rows[:_c_limit] }}"
-                warnings: []
+                  circuits: "{{ _c_branch[:_c_limit] }}"
+                  totals: "{{ _c_totals[:_c_limit] }}"
+                  unclassified: "{{ _c_unclassified[:_c_limit] }}"
+                warnings: >-
+                  {%- set ns = namespace(w=[]) -%}
+                  {%- if _c_unclassified | count > 0 -%}{%- set ns.w = ns.w + [(_c_unclassified | count | string) ~ ' meter(s) have no known role and are not ranked. Label a breaker circuit branch_circuit; label a panel total main_lug, feed_through_lug or utility_main.'] -%}{%- endif -%}
+                  {%- if _c_unit_unknown | count > 0 -%}{%- set ns.w = ns.w + [(_c_unit_unknown | count | string) ~ ' meter(s) skipped: unit missing or not Wh/kWh/MWh: ' ~ (_c_unit_unknown[:5] | join(', '))] -%}{%- endif -%}
+                  {{ ns.w }}
                 next_actions: []
                 caller_token: "{{ _ec_token }}"
 

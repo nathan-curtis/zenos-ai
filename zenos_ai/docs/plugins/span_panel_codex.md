@@ -50,7 +50,7 @@ Codex](emporia_vue_codex.md), this is the label-mapping guide, not a build.
 
 | SPAN sensor | Plant Manager slot | Label |
 |---|---|---|
-| `Consumed Energy` (Wh, cumulative) | `circuits`, `sort_by=energy` | `consumed_energy` — **exact unit match**, unlike Emporia's kWh (see Emporia Codex's unit caveat — doesn't apply here) |
+| `Consumed Energy` (Wh, cumulative) | `circuits`, `sort_by=energy` | `consumed_energy`. Units are converted from the sensor's stated unit. Breaker sensors (with `tabs`) are ranked; panel and feed-through meters need `main_lug`, `feed_through_lug` or `utility_main` and are listed under `totals` |
 | `Current` (A, v2 only, per circuit) | `circuits`, `sort_by=current` | `sub_panel` — exact fit, this is precisely the "raw amp reading" Plant's current-mode circuits list expects |
 | `Power` (W, instantaneous) | *(no dedicated slot — see below)* | Not separately modeled by Plant Manager's `circuits` mode today; both `sort_by` options use accumulators (energy) or amps (current), not instantaneous watts per circuit. Available for direct query/dashboard use even if Plant Manager doesn't surface it in `circuits` output. |
 | `Breaker Rating` (A, diagnostic, v2) | `circuits`/`circuit_draw` draw-vs-capacity math | `sub_panel` — same tag as `Current`; `circuit_draw` (v5.9.0+) pairs each circuit's current sensor with its breaker_rating sibling by naming convention automatically, no separate label needed once both carry `sub_panel` |

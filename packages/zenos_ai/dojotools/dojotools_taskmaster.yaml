@@ -1,6 +1,8 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Taskmaster
-# Version: 1.3.4
+# Version: 1.3.6
+# v1.3.6 (#101143): task_complete backend=crm completes by task_id when no item is given.
+# v1.3.5 (#101143): task_complete backend=crm defaults to the CRM tasks list instead of the household default list, and task_list crm rows carry list_name.
 # v1.3.4 (#101059): the Taskmaster tool_manifest declares its real direct tool calls as dependencies (it declared none, so the toolmap reported it self_contained). Required: ToDo and Identity. Optional: Inventory, Service Desk, Rolodex, Kitchen, Weather, Labels, the FileCabinet sutra and the Prompt Loader (each called with continue_on_error or behind a presence check). Manifest report only; no mode, gate, read or write behavior changed.
 # v1.3.3 (#10926): catch_up reads each due-date write's answer, stops at the first one that is not a success (the rest are not_attempted, nothing retried), and reports status error with the ToDo error, what failed and what was done, instead of success and applied: true regardless. task_create and task_complete on the To Do tier pass the ToDo answer through (typed error, message, correlation, applied / uncertain / not attempted, next step) instead of a bare status; an unreadable list on the ensure pre-read is read_unconfirmed and nothing is written; a missing To Do answer is todo_call_failed.
 # v1.3.2 (hot_tub_manager retirement): the building-super view reads the spamaster component where it read the retired hot_tub_manager.
@@ -133,7 +135,7 @@ script:
                 summary='Tasks and the day ahead; ask it any when question',
                 display_name='Taskmaster',
                 tier='dojotools',
-                version='1.3.4',
+                version='1.3.6',
                 health={'configured': true, 'status': 'ok', 'notes': []},
                 required_labels=['dojotools', 'zen_kfc_provider'],
                 optional_labels=['taskmaster', 'todo', 'radar', 'inventory', 'crm'],
@@ -527,6 +529,13 @@ script:
         # The list named, else the household's default To Do list, found by label:
         # the one labeled taskmaster_default, else the first labeled taskmaster
         # (sorted, so it does not wander). No list name is written in this file.
+        # #101143: CRM tasks live on the list labeled crm_tasks (or crm_config.tasks_label),
+        # not on the household default list.
+        _crm_list: >-
+          {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+          {%- set cfg = CABS.cabinet_drawer_value(states('sensor.zen_default_household_cabinet_resolved'), 'crm_config', {}) -%}
+          {%- set lbl = (cfg.get('tasks_label') if cfg is mapping else none) or 'crm_tasks' -%}
+          {{- label_entities(lbl) | select('match', '^todo\\.') | list | first | default('') -}}
         _list_name: >-
           {%- if list_name is defined and list_name is string and (list_name | trim) != '' -%}
             {{ list_name | trim }}
@@ -579,7 +588,7 @@ script:
           task_complete:
             intent: Mark a task done on whichever backend owns it.
             needs: [task_id, backend (radar/inventory/todo/crm), inventory_kind (backend=inventory only, task or chore)]
-            optional: [item (required for backend=todo or backend=crm, since To Do items are addressed by name not id — crm tasks are To Do items under the hood), list_name (required for backend=crm — the crm_tasks-labeled list)]
+            optional: [item (required for backend=todo; backend=crm takes item or task_id), since To Do items are addressed by name not id — crm tasks are To Do items under the hood), list_name (backend=crm: omit to use the list labeled crm_tasks)]
           setup:
             intent: Self-provisioning audit + fix — checks whether zen_kfc_provider label is applied (bootstrap_kfc discovery) and whether zen_dojotools_taskmaster is on the summarizer seed whitelist (live briefing seed vs index-fallback). Both checked live, both fixed automatically unless dry_run=true. Same shape as zen_dojotools_autovac mode=setup.
             optional: [dry_run (report only, no writes, default false)]
@@ -1535,7 +1544,7 @@ script:
                 {%- set ns = namespace(items=[]) -%}
                 {%- set cr = _tm_crm_tasks.get('result', {}).get('tasks', []) if _tm_crm_tasks is defined and _tm_crm_tasks is mapping else [] -%}
                 {%- for t in (cr if cr is iterable and cr is not string else []) -%}
-                  {%- set ns.items = ns.items + [{'source': 'crm', 'id': t.get('uid', ''), 'title': t.get('summary', ''), 'status': t.get('status', ''), 'due': t.get('due', none), 'linked_to': _contact_id if _contact_id != '' else (_company_id if _company_id != '' else none)}] -%}
+                  {%- set ns.items = ns.items + [{'source': 'crm', 'list_name': _crm_list, 'id': t.get('uid', ''), 'title': t.get('summary', ''), 'status': t.get('status', ''), 'due': t.get('due', none), 'linked_to': _contact_id if _contact_id != '' else (_company_id if _company_id != '' else none)}] -%}
                 {%- endfor -%}
                 {{ ns.items }}
               _tm_crm_ids: "{{ _tm_crm_evidence | map(attribute='id') | list }}"
@@ -1583,7 +1592,7 @@ script:
                 final_response:
                   status: error
                   mode: task_complete
-                  message: "backend must be one of radar/inventory/todo/crm — pass the backend value returned by task_create. Note: crm tasks are To Do items under the hood (Twenty's crm_tasks label) — pass item (task title) and list_name (the crm_tasks-labeled list), same as backend=todo."
+                  message: "backend must be one of radar/inventory/todo/crm — pass the backend value returned by task_create. Note: crm tasks are To Do items under the hood (Twenty's crm_tasks label) — pass item (task title); list_name is optional and defaults to the list labeled crm_tasks."
                   caller_token: "{{ caller_token }}"
           # #10792: Grocy tasks and chores number independently, so a bare id
           # could execute an unrelated chore. Never guess the kind.
@@ -1596,6 +1605,15 @@ script:
                   backend: inventory
                   task_id: "{{ _task_id }}"
                   message: "backend=inventory needs inventory_kind (task or chore): pass the value task_create or task_list returned. Nothing was completed."
+                  caller_token: "{{ caller_token }}"
+          - if: "{{ final_response is not defined and _backend == 'crm' and _list_name_raw == '' and _crm_list == '' }}"
+            then:
+            - variables:
+                final_response:
+                  status: error
+                  mode: task_complete
+                  backend: crm
+                  message: "No To Do list is labeled for CRM tasks (crm_tasks, or crm_config.tasks_label). Label one or pass list_name. Nothing was completed."
                   caller_token: "{{ caller_token }}"
           - if: "{{ final_response is not defined }}"
             then:
@@ -1672,8 +1690,8 @@ script:
                 continue_on_error: true
                 data:
                   action_type: update
-                  list_name: "{{ _list_name }}"
-                  items: ["{{ _item }}"]
+                  list_name: "{{ _list_name_raw if _list_name_raw != '' else (_crm_list if _backend == 'crm' else _list_name) }}"
+                  items: ["{{ _task_id if (_backend == 'crm' and _item == '') else _item }}"]
                   status: completed
               - variables:
                   _tm_complete: "{{ _tm_complete.get('result', _tm_complete) if _tm_complete is mapping else _tm_complete }}"
@@ -1692,8 +1710,8 @@ script:
                     {{ {
                       'status': 'success' if _tm_complete is mapping and _tm_complete.get('status','') == 'success' else 'error',
                       'mode': 'task_complete',
-                      'backend': 'todo',
-                      'item': _item,
+                      'backend': ('crm' if _backend == 'crm' else 'todo'),
+                      'item': (_task_id if (_backend == 'crm' and _item == '') else _item),
                       'caller_token': caller_token
                     } | combine({} if (_tm_complete is mapping and _tm_complete.get('status','') == 'success') else _tm_complete_pass) }}
 
@@ -2773,7 +2791,7 @@ script:
               - task
               - chore
       task_id:
-        description: Backend-native ID for task_complete (Radar ticket number or Grocy chore/task ID). Not used for backend=todo or backend=crm - those complete by item name instead.
+        description: Backend-native ID for task_complete (Radar ticket number or Grocy chore/task ID). Not used for backend=todo, which completes by item name. backend=crm completes by item name, or by the task_list id when item is omitted.
         required: false
         selector:
           text:
