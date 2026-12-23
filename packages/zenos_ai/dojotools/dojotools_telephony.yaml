@@ -1,6 +1,7 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Telephony (House Phone)
-# Version: 1.3.7
+# Version: 1.3.8
+# v1.3.8: setup approvals name the person and number; unattended answering may accept any internal extension (allow_internal).
 # v1.3.7: help covers setup order, fields, limits, errors and troubleshooting.
 # v1.3.6: an 11-digit North American number is dialed with a leading + .
 # v1.3.5: a ten-digit number is dialed with the leading 1 when the line is a +1 number.
@@ -141,6 +142,11 @@ script:
         description: "mode=setup: you state the phone pipeline has no house control or private data."
         selector:
           boolean:
+      allow_internal:
+        name: Answer Any Extension
+        description: "mode=setup: unattended answering also accepts any 3 to 6 digit internal extension."
+        selector:
+          boolean:
       tts_engine:
         name: Voice Engine
         description: "mode=setup: tts entity for the calling persona."
@@ -242,7 +248,7 @@ script:
                   setup:
                     intent: "Create or change the phone config. Without confirm_action=true it only previews and lists what is missing."
                     needs: ['zenos.system.home_config_write (to write)', 'a live approval for anything that allows more calls']
-                    optional: [confirm_action, line, phone_entity, outside_number, target, principal, contact, number, station, allow_inbound, remove, tts_engine, voice, language, pipeline_id, pipeline_confirmed, enabled, inbound_enabled]
+                    optional: [confirm_action, line, phone_entity, outside_number, target, principal, contact, number, station, allow_inbound, remove, tts_engine, voice, language, pipeline_id, pipeline_confirmed, enabled, inbound_enabled, allow_internal]
                     example: {mode: setup}
                     notes: "See setup_steps and fields."
                   dial:
@@ -305,6 +311,7 @@ script:
                   line: "Your name for a phone line. Needed only when there is more than one."
                   phone_entity: "The phone media_player to bind to a new line."
                   remove: "true with target removes that destination."
+                  allow_internal: "Unattended answering also accepts any 3 to 6 digit extension, listed or not."
                 limits:
                   refused: "Emergency, N11 and premium numbers, always. International unless limits.allow_international."
                   calls_per_hour: "6 unless limits.max_calls_per_hour says otherwise."
@@ -479,7 +486,7 @@ script:
                     summary='House Phone: line state, calls to approved contacts, answering, speech',
                     display_name='Telephony - House Phone',
                     tier='dojotools',
-                    version='1.3.7',
+                    version='1.3.8',
                     dependencies=[
                         {'tool': 'zen_dojotools_inspect', 'required': true,
                          'uses': 'Finds the phone entities (integration_entities); without it no line is found.'},
@@ -693,7 +700,8 @@ script:
                 {%- endif -%}
                 {%- set pn = namespace(d=pol) -%}
                 {%- for field, key, label in [(inbound_enabled | default(none), 'enabled', 'unattended answering'),
-                                              (pipeline_confirmed | default(none), 'restricted_pipeline_confirmed', 'the pipeline confirmation')] -%}
+                                              (pipeline_confirmed | default(none), 'restricted_pipeline_confirmed', 'the pipeline confirmation'),
+                                              (allow_internal | default(none), 'allow_internal', 'answering any internal extension')] -%}
                   {%- if field is not none and field | string != '' -%}
                     {%- set want = field | bool(false) -%}
                     {%- if want != (pn.d.get(key) is sameas true) -%}
@@ -804,12 +812,53 @@ script:
                     {{ OS.cert_denial(_id.policy_status, _id.authorized, _id.cert_level, 'zenos.system.home_config_write', 1, 'mode=setup', _id.block_reason) | from_json }}
       - if: "{{ result is not defined and _mode == 'setup' and _plan.opens | length > 0 }}"
         then:
+          # The approval names the person and number, not the destination key.
+          - variables:
+              _who_dest: "{{ ((_plan.doc.get('destinations') or {}).get(_target) or {}) if _target else {} }}"
+          - if: "{{ _rolodex and _who_dest.get('contact', '') != '' }}"
+            then:
+              - action: script.zen_dojotools_rolodex
+                continue_on_error: true
+                response_variable: _who_raw
+                data:
+                  mode: contact_get
+                  item_id: "{{ _who_dest.get('contact') }}"
+          - variables:
+              _opens: >-
+                {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+                {%- set m = CABS.cabinet_drawer_value(states('sensor.zen_default_household_cabinet_resolved'), 'zen_identity_manifest', {}) | from_json({}) -%}
+                {%- set roster = ((m.get('roster') or {}).get('roster') or []) if m is mapping else [] -%}
+                {%- set pr = _who_dest.get('principal', '') or _plan.principal -%}
+                {%- set hit = roster | selectattr('entity_id', 'eq', pr) | list -%}
+                {%- set person = hit[0].name if hit else (state_attr(pr, 'friendly_name') if pr else '') -%}
+                {%- set who = _target -%}
+                {%- if _who_dest.get('principal') -%}
+                  {%- set ep = CABS.cabinet_drawer_value(pr, 'telephony_endpoint', {}) | from_json({}) -%}
+                  {%- set x = _plan.station or (ep.get('extension', '') if ep is mapping else '') -%}
+                  {%- set who = person ~ (' (extension ' ~ x ~ ')' if x | string else '') -%}
+                {%- elif _who_dest.get('contact') -%}
+                  {%- set r = _who_raw if _who_raw is defined and _who_raw is mapping else {} -%}
+                  {%- set r = r.get('result') if r.get('result') is mapping else r -%}
+                  {%- set nm = r.get('name', '') -%}
+                  {%- set who = (nm or _target) ~ (' (' ~ r.get('phone') ~ ')' if r.get('phone') else '') -%}
+                {%- elif _who_dest.get('number') -%}
+                  {%- set who = _who_dest.get('number') | string -%}
+                {%- endif -%}
+                {%- set ns = namespace(o=[]) -%}
+                {%- for t in _plan.opens -%}
+                  {%- if _target and t == 'allow calls to ' ~ _target -%}{%- set t = 'allow calls to ' ~ who -%}
+                  {%- elif _target and t == 'let ' ~ _target ~ ' be answered unattended' -%}{%- set t = 'answer calls from ' ~ who ~ ' unattended' -%}
+                  {%- elif _plan.principal and t == 'set the phone station of ' ~ _plan.principal -%}{%- set t = 'set the extension of ' ~ person -%}
+                  {%- endif -%}
+                  {%- set ns.o = ns.o + [t] -%}
+                {%- endfor -%}
+                {{ ns.o }}
           - action: script.zen_dojotools_identity
             response_variable: _ack
             continue_on_error: true
             data:
               mode: request_live_ack
-              ack_message: "Phone setup wants to: {{ _plan.opens | join('; ') }}. Approve?"
+              ack_message: "Phone setup wants to: {{ _opens | join('; ') }}. Approve?"
               ack_max_wait_seconds: 90
               caller_token: "{{ _token }}"
           - if: "{{ not (_ack is defined and _ack is mapping and _ack.get('approved', false) | bool(false)) }}"
@@ -1595,6 +1644,10 @@ automation:
                   {%- set c = (_caller | string)[1:] -%}
                   {%- if _match %}{{ _match }}
                   {%- elif n and c and (n == c or (n | length >= 10 and c | length >= 10 and n[-10:] == c[-10:])) %}{{ repeat.item.key }}{% endif -%}
+      - variables:
+          _match: >-
+            {%- set m = _match | default('') | trim -%}
+            {{ m if m else ('internal' if (_pol.get('allow_internal') is sameas true and (_caller | string) | regex_match('^x[0-9]{3,6}$')) else '') }}
       - condition: template
         value_template: "{{ _match | default('') | trim != '' }}"
       - variables:

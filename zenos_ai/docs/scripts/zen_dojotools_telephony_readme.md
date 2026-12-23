@@ -1,6 +1,6 @@
 # zen_dojotools_telephony (House Phone)
 
-Version 1.3.7. Finds the house phone, reports its state, calls approved people, answers, and speaks.
+Version 1.3.8. Finds the house phone, reports its state, calls approved people, answers, and speaks.
 
 ## Modes
 
@@ -85,6 +85,7 @@ assist_profiles:
 inbound_policy:
   enabled: false
   restricted_pipeline_confirmed: false
+  allow_internal: false                 # also answer any 3 to 6 digit extension
   lines: []                             # extra lines besides default_line
 limits:
   max_calls_per_hour: 6
@@ -115,11 +116,13 @@ Extensions ring but an outside number is refused with `404 Not Found`: check tha
 
 ## Unattended answering
 
-`zen_telephony_inbound` answers only when all of these hold: `enabled`, `inbound_policy.enabled`, `restricted_pipeline_confirmed`, a registered bound line with do-not-disturb off, a caller matching a destination with `allow_inbound`, and the household Prime holding `zenos.comms.telephony.answer` with its own profile. Otherwise the phone rings.
+`zen_telephony_inbound` answers only when all of these hold: `enabled`, `inbound_policy.enabled`, `restricted_pipeline_confirmed`, a registered bound line with do-not-disturb off, a caller matching a destination with `allow_inbound` (or, with `allow_internal` on, any caller ID that reduces to 3 to 6 digits), and the household Prime holding `zenos.comms.telephony.answer` with its own profile. Otherwise the phone rings.
 
 **Recommended: answer with an agent that controls nothing, or very little.** Give the phone its own Assist pipeline whose conversation agent has no, or only limited, control of the house and no private data.
 
 **The risk.** Caller ID can be spoofed, so it screens callers and proves nothing about who they are. Anyone who gets through can ask the agent to do whatever its pipeline allows. ZenOS cannot verify what a pipeline's agent is able to do: `restricted_pipeline_confirmed` is your statement that you have limited it. Which pipeline to use is your decision. The same applies to `assist` on outgoing calls, where whoever picks up is talking to the agent.
+
+**`allow_internal`** takes the caller ID's word that a call is internal. Letters and punctuation are dropped before the digits are counted, so an outside caller presenting a short number would be answered too. Leave it off unless your phone system will not pass such a caller ID through.
 
 Also turn off the provider's own auto-answer and IVR, which would bypass these checks.
 
