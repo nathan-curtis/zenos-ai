@@ -1,6 +1,8 @@
 # ZenOS-AI SpaMaster
 
 > **2027.1.0 (5.16.0, 5.16.1):** a stale, unavailable or just restarted spa controller gives no dose estimate from its readings; a spa with no heartbeat entity behaves as before. The cartridge block adds `due_date` and `generating_hours`, and the monitoring sensor's remaining life is also given in days.
+>
+> **5.17.0, breaking:** `monitor_sensor` answers `remaining_hours`, `remaining_days` and `warn_remaining_hours` (they were `hours`, `days` and `warn_hours`), the raw reading is `monitor_remaining_hours`, and the household fact is `iq_monitor_sensor_remaining_hours`. These say life left, not age.
 
 > **2027.1.0:** (5.16.0) when the controller heartbeat is stale, unavailable or just restarted, its readings are not trusted and no dose is estimated from them. A spa with no heartbeat entity behaves as before. The salt cartridge block adds a replacement date and generating hours.
 

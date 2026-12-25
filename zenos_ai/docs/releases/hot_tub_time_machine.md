@@ -137,6 +137,7 @@ This page is a work in progress. Items appear below as they are built.
 
 ## Read this before upgrading
 
+- **Breaking: the spa monitoring sensor keys are renamed.** `monitor_sensor` answers `remaining_hours`, `remaining_days` and `warn_remaining_hours` in place of `hours`, `days` and `warn_hours`, the raw reading is `monitor_remaining_hours`, and the household fact is `iq_monitor_sensor_remaining_hours`. Update any automation of yours that reads the old names.
 - **Cortex loads itself** on a reload if `input_boolean.zen_cortex_auto_upgrade` is on. Otherwise run the Prompt Loader with `mode=load`.
 - **Remove `packages/zenos_ai/dojotools/dojotools_admintools.yaml`.** Six `dojotools_admintools_<tool>.yaml` files replace it. Leaving it beside them defines every script twice. Check that your way of updating actually deletes it.
 - **Grant what you use:** `zenos.comms.mail_read`, `zenos.comms.teams_read`, `zenos.security.read` for lock reads. None of this happens by itself.
