@@ -752,3 +752,15 @@ This page is derived from:
 * [SpaMaster](../components/spamaster.md)
 * [Firefly III — Codex Tier](firefly_iii.md#codex-tier)
 * [Battery Notes Plugin](battery_notes.md)
+
+## Asset service status
+
+`asset_status_set` records `in_service` or `out_of_service` on a product, with a note and the last 10 changes. Returning an out-of-service asset asks for approval on the phone. `asset_status_get` reads one asset or pages through those with a status. `room_brief` and Plant `managed` list what is out of service. Nothing is switched. Needs schema 1.8.0 (`userfields_deploy`).
+
+## Vendor links
+
+`product_ref_add` with `ref_type=vendor` links a CRM company to a product, with a role and a preferred flag. `product_ref_remove` unlinks it. `product_refs_get` reads a product's vendors, or with only the company id lists its products. The company is checked when Rolodex is installed; nothing is created in the CRM. Needs schema 1.9.0 (`userfields_deploy`).
+
+## Setting up an asset
+
+`asset_provision` sets up one durable asset: product, location, area, asset type, Home Assistant labels and one unit of stock, and a Room Manager landmark when distance and bearing are given. It previews unless `confirm_action` is true, reuses what exists, never overwrites an area or type already set, and asks when the location is unclear. Labels must already exist.

@@ -107,8 +107,8 @@ That is why the pegs sit inside a box. Anything consequential goes through a too
 
 Every claim in this chapter can be checked in the code. These are the places to start.
 
-* The hard rules the model reads first, including "Respond truthfully" and the Kata-first reading order: [`dojotools_admintools.yaml`](../../../packages/zenos_ai/dojotools/dojotools_admintools.yaml) (`Respond truthfully`, `KATA FIRST`). Docs: [zen_dojotools_admintools_readme.md](../scripts/zen_dojotools_admintools_readme.md).
-* The default out: when the index returns nothing, the agent says not found: [`dojotools_admintools.yaml`](../../../packages/zenos_ai/dojotools/dojotools_admintools.yaml) (`If the index returns nothing, say not found`). Docs: [zen_dojotools_admintools_readme.md](../scripts/zen_dojotools_admintools_readme.md).
+* The hard rules the model reads first, including "Respond truthfully" and the Kata-first reading order: [`dojotools_admintools_prompt_loader.yaml`](../../../packages/zenos_ai/dojotools/dojotools_admintools_prompt_loader.yaml) (`Respond truthfully`, `KATA FIRST`). Docs: [zen_dojotools_admintools_readme.md](../scripts/zen_dojotools_admintools_readme.md).
+* The default out: when the index returns nothing, the agent says not found: [`dojotools_admintools_prompt_loader.yaml`](../../../packages/zenos_ai/dojotools/dojotools_admintools_prompt_loader.yaml) (`If the index returns nothing, say not found`). Docs: [zen_dojotools_admintools_readme.md](../scripts/zen_dojotools_admintools_readme.md).
 * The order of the pegs: the frame the model reads, top to bottom: [`zen_os_1.jinja`](../../../custom_templates/zenos_ai/zen_os_1.jinja) (`macro render_prompt`). Docs: [zen_os1_jinja.md](../custom_templates/zen_os1_jinja.md).
 * Confidence and error carried on every Kata: [`dojotools_summarizers.yaml`](../../../packages/zenos_ai/dojotools/dojotools_summarizers.yaml) (`confidence`, `kata_template`). Docs: [zen_dojotools_summarizers_readme.md](../scripts/zen_dojotools_summarizers_readme.md).
 <!-- /where -->

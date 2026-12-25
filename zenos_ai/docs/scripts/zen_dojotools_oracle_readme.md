@@ -252,6 +252,8 @@ An optional `zen_decision_config` drawer in the household cabinet:
 | `cache_max_entries` | `100` | Saved answers kept (0 to 500; 0 turns reuse off) |
 | `cache_ttl_minutes` | (none) | When set, caps how long any saved answer lasts (0 to 10080; 0 turns reuse off) |
 
+**Choosing the evaluator by label.** Create the label `zen_decision_evaluator` and put it on one `ai_task` entity. From the next call that entity is the pin, for interactive and scheduled decisions, and `evaluate_entity_id` is ignored. To switch, move the label. While the label exists, none, two, or an entity that cannot evaluate refuses the call; nothing falls back to another engine. To go back to the drawer pin or Home Assistant's default, delete the label. A provider that rejects the request shows as `evaluator_error` on the call.
+
 The entity pin is temporary. It moves to the mechanism inference uses for engine selection once that is updated.
 
 ---

@@ -1,4 +1,4 @@
-# Zen DojoTools Manifest — v6.29.4 (ZenOS-AI 2026.12.0)
+# Zen DojoTools Manifest — v6.37.0 (ZenOS-AI 2026.12.0)
 
 > **2026.12.0 (6.25.0 to 6.29.0): certificate bundles.** `cert_audit` derives `zenos_agent_basic`, `zenos_agent_steward` and `zenos_agent_advanced` from one approved per-member policy (`bundle_policy` in `zen_identity.jinja`) instead of from bundle tags, and `zenos_agent_onboarding` is Basic plus Steward. The parity bundle is retired: `cert_audit` and the saved index return `seed_requirements` (the certs the enabled summaries, acts and model spend need, a computed list nothing grants) and `seed_components` (summary to cert and level), and the asks go through the stock bundles. The answer also names the standard bundles (`bundles_standard`, never the household's custom ones). The saved cert index keeps each cert's allowed stages (`cert_st`), declared maximum level (`cert_max`), the catalog entry of certs declared by Persona Editor and CertAdmin (`catalog_excluded`) and each bundle's member list (`bundle_members`), so readiness, maintenance and delegated bundle edits work from the index without a full scan.
 
@@ -85,6 +85,8 @@ The `mode` field routes the broker to the appropriate subsystem. Default is `cab
 | `health_refresh` | Runs a full per-tool compliance scan and caches the result to the `_health_report` cabinet drawer. `mode=health` reads this cache first, falling back to a live check only if the cache is absent. |
 | `domains` | Live tool/domain/peers graph — which tool owns which domain and what else shares that domain. |
 | `toolmap` | The declared dependency graph of the tools: one node per tool with a rollup (`green`, `degraded`, `self_contained` or `unknown`) and one edge per declared dependency. Read. See [`mode=toolmap`](#modetoolmap--the-dependency-map). |
+| `resolve` | Whether tools can be used: `target=` a tool name, or several. Read. See [`mode=resolve`](#moderesolve--one-tool-one-answer) |
+| `stacks_by_anchor` | The ToolMap lens (provider `toolmap`). Read. See [The ToolMap lens](#the-toolmap-lens). |
 | `audit_help` | Scans every discovered `zen_*` tool against the help standard (reference: `dojotools_locks.yaml`). Compliant requires **both** `mode=help` returning `{status: help, message: <non-empty string>}` (envelope-aware — unwraps `.result`; `zen_dojotools_index`'s composite help is a documented passthru exception) **and** `mode=tool_manifest` returning a complete manifest (`tool`, `version`, `display_name`, `required_labels`, `health`). `gap_detail` reports `[tool, help_ok, manifest_ok]` so you can see which half failed. Internal-only `zen_sutra_*`/`zen_stack_*`/`zen_codex_*` tools aren't agent-callable (each is fronted by a compliant `zen_dojotools_*` host), so they're skipped without live calls and reported under `exempt`/`exempt_tools`, never `gap`/`gap_tools` — a fully compliant page reports `gap: 0`. Paged via `page`/`page_size`. |
 | `label_audit` | Read-only gap scan: calls `tool_manifest` on every discovered `zen_*` tool, aggregates `missing_required_labels`/`missing_optional_labels` (`include_optional` default `true`). Reports gaps, creates nothing. Scans the full tool roster including `admintools` (see below). |
 | `cert_audit` (`my_certs` included) | Same fan-out shape as `label_audit`, for KFC certifications instead of labels — calls `tool_manifest` on every discovered tool (full roster including `admintools`) and aggregates whatever each one self-declares in its own `certs_required` field into `catalog: {cert_name: {declared_by: [tools], display_name, description, detail, max_level, gates, live_ack_required_for, grant_via}}`. `description` is the short plain line the approval prompt shows; `detail` is the long form. A short-form entry (`{cert, level, modes}`) is filled in with its gates, description and `max_level`. `exclude=` adds tools to skip, which certadmin uses so a grant doesn't recurse. This is the live replacement for a hand-maintained cert catalog file — `zen_dojotools_persona_editor`'s `cert_grant`/`cert_revoke` read this to validate a cert name isn't a flat typo before the real gate (a live household-admin ack) fires. Catalog membership is a spell-check, never the security boundary — a tool can self-declare whatever it wants here; what actually validates the claim is the live ack, unchanged. `status: issues_found` plus a populated `conflicts` array is the one real authoring bug this catches without an external file to typo-check against: the same cert name declared by two or more tools with a mismatched `max_level`. A tool declaring `certs_required` needs no separate registration step anywhere else — calculated fresh on every call, nothing to keep in sync. `my_certs` cross-references the catalog against `target=`'s actual holdings — held/level/scope per cert — read through `zen_admintools_certadmin mode=cert_list`, the same path `persona_editor` uses. `target=` optional, defaults to the default AI user. One call now answers both "what cert types exist" (`catalog`) and "what do I hold" (`my_certs`); `my_certs_note` is populated if the certadmin read fails, and the response still returns `catalog` alone in that case. |
@@ -256,11 +258,37 @@ Response variable: `result` (containing `system_manifest`).
 
 ---
 
+## `mode=resolve` — one tool, one answer
+
+`mode=resolve target=<tool>` reads that tool's manifest, then the manifests of what it declares, and answers:
+
+| Field | Meaning |
+| --- | --- |
+| `state` | `ready`, `absent`, `disabled`, `excluded`, `unconfigured`, `unhealthy` or `unknown` |
+| `usable` | true only for `ready` |
+| `reason_code` | `dependency_unavailable`, `dependency_disabled` or `dependency_not_configured`, else empty |
+| `health`, `next_step` | the tool's own health block, and what to do |
+| `dependencies` | each declared tool: `required`, `present`, `state` (the same verdicts as the tool's own), `via`, and `handler_on` for an event link |
+
+Several tools (`target=a,b,c`) answer `tools[]`, ten a page, with `total` and `next_offset`; pass `offset=` for the next page. Each manifest is read once however many tools declare it. Certificates are checked one tool at a time.
+
+With `check_certs=true` the answer adds `certs`: for each certificate the tool declares (8 a page: `certs_total`, `certs_next_offset`, then `offset=`; `certs_held` reads `partial_page` while a page is not all of them), whether you hold it, your level, the highest level, and what it gates. Without it, or when the tool declares none, `permission_checked` is false. 
+`operation=<mode>` narrows the check to the certs the tool declares for that mode, at the declared level, and adds `certs_held`: `all`, `some`, `none` or `not_declared`. With `none` the state is `denied`. `some` stays `ready`, because a mode may need both certs, either one, or one only in some cases. `not_declared` means the tool lists no cert for that mode, which does not mean it has no gate.
+
+
+`entity_id=` with `operation=` answers `out_of_scope` when a cert you hold excludes that entity. `operation_listed` says whether the tool's manifest names that mode; `false` can also mean the tool names its modes another way, so it does not change the state.
+
+The tool's own gate still decides each call, so neither `ready` nor `unknown` is permission. Do not resolve a tool that is itself running the call: Home Assistant refuses a script that calls back into itself.
+
 ## `mode=toolmap` — the dependency map
+
+With no `target=`, the answer is a short digest: counts, degraded tools with reasons, broken edges, the tools whose health is unknown, and what to read next. The lists show 20 at a time (`limit=` up to 50); each has its total, and `next_offset` with `offset=` reads the rest. `full=true` returns the whole graph. A `target=` scan returns the graph for that scope.
+
+A dependency declared with `via: event` runs over the event bus. Its edge also names the `event` and `handler`, and reads `handler_off` or `handler_missing` when that automation is not there to do the work.
 
 `mode=toolmap` draws the map of which tool calls which. A tool that calls other tools lists them in its `tool_manifest` (`dependencies`, each with the tool, a `required` flag and a `uses` sentence saying what the call is for and, in most lists, what the caller loses without it). A tool with no list has not declared one; that is not proof it calls nothing. The map reads those lists and sets each edge against the health the same scan collected. It is a read and one scan: the scanner asks each tool in scope for its `tool_manifest` once, and the map adds no calls of its own.
 
-What it shows is declared, not observed: a coupling that runs over the event bus instead of a direct call is not shown, and the `zen_root_*` REST wrappers have no `tool_manifest`, so they are not nodes and carry no edges.
+What it shows is declared, not observed: a coupling nobody declared is not shown, and the `zen_root_*` REST wrappers have no `tool_manifest`, so they are not nodes and carry no edges.
 
 The scan covers the scripts named `zen_dojotools_*`, `zen_admintools_*`, `zen_stack_*`, `zen_sutra_*` and `zen_codex_*`. The Manifest itself is left out of the scan (a script cannot call itself), so an edge to it reads `excluded` and never degrades a caller.
 
@@ -269,28 +297,33 @@ The scan covers the scripts named `zen_dojotools_*`, `zen_admintools_*`, `zen_st
 | `target` | The tool to scope the scan to. Omit it, or pass `full=true`, for the whole system. |
 | `depth` | Hops to follow through the declared dependencies, 0 to 10. Default 1, the tool and its direct dependencies. 0 scans only the tool: it lists the tool's declared edges, but every dependency reads `missing`. |
 
+| `direction` | With `target=`: `downstream` (default, what it depends on), `upstream` (what depends on it) or `both`, as many hops as `depth`. |
+| `tool_domain`, `tool_label`, `tool_status` | Keep the tools in a help domain, carrying or named by a label, or reading a verdict (`degraded`, `unconfigured` and so on), with their edges. `tools_total` counts them. |
+| `dep_kind`, `edge_status` | Keep edges of one kind (`required`, `optional`, `event`) or status. |
+| `offset`, `limit` | Page the answer; `next_offset` reads the rest. |
+
 Each node carries an `operational` rollup:
 
 | Rollup | Meaning |
 |---|---|
 | `green` | The tool reports itself configured and `ok`, has at least one declared dependency, and every required dependency is `ok`, `unknown` or `excluded` in the same scan. |
-| `degraded` | The tool reports itself not configured, warned, disabled or unavailable (a tool that does not answer `tool_manifest` reads `unavailable`), or a required dependency is missing from the scan or unhealthy. `reasons` says which. |
+| `degraded` | The tool reports itself not configured, warned, disabled or unavailable (a tool that does not answer `tool_manifest` reads `unavailable`), or a required dependency is absent, disabled or unhealthy. `reasons` says which. |
 | `self_contained` | The tool declares no dependencies and is healthy. It is a leaf, or has not declared its calls yet. |
 | `unknown` | The tool's `tool_manifest` answers `ok` but carries no `health` block, so nothing is known either way. It is not treated as unhealthy, and an unknown dependency never degrades the tool that calls it. A tool with unknown health and a failing required dependency still reads `degraded`. |
 
-Each node also carries `tool`, `health`, `mcp_exposed`, `kfc_active`, `dependency_count`, `operational` and `reasons`. The answer adds `scanned` (the number of nodes), `scope` (the target and depth), `generated_at` and a `note`.
+Each node also carries `state`, the same verdict `resolve` gives for that tool, and `tool`, `health`, `mcp_exposed`, `kfc_active`, `dependency_count`, `operational` and `reasons`. The answer adds `scanned` (the number of nodes), `scope` (the target and depth), `generated_at` and a `note`.
 
-Each edge carries `from`, `to`, `required`, `uses` and an `edge_status`: `ok`, `unhealthy`, `unknown`, `missing` (the dependency is outside the scan) or `excluded` (the dependency is the Manifest, which the scan leaves out). A scan of one tool lists dependencies outside the scan as `missing`. At `depth=0` every dependency is `missing`, so a tool with required dependencies reads `degraded` there; use it to read the declared edge list. At `depth=1` the direct dependencies are scanned, but their own dependencies are not, so a neighbour can read `degraded` for that reason alone. Read a dependency's own health from a scan that targets it. The `summary` counts the nodes in each rollup.
+Each edge carries `from`, `to`, `required`, `uses` and an `edge_status`: `ok`, `unhealthy`, `unknown`, `not_scanned` (the script exists but is outside this scan), `missing` (there is no such script), `disabled` or `excluded` (the dependency is the Manifest, which the scan leaves out). A dependency that was not scanned never degrades its caller; read its own health from a scan that targets it. The `summary` counts the nodes in each rollup.
 
-Optional dependencies add edges but never degrade a caller: a tool that works without one and only loses a feature declares it with `required: false`. Their edge still reads `unhealthy`, `unknown` or `missing`; it just does not change the caller's rollup.
+Optional dependencies add edges but never degrade a caller: a tool that works without one and only loses a feature declares it with `required: false`. Their edge still reads its status; it just does not change the caller's rollup.
 
-A trimmed answer for `mode=toolmap target=zen_dojotools_timekeeper depth=0`: both edges read `missing` at depth 0, and the tool still reads `green` because both are optional.
+A trimmed answer for `mode=toolmap target=zen_dojotools_timekeeper depth=0`: both edges read `not_scanned` at depth 0.
 
 ```yaml
 edges:
-  - {from: zen_dojotools_timekeeper, to: zen_dojotools_identity, required: false, edge_status: missing,
+  - {from: zen_dojotools_timekeeper, to: zen_dojotools_identity, required: false, edge_status: not_scanned,
      uses: "resolve_caller_identity gates timer and alarm changes; without it those changes refuse and the time reads still work."}
-  - {from: zen_dojotools_timekeeper, to: zen_sutra_ha_api, required: false, edge_status: missing,
+  - {from: zen_dojotools_timekeeper, to: zen_sutra_ha_api, required: false, edge_status: not_scanned,
      uses: "Calls Home Assistant timer services through the API sutra; without it timers cannot be started or changed."}
 nodes:
   - {tool: zen_dojotools_timekeeper, health: {configured: true, status: ok}, dependency_count: 2, operational: green, reasons: []}
@@ -298,6 +331,30 @@ scanned: 1
 scope: "target=zen_dojotools_timekeeper depth=0"
 summary: {green: 1, degraded: 0, self_contained: 0, unknown: 0}
 ```
+
+Admin tools (`zen_admintools_*`), tools that declare `never_expose`, and the edges to them are shown only to a caller holding `zenos.system.cabinet_admin`, or when no user started the call.
+
+## The ToolMap lens
+
+The map's answers are from each tool's own report, not from calling its backend: `health` is what the tool says about its connection, and a `uses` edge is a declared link, not a proven one. The lens registers itself in the lens registry when `bootstrap_stacks` runs (boot, daily and reload).
+
+Inspect lists a `toolmap` lens for a `zen_*` tool script, and for a label that names a tool (`autovac` is `zen_dojotools_autovac`). Ask for it with `lenses=toolmap` or `+lenses`. It reads only the inspected tools and what they declare. Per tool it returns three evidence items:
+
+| Type | What it holds |
+|---|---|
+| `health_evidence` | `state`, `usable`, `health_status`, `configured`, `notes` |
+| `capability_evidence` | `modes` and `certs` the tool declares |
+| `dependency_evidence` | `depends_on` with each tool's state, and `used_by` as of the last `health_refresh` (`used_by_as_of`) |
+
+`used_by` comes from the daily and startup health scan, which does not read admin tools. The same visibility rule as `toolmap` applies.
+
+Nothing is cut without a way on. A call reads five tools; a `paging_evidence` item names the rest and the call that reads them. A tool's lists show 20 at a time; a list with more carries `next_offset` and `next`, the exact call:
+
+```
+zen_dojotools_manifest mode=stacks_by_anchor anchor_type=tool anchor_ids=["zen_dojotools_autovac"] offset=20
+```
+
+With several tools `offset=` pages the tools; with one tool it pages that tool's lists.
 
 ## Cabinet Scanning (`mode=cabinets`)
 

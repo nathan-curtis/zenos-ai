@@ -1,6 +1,9 @@
 ###############################################################################
 # ZenOS-AI Plugin: Firefly III — Finance
-# Version: 2.10.5
+# Version: 2.12.1
+# v2.12.1 (#101062): a missing or disabled add-on tool skips its step instead of ending the run.
+# v2.12.0 (#10929): case=transaction_delete removes the transaction the user asked to delete, behind zenos.finance.transaction_delete level 2; user-started call, preview first, confirm=true, read back. To correct history without removing it, use compensate.
+# v2.11.0 (#101061): mode=run case=health reports case_conflicts: cases claimed by more than one different codex in codex_registry (case, scripts, registry keys). Read only; case_conflicts_checked is false when the registry could not be read.
 # v2.10.5 (#101059): the dependency on the REST wrapper zen_root_firefly is removed from the Finance manifest: the root is a plain REST pass-through with no tool_manifest, so the toolmap read it as unavailable (and missing in a full scan) and showed Finance degraded although Finance is healthy; Finance already reports its own configured state in its health. Manifest report only; no mode, gate, read or write behavior changed (#101059).
 # v2.10.4 (#101059): the Finance tool_manifest declares its real direct tool calls as dependencies (it declared none, so the toolmap reported it self_contained). Required: the Firefly root sutra, Identity and the FileCabinet sutra. Optional: the depreciation and COGS codices and the Prompt Loader. Manifest report only; no mode, gate, read or write behavior changed.
 # v2.10.3 (#101060): a case claimed by more than one different codex in codex_registry is refused (code codex_case_ambiguous, naming the case and the scripts, nothing dispatched) instead of going to whichever codex registered last. The shared housekeeping modes every codex answers (tool_manifest, health, help, register, unregister) keep the old answer; a case claimed by one codex, or by none, behaves as before.
@@ -686,6 +689,7 @@ script:
       category_spend, net_worth_snapshot. Write (confirm=true): transaction_add/update,
       transfer, budget_limit_set, piggybank_update, account_create/update.
       account_delete (irreversible: requires zenos.finance.account_control cert level 2 + confirm=true).
+      transaction_delete (irreversible, only when the user asks: cert zenos.finance.transaction_delete level 2 + confirm=true).
       Depreciation codex: full asset lifecycle: create, schedule (straight-line/DDB/
       declining_balance), post periods, business-use splits, book_value, replacement_plan,
       dispose, dispose_with_post, reconcile_firefly, warranty_check, attachments,
@@ -712,6 +716,7 @@ script:
             - account_create
             - account_update
             - account_delete
+            - transaction_delete
             - transactions_list
             - transactions_search
             - folio_report
@@ -1014,7 +1019,7 @@ script:
                 summary='Money: accounts, bills, budgets, and asset value',
                 display_name='Finance',
                 tier='dojotools',
-                version='2.10.5',
+                version='2.12.1',
                 dependencies=[
                     {'tool': 'zen_dojotools_identity', 'required': true,
                      'uses': 'resolve_caller_identity checks the caller before cert-gated writes (transaction_write, cogs_control, account_control); without it those modes refuse.'},
@@ -1045,6 +1050,9 @@ script:
                 caller_token=caller_token | default('')
             ) | from_json | combine({'certs_required': [
                 {'cert': 'zenos.finance.account_control', 'max_level': 2, 'description': "Delete finance accounts", 'level': 2, 'modes': ['account_delete']},
+                {'cert': 'zenos.finance.transaction_delete', 'max_level': 2, 'level': 2, 'display_name': 'Delete Transactions',
+                 'description': "Delete money transactions", 'detail': 'case=transaction_delete permanently removes any transaction, real ledger history included, after a preview and confirm=true. Firefly has no undo. Never part of a default grant.',
+                 'resolve_modes': ['transaction_delete']},
                 {'cert': 'zenos.finance.transaction_write', 'max_level': 1, 'display_name': 'Finance Writes',
                  'description': "Add, change and transfer money transactions (previews stay open)",
                  'detail': 'transaction_add, transaction_update and transfer with confirm=true write to Firefly III and need this cert. Previews (no confirm, or dry_run) write nothing and stay open. A call no user started (boot, schedules) passes. Never part of a default grant.',
@@ -1061,7 +1069,7 @@ script:
             ]}) }}
     - variables:
         tool_name: Zen DojoTools Finance
-        tool_version: 2.10.5
+        tool_version: 2.12.1
         mode_norm: '{{ mode | default("help") | string | trim | lower }}'
         case_norm: '{{ case | default("") | string | trim | lower }}'
         item_norm: '{{ item | default("") | string | trim }}'
@@ -1198,6 +1206,11 @@ script:
             needs: [item OR item_id, confirm]
             optional: []
             example: "{'mode':'run','case':'account_delete','item_id':'13','confirm':true}"
+          transaction_delete:
+            intent: Permanently delete one transaction the user asked to delete (every split in it). Irreversible. To correct history but keep the record, use compensate. Requires zenos.finance.transaction_delete cert level 2 AND confirm=true. Preview shows the exact transaction.
+            needs: [item_id, confirm]
+            optional: []
+            example: "{'mode':'run','case':'transaction_delete','item_id':'1468','confirm':true}"
           bill_status:
             intent: Single bill detail — paid history, next due, matched transactions, variance.
             needs: [item OR item_id]
@@ -3022,6 +3035,42 @@ script:
                 {%- set obj = c.get('data', {}) if c is mapping else {} -%}
                 {{ obj.get('attributes', {}) if obj is mapping else {} }}
               {%- else -%}{{ {} }}{%- endif -%}
+        # Codex registry self-check (#101061), read only.
+        - action: script.zen_sutra_filecabinet
+          continue_on_error: true
+          response_variable: _hlt_reg_read
+          data:
+            action_type: get
+            volume_entity_id:
+              - "{{ label_entities('Zen Household Cabinet') | select('match', 'sensor\\.') | list | first | default('') }}"
+            key: codex_registry
+        - variables:
+            _hlt_reg_ok: >-
+              {{ _hlt_reg_read is defined and _hlt_reg_read is mapping and _hlt_reg_read.get('status', '') not in ['error'] }}
+            _hlt_conflicts: >-
+              {%- set raw = _hlt_reg_read if (_hlt_reg_read is defined and _hlt_reg_read is mapping) else {} -%}
+              {%- set val = raw.get('value', {}) -%}
+              {%- set reg = val | from_json({}) if val is string else val -%}
+              {%- set shared = ['tool_manifest', 'health', 'help', 'register', 'unregister'] -%}
+              {%- set ns = namespace(modes=[], out=[]) -%}
+              {%- if reg is mapping -%}
+                {%- for k, e in reg.items() if e is mapping and e.get('script') -%}
+                  {%- for m in (e.get('modes') or []) if m not in shared and m not in ns.modes -%}
+                    {%- set ns.modes = ns.modes + [m] -%}
+                  {%- endfor -%}
+                {%- endfor -%}
+                {%- for m in ns.modes | sort -%}
+                  {%- set hit = namespace(scripts=[], keys=[]) -%}
+                  {%- for k, e in reg.items() if e is mapping and e.get('script') and m in (e.get('modes') or []) -%}
+                    {%- set hit.keys = hit.keys + [k] -%}
+                    {%- if e.get('script') not in hit.scripts -%}{%- set hit.scripts = hit.scripts + [e.get('script')] -%}{%- endif -%}
+                  {%- endfor -%}
+                  {%- if hit.scripts | length > 1 -%}
+                    {%- set ns.out = ns.out + [{'case': m, 'scripts': hit.scripts, 'registry_keys': hit.keys}] -%}
+                  {%- endif -%}
+                {%- endfor -%}
+              {%- endif -%}
+              {{ ns.out }}
         - variables:
             final_response:
               status: '{{ "success" if (_hlt_about_resp is mapping and _hlt_about_resp.get("status") == "success") else "error" }}'
@@ -3037,6 +3086,8 @@ script:
                 default_currency: '{{ _hlt_cur_attrs.get("code", "unknown") if _hlt_cur_attrs is mapping else "unknown" }}'
                 default_currency_name: '{{ _hlt_cur_attrs.get("name", "") if _hlt_cur_attrs is mapping else "" }}'
                 firefly_url: '{{ states("input_text.firefly_url") }}'
+                case_conflicts_checked: '{{ _hlt_reg_ok }}'
+                case_conflicts: '{{ _hlt_conflicts }}'
 
     # ── case: catalog ─────────────────────────────────────────────────────────
     - choose:
@@ -3550,6 +3601,117 @@ script:
                       account_id: '{{ _ad_id }}'
                       deleted: '{{ _ad_del_resp["status"] | default("error") == "success" if _ad_del_resp is mapping else false }}'
                       name: '{{ _ad_current.get("name", "") if _ad_current is mapping else "" }}'
+
+    # ── case: transaction_delete (#10929) ─────────────────────────────────────
+    # Any transaction the user asks to delete; the preview shows every split.
+    - choose:
+      - conditions:
+        - condition: template
+          value_template: '{{ final_response is not defined and (mode_norm == "run" and case_norm == "transaction_delete") }}'
+        sequence:
+        - action: script.zen_dojotools_identity
+          response_variable: _xd_id_raw
+          continue_on_error: true
+          data:
+            mode: resolve_caller_identity
+            required_cert: zenos.finance.transaction_delete
+            required_cert_level: 2
+            caller_token: '{{ caller_token | default("") }}'
+        - variables:
+            _xd_idf: >-
+              {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+              {%- set _raw = OS.resolve_identity_fields(_xd_id_raw) -%}
+              {{- (_raw | from_json) if _raw is string else _raw -}}
+        - variables:
+            _xd_why: >-
+              {%- if (context.user_id if context is defined else '') | default('', true) | string | trim == '' -%}
+                transaction_delete needs a call a user started.
+              {%- elif _xd_idf.policy_status != 'allowed' or not _xd_idf.authorized -%}
+                zenos.finance.transaction_delete cert level 2 is required (held: {{ _xd_idf.cert_level }}). {{ _xd_idf.block_reason }}
+              {%- elif not (item_id_norm | string).isdigit() -%}
+                Provide item_id, the numeric Firefly transaction id.
+              {%- endif -%}
+        - if: "{{ _xd_why | trim == '' }}"
+          then:
+          - action: script.zen_root_firefly
+            response_variable: _xd_get
+            continue_on_error: true
+            data:
+              action_type: get
+              endpoint: 'transactions/{{ item_id_norm }}'
+          - variables:
+              _xd_rows: >-
+                {%- set r = _xd_get.get('result') if (_xd_get is defined and _xd_get is mapping) else none -%}
+                {%- set c = r.get('content') if r is mapping else none -%}
+                {%- set d = c.get('data') if c is mapping else none -%}
+                {%- set a = d.get('attributes') if d is mapping else none -%}
+                {%- set t = a.get('transactions') if a is mapping else none -%}
+                {%- set ns = namespace(out=[]) -%}
+                {%- if t is sequence and t is not string and t is not mapping -%}
+                  {%- for x in t -%}
+                    {%- set ns.out = ns.out + [{'date': x.get('date'), 'description': x.get('description'), 'amount': x.get('amount'),
+                          'type': x.get('type'), 'source': x.get('source_name'), 'destination': x.get('destination_name'), 'tags': x.get('tags') | default([], true)}] -%}
+                  {%- endfor -%}
+                {%- endif -%}
+                {{ ns.out }}
+          - variables:
+              _xd_why: >-
+                {%- if _xd_rows | count == 0 -%}
+                  No transaction {{ item_id_norm }} could be read. Nothing was deleted.
+                {%- endif -%}
+        - choose:
+          - conditions:
+            - condition: template
+              value_template: "{{ _xd_why | trim != '' }}"
+            sequence:
+            - variables:
+                final_response:
+                  status: error
+                  tool: '{{ tool_name }}'
+                  version: '{{ tool_version }}'
+                  case: transaction_delete
+                  result: null
+                  error: '{{ _xd_why | trim }}'
+          - conditions:
+            - condition: template
+              value_template: '{{ not (confirm | default(false) | bool) }}'
+            sequence:
+            - variables:
+                final_response:
+                  status: confirm_required
+                  tool: '{{ tool_name }}'
+                  version: '{{ tool_version }}'
+                  case: transaction_delete
+                  result:
+                    transaction_id: '{{ item_id_norm }}'
+                    splits: '{{ _xd_rows }}'
+                  message: 'Irreversible, no undo in Firefly. Check every split above, then set confirm=true to delete transaction {{ item_id_norm }}.'
+          default:
+          - action: script.zen_root_firefly
+            response_variable: _xd_del
+            continue_on_error: true
+            data:
+              action_type: delete
+              endpoint: 'transactions/{{ item_id_norm }}'
+          - action: script.zen_root_firefly
+            response_variable: _xd_after
+            continue_on_error: true
+            data:
+              action_type: get
+              endpoint: 'transactions/{{ item_id_norm }}'
+          - variables:
+              _xd_gone: "{{ _xd_after is defined and _xd_after is mapping and (_xd_after.get('http_status') | int(0)) == 404 }}"
+          - variables:
+              final_response:
+                status: "{{ 'success' if _xd_gone else 'error' }}"
+                tool: '{{ tool_name }}'
+                version: '{{ tool_version }}'
+                case: transaction_delete
+                result:
+                  transaction_id: '{{ item_id_norm }}'
+                  deleted: '{{ _xd_gone }}'
+                  splits: '{{ _xd_rows }}'
+                error: "{{ none if _xd_gone else 'The delete could not be confirmed by reading back. Not retried; check the transaction in Firefly.' }}"
 
     # ── case: bill_status ─────────────────────────────────────────────────────
     - choose:
@@ -5249,13 +5411,23 @@ script:
       # Codex: cogs — add new codex report branches here (feature_key_report in codex modes list)
       - if: "{{ 'cogs' in _rpt_pieces }}"
         then:
-        - action: script.zen_codex_finance_cogs
-          continue_on_error: true
-          response_variable: _rpt_cogs_raw
-          data:
-            mode: cogs_report
-            start_date: '{{ start_date | default("") }}'
-            end_date: '{{ end_date | default("") }}'
+        - variables:
+            _rpt_cogs_raw: {}
+        - if: "{{ states('script.zen_codex_finance_cogs') in ['on', 'off'] }}"
+          then:
+          - action: script.zen_codex_finance_cogs
+            continue_on_error: true
+            response_variable: _rpt_cogs_raw
+            data:
+              mode: cogs_report
+              start_date: '{{ start_date | default("") }}'
+              end_date: '{{ end_date | default("") }}'
+          else:
+          - action: system_log.write
+            data:
+              level: warning
+              logger: zen_dojotools_finance
+              message: "Step skipped: script.zen_codex_finance_cogs is not available."
         - variables:
             _rpt_cogs_raw: "{{ _rpt_cogs_raw.get('result', _rpt_cogs_raw) if _rpt_cogs_raw is mapping else _rpt_cogs_raw }}"
       - variables:

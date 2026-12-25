@@ -1,6 +1,9 @@
 ###############################################################################
 # DojoTools — Lock Manager
-# zen_dojotools_locks (v1.8.3)
+# zen_dojotools_locks (v1.9.2)
+# v1.9.2 (#101071): the mode lists are resolve_modes, so the live drawer cert check is unchanged from 1.9.0.
+# v1.9.1 (#101071): certs_required names the modes each cert gates, so manifest mode=resolve can check them.
+# v1.9.0 (#10862): lock state and detail need cert zenos.security.read level 1. Without it discover/status list lock names only (restricted: true), inspect and stacks_by_anchor are refused; a lock the cert scope denies is withheld. Calls no user started pass. set is unchanged.
 # v1.8.3 (#101059): the Locks tool_manifest declares its real direct tool calls as dependencies (it declared none, so the toolmap reported it self_contained). Required: the FileCabinet sutra and Identity. Optional: Alert Manager, Security Manager, Event Emitter and the Prompt Loader. Manifest report only; no mode, gate, read or write behavior changed.
 # v1.8.2: HA naming (2026.11): name outputs carry entity_name and device_name
 #   next to the legacy friendly_name (kept while HA still sets it), and
@@ -201,15 +204,16 @@ script:
                 {%- import 'zenos_ai/zenos_manifest.jinja' as MF -%}
                 {%- set _tm = MF.tool_manifest(
                     tool='zen_dojotools_locks',
+                    timeline_hints=[{'id': 'locks', 'index_query': {'domain': 'lock'}}],
                     summary='Lock and unlock by room, label, or entity',
                     display_name='Lock Manager',
                     tier='dojotools',
-                    version='1.8.3',
+                    version='1.9.2',
                     dependencies=[
                         {'tool': 'zen_sutra_filecabinet', 'required': true,
                          'uses': 'Keeps lock config, auto-lock settings and state in the household cabinet (get, upsert); without it lock settings cannot be read or saved.'},
                         {'tool': 'zen_dojotools_identity', 'required': true,
-                         'uses': 'resolve_caller_identity and request_live_ack gate every unlock and cert-gated change; without it those modes refuse.'},
+                         'uses': 'resolve_caller_identity and request_live_ack gate lock state reads, every unlock and cert-gated change; without it those refuse.'},
                         {'tool': 'zen_dojotools_alertmanager', 'required': false,
                          'uses': 'Fires a lock alert; without it the alert is not raised and the lock action still runs.'},
                         {'tool': 'zen_dojotools_security_manager', 'required': false,
@@ -238,12 +242,24 @@ script:
                     'kfc_manifest': true,
                     'kfc_components': ['locks'],
                     'certs_required': [{
+                      'cert': 'zenos.security.read',
+                      'bundle': ['zenos_agent_advanced'],
+                      'display_name': 'Security Read',
+                      'description': "Read which doors are locked and the lock details",
+                      'detail': 'Lock state, lock notes and single-lock detail from zen_dojotools_locks. Without it discover and status list lock names only.',
+                      'max_level': 1,
+                      'gates': ['mode=discover and status (names only without it)', 'mode=inspect', 'mode=stacks_by_anchor'],
+                      'level': 1, 'resolve_modes': ['inspect', 'stacks_by_anchor'],
+                      'live_ack_required_for': [],
+                      'grant_via': "persona_editor mode=cert_req_grant cert_component=zenos.security.read (or zen_dojotools_identity mode=cert_list to see current status)"
+                    }, {
                       'cert': 'zenos.actuation.lock_control',
                       'bundle': ['zenos_agent_advanced'],
                       'display_name': 'Lock Control',
                       'description': "Lock any door and unlock interior doors", 'detail': 'Physical lock/unlock actuation via zen_dojotools_locks mode=set.',
                       'max_level': 1,
                       'gates': ['mode=set action=lock (cert only)', 'mode=set action=unlock on non-ext_lock targets (cert only)'],
+                      'level': 1, 'resolve_modes': ['set'],
                       'live_ack_required_for': ['mode=set action=unlock on ext_lock (exterior) targets -- every call, cert alone is never sufficient'],
                       'grant_via': "persona_editor mode=cert_req_grant cert_component=zenos.actuation.lock_control (or zen_dojotools_identity mode=cert_list to see current status)"
                     }]
@@ -283,6 +299,10 @@ script:
                     REPORTING: mode=inspect entity_id=X for full single-lock
                     detail (all labels, area, ext_lock aggregate membership,
                     battery/device info if present).
+
+                    If an answer says restricted or cert_insufficient, you may
+                    not see lock state: say so and how it can be granted. Do
+                    not read lock.* entities to work around it.
 
       - if: "{{ result is not defined and _tm_check == 'register' }}"
         then:
@@ -504,6 +524,14 @@ script:
       # through; ONE stop point at the true bottom wraps it in
       # OS.envelope().
       # ═══════════════════════════════════════════════════════════════════════
+      # Read gate defaults, at this level so the redaction before the exit
+      # sees what the gate below sets.
+      - variables:
+          _rd_ok: true
+          _rd_scope: []
+          _rd_level: 0
+          _rd_policy: allowed
+
       - if: "{{ result is not defined }}"
         then:
           # ── Normalize inputs ────────────────────────────────────────────────
@@ -522,7 +550,37 @@ script:
           # no separate area_id lookup needed before handing it to the macro. ──
           - variables:
               _room_resolved: "{{ _room | slugify if _room != '' else '' }}"
+          # ── Read gate (#10862): lock state and detail are sensitive. A call
+          # no user started (boot, Flynn, the summary seed) passes. ──
+          - if: >-
+              {{ _mode in ['discover', 'status', 'inspect', 'stacks_by_anchor']
+                 and ((context.user_id if context is defined else '') | default('', true) | string | trim) != '' }}
+            then:
+              - action: script.zen_dojotools_identity
+                response_variable: _rd_id_raw
+                continue_on_error: true
+                data:
+                  mode: resolve_caller_identity
+                  required_cert: zenos.security.read
+                  required_cert_level: 1
+                  caller_token: "{{ _caller_token }}"
+              - variables:
+                  _rd_fields: >-
+                    {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+                    {%- set _raw = OS.resolve_identity_fields(_rd_id_raw | default({}, true)) -%}
+                    {{- (_raw | from_json) if _raw is string else _raw -}}
+              - variables:
+                  _rd_ok: "{{ _rd_fields.policy_status == 'allowed' and _rd_fields.authorized | bool(false) }}"
+                  _rd_scope: "{{ _rd_fields.cert_scope }}"
+                  _rd_level: "{{ _rd_fields.cert_level }}"
+                  _rd_policy: "{{ _rd_fields.policy_status }}"
           - choose:
+              - conditions: "{{ _mode in ['inspect', 'stacks_by_anchor'] and not _rd_ok }}"
+                sequence:
+                  - variables:
+                      result: >-
+                        {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+                        {{- OS.cert_denial(_rd_policy, false, _rd_level, 'zenos.security.read', 1, 'mode=' ~ _mode) | from_json | combine({'message': 'Lock detail needs cert zenos.security.read level 1 at the interactive stage.'}) -}}
                   # ── HELP ──────────────────────────────────────────────────────────
               - conditions: "{{ _mode == 'help' }}"
                 sequence:
@@ -537,7 +595,9 @@ script:
                           [label=X] [entity_id=X] — act on the resolved target
                           set; entity_id beats label+room, label+room together
                           narrows to that room, either alone works too.
-                          mode=status — same as discover. mode=inspect
+                          mode=status — same as discover. Lock state
+                          needs cert zenos.security.read; without it only
+                          lock names are listed. mode=inspect
                           entity_id=X (or room/label resolving to exactly one
                           lock) — full single-lock detail: all labels, area
                           context, ext_lock aggregate membership, battery/device
@@ -1145,6 +1205,56 @@ script:
                     status: error
                     error: unknown_mode
                     detail: "mode must be one of discover|set|status|inspect|help|kfc_manifest|stacks_by_anchor|register|unregister|tool_manifest."
+
+      # ── Read gate, second half (#10862): take state and notes out of what a
+      # caller may not see. One place, whichever branch built the answer. ──
+      - if: >-
+          {{ _tm_check in ['', 'discover', 'status', 'inspect', 'stacks_by_anchor']
+             and result is mapping and result.get('status') == 'ok'
+             and ((context.user_id if context is defined else '') | default('', true) | string | trim) != '' }}
+        then:
+          - variables:
+              result: >-
+                {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+                {%- set ns = namespace(out=result, denied=[]) -%}
+                {%- macro may(e) -%}{{ 'n' if OS.cert_scope_check(_rd_scope, e) | trim == 'deny' else 'y' }}{%- endmacro -%}
+                {%- if result.get('locks') is not none -%}
+                  {%- set ns2 = namespace(locks=[], shown=[]) -%}
+                  {%- for l in result.get('locks') -%}
+                    {%- if _rd_ok and may(l.entity_id) == 'y' -%}
+                      {%- set ns2.locks = ns2.locks + [l] -%}
+                      {%- set ns2.shown = ns2.shown + [l] -%}
+                    {%- else -%}
+                      {%- set ns2.locks = ns2.locks + [{'entity_id': l.entity_id, 'friendly_name': l.get('friendly_name'), 'restricted': true}] -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                  {%- if ns2.shown | count != ns2.locks | count -%}
+                    {%- set ns.out = result | combine({
+                          'locks': ns2.locks,
+                          'restricted': true,
+                          'locked_count': (ns2.shown | selectattr('state', 'eq', 'locked') | list | count) if _rd_ok else none,
+                          'unlocked_count': (ns2.shown | selectattr('state', 'eq', 'unlocked') | list | count) if _rd_ok else none,
+                          'message': 'Counts cover only the locks you may see.' if _rd_ok else 'Lock state is withheld: it needs cert zenos.security.read level 1.',
+                          'can_request': not _rd_ok and _rd_policy == 'allowed',
+                          'request_via': none if _rd_ok else {'tool': 'zen_dojotools_persona_editor', 'mode': 'cert_req_grant', 'cert_component': 'zenos.security.read', 'cert_level': 1}
+                        }) -%}
+                  {%- endif -%}
+                {%- elif result.get('entity_id') is not none -%}
+                  {%- if may(result.entity_id) == 'n' -%}
+                    {%- set ns.out = {'status': 'error', 'error': 'scope_denied', 'message': 'The security read cert scope denies this lock.'} -%}
+                  {%- endif -%}
+                {%- elif result.get('evidence') is not none -%}
+                  {%- set ns3 = namespace(rooms=[]) -%}
+                  {%- for r in result.get('evidence') -%}
+                    {%- set ns4 = namespace(locks=[]) -%}
+                    {%- for l in r.get('locks', []) if may(l.entity_id) == 'y' -%}
+                      {%- set ns4.locks = ns4.locks + [l] -%}
+                    {%- endfor -%}
+                    {%- set ns3.rooms = ns3.rooms + [r | combine({'locks': ns4.locks, 'lock_count': ns4.locks | count, 'unlocked_count': ns4.locks | selectattr('state', 'eq', 'unlocked') | list | count})] -%}
+                  {%- endfor -%}
+                  {%- set ns.out = result | combine({'evidence': ns3.rooms}) -%}
+                {%- endif -%}
+                {{ ns.out }}
 
       # ═══════════════════════════════════════════════════════════════════════
       # SINGLE EXIT — envelope() wrap

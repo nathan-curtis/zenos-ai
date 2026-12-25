@@ -1,6 +1,6 @@
 # Zen DojoTools Utilities
 
-**Script versions** (per-script `tool_manifest`, canonical): `help` 3.3.0 · `calculator` 1.4.0 · `dice_roller` 1.1.0 · `wait` 1.1.0 · `select_control` 1.3.1 · `boolean` 1.3.1 · `number` 1.3.1 · `text` 1.3.1 · `timekeeper` 1.7.0 · `water_heater` 1.3.1 · `datetime` 1.3.1 · `zones` 1.4.1.
+**Script versions** (per-script `tool_manifest`, canonical): `help` 3.3.0 · `calculator` 1.4.0 · `dice_roller` 1.1.0 · `wait` 1.1.0 · `select_control` 1.3.1 · `boolean` 1.3.1 · `number` 1.3.1 · `text` 1.3.1 · `timekeeper` 1.8.0 · `water_heater` 1.3.1 · `datetime` 1.3.1 · `zones` 1.4.1.
 
 *Calculator, dice, announcements, music search, system help, wait, cabinet audit, and canonical HA domain control tools*
 
@@ -286,6 +286,8 @@ Verb naming (`turn_on`/`turn_off`/`toggle`) models HA's own intents; entity reso
 
 ### zen_dojotools_timekeeper
 
+`operation=dismiss` silences a satellite that is ringing for a finished timer, through its "Timer ringing" switch (Voice PE 26.12.0 and later). `name=` is the area or satellite and can be left out when only one is ringing; if several ring it refuses and lists them. It needs `zenos.helper.timer_control`, silences everything ringing on that satellite, and changes no timer record. `mode=dashboard` lists what is ringing.
+
 > **2026.12.0 (1.7.0):** a truthful countdown. An active timer's remaining time is derived from `finishes_at` and one observation time (clamped at zero), not copied from the `remaining` attribute Home Assistant leaves at the full duration. A paused timer keeps its retained value; idle, unavailable and unknown have no countdown (`null`, never zero). The direct read and the dashboard rows share one projection (`remaining`, `remaining_seconds`, `countdown`, `remaining_attribute`, `finishes_at`, `observed_at`), and the dashboard adds `active_count`, `paused_count`, `unavailable_count` and `idle_count`.
 
 > **2026.12.0 (1.6.0, 1.6.1):** native satellite timer lists. 1.6.1: `pause`, `resume`, `cancel`, `finish`, `remove`, `add_time` and `subtract_time` return no data, so they are called without asking Home Assistant for a response, which it refuses. Checked against a real list on Home Assistant 2026.12. Pass `name=timer_list.<entity>`. It needs Home Assistant 2026.12; on an older one the answer is `unsupported` and nothing is sent, and helper timers (`timer.*`) work exactly as before.
@@ -309,7 +311,28 @@ CANONICAL HA DOMAIN TOOL for `timer`, plus three read-only modes with no entity-
 
 - **`mode: dashboard`** — every non-idle `timer.*` entity, label-cross-referenced for room/purpose, plus every `schedule.*` helper and its `next_event`.
 - **`mode: alarms`** — scans every `sensor.*_next_alarm` entity (Alexa/Echo, phones, watches — anything HA assigns one to) for a parseable future datetime, sorted soonest-first, split into `alarms_set`/`no_alarm`.
-- Backed internally by two new Lens Bus stack providers, `zen_stack_timer` and `zen_stack_alarms` (both internal-only, not MCP-exposed — consumers go through `zen_dojotools_lens_dispatch`). `zen_stack_alarms` only surfaces devices with an assigned `area_id`; personal devices with no area (most phones/watches) only show up via this tool's own `mode: alarms`, not the Lens stack.
+- Backed internally by two new Lens Bus stack providers, `zen_stack_timer` and `zen_stack_alarms` (both internal-only, not MCP-exposed — consumers go through `zen_dojotools_lens_dispatch`). `zen_stack_alarms` shows devices with an assigned `area_id`, and (1.1.0) each household member's phone or watch alarm in their bedroom, to household callers only.
+
+#### Wake lights from alarms
+
+A room can fade into a wake scene before an alarm. It happens only when the room is **armed**; an alarm set on a phone says nothing about intent and does nothing by itself.
+
+1. **Label the alarm.** Put `zen_wake_alarm` on each next-alarm sensor that may wake a room: a phone, or a speaker or display placed in the room.
+2. **Save a wake scene.** A light scene labelled `home_wake` that belongs to the room. The room fades into this scene, from whatever its lights show at the time.
+3. **Arm it**, in any of these ways:
+
+| What arms the room | Notes |
+|---|---|
+| An alarm on a device placed in the room | Setting it is the request. |
+| Room Manager `mode=wake_arm area=<area_id> wake_armed=true` | Uses the next wake alarm in that room, a phone included, then disarms. |
+| `wake_light_own` on | That person's phone alarm arms their bedroom. |
+| `wake_light_shared` on | Another sleeper's phone alarm arms this person's bedroom too. |
+
+The two personal settings are set with `zen_dojotools_profile_editor` (which also sets `primary_live_space`). Both are off unless turned on, and off blocks nothing. Turning one on in a shared bedroom answers with a warning to tell your partner.
+
+The first `wake_arm` for a room creates its helper, `input_boolean.<area_id>_wake_armed`, through Ectoplasm. That needs Spook and Ectoplasm's registry certificate in addition to `zenos.room.behavior_control`. Disarming needs no certificate.
+
+The fade starts 20 minutes ahead as a single scene call with a long transition; an alarm set later than that fades over the time left. A held or paused room is left alone, and a light switched off during the fade stays off. How smooth the fade is depends on what the bulbs support. A short priority line, "Wake event in <room> in N min", appears about 30 minutes ahead; details are in Room Manager `+alarms`.
 
 ---
 

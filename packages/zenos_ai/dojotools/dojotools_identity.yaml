@@ -1,6 +1,11 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Identity
-# Version: 5.18.3
+# Version: 5.22.0
+# v5.22.0 (#10671): event cert_old_name_requested when a cert check asks by an old flat name.
+# v5.21.0 (#10672): cert_list answers a page of certs.
+# v5.20.0 (#101026): an expired grant reads as expired: cert_list shows held=false with cert_state, and resolve_caller_identity returns cert_why=expired and a block_reason naming the end date.
+# v5.19.0 (#101062): permission_report and provision_member carry dependency_advisory when an optional tool is absent or disabled.
+# v5.18.4 (#10862): resolve_caller_identity enforces cert stages: a held grant that does not hold stage i (interactive) does not authorize; it answers cert_why=stage, cert_level 0 and the stages held. A grant with no stage list still means i. Pipeline gates keep checking their own stage.
 # v5.18.3 (#10858): permission_report says that reading the log needs cert zenos.system.log_read when its log evidence is unknown.
 # v5.18.2 (#101059): the dependency on the REST wrapper zen_root_authentik is removed from the Identity manifest: the root has no tool_manifest, so the toolmap could not read it (it showed missing). Manifest report only; no mode, gate, read or write behavior changed (#101059).
 # v5.18.1 (#101059): the Identity tool_manifest declares its real direct tool calls as dependencies (it declared none, so the toolmap reported it self_contained). Required: the Cabinet Writer and the FileCabinet sutra. Optional: Alert Manager, Manifest, Persona Editor, Provisioner, the log viewer and Authentik (each called with continue_on_error, behind a presence check, or only for a feature). Manifest report only; no mode, gate, read or write behavior changed.
@@ -546,6 +551,26 @@ script:
             min: 0
             max: 100000
             mode: box
+      offset:
+        name: Offset (cert_list only)
+        description: "cert_list: continue from next_offset."
+        required: false
+        default: 0
+        selector:
+          number:
+            min: 0
+            max: 100000
+            mode: box
+      limit:
+        name: Limit (cert_list only)
+        description: "cert_list: certs per page, 20 default, 40 max."
+        required: false
+        default: 20
+        selector:
+          number:
+            min: 0
+            max: 40
+            mode: box
       force_refresh:
         name: Force Refresh (cert_list only)
         description: "cert_list: build the cert catalog live instead of reading the cached copy in the vault, and refresh the cache."
@@ -662,7 +687,7 @@ script:
                 summary='Who is who: identity, families, households, and certs',
                 display_name='Identity',
                 tier='dojotools',
-                version='5.18.3',
+                version='5.22.0',
                 health={'configured': true, 'status': 'ok', 'notes': []},
                 required_labels=['dojotools'],
                 optional_labels=['identity', 'personality_module'],
@@ -672,6 +697,8 @@ script:
                        'help': 'help', 'manifest': 'tool_manifest'},
                 icon='mdi:account-circle',
                 dependencies=[
+                    {'tool': 'zen_dojotools_manifest', 'required': false, 'via': 'event', 'event': 'identity_manifest_rebuild', 'handler': 'zen_identity_manifest_router',
+                     'uses': 'Over the event bus: the identity manifest rebuild after a membership change; if the handler is off or missing this does not happen.'},
                     {'tool': 'zen_admintools_cabinet_writer', 'required': true,
                      'uses': 'Every member and grant write (merge, set, remove) goes through the Cabinet Writer.'},
                     {'tool': 'zen_sutra_filecabinet', 'required': true,
@@ -704,7 +731,7 @@ script:
                   'grant_via': 'flynn_oobe.yaml mode=complete requests it (live ack); or persona_editor mode=cert_req_grant cert_component=zenos.agent.basic',
                   'bundle': ['zenos_agent_basic']
                 }, {
-                  'cert': 'zenos.identity.acl_take_ownership',
+                  'cert': 'zenos.identity.acl_take_ownership', 'level': 1, 'resolve_modes': ['take_ownership'],
                   'display_name': 'ACL take-ownership',
                   'description': "Unlock a locked file (asks you each time)", 'detail': 'Take ownership of a cabinet or drawer ACL (identity mode=take_ownership): the escape hatch when an ACL locks out what it should not. Every use also asks a live human (the ask names the target, the current and the proposed ACL) and is audited with the old and new ACL.',
                   'max_level': 1,
@@ -712,7 +739,7 @@ script:
                   'live_ack_required_for': ['take_ownership'],
                   'grant_via': 'persona_editor mode=cert_req_grant cert_component=zenos.identity.acl_take_ownership'
                 }, {
-                  'cert': 'zenos.identity.permission_report',
+                  'cert': 'zenos.identity.permission_report', 'level': 1, 'resolve_modes': ['permission_report'],
                   'display_name': 'Permission report',
                   'description': "Read the permission report (asks you each time)",
                   'detail': 'Read the operator permission report (identity mode=permission_report): who can read, write, delete and administer each cabinet, which certs each agent holds, and what the audit mode would deny. Read only. Every use also asks a live human, and the cert is never part of a default grant.',
@@ -721,7 +748,7 @@ script:
                   'live_ack_required_for': ['permission_report'],
                   'grant_via': 'persona_editor mode=cert_req_grant cert_component=zenos.identity.permission_report'
                 }, {
-                  'cert': 'zenos.identity.household_admin',
+                  'cert': 'zenos.identity.household_admin', 'level': 1, 'resolve_modes': ['household_add_family', 'household_add_member', 'family_add_member', 'provision_member', 'set_default_family', 'household_remove_family', 'household_remove_member', 'family_remove_member', 'set_principal', 'link_partners', 'unlink_partners'],
                   'display_name': 'Household administration',
                   'description': "Change who belongs to the household and its families (asks you for the big changes)",
                   'detail': 'Identity household and family wiring (household_add_family, household_add_member, family_add_member, provision_member, set_default_family at level 1; the removes, set_principal, link_partners and unlink_partners at level 2, which also ask a live human every time). acl_migrate that writes uses zenos.system.cabinet_admin level 1. A call no user started (boot, setup, Flynn) passes; confirm_action and force_action are never a gate. Never part of a default grant.',
@@ -769,7 +796,7 @@ script:
               provision_member: "Full orchestration for a new family member with no HA person entity: finds a free expansion slot, provisions it, wires into the target family, rebuilds the manifest. Requires member_name. Hard-stops if all 5 expansion slots are occupied."
               resolve_caller_identity: "Platform-wide SP1 call-site -- the single chokepoint every tool's cert-gate should call instead of re-deriving its own identity/cert check. Enforces sim_mode OS policy (blocked/allowed). Optional required_cert(+required_cert_level, default 1) runs that cert check on the caller's behalf, response includes authorized:true/false."
               request_live_ack: "Single chokepoint for 'get me a live human yes/no' -- fires an alertmanager alert (response_type=yes_no, breakthrough=true so it isn't held by the sleep gate) and polls for the answer. Requires ack_message. Returns approved/declined/timeout. One-shot per call; callers needing a time-boxed grant still write that themselves after a true response."
-              cert_list: "What could exist, and what do I actually hold right now -- combines the cert catalog (zen_dojotools_manifest mode=cert_audit, cached in the vault when there is one; catalog_source says cache or live) with the live grant roster (persona_editor's own cert_list) in one call. force_refresh=true builds the catalog live and refreshes the cache. reissue_pending=true means the grant is still under the cert's old name: it works for now, and a cert_req_grant for the new name at the same level reissues it. notes explains anything that needs attention. Gated on the caller's own identity resolving policy_status=allowed, no specific cert or live-ack needed."
+              cert_list: "Answers a page of certs sorted by name (offset=, limit= 20, max 40) with total, next_offset and held_certs (every held name). What could exist, and what do I actually hold right now -- combines the cert catalog (zen_dojotools_manifest mode=cert_audit, cached in the vault when there is one; catalog_source says cache or live) with the live grant roster (persona_editor's own cert_list) in one call. force_refresh=true builds the catalog live and refreshes the cache. reissue_pending=true means the grant is still under the cert's old name: it works for now, and a cert_req_grant for the new name at the same level reissues it. notes explains anything that needs attention. Gated on the caller's own identity resolving policy_status=allowed, no specific cert or live-ack needed."
               cert_cache_refresh: "Internal (Flynn, the scheduler's script reload). Rebuilds the cert catalog cache in the vault when it is stale (a day old, or older than HA's start), or always with force_refresh=true. No vault: skipped, nothing cached."
               help: "This reference."
             fields:
@@ -1055,6 +1082,7 @@ script:
           continue_on_error: true
           data:
             mode: cert_audit
+            full: true
             caller_token: "{{ caller_token | default('') }}"
         - variables:
             _cc_catalog: "{{ (_cc_raw.get('result', _cc_raw) if _cc_raw is mapping else {}).get('catalog', {}) }}"
@@ -1148,6 +1176,7 @@ script:
           continue_on_error: true
           data:
             mode: cert_audit
+            full: true
             caller_token: "{{ caller_token | default('') }}"
         - variables:
             # zen_dojotools_manifest wraps its response in the canonical
@@ -1175,7 +1204,9 @@ script:
               {%- set _alias = ID.cert_alias_of(_key) | trim -%}
               {%- set _via_alias = (_key not in _cl_held) and _alias != '' and (_alias in _cl_held) -%}
               {%- set _held_entry = _cl_held.get(_key, none) if not _via_alias else _cl_held.get(_alias) -%}
+              {%- set _state = (ID.cert_entry_state(_held_entry) | trim) if _held_entry is not none else 'not_held' -%}
               {%- set ns.items = ns.items + [{
+                'cert_state': _state,
                 'reissue_pending': _via_alias,
                 'cert': _key,
                 'display_name': _def.get('display_name', _key),
@@ -1183,7 +1214,7 @@ script:
                 'detail': _def.get('detail', ''),
                 'gates': _def.get('gates', []),
                 'max_level': _def.get('max_level', 4),
-                'held': _held_entry is not none,
+                'held': _state == 'valid',
                 'held_level': (_held_entry.get('level', 0) if _held_entry is not none else none),
                 'held_scope': (_held_entry.get('scope', []) if _held_entry is not none else []),
                 'held_constraints': (_held_entry.get('constraints', []) if _held_entry is not none else []),
@@ -1192,10 +1223,20 @@ script:
               }] -%}
             {%- endfor -%}
             {{ ns.items }}
+      # A page of certs: the whole list is too big for a caller to read. The
+      # held names are whole, so a cert on another page is not read as missing.
+      - variables:
+          _cl_off: "{{ [offset | default(0, true) | int(0), 0] | max }}"
+          _cl_lim: "{{ [limit | default(0, true) | int(0) or 20, 40] | min }}"
       - variables:
           response:
             status: ok
             mode: cert_list
+            total: "{{ _cl_combined | count }}"
+            offset: "{{ _cl_off }}"
+            limit: "{{ _cl_lim }}"
+            next_offset: "{{ (_cl_off + _cl_lim) if _cl_off + _cl_lim < _cl_combined | count else none }}"
+            held_certs: "{{ _cl_combined | selectattr('held') | map(attribute='cert') | list | sort }}"
             target: "{{ _cl_pe_raw.get('target', '') if _cl_pe_raw is mapping else '' }}"
             catalog_source: "{{ _cl_source }}"
             # Plain notes for the caller, only when one applies: grants still
@@ -1215,7 +1256,7 @@ script:
                 {%- set n = n + ['Held above what the cert can do (the extra level does nothing): ' ~ (ns.over | join(', ')) ~ '.'] -%}
               {%- endif -%}
               {{ n }}
-            certs: "{{ _cl_combined }}"
+            certs: "{{ (_cl_combined | sort(attribute='cert'))[_cl_off:_cl_off + _cl_lim] }}"
             caller_token: "{{ caller_token | default('') }}"
 
     # ── resolve_caller_identity — real call-site for SP1, shunted until active ──
@@ -1296,6 +1337,19 @@ script:
                 _rci_cert_alias: >-
                   {%- import 'zenos_ai/zen_identity.jinja' as ID -%}
                   {{ ID.cert_alias_of(required_cert | default('', true)) | trim }}
+            # Asked for by its old flat name (#10671): say so, so the caller
+            # can be updated before the either-name check is dropped.
+            - if: "{{ (_rci_cert_alias | default('')).startswith('zenos.') and not (required_cert | default('') | string).startswith('zenos.') }}"
+              then:
+                - event: zen_event
+                  event_data:
+                    event:
+                      kind: cert_old_name_requested
+                      component: identity
+                      cert: "{{ required_cert }}"
+                      current_name: "{{ _rci_cert_alias }}"
+                      message: "A cert was asked for by its old name. The either-name check is scheduled for deprecation in 2027; ask for the current name."
+                      severity: info
             - variables:
                 _rci_cert_matches: >-
                   {%- set ns = namespace(out=[]) -%}
@@ -1312,15 +1366,24 @@ script:
                     {%- endfor -%}
                   {%- endif -%}
                   {{ ns.out }}
+                # The most specific grant decides, and it must hold stage i
+                # (no stage list means i), same rule as ID.cert_held.
+                _rci_cert_stages: >-
+                  {%- set _sorted = _rci_cert_matches | sort(attribute='len', reverse=true) -%}
+                  {%- set _e = _sorted[0].entry if _sorted | length > 0 else none -%}
+                  {{ '' if _e is none else (((_e.get('st') if _e is mapping else '') or 'i') | string) }}
+            - variables:
+                _rci_cert_stage_ok: "{{ (_rci_cert_matches | length == 0) or 'i' in (_rci_cert_stages | string) }}"
+            - variables:
                 _rci_cert_entry: >-
                   {%- set _sorted = _rci_cert_matches | sort(attribute='len', reverse=true) -%}
-                  {{ (_sorted[0].entry if _sorted | length > 0 else {}) }}
+                  {{ (_sorted[0].entry if (_sorted | length > 0 and _rci_cert_stage_ok) else {}) }}
                 _rci_cert_entry_key: >-
                   {%- set _sorted = _rci_cert_matches | sort(attribute='len', reverse=true) -%}
-                  {{ (_sorted[0].key if _sorted | length > 0 else '') }}
+                  {{ (_sorted[0].key if (_sorted | length > 0 and _rci_cert_stage_ok) else '') }}
                 _rci_cert_level: "{{ (_rci_cert_entry.get('level', 0) | int(0)) if _rci_cert_entry is mapping else 0 }}"
                 _rci_cert_required_level: "{{ required_cert_level | default(1) | int(1) }}"
-                _rci_cert_ok: "{{ _rci_pe_raw is mapping and _rci_pe_raw.get('status') == 'ok' and _rci_cert_level >= (required_cert_level | default(1) | int(1)) }}"
+                _rci_cert_ok: "{{ _rci_pe_raw is mapping and _rci_pe_raw.get('status') == 'ok' and _rci_cert_stage_ok and _rci_cert_level >= (required_cert_level | default(1) | int(1)) }}"
             # ── Scope/constraints pass-through -- the "begrudging
             # override" ask: cert_req_grant already had cert_scope/
             # cert_constraints fields, never consumed anywhere. A tool with
@@ -1338,6 +1401,8 @@ script:
             _rci_cert_entry_key: "{{ _rci_cert_entry_key | default('') }}"
             _rci_cert_alias: "{{ _rci_cert_alias | default('') }}"
             _rci_cert_ok: "{{ _rci_cert_ok | default(false) }}"
+            _rci_cert_stages: "{{ _rci_cert_stages | default('') }}"
+            _rci_cert_stage_ok: "{{ _rci_cert_stage_ok | default(true) }}"
             _rci_cert_scope: "{{ _rci_cert_scope | default([]) }}"
             _rci_cert_constraints: "{{ _rci_cert_constraints | default([]) }}"
         # ── Scope resolution happens here, once, not re-walked per consumer
@@ -1346,6 +1411,18 @@ script:
         # goes through identity. Only runs when the caller passed
         # target_entity; if omitted, scope_decision is always 'default' and
         # existing callers that don't pass it are unaffected. ──
+        # #101026: only when the check fails with no usable grant at all.
+        - variables:
+            _rci_expired_on: >-
+              {%- import 'zenos_ai/zen_identity.jinja' as ID -%}
+              {%- set ns = namespace(on='') -%}
+              {%- set _rc = required_cert | default('', true) | string -%}
+              {%- if _rc != '' and not (_rci_cert_ok | bool(false)) and (_rci_cert_entry_key | default('')) == '' and _rci_certs is defined and _rci_certs is mapping -%}
+                {%- for k, e in _rci_certs.items() if (k == _rc or _rc.startswith(k ~ '.') or k == (_rci_cert_alias | default(''))) and (ID.cert_entry_state(e) | trim) == 'expired' -%}
+                  {%- set ns.on = e.get('not_after') | string -%}
+                {%- endfor -%}
+              {%- endif -%}
+              {{ ns.on }}
         - variables:
             _rci_scope_decision: >-
               {%- import 'zenos_ai/zen_os_1.jinja' as zen -%}
@@ -1361,13 +1438,15 @@ script:
                   'override_attempted': _rci_raw.get('override_attempted', false) if _rci_raw is mapping else false,
                   'token_shape': _rci_raw.get('token_shape', 'none') if _rci_raw is mapping else 'none',
                   'resolved_identity': ({} if _rci_blocked else (_rci_raw.get('resolved_identity', {}) if _rci_raw is mapping else {})),
-                  'block_reason': ('sim_mode result rejected: OS policy integrations_config.identity.sim_mode_allowed is false' if _rci_blocked else ''),
+                  'block_reason': ('sim_mode result rejected: OS policy integrations_config.identity.sim_mode_allowed is false' if _rci_blocked else (((required_cert | default('')) ~ ' expired on ' ~ _rci_expired_on[:10] ~ '. An expired grant is not renewed: ask for a fresh one with cert_req_grant.') if _rci_expired_on else '')),
                   'cert_checked': _rci_cert_requested,
                   'cert_name': required_cert | default(''),
                   'cert_satisfied_by': _rci_cert_entry_key | default(''),
                   'cert_reissue_pending': (_rci_cert_alias | default('')) != '' and (_rci_cert_entry_key | default('')) == (_rci_cert_alias | default('')) and not (_rci_cert_entry_key | default('') | string).startswith('zenos.'),
                   'cert_level': _rci_cert_level,
                   'cert_required_level': required_cert_level | default(1) | int(1),
+                  'cert_stages': _rci_cert_stages | string,
+                  'cert_why': 'expired' if _rci_expired_on else ('' if _rci_cert_stage_ok else 'stage'),
                   'cert_scope': _rci_cert_scope,
                   'cert_constraints': _rci_cert_constraints,
                   'target_entity': target_entity | default(''),
@@ -4030,6 +4109,7 @@ script:
               continue_on_error: true
               data:
                 mode: cert_audit
+                full: true
                 caller_token: "{{ caller_token | default('') }}"
         - if: "{{- response is not defined and _pr_section in ['summary', 'evidence'] -}}"
           then:
@@ -5065,5 +5145,17 @@ script:
     # dojotools_locks.yaml is the reference shape — one stop per SCRIPT,
     # not one per mode.)
     # ═══════════════════════════════════════════════════════════════════════
+    # #101062: say which optional tool was left out.
+    - if: "{{ (mode | default('') | lower | trim) in ['permission_report', 'provision_member'] and response is defined and response is mapping and response.get('status') != 'error' }}"
+      then:
+        - variables:
+            _dep_adv: >-
+              {%- import 'zenos_ai/zenos_manifest.jinja' as MF -%}
+              {%- set rows = {'permission_report': [['zen_dojotools_manifest', 'The tool and cert listing'], ['zen_dojotools_ha_log_viewer', 'Log evidence']], 'provision_member': [['zen_dojotools_provisioner', 'Cabinet provisioning']]}.get(mode | default('') | lower | trim, []) -%}
+              {{- MF.optional_dependency_advisory(rows) | from_json -}}
+        - if: "{{ _dep_adv is mapping }}"
+          then:
+            - variables:
+                response: "{{ dict(response, dependency_advisory=_dep_adv) }}"
     - stop: identity response
       response_variable: response

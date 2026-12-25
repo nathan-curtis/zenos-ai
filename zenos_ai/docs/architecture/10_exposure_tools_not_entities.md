@@ -79,7 +79,7 @@ Showing the agent no entities only works if it can make sense of what the tools 
 
 Every claim in this chapter can be checked in the code. These are the places to start.
 
-* The directive that overrides Home Assistant's instruction to call GetLiveContext: [`dojotools_admintools.yaml`](../../../packages/zenos_ai/dojotools/dojotools_admintools.yaml) (`INSTALLATION OVERRIDE`). Docs: [zen_dojotools_admintools_readme.md](../scripts/zen_dojotools_admintools_readme.md).
+* The directive that overrides Home Assistant's instruction to call GetLiveContext: [`dojotools_admintools_prompt_loader.yaml`](../../../packages/zenos_ai/dojotools/dojotools_admintools_prompt_loader.yaml) (`INSTALLATION OVERRIDE`). Docs: [zen_dojotools_admintools_readme.md](../scripts/zen_dojotools_admintools_readme.md).
 * Whether a tool is exposed to agents is declared in its manifest: [`zenos_manifest.jinja`](../../../custom_templates/zenos_ai/zenos_manifest.jinja) (`mcp_exposed`). Docs: [zenos_manifest_jinja.md](../custom_templates/zenos_manifest_jinja.md).
 * Index as the way in when nothing is exposed: [`dojotools_index.yaml`](../../../packages/zenos_ai/dojotools/dojotools_index.yaml) (`hypergraph`). Docs: [zen_dojotools_index_readme.md](../scripts/zen_dojotools_index_readme.md).
 <!-- /where -->

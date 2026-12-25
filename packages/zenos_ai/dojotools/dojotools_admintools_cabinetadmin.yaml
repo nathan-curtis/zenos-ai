@@ -1,0 +1,1185 @@
+###############################################################################
+# ZenOS-AI DojoTools: AdminTools - cabinetadmin
+# Version: 4.10.1
+# Split out of dojotools_admintools.yaml (#101064), no behavior change.
+# Earlier history: the header of dojotools_admintools_prompt_loader.yaml.
+###############################################################################
+
+script:
+
+  zen_admintools_cabinetadmin:
+    alias: Zen AdminTools CabinetAdmin
+    description: >-
+      Low-level cabinet lifecycle tool (provision/recover/diagnose a cabinet
+      sensor at the hardware layer). USE ONLY for that: normal drawer
+      read/write is zen_dojotools_filecabinet, not this. Destructive ops
+      (hammer, reset_all) are explicitly safety-gated and must never be
+      confirmed without direct human instruction. mode=help for the full
+      operation reference and state-machine details.
+    mode: parallel
+    max: 10
+    fields:
+      mode:
+        name: Operation Mode
+        selector:
+          select:
+            options:
+            - help
+            - inspect
+            - init
+            - hammer
+            - restore
+            - reset
+            - mount_status
+            - repair_mount
+            - repair_dismount
+            - reset_all
+            - flip_schema_version
+            - repair_volumeinfo
+            - tool_manifest
+        default: help
+      target_cabinet:
+        name: Target Cabinet
+        selector:
+          entity:
+            filter:
+            - domain: sensor
+        default: ''
+      cab_type:
+        name: Cabinet Type (init only)
+        description: >-
+          Cabinet type passed to cabinetadmin_factory for virgin cabinet initialization
+          (e.g. ai_user, household, AI Data Storage Cabinet). Default empty = stamp
+          uses its own default type.
+        required: false
+        default: ''
+        selector:
+          text:
+      confirm_action:
+        name: Confirm Init (init only)
+        description: >-
+          Required when target cabinet state is unknown (no recorder history: 
+          could be virgin or a wiped initialized cab). Explicit human confirmation
+          before stamping. Not required when state is init (unambiguously virgin).
+        required: false
+        default: false
+        selector:
+          boolean:
+      confirm_init:
+        name: Auto-Init After Hammer
+        description: >-
+          If true, run cabinetadmin_factory on the wiped cabinet immediately
+          after hammer completes. Cabinet is re-stamped with a fresh GUID and
+          VolumeInfo. Requires cab_type to set the correct cabinet type.
+        required: false
+        default: false
+        selector:
+          boolean:
+      hammer_ok:
+        name: Allow Hammer Destroy Mode
+        selector:
+          boolean:
+        default: false
+      confirm:
+        name: Confirm Nuclear Reset (reset_all only)
+        description: Required for reset_all. Wipes the cabinets in scope (and, for scope all, every zen_ label). No undo.
+        required: false
+        default: false
+        selector:
+          boolean:
+      scope:
+        name: Reset Scope (reset_all only)
+        description: "all (default): every cabinet (vault and expansions included) and every zen_ label, a true fresh start. core: the ring-0 cabinets only, labels kept."
+        required: false
+        default: all
+        selector:
+          select:
+            options:
+              - all
+              - core
+      dry_run:
+        name: Dry Run (reset_all only)
+        description: List the cabinets and labels reset_all would wipe. Writes nothing.
+        required: false
+        default: false
+        selector:
+          boolean:
+      restart_ha:
+        name: Restart Home Assistant (reset_all only)
+        description: "reset_all: restart Home Assistant when the wipe finishes, after a config check. Default true for scope all (a true cold boot), false for scope core. restart_ha false leaves it running."
+        required: false
+        default: true
+        selector:
+          boolean:
+      schema_version:
+        name: Schema Version (flip_schema_version only)
+        description: >-
+          Target cab_schema_version value to write into syscab. If omitted,
+          auto-flips (0 to 1 or 1 to 0). Integer. Controls legacy vs mount-aware mode.
+        required: false
+        selector:
+          number:
+            min: 0
+            max: 9
+            mode: box
+      caller_token:
+        name: Caller Token
+        description: Opaque token passed through by the caller for correlation. Not interpreted by this script.
+        required: false
+        selector:
+          text:
+    sequence:
+    - choose:
+      - conditions:
+        - condition: template
+          value_template: "{{- mode | default('') == 'tool_manifest' -}}"
+        sequence:
+        - variables:
+            result: >-
+              {%- import 'zenos_ai/zenos_manifest.jinja' as MF -%}
+              {{- MF.tool_manifest(
+                tool='zen_admintools_cabinetadmin',
+                summary='Admin: provision, recover, or diagnose a cabinet sensor',
+                display_name='CabinetAdmin -- Cabinet Lifecycle Manager',
+                tier='admintools',
+                version='4.10.1',
+                dependencies=[
+                    {'tool': 'zen_admintools_cabinet_writer', 'required': true,
+                     'uses': 'Every cabinet change is written through the Cabinet Writer (set, clear); without it cabinet admin changes nothing.'},
+                    {'tool': 'zen_dojotools_identity', 'required': true,
+                     'uses': 'resolve_caller_identity and request_live_ack gate cabinet admin changes; without it they refuse.'},
+                    {'tool': 'zen_admintools_cabinetadmin_factory', 'required': true,
+                     'uses': 'init builds a new cabinet through the factory; without it new cabinets cannot be created.'},
+                    {'tool': 'zen_sutra_ha_api', 'required': false,
+                     'uses': 'check_config validates the configuration before a cabinet change (continue_on_error); without it that check is skipped.'}
+                ],
+                health={'configured': true, 'status': 'ok', 'notes': []},
+                required_labels=['admintools'],
+                optional_labels=['cabinet'],
+                consumes=['cabinet_entity_id'],
+                returns=['cabinet_state', 'cabinet_manifest'],
+                failure_policy='hard',
+                modes={'help': 'help', 'inspect': 'inspect', 'init': 'init', 'hammer': 'hammer',
+                       'restore': 'restore', 'reset': 'reset', 'reset_all': 'reset_all',
+                       'repair_volumeinfo': 'repair_volumeinfo', 'repair_mount': 'repair_mount',
+                       'repair_dismount': 'repair_dismount', 'mount_status': 'mount_status',
+                       'flip_schema_version': 'flip_schema_version',
+                       'manifest': 'tool_manifest'},
+                icon='mdi:database-cog',
+                color='deep-orange',
+                caller_token=caller_token | default('')
+              ) | from_json | combine({'certs_required': [
+                    {'cert': 'zenos.system.cabinet_lifecycle_control', 'max_level': 1, 'description': "Set up and repair the assistant's storage", 'level': 1, 'modes': ['restore', 'repair_volumeinfo', 'reset', 'hammer', 'init', 'repair_mount', 'repair_dismount', 'flip_schema_version', 'reset_all']},
+                    {'cert': 'zenos.registry.label_lifecycle_control', 'max_level': 2, 'description': 'Create and edit labels; level 2 also deletes', 'level': 2, 'modes': ['reset_all']}
+              ]}) -}}
+    # --------------------------------------------------------------
+    # Always normalize User/AI inputs so we don't have to react JIT
+    # --------------------------------------------------------------
+    - if: "{{ result is not defined }}"
+      then:
+      - variables:
+          caller_token: "{{- caller_token | default('') -}}"
+      - variables:
+          canon_ring0_cabinets:
+          - sensor.zenos_system_cabinet
+          - sensor.zenos_system_history_cabinet
+          - sensor.zenos_dojo_cabinet
+          - sensor.zenos_kata_cabinet
+          - sensor.zenos_history_cabinet
+          - sensor.zenos_scratchpad_cabinet
+          - sensor.zenos_default_household_cabinet
+          - sensor.zenos_default_household_history_cabinet
+          - sensor.zenos_default_family_cabinet
+          - sensor.zenos_default_family_history_cabinet
+          - sensor.zenos_default_user_cabinet
+          - sensor.zenos_default_user_history_cabinet
+          - sensor.zenos_default_ai_user_cabinet
+          - sensor.zenos_default_ai_user_history_cabinet
+      - variables:
+          # help == default: a missing, unknown or retired mode answers help.
+          op: >-
+            {%- set _known = ['help', 'inspect', 'init', 'hammer', 'restore', 'reset', 'mount_status', 'repair_mount',
+                              'repair_dismount', 'reset_all', 'flip_schema_version', 'repair_volumeinfo'] -%}
+            {{- mode if mode | default('') in _known else 'help' -}}
+          use_universe: >
+            {{- target_cabinet|default('') in ['', None] -}}
+          effective_targets: >
+            {%- if use_universe -%}
+              {{- canon_ring0_cabinets -}}
+            {%- else -%}
+              {{- [target_cabinet] -}}
+            {%- endif -%}
+      - if:
+        - condition: template
+          value_template: "{{- op == 'help' -}}"
+        then:
+        - variables:
+            result:
+              status: info
+              tool: zen_admintools_cabinetadmin
+              summary: >-
+                Cabinet admin tool for provisioning, inspection, and recovery of
+                ZenOS cabinet sensors. Use for new hardware setup and
+                troubleshooting. Not needed for normal household/member operations.
+              when_to_use:
+                provisioning_new_cab: >-
+                  New expansion cabinet added to HA → run inspect first to confirm
+                  state, then init (set cab_type to match intended role, e.g.
+                  'AI Data Storage Cabinet'). The cabinet must be in 'init' state
+                  (no VolumeInfo). Init is safe -- it refuses if already initialized.
+                cab_has_old_or_broken_volumeinfo: >-
+                  Provisioner fails because cabinet has stale VolumeInfo (e.g. old
+                  schema with 'guid' instead of 'id'). Run hammer with
+                  confirm_init: true and the correct cab_type. Hammer wipes the
+                  cabinet and stamps a fresh VolumeInfo in one step. Re-provision
+                  after.
+                cab_stuck_mounted_or_dismounted: >-
+                  Cabinet sensor shows wrong mount state after a failed cycle.
+                  Use repair_mount or repair_dismount to force the correct state.
+                  Does not touch any drawer data.
+                want_to_see_all_drawers: >-
+                  Run inspect on the target cabinet. Returns every drawer and its
+                  current value. Do this before any destructive operation.
+                full_system_reset: >-
+                  reset_all wipes every cabinet (vault and expansions included) and
+                  every zen_ label, then Flynn rebuilds from scratch: a true fresh
+                  start, then restarts Home Assistant (restart_ha, default true for
+                  scope all) so it comes up cold. scope: core wipes the ring-0
+                  cabinets only. Run dry_run: true first. confirm: true required.
+                  No undo.
+              retired:
+                expand_drawer: >-
+                  Retired in AdminTools 5.4.21. Use zen_dojotools_filecabinet
+                  mode=expand_drawer (and collapse_drawer): the only way to make
+                  an expansion.
+              modes:
+                help: Return this help text. No target needed.
+                inspect: >-
+                  Read all drawers on the target cabinet and return their current
+                  values. Safe -- read-only. No target = runs across all ring-0
+                  cabinets. Run this first when troubleshooting any cabinet issue.
+                init: >-
+                  Stamp a virgin cabinet with VolumeInfo, GUID, and initial
+                  drawers. Refuses if cabinet is already initialized (good) or
+                  has residue (potentially_bad -- hammer first). Cabinet must be
+                  in 'init' sensor state or 'unknown' (unknown requires
+                  confirm_action: true). Requires cab_type if non-default.
+                hammer: >-
+                  Wipe all drawers and mark cabinet as destroyed (_hammered marker).
+                  Stronger than reset -- the _hammered marker signals that the
+                  cabinet was intentionally wiped. Requires hammer_ok: true.
+                  Set confirm_init: true to immediately stamp a fresh VolumeInfo
+                  after wiping -- saves a separate init call. Use when a cabinet
+                  has bad state that init refuses to overwrite.
+                restore: >-
+                  Attempt to recover a cabinet that lost its VolumeInfo from HA
+                  recorder. Reads existing drawer state and repairs where possible.
+                reset: >-
+                  Wipe all drawers from the target cabinet. No _hammered marker.
+                  Use when you want a clean cabinet without the destroyed tag.
+                  Asks a live household-admin ack every call, like hammer.
+                mount_status: >-
+                  Return mounted/unmounted state for every zen_cabinet entity.
+                  No target needed. Useful to see which cabinets are online_mounted
+                  vs online_unmounted at a glance.
+                repair_mount: >-
+                  Force-write meta.mounted=true on a cabinet stuck in the wrong
+                  state. Use when cabinet should be mounted but sensor disagrees
+                  after a failed mount cycle. Does not modify any drawer content.
+                repair_dismount: >-
+                  Force-write meta.mounted=false on a stuck cabinet. Mirror of
+                  repair_mount for the dismounted direction.
+                reset_all: >-
+                  NUCLEAR: scope all (default) wipes every cabinet (the ring-0
+                  list, every health-map slot incl. vault and expansions, every
+                  zen_cabinet-labelled cabinet) and every zen_ label; scope core
+                  wipes the ring-0 cabinets only. dry_run: true lists the plan and
+                  writes nothing. Needs the cabinet lifecycle cert, the label
+                  delete cert (level 2, scope all) and a live ack. No undo. Restarts
+                  Home Assistant when done (restart_ha, true for scope all, false
+                  for core), after a config check.
+                repair_volumeinfo: >-
+                  Fix a cabinet whose VolumeInfo is stored as a JSON string instead
+                  of a mapping. Parses the string, adds the validation key, and
+                  rewrites it as a proper dict. Run when inspect shows
+                  volume.degraded=true or repair_hint is set. Also handles the
+                  missing-header case: if the cabinet is in init state with no
+                  VolumeInfo at all (e.g. residue data from a probe), stamps a
+                  fresh header via factory -- no rearm required. Safe targeted
+                  repair; skips silently if VolumeInfo is already a valid mapping.
+                flip_schema_version: >-
+                  Toggle cab_schema_version in syscab (0=legacy, 1+=mount-aware).
+                  Controls Flynn operating mode. Normally not needed -- only use
+                  during schema migrations or to recover a stuck Flynn.
+              fields:
+                target_cabinet: >-
+                  Cabinet entity to operate on. Leave blank for inspect, hammer,
+                  init, restore, reset, and repair ops = operates on all ring-0
+                  cabinets (inspect) or requires a target (others). mount_status
+                  and reset_all ignore this field.
+                cab_type: >-
+                  Required for init (and hammer with confirm_init). Sets the
+                  cabinet type written into VolumeInfo. Common values: 'AI Data
+                  Storage Cabinet', 'AI Household Cabinet', 'AI Family Cabinet',
+                  'AI User Cabinet', 'Chat History Cabinet'. Default = factory
+                  default type.
+                confirm_action: >-
+                  Required when cab state is 'unknown' (no recorder history --
+                  could be virgin or wiped-initialized). Explicit confirmation
+                  before init stamps. Not needed when state is 'init' (unambiguously
+                  virgin) or 'online_unmounted'.
+                confirm_init: >-
+                  Hammer only. If true, stamps a fresh VolumeInfo immediately
+                  after wiping the cabinet. Equivalent to hammer + init in one
+                  call. Set cab_type accordingly.
+                hammer_ok: Required for hammer mode. Explicit safety gate.
+                confirm: Required for reset_all. Explicit safety gate.
+                restart_ha: "reset_all: restart Home Assistant when the wipe finishes (default true for scope all, false for scope core). false leaves it running."
+
+        # ── Cert-gate -- cabinet_lifecycle_control. Covers every
+        # moderate-to-nuclear write op
+        # (restore, repair_volumeinfo, reset, hammer, init, repair_mount,
+        # repair_dismount, flip_schema_version, reset_all).
+        # inspect/mount_status/help stay ungated (read-only). A denial sets
+        # result; the result-is-not-defined gate below keeps every op from
+        # running. ──
+      - if:
+          - condition: template
+            value_template: "{{- op not in ['help', 'inspect', 'mount_status'] -}}"
+        then:
+        - action: script.zen_dojotools_identity
+          response_variable: _ca_id_raw
+          continue_on_error: true
+          data:
+            mode: resolve_caller_identity
+            required_cert: zenos.system.cabinet_lifecycle_control
+            required_cert_level: 1
+            target_entity: "{{ target_cabinet | default('') }}"
+            caller_token: "{{ caller_token }}"
+        - variables:
+            _ca_id_fields: >-
+              {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+              {%- set _raw = OS.resolve_identity_fields(_ca_id_raw) -%}
+              {{- (_raw | from_json) if _raw is string else _raw -}}
+            _ca_cert_policy: "{{ _ca_id_fields.policy_status }}"
+            _ca_cert_authorized: "{{ _ca_id_fields.authorized }}"
+            _ca_cert_level: "{{ _ca_id_fields.cert_level }}"
+            _ca_cert_block_reason: "{{ _ca_id_fields.block_reason }}"
+        - if: "{{ _ca_cert_policy != 'allowed' or not _ca_cert_authorized }}"
+          then:
+            - variables:
+                _ca_cd_raw: >-
+                  {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+                  {{ OS.cert_denial(_ca_cert_policy, _ca_cert_authorized, _ca_cert_level, 'zenos.system.cabinet_lifecycle_control', 1, op, _ca_cert_block_reason) -}}
+            - variables:
+                result: >-
+                  {{ ((_ca_cd_raw | from_json) if _ca_cd_raw is string else _ca_cd_raw) | combine({'tool': 'zen_admintools_cabinetadmin', 'caller_token': caller_token}) }}
+
+      - choose:
+        - conditions:
+          - condition: template
+            value_template: "{{- op == 'hammer' and not (hammer_ok | default(false) | bool) -}}"
+          sequence:
+          - variables:
+              result:
+                status: error
+                message: 'Hammer mode requires hammer_ok: true'
+                caller_token: "{{- caller_token -}}"
+
+        # ── Mandatory live-ack -- hammer and reset (both wipe every drawer).
+        # On top of the cert above (and hammer_ok for hammer) -- no waiver, no
+        # scope override, asks every single call. Same posture as locks'
+        # exterior-unlock / security_manager's disarm gate. The console override
+        # (thrown only by hand) stands in for the human, in request_live_ack. ──
+        - conditions:
+          - condition: template
+            value_template: "{{- op in ['hammer', 'reset'] -}}"
+          sequence:
+          - action: script.zen_dojotools_identity
+            response_variable: _hammer_ack_raw
+            continue_on_error: true
+            data:
+              mode: request_live_ack
+              ack_message: >-
+                {% if op == 'hammer' -%}
+                Hammer request: {{ target_cabinet | default('all ring-0 cabinets', true) }}.
+                This wipes all drawers and marks the cabinet destroyed
+                (_hammered marker). {{ 'Will also stamp a fresh VolumeInfo immediately after (confirm_init).' if confirm_init | default(false) | bool else '' }}
+                No undo. Approve this hammer?
+                {%- else -%}
+                Reset request: {{ target_cabinet | default('all ring-0 cabinets', true) }}.
+                This wipes every drawer on the cabinet. No undo. Approve this reset?
+                {%- endif %} (Asked on every call.)
+              caller_token: "{{ caller_token }}"
+          - variables:
+              _hammer_ack_approved: "{{ _hammer_ack_raw.get('approved', false) if _hammer_ack_raw is mapping else false }}"
+              _hammer_ack_reason: "{{ _hammer_ack_raw.get('reason', 'dispatch_failed') if _hammer_ack_raw is mapping else 'dispatch_failed' }}"
+          - if: "{{ not _hammer_ack_approved }}"
+            then:
+            - variables:
+                result:
+                  status: denied
+                  op: "{{ op }}"
+                  reason: "{{ _hammer_ack_reason }}"
+                  message: "{{ op | capitalize }} requires a fresh live household-admin ack every time -- not granted."
+                  caller_token: "{{ caller_token }}"
+      # Every guard above (help, tool_manifest, cert denial, hammer_ok,
+      # hammer/reset live ack) answers by setting result. Nothing below runs once
+      # result is set; the single exit at the end returns it.
+      - if: "{{ result is not defined }}"
+        then:
+          - variables:
+              inspect_acc: {}
+              result: {}
+              _repair_results: {}
+              _init_halt: false
+          - repeat:
+              for_each: "{{- effective_targets -}}"
+              sequence:
+              - variables:
+                  cab: "{{- repeat.item -}}"
+                  vars: "{{ state_attr(cab,'variables') | default({}, true) }}"
+                  drawers: "{{- vars.keys() | list -}}"
+              - choose:
+                - conditions:
+                  - condition: template
+                    value_template: "{{- op == 'inspect' -}}"
+                  sequence:
+                  - variables:
+                      _scroll_keys: >-
+                        {%- set ns = namespace(s=[]) -%}
+                        {%- for key, drawer in vars.items() if key != '_label_index' -%}
+                          {%- set entry = drawer if drawer is mapping else {} -%}
+                          {%- set mt = entry.get('meta', {}) -%}
+                          {%- set mt = mt if mt is mapping else (mt | from_json if mt is string else {}) -%}
+                          {%- if mt.get('ro', false) -%}
+                            {%- set ns.s = ns.s + [key] -%}
+                          {%- endif -%}
+                        {%- endfor -%}
+                        {{- ns.s -}}
+                  - variables:
+                      inspect_acc: >-
+                        {{- inspect_acc | combine({
+                          cab: {
+                            'state': states(cab),
+                            'drawers': drawers | reject('in', _scroll_keys) | list,
+                            'scroll': _scroll_keys
+                          }
+                        }) -}}
+                - conditions:
+                  - condition: template
+                    value_template: "{{- op == 'restore' -}}"
+                  sequence:
+                  - if:
+                    - condition: template
+                      value_template: "{{- vars == {} -}}"
+                    then:
+                    - action: script.zen_admintools_cabinet_writer
+                      data:
+                        mode: set
+                        volume_entity: "{{- cab -}}"
+                        key: _restored_marker
+                        value:
+                          value: restored
+                          timestamp: "{{- now().isoformat() -}}"
+                        caller: zen_admintools_cabinetadmin
+                        reason: "cabinetadmin {{ op | default('', true) }}"
+                - conditions:
+                  - condition: template
+                    value_template: "{{- op == 'repair_volumeinfo' -}}"
+                  sequence:
+                  - variables:
+                      _vi_raw: "{{ vars.get('AI_Cabinet_VolumeInfo', {}) }}"
+                      _vi_str: "{{ _vi_raw.get('value', '') if _vi_raw is mapping else '' }}"
+                      _vi_is_string: "{{ _vi_str is string and _vi_str | trim not in ['', '{}', 'null'] }}"
+                  - if:
+                    - condition: template
+                      value_template: "{{ not _vi_is_string }}"
+                    then:
+                    - if:
+                      - condition: template
+                        value_template: "{{ 'AI_Cabinet_VolumeInfo' not in vars and states(cab) == 'init' }}"
+                      then:
+                      # No VolumeInfo + init state → stamp a fresh header directly, no rearm needed
+                      - action: script.zen_admintools_cabinetadmin_factory
+                        data:
+                          confirm_action: true
+                          cabinet_entity: "{{- cab -}}"
+                          cabinet_type: "{{- cab_type | default('') -}}"
+                        response_variable: _stamp_result
+                      - variables:
+                          _repair_note: stamped -- no VolumeInfo present, fresh header written
+                      else:
+                      # A doubly-nested {value: {value: {...real...}}} drawer lands
+                      # here too (outer 'value' is a mapping, so _vi_is_string is
+                      # false). Detect it by checking the outer value's ONLY key is
+                      # 'value' itself (real VolumeInfo always carries id/flags/acls/
+                      # etc alongside it) and unwrap one level instead of skipping.
+                      - if:
+                        - condition: template
+                          value_template: >-
+                            {{ _vi_str is mapping and _vi_str.get('value') is mapping
+                               and (_vi_str.keys() | reject('in', ['value']) | list | count) == 0 }}
+                        then:
+                        - action: script.zen_admintools_cabinet_writer
+                          data:
+                            mode: set
+                            volume_entity: "{{- cab -}}"
+                            key: AI_Cabinet_VolumeInfo
+                            value: "{{ _vi_str.value }}"
+                            caller: zen_admintools_cabinetadmin
+                            reason: "cabinetadmin {{ op | default('', true) }}"
+                        - variables:
+                            _repair_note: repaired -- unwrapped doubly-nested VolumeInfo
+                        else:
+                        - variables:
+                            _repair_note: "{{ 'skipped -- VolumeInfo already a mapping' if (_vi_raw is mapping and _vi_raw.get('value') is mapping) else 'skipped -- no VolumeInfo found (cab not in init state -- use hammer to fully reset)' }}"
+                  - if:
+                    - condition: template
+                      value_template: "{{ _vi_is_string }}"
+                    then:
+                    - variables:
+                        _vi_parsed: "{{ _vi_str | from_json(none) }}"
+                    - if:
+                      - condition: template
+                        value_template: "{{ _vi_parsed is none }}"
+                      then:
+                      - variables:
+                          _repair_note: "skipped -- VolumeInfo string could not be parsed as JSON"
+                    - if:
+                      - condition: template
+                        value_template: "{{ _vi_parsed is mapping }}"
+                      then:
+                      - variables:
+                          _vi_repaired: "{{ _vi_parsed | combine({'validation': 'ALLYOURBASEAREBELONGTOUS'}) }}"
+                      - action: script.zen_admintools_cabinet_writer
+                        data:
+                          mode: set
+                          volume_entity: "{{- cab -}}"
+                          key: AI_Cabinet_VolumeInfo
+                          value: "{{ _vi_repaired }}"
+                          caller: zen_admintools_cabinetadmin
+                          reason: "cabinetadmin {{ op | default('', true) }}"
+                      - variables:
+                          _repair_note: repaired
+                  - variables:
+                      _repair_results: "{{ _repair_results | combine({cab: (_repair_note | default('skipped -- no branch matched'))}) }}"
+                - conditions:
+                  - condition: template
+                    value_template: "{{- op == 'reset' -}}"
+                  sequence:
+                  - action: script.zen_admintools_cabinet_writer
+                    data:
+                      mode: clear
+                      volume_entity: "{{- cab -}}"
+                      confirm: true
+                      caller: zen_admintools_cabinetadmin
+                      reason: "cabinetadmin {{ op | default('', true) }}"
+                - conditions:
+                  - condition: template
+                    value_template: "{{- op == 'hammer' -}}"
+                  sequence:
+                  - action: script.zen_admintools_cabinet_writer
+                    data:
+                      mode: clear
+                      volume_entity: "{{- cab -}}"
+                      confirm: true
+                      caller: zen_admintools_cabinetadmin
+                      reason: "cabinetadmin {{ op | default('', true) }}"
+                  - action: script.zen_admintools_cabinet_writer
+                    data:
+                      mode: set
+                      volume_entity: "{{- cab -}}"
+                      key: _hammered
+                      value:
+                        value: destroyed
+                        timestamp: "{{- now().isoformat() -}}"
+                      caller: zen_admintools_cabinetadmin
+                      reason: "cabinetadmin {{ op | default('', true) }}"
+                  - if: "{{- confirm_init | default(false) | bool -}}"
+                    then:
+                    - action: script.zen_admintools_cabinetadmin_factory
+                      data:
+                        confirm_action: true
+                        cabinet_entity: "{{- cab -}}"
+                        cabinet_type: "{{- cab_type | default('') -}}"
+                      response_variable: _hammer_init_result
+                    - variables:
+                        _hammer_init_result: "{{- _hammer_init_result.get('result', _hammer_init_result) if _hammer_init_result is mapping else _hammer_init_result -}}"
+                    - variables:
+                        _hammer_init_guid: "{{- _hammer_init_result.get('guid', '') if _hammer_init_result is mapping else '' -}}"
+                - conditions:
+                  - condition: template
+                    value_template: "{{- op == 'init' and not (_init_halt | default(false)) -}}"
+                  sequence:
+                  # ── Boot guard -- refuse if cab not yet restored from recorder ──
+                  # unavailable = recorder hasn't restored yet, state is indeterminate.
+                  # unknown = no recorder history at all = truly virgin. Allow.
+                  - if:
+                    - condition: template
+                      value_template: "{{- states(cab) == 'unavailable' -}}"
+                    then:
+                    - variables:
+                        result:
+                          status: refused
+                          mode: init
+                          target: "{{- cab -}}"
+                          action_taken: none
+                          reason: cab_unavailable
+                    - variables:
+                        _init_halt: true
+                  # ── Unknown guard -- require confirm_action when state is unknown ─
+                  # unknown = no recorder history. Could be truly virgin OR a wiped
+                  # initialized cab. Cannot distinguish without explicit confirmation.
+                  # init state = triggered + no VolumeInfo = unambiguously virgin → skip.
+                  - if:
+                    - condition: template
+                      value_template: "{{- states(cab) == 'unknown' and not (confirm_action | default(false)) -}}"
+                    then:
+                    - variables:
+                        result:
+                          status: refused
+                          mode: init
+                          target: "{{- cab -}}"
+                          action_taken: none
+                          reason: confirm_required
+                          message: >-
+                            Cabinet state is unknown (no recorder history). Cannot confirm
+                            virgin status. Set confirm_action: true to proceed.
+                    - variables:
+                        _init_halt: true
+                  # ── Classifier + Route only run if neither guard above halted
+                  # this cabinet -- a flat sibling `_init_halt: true` set does NOT
+                  # stop the rest of this sequence from executing (HA only checks
+                  # a choose branch's own condition once, at entry), so this guard
+                  # is load-bearing, not decorative. ──
+                  - if: "{{- not (_init_halt | default(false)) -}}"
+                    then:
+                    # ── Classifier ─────────────────────────────────────────────
+                    - variables:
+                        #_vars: >-
+                        #  {%- set v = state_attr(cab, 'variables') | default(none, true) -%}
+                        #  {{ v if v is mapping else {} }}
+                        _vars: >-
+                          {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+                          {{- CABS.cabinet_variables(cab) | from_json() -}}
+                        has_volumeinfo: "{{- 'AI_Cabinet_VolumeInfo' in _vars -}}"
+                        has_label_index: "{{- '_label_index' in _vars -}}"
+                        has_context:     "{{- '_context' in _vars -}}"
+                        non_system_drawers: >-
+                          {%- set sys = ['AI_Cabinet_VolumeInfo','_label_index','_context', '_restored_marker','_hammered'] -%}
+                          {{- _vars.keys() | reject('in', sys) | reject('match', '^_') | list -}}
+                        #_vi_raw: "{{ _vars.get('AI_Cabinet_VolumeInfo', {}) }}"
+                        #_vi_val: >-
+                        #  {%- set r = _vi_raw.get('value', {}) if _vi_raw is mapping else {} -%}
+                        #  {{ r if r is mapping else (r | from_json if r is string else {}) }}
+                        _vi_val: >-
+                          {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+                          {{- CABS.cabinet_drawer_value(cab, 'AI_Cabinet_VolumeInfo', {}) | from_json() -}}
+
+                        cabinet_guid: "{{- _vi_val.get('id', '') | string | trim -}}"
+                        cabinet_state_class: >-
+                          {%- if not has_volumeinfo and not has_label_index and not has_context
+                                 and (non_system_drawers | length == 0)
+                                 and (cabinet_guid == '') -%}
+                            virgin
+                          {%- elif has_volumeinfo and cabinet_guid != '' -%}
+                            good
+                          {%- else -%}
+                            potentially_bad
+                          {%- endif -%}
+                    # ── Route ────────────────────────────────────────────────────
+                    - choose:
+                      - conditions: "{{- cabinet_state_class == 'virgin' -}}"
+                        sequence:
+                        - action: script.zen_admintools_cabinetadmin_factory
+                          data:
+                            confirm_action: true
+                            cabinet_entity: "{{- cab -}}"
+                            cabinet_type: "{{- cab_type | default('') -}}"
+                          response_variable: _stamp_result
+                        - variables:
+                            result:
+                              status: success
+                              mode: init
+                              target: "{{- cab -}}"
+                              classification: virgin
+                              action_taken: stamped
+                              reason: initialized
+                              stamp_result: "{{- _stamp_result -}}"
+                        # Fire a completion event so sensor.zen_cabinet_health
+                        # sees a freshly stamped cabinet instead of sitting on a
+                        # stale snapshot (e.g. after Gate 2.1 initializes cabinets
+                        # on a fresh deploy). Reuses the same event reset_all
+                        # already fires, rather than inventing a new one.
+                        - event: zen_resolver_refresh
+                        # ROBOT DONUT FIX: the immediate fire above can
+                        # race the label registry -- cabinet_health recomputes before
+                        # label_entities() reflects the tag this same init call just
+                        # applied, storing a wrong 'absent' reading with a timestamp
+                        # that looks fresh. This delayed second fire is NOT a state
+                        # trigger and does NOT read states(entity_id) at any point --
+                        # it's driven purely by "our own write finished a few seconds
+                        # ago," giving the registry time to settle before the retry.
+                        - delay:
+                            seconds: 5
+                        - event: zen_resolver_refresh
+                      - conditions: "{{- cabinet_state_class == 'good' -}}"
+                        sequence:
+                        - variables:
+                            result:
+                              status: refused
+                              mode: init
+                              target: "{{- cab -}}"
+                              classification: good
+                              action_taken: none
+                              reason: already_initialized
+                        - variables:
+                            _init_halt: true
+                      default:
+                      # ── REARM GATE (potentially_bad only) ──────────────────────
+                      # Virgin and good cabs proceed automatically. Only potentially_bad
+                      # requires manual confirmation -- residue present, human decides:
+                      # hammer or repair. Must rearm input_boolean.zenos_cab_init_rearm.
+                      # if/else (not two sequential ifs) -- rearm_required must be
+                      # the FINAL result when rearm is off, never overwritten by the
+                      # repair_required path below it.
+                      - if:
+                        - condition: template
+                          value_template: "{{- not is_state('input_boolean.zenos_cab_init_rearm', 'on') -}}"
+                        then:
+                        - variables:
+                            result:
+                              status: refused
+                              mode: init
+                              target: "{{- cab -}}"
+                              classification: potentially_bad
+                              action_taken: none
+                              reason: rearm_required
+                        - variables:
+                            _init_halt: true
+                        else:
+                        - action: input_boolean.turn_off
+                          target:
+                            entity_id: input_boolean.zenos_cab_init_rearm
+                        - variables:
+                            result:
+                              status: refused
+                              mode: init
+                              target: "{{- cab -}}"
+                              classification: "{{- cabinet_state_class -}}"
+                              action_taken: none
+                              reason: repair_required
+                        - variables:
+                            _init_halt: true
+                # ── repair_mount -- force meta.mounted: true (bypass state guards) ──
+                - conditions:
+                  - condition: template
+                    value_template: "{{- op == 'repair_mount' -}}"
+                  sequence:
+                  - action: script.zen_admintools_cabinet_writer
+                    data:
+                      mode: set
+                      volume_entity: "{{- cab -}}"
+                      key: meta
+                      value: "{{ {'mounted': true} }}"
+                      caller: zen_admintools_cabinetadmin
+                      reason: "cabinetadmin {{ op | default('', true) }}"
+                  - wait_template: "{{- states(cab) == 'online_mounted' -}}"
+                    timeout: '00:00:05'
+                    continue_on_timeout: true
+                  - event: zen_event
+                    event_data:
+                      event:
+                        kind: cabinet_mounted
+                        component: "{{- cab -}}"
+                        severity: info
+                        summary: "CabinetAdmin repair_mount: '{{ cab }}' forced to mounted (verified: {{ states(cab) == 'online_mounted' }})."
+                  - event: zen_event
+                    event_data:
+                      event:
+                        kind: identity_manifest_rebuild
+                        component: zen_admintools_cabinetadmin
+                        severity: info
+                        summary: Manifest rebuild triggered by repair_mount.
+                # ── repair_dismount -- force meta.mounted: false (bypass state guards) ─
+                - conditions:
+                  - condition: template
+                    value_template: "{{- op == 'repair_dismount' -}}"
+                  sequence:
+                  - action: script.zen_admintools_cabinet_writer
+                    data:
+                      mode: set
+                      volume_entity: "{{- cab -}}"
+                      key: meta
+                      value: "{{ {'mounted': false} }}"
+                      caller: zen_admintools_cabinetadmin
+                      reason: "cabinetadmin {{ op | default('', true) }}"
+                  - wait_template: "{{- states(cab) in ['online_unmounted', 'dismounted'] -}}"
+                    timeout: '00:00:05'
+                    continue_on_timeout: true
+                  - event: zen_event
+                    event_data:
+                      event:
+                        kind: cabinet_dismounted
+                        component: "{{- cab -}}"
+                        severity: info
+                        summary: "CabinetAdmin repair_dismount: '{{ cab }}' forced to dismounted (verified: {{ states(cab) in ['online_unmounted', 'dismounted'] }})."
+                  - event: zen_event
+                    event_data:
+                      event:
+                        kind: identity_manifest_rebuild
+                        component: zen_admintools_cabinetadmin
+                        severity: info
+                        summary: Manifest rebuild triggered by repair_dismount.
+          # ── inspect -- emit accumulated result after loop ─────────────────────────
+          - if:
+            - condition: template
+              value_template: "{{- op == 'inspect' -}}"
+            then:
+            - variables:
+                result: "{{ inspect_acc | combine({'caller_token': caller_token | default('')}) if inspect_acc is mapping else inspect_acc }}"
+          # ── hammer -- return result with optional init_guid ────────────────────────
+          - if:
+            - condition: template
+              value_template: "{{- op == 'hammer' -}}"
+            then:
+            - variables:
+                result: >
+                  {{-
+                    {
+                      'status': 'ok',
+                      'op': 'hammer',
+                      'target': cab,
+                      'init_guid': _hammer_init_guid | default(''),
+                      'auto_init': confirm_init | default(false) | bool,
+                      'caller_token': caller_token | default('')
+                    }
+                  -}}
+            # Completion event so sensor.zen_cabinet_health sees the cabinet's
+            # content just changed. Same as init.
+            - event: zen_resolver_refresh
+            # ROBOT DONUT FIX: delayed retry, same reasoning as init's --
+            # not a state trigger, doesn't read states(entity_id), purely "our own
+            # write finished a few seconds ago."
+            - delay:
+                seconds: 5
+            - event: zen_resolver_refresh
+          # ── init -- return result after classification and stamp (result already
+          # set inside the loop above, either by a success path or an early
+          # _init_halt refusal) ──────────────────────────────────────────────────
+          # ── mount_status -- read mount state across all zen_cabinet entities ───────
+          - if:
+            - condition: template
+              value_template: "{{- op == 'mount_status' -}}"
+            then:
+            - variables:
+                _all_cabs: >-
+                  {{- label_entities('Zen Cabinet' | slugify) | list -}}
+            - variables:
+                # cabinet_drawer() returns the RAW drawer ({value: {...}, timestamp: ...}),
+                # so 'mounted' must be read from .value, not the top-level wrapper.
+                # cabinet_drawer_value() unwraps 'value' automatically -- same
+                # macro this file's other reads already use elsewhere.
+                result: >-
+                  {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+                  {%- set ns = namespace(m={}) -%}
+                  {%- for eid in _all_cabs -%}
+                    {%- set _mt = CABS.cabinet_drawer_value(eid, 'meta', {}) | from_json(none) -%}
+                    {%- set _mt = _mt if _mt is mapping else {} -%}
+                    {%- set ns.m = ns.m | combine({eid: {'state': states(eid), 'mounted': _mt.get('mounted', false)}}) -%}
+                  {%- endfor -%}
+                  {{ ns.m | combine({'caller_token': caller_token}) }}
+          # ── flip_schema_version -- toggle cab_schema_version in syscab ────────────
+          - if:
+            - condition: template
+              value_template: "{{- op == 'flip_schema_version' -}}"
+            then:
+            - variables:
+                #_syscab_vars: "{{ state_attr('sensor.zenos_system_cabinet', 'variables') | default({}, true) }}"
+                #_syscab_mapped: "{{- _syscab_vars if _syscab_vars is mapping else {} -}}"
+                #_csve: "{{ _syscab_mapped.get('cab_schema_version', {}) }}"
+                #_csve_mapped: "{{- _csve if _csve is mapping else {} -}}"
+                #_current_v: "{{- _csve_mapped.get('value', 0) | int(0) -}}"
+                # The drawer holds {value: N}; int() of that mapping was always 0,
+                # so every auto-flip wrote 1 and never went back to 0.
+                _current_v: >
+                  {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+                  {%- set _v = CABS.cabinet_drawer_value(states('sensor.zen_system_cabinet_resolved'), 'cab_schema_version', {}) | from_json({}) -%}
+                  {{- ((_v.get('value', 0) if _v is mapping else _v) | int(0)) -}}
+                _new_v: "{{- schema_version | default(none) | int(-1) if schema_version | default(none) is not none else (1 if _current_v == 0 else 0) -}}"
+            - action: script.zen_admintools_cabinet_writer
+              data:
+                mode: set
+                volume_entity: "{{ states('sensor.zen_system_cabinet_resolved') }}"
+                key: cab_schema_version
+                value: "{{ {'value': _new_v} }}"
+                caller: zen_admintools_cabinetadmin
+                reason: "cabinetadmin {{ op | default('', true) }}"
+            - variables:
+                result:
+                  status: success
+                  message: "cab_schema_version {{ _current_v }} → {{ _new_v }} in syscab. Flynn now runs in {{ 'mount-aware' if _new_v >= 1 else 'legacy' }} mode."
+                  previous_value: "{{- _current_v -}}"
+                  new_value: "{{- _new_v -}}"
+                  caller_token: "{{- caller_token -}}"
+            # Completion event, same as init/hammer. schema-version flips are
+            # exactly the kind of state change zen_cabinet_health's mount-aware
+            # logic needs to see fresh.
+            - event: zen_resolver_refresh
+            # ROBOT DONUT FIX: delayed retry, same reasoning as
+            # init/hammer's -- not a state trigger, doesn't read states(entity_id).
+            - delay:
+                seconds: 5
+            - event: zen_resolver_refresh
+          # ── reset_all -- nuclear cabinet wipe + reseed + Flynn bootstrap ──────────
+          - if:
+            - condition: template
+              value_template: "{{- op == 'reset_all' -}}"
+            then:
+            # Scope (4.9.0): all (default) is every cabinet a fresh install would
+            # not have: the ring-0 list, every slot in the health map (vault and
+            # expansions included) and every zen_cabinet-labelled cabinet, then
+            # every zen_ label. core is the old ring-0 list only, labels kept.
+            # dry_run lists what would go and writes nothing.
+            - variables:
+                _ra_scope: >-
+                  {%- set s = scope | default('all', true) | string | lower | trim -%}
+                  {{- s if s in ['all', 'core'] else 'all' -}}
+                _ra_dry: "{{- dry_run | default(false) | bool -}}"
+                _ra_label_ok: true
+                _ra_ack_ok: false
+                _ra_failed: []
+            - variables:
+                _ra_all: >-
+                  {%- import 'zenos_ai/zenos_health.jinja' as HEALTH -%}
+                  {%- set _core = canon_ring0_cabinets | list -%}
+                  {%- if _ra_scope == 'core' -%}
+                    {{- _core -}}
+                  {%- else -%}
+                    {%- set _slots = (HEALTH.slot_to_default_entity() | from_json({})).values() | list -%}
+                    {{- (_core + _slots + (label_entities('zen_cabinet') | list)) | unique | list -}}
+                  {%- endif -%}
+            - variables:
+                _ra_restart: "{{- ((restart_ha if (restart_ha is defined and restart_ha is not none) else true) | bool(true)) if _ra_scope == 'all' else ((restart_ha if (restart_ha is defined and restart_ha is not none) else false) | bool(false)) -}}"
+                _ra_labels: "{{- (labels() | select('match', '^zen_') | list) if _ra_scope == 'all' else [] -}}"
+                # Only a cabinet that holds something is wiped; an empty one is
+                # reported as skipped.
+                _ra_targets: >-
+                  {%- set ns = namespace(t=[]) -%}
+                  {%- for e in _ra_all -%}
+                    {%- if state_attr(e, 'variables') is not none -%}{%- set ns.t = ns.t + [e] -%}{%- endif -%}
+                  {%- endfor -%}
+                  {{- ns.t -}}
+                _ra_skipped: >-
+                  {%- set ns = namespace(t=[]) -%}
+                  {%- for e in _ra_all -%}
+                    {%- if state_attr(e, 'variables') is none -%}{%- set ns.t = ns.t + [e] -%}{%- endif -%}
+                  {%- endfor -%}
+                  {{- ns.t -}}
+            - if: "{{ _ra_dry }}"
+              then:
+              - variables:
+                  result:
+                    status: dry_run
+                    op: reset_all
+                    scope: "{{ _ra_scope }}"
+                    targets: "{{ _ra_targets }}"
+                    target_count: "{{ _ra_targets | count }}"
+                    skipped_empty: "{{ _ra_skipped }}"
+                    labels: "{{ _ra_labels }}"
+                    label_count: "{{ _ra_labels | count }}"
+                    will_restart: "{{ _ra_restart }}"
+                    message: "Plan only; nothing written. Run with confirm: true (and no dry_run) to wipe{{ ' and restart Home Assistant' if _ra_restart else '' }}."
+                    caller_token: "{{- caller_token -}}"
+            - if: "{{ not _ra_dry and not (confirm | default(false) | bool) }}"
+              then:
+              - variables:
+                  result:
+                    status: error
+                    message: >-
+                      reset_all refused: confirm: true required. scope all wipes every
+                      cabinet (vault and expansions included) and every zen_ label;
+                      scope core wipes the ring-0 cabinets only. Flynn rebuilds. No
+                      undo. Run dry_run: true first to see the list.
+                    caller_token: "{{- caller_token -}}"
+            # scope all also deletes labels: the label delete cert at level 2,
+            # on top of the cabinet cert above.
+            - if: "{{ not _ra_dry and (confirm | default(false) | bool) and _ra_scope == 'all' }}"
+              then:
+              - action: script.zen_dojotools_identity
+                response_variable: _ra_lid_raw
+                continue_on_error: true
+                data:
+                  mode: resolve_caller_identity
+                  required_cert: zenos.registry.label_lifecycle_control
+                  required_cert_level: 2
+                  caller_token: "{{ caller_token }}"
+              - variables:
+                  _ra_lid: >-
+                    {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+                    {%- set _raw = OS.resolve_identity_fields(_ra_lid_raw) -%}
+                    {{- (_raw | from_json) if _raw is string else _raw -}}
+              - if: "{{ _ra_lid.policy_status != 'allowed' or not _ra_lid.authorized }}"
+                then:
+                - variables:
+                    _ra_label_ok: false
+                    _ra_lcd_raw: >-
+                      {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+                      {{ OS.cert_denial(_ra_lid.policy_status, _ra_lid.authorized, _ra_lid.cert_level, 'zenos.registry.label_lifecycle_control', 2, op, _ra_lid.block_reason) -}}
+                - variables:
+                    result: >-
+                      {{ ((_ra_lcd_raw | from_json) if _ra_lcd_raw is string else _ra_lcd_raw) | combine({'tool': 'zen_admintools_cabinetadmin', 'caller_token': caller_token}) }}
+            # Mandatory live ack: on top of confirm and the certs, asks every
+            # single call (the console override stands in for the human, in
+            # request_live_ack). Gated on its own variables, not on result: this
+            # block runs inside the main loop's guard, where result is already {}.
+            - if: "{{ not _ra_dry and (confirm | default(false) | bool) and _ra_label_ok }}"
+              then:
+              - action: script.zen_dojotools_identity
+                response_variable: _resetall_ack_raw
+                continue_on_error: true
+                data:
+                  mode: request_live_ack
+                  ack_message: >-
+                    {{ ('reset_all request: wipes EVERY cabinet (' ~ (_ra_targets | count) ~ ', vault and expansions included) and deletes every zen_ label ('
+                        ~ (_ra_labels | count) ~ '). Flynn rebuilds from scratch. No undo.' ~ (' Home Assistant then RESTARTS.' if _ra_restart else ''))
+                       if _ra_scope == 'all' else
+                       ('reset_all request (core): wipes the ' ~ (_ra_targets | count) ~ ' ring-0 cabinets; vault, expansions and labels are kept. Flynn rebuilds. No undo.' ~ (' Home Assistant then RESTARTS.' if _ra_restart else '')) }}
+                    Approve this reset_all? (Asked on every call.)
+                  caller_token: "{{ caller_token }}"
+              - variables:
+                  _ra_ack_ok: "{{ _resetall_ack_raw.get('approved', false) if _resetall_ack_raw is mapping else false }}"
+                  _resetall_ack_reason: "{{ _resetall_ack_raw.get('reason', 'dispatch_failed') if _resetall_ack_raw is mapping else 'dispatch_failed' }}"
+              - if: "{{ not _ra_ack_ok }}"
+                then:
+                - variables:
+                    result:
+                      status: denied
+                      op: reset_all
+                      reason: "{{ _resetall_ack_reason }}"
+                      message: "reset_all requires a fresh live household-admin ack every time: not granted."
+                      caller_token: "{{ caller_token }}"
+            - if: "{{ _ra_ack_ok | bool }}"
+              then:
+              # Step 1: wipe the cabinets. A clear the writer refuses is
+              # reported, not hidden.
+              - repeat:
+                  for_each: "{{- _ra_targets -}}"
+                  sequence:
+                  - action: script.zen_admintools_cabinet_writer
+                    response_variable: _ra_clear
+                    continue_on_error: true
+                    data:
+                      mode: clear
+                      volume_entity: "{{- repeat.item -}}"
+                      confirm: true
+                      caller: zen_admintools_cabinetadmin
+                      reason: "cabinetadmin reset_all {{ _ra_scope }}"
+                  - if: "{{ not (_ra_clear is mapping and _ra_clear.get('status') == 'success') }}"
+                    then:
+                    - variables:
+                        _ra_failed: "{{ _ra_failed + [{'cabinet': repeat.item, 'answer': ((_ra_clear.get('message') or _ra_clear.get('status')) if _ra_clear is mapping else 'no answer')}] }}"
+              # Step 2 (scope all): untag every entity from every zen_ label,
+              # then delete the labels (same passes as reset_labels).
+              - repeat:
+                  for_each: "{{- _ra_labels -}}"
+                  sequence:
+                  - if: "{{ label_entities(repeat.item) | list | count > 0 }}"
+                    then:
+                    - action: homeassistant.remove_label_from_entity
+                      continue_on_error: true
+                      data:
+                        label_id: "{{- repeat.item -}}"
+                        entity_id: "{{- label_entities(repeat.item) | list -}}"
+              - repeat:
+                  for_each: "{{- _ra_labels -}}"
+                  sequence:
+                  - action: homeassistant.delete_label
+                    continue_on_error: true
+                    data:
+                      label_id: "{{- repeat.item -}}"
+              # Step 3: kick resolvers; Flynn's sentinel fires from the health
+              # sensors. reset_template is deliberately not called here: residue
+              # in a virgin cabinet makes the classifier call it potentially_bad
+              # and blocks Gate 2.1's auto-init. Flynn's Gate 3 seeds the templates
+              # itself, so a wiped system takes the same path as a fresh install.
+              - event: zen_resolver_refresh
+              # Step 4: restart, so the running system comes up from its emptied cabinets (a true cold boot).
+              # Only after the config check passes: a restart that would not come back is worse than none.
+              - if: "{{ _ra_restart | bool(false) }}"
+                then:
+                - action: script.zen_sutra_ha_api
+                  continue_on_error: true
+                  response_variable: _ra_cc
+                  data:
+                    action_type: check_config
+              - variables:
+                  _ra_restart_go: "{{ (_ra_restart | bool(false)) and _ra_cc is defined and _ra_cc is mapping and _ra_cc.get('result') == 'go' }}"
+              - variables:
+                  result:
+                    status: "{{ 'partial' if _ra_failed | count > 0 else 'success' }}"
+                    op: reset_all
+                    scope: "{{ _ra_scope }}"
+                    restarting: "{{ _ra_restart_go }}"
+                    message: >-
+                      reset_all ({{ _ra_scope }}) complete. {{ (_ra_targets | count) - (_ra_failed | count) }} of
+                      {{ _ra_targets | count }} cabinet(s) wiped{{ (', ' ~ (_ra_labels | count) ~ ' zen_ label(s) deleted') if _ra_scope == 'all' else '' }}.
+                      zen_resolver_refresh fired.
+                      {% if _ra_restart_go %}Home Assistant is restarting now for a true cold boot; Flynn rebuilds the cabinets and labels on its first cycles after it is back (the agent answers onboarding_required until it is set up again).
+                      {%- elif _ra_restart | bool(false) %}The config check did not pass, so Home Assistant was NOT restarted. Fix the config and restart it before relying on the new state.
+                      {%- else %}Home Assistant was left running (restart_ha false): restart it for a true cold boot; Flynn rebuilds on its next sentinel cycle.{% endif %}
+                    wiped_count: "{{- (_ra_targets | count) - (_ra_failed | count) -}}"
+                    failed: "{{ _ra_failed }}"
+                    skipped_empty: "{{ _ra_skipped }}"
+                    labels_deleted: "{{ _ra_labels | count }}"
+                    caller_token: "{{- caller_token -}}"
+              - if: "{{ _ra_restart_go | bool(false) }}"
+                then:
+                - action: homeassistant.restart
+                  continue_on_error: true
+                  data: {}
+
+          # Generic completion event for restore/repair_volumeinfo/reset
+          # (legacy) -- none of these fire one of their own, unlike
+          # init/hammer/flip_schema_version above. Explicitly scoped to
+          # these 3 ops (rather than an implicit "nothing stopped yet" guard) --
+          # every other op now sets `result` itself above and must NOT have it
+          # clobbered here after this block's own single-exit consolidation.
+          - if: "{{ op in ['restore', 'repair_volumeinfo', 'reset'] }}"
+            then:
+            - event: zen_resolver_refresh
+            # ROBOT DONUT FIX: delayed retry, same reasoning as the other
+            # 3 sites -- not a state trigger, doesn't read states(entity_id).
+            - delay:
+                seconds: 5
+            - event: zen_resolver_refresh
+            - variables:
+                # Surface real per-cabinet outcomes and downgrade status when any
+                # were skipped, instead of a blanket success.
+                _any_skipped: >-
+                  {{ op == 'repair_volumeinfo'
+                     and (_repair_results.values() | select('search', '^skipped') | list | count) > 0 }}
+                # repair_results only for repair_volumeinfo ('omit' is not Jinja: it
+                # rendered empty and logged an undefined-variable warning every call).
+                result: >-
+                  {{- dict({'status': 'partial' if _any_skipped else 'success',
+                            'message': "AdminTools completed '" ~ op ~ "' on " ~ (effective_targets | length) ~ " cabinet(s).",
+                            'op': op,
+                            'target_count': effective_targets | length,
+                            'caller_token': caller_token},
+                           **({'repair_results': _repair_results} if op == 'repair_volumeinfo' else {})) -}}
+    # ── single true exit for the whole tool -- every op branch above sets
+    # `result` itself; this just returns whatever is currently held. ──────
+    - variables:
+        result: >-
+          {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+          {{- OS.envelope(
+            status='error' if (result is mapping and result.get('status') == 'error') else 'success',
+            mode=(mode | default('') if mode | default('') == 'tool_manifest' else op | default('')),
+            result=result,
+            tool='zen_admintools_cabinetadmin',
+            caller_token=caller_token | default('')
+          ) | from_json -}}
+    - stop: complete
+      response_variable: result

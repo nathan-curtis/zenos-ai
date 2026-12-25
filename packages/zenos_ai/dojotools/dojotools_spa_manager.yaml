@@ -1,6 +1,9 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Zen Spa
-# Version: 5.15.0
+# Version: 5.16.0
+# v5.16.0 (#1022): a quiet or just restarted controller makes the IQ readings untrusted (no dose
+#   estimate; sensor_trust answers insufficient_evidence). The generator block gives a replacement
+#   date and this cartridge's generating hours, and a low salt level names the cartridge to check.
 # v5.15.0 (#101080): MPS exposure has four explicit states and a stored record. (1) mps_exposure is never (the spa has never been dosed), recent (under 7 days since the last dose), elapsed (7 days or more) or unknown, and not_applicable on a profile that does not use MPS; the old value absent is gone (it meant both never and elapsed). Never and elapsed read trust as_measured; recent and unknown stay untrusted until a strip of the same analyte agrees. (2) days_since_mps under 7 now reads recent (it read unknown, and hours_since_mps stopped at 48). (3) mode=log takes mps_record=added (with optional mps_hours_ago to backdate) or mps_record=never and stores it as one drawer spa_mps in the household cabinet, behind the same spa write cert as the other log writes; the write is read back before it says ok, and never is refused when an application is already stored. (4) One resolver now serves summary, chemistry and decision_bind: caller hours_since_mps, then caller days_since_mps, then the stored record, then unknown; the answer carries mps_source (caller, stored or none) and mps_last_added_at. Display and Oracle read the stored record with no caller input. No chemistry rule, range, score or urgency changed.
 # v5.14.1 (#101059): the spamaster tool_manifest dependency list now matches the tools its script really calls (it listed only part of them). Added required: filecabinet. Added optional: inventory, labels, identity, inspect, history, lights, taskmaster. Manifest report only; no mode, gate, read or write behavior changed.
 # v5.14.0 (#10932, #10934): consumables provision no longer reports success it did not earn. (1) It stops on an empty bill of materials or an already provisioned catalog instead of falling through and overwriting the answer; with no model_preset it uses the stored catalog preset. (2) It writes the catalog it built: merged into the stored one (an existing entry keeps its chore and settings, a resolved product replaces a stale id, entries outside the preset stay), then reads the cabinet back and says verified only when the stored catalog equals what was written (result error when no product resolved, nothing written). (3) It passes each stored product id to Inventory, which now uses a pinned id only if the product still exists. (4) It books no stock: a new product starts at zero (Inventory provision_bom 5.18.4). (5) consumables status reads each product Grocy stock_amount, so stock held at another location than the catalog storage location is no longer reported as 0. (6) The tool manifest spa_control declaration now lists setup, the consumables writes and the log fields it actually gates; no new cert.
@@ -776,10 +779,11 @@ script:
             {%- import 'zenos_ai/zenos_manifest.jinja' as MF -%}
             {%- set _tm = MF.tool_manifest(
                 tool='zen_dojotools_spamaster',
+                timeline_hints=[{'id': 'spa', 'index_query': {'label': 'hot_tub'}}],
                 summary='Hot tub control and water chemistry. Display readouts show pH readings and means to one decimal.',
                 display_name='Spa Master',
                 tier='dojotools',
-                version='5.15.0',
+                version='5.16.0',
                 health={'configured': true, 'status': 'ok', 'notes': []},
                 required_labels=['dojotools'],
                 optional_labels=['spa', 'hot_tub_manager'],
@@ -791,6 +795,8 @@ script:
                 impact='soft',
                 mcp_exposed=true,
                 dependencies=[
+                    {'tool': 'zen_dojotools_labels', 'required': false, 'via': 'event', 'event': 'dojotool_call', 'handler': 'zen_dojotool_dispatcher',
+                     'uses': 'Over the event bus: label changes it asks for; if the handler is off or missing this does not happen.'},
                     {'tool': 'zen_sutra_filecabinet', 'required': true,
                      'uses': 'Keeps spa configuration, readings and decisions in the household cabinet (upsert, update, get); without it SpaMaster cannot save or read its state.'},
                     {'tool': 'zen_dojotools_inventory', 'required': false,
@@ -1519,6 +1525,26 @@ script:
     # report these has present false and no findings. Intervals are the household's (the preset's
     # cartridge and strip-test chores), settable as generator_cartridge_days and
     # manual_test_interval_days in the chem profile.
+    # The hours counter does not reset with a cartridge: read what it showed around the install
+    # date (today less the cartridge age) from long-term statistics. None before statistics began.
+    - variables:
+        _gen_inst: >-
+          {%- set a = states(_e_gen_age) if _e_gen_age != '' else '' -%}
+          {%- set u = (state_attr(_e_gen_age, 'unit_of_measurement') or '') | lower if _e_gen_age != '' else '' -%}
+          {{ (now() - timedelta(days=((a | float) / (24 if u in ['h', 'hr', 'hrs', 'hour', 'hours'] else (86400 if u in ['s', 'sec', 'secs'] else 1))))).isoformat()
+             if (a | is_number) and _e_gen_hours != '' else '' }}
+        _gen_stat: {}
+    - if: "{{ _gen_inst | trim != '' }}"
+      then:
+        - action: recorder.get_statistics
+          continue_on_error: true
+          response_variable: _gen_stat
+          data:
+            statistic_ids: ["{{ _e_gen_hours }}"]
+            period: day
+            types: [state]
+            start_time: "{{ (as_datetime(_gen_inst) - timedelta(days=1)).isoformat() }}"
+            end_time: "{{ (as_datetime(_gen_inst) + timedelta(days=2)).isoformat() }}"
     - variables:
         _gen: >-
           {%- import 'zenos_ai/zen_spa_chem.jinja' as SC -%}
@@ -1528,6 +1554,7 @@ script:
                'age': states(_e_gen_age) if _e_gen_age != '' else none,
                'age_unit': state_attr(_e_gen_age, 'unit_of_measurement') if _e_gen_age != '' else '',
                'hours': states(_e_gen_hours) if _e_gen_hours != '' else none,
+               'hours_at_install': (((_gen_stat or {}).get('statistics', {}).get(_e_gen_hours, []) | map(attribute='state') | select('number') | list) | first | default(none)),
                'status': states(_e_gen_status) if _e_gen_status != '' else none,
                'error': states(_e_gen_error) if _e_gen_error != '' else none,
                'test_age': states(_e_gen_test_age) if _e_gen_test_age != '' else none,
@@ -1598,10 +1625,18 @@ script:
               'note': 'Freshness is the age of the controller heartbeat as Home Assistant last received it (fresh within 5 minutes, 15 second polling). It is not an RS485 packet age: a connected relay does not prove the IQ bus is healthy, and an unchanged value is not proof it is stale.'
             }
           } }}
+        # quiet = the heartbeat is stale or unavailable; starting = just restarted; none = no
+        # heartbeat entity (nothing to judge by). ok never proves the readings are good (#1022).
+        _ctl: >-
+          {%- set i = _tele.instrumentation -%}
+          {%- set st = i.esp_uptime.get('state', 'absent') if i.esp_uptime is mapping else 'absent' -%}
+          {{ 'none' if st == 'absent' else ('quiet' if (st == 'unavailable' or i.freshness == 'stale') else ('starting' if i.freshness == 'startup_grace' else 'ok')) }}
+        _ctl_why: >-
+          {{ {'quiet': 'the spa controller has gone quiet', 'starting': 'the spa controller has just restarted'}.get(_ctl | trim, '') }}
         _tele_c: >-
           {%- set t = _tele -%}
           {%- set i = t.instrumentation -%}
-          {{ {'present': t.present, 'firmware': i.firmware,
+          {{ {'present': t.present, 'link': _ctl | trim, 'firmware': i.firmware,
               'iq2020_component_revision': (i.iq2020_component_revision | string)[:8] if i.iq2020_component_revision is not none else none,
               'uptime_days': i.esp_uptime.days | default(none), 'freshness': i.freshness,
               'controller_power_w': t.electrical.power.controller.value, 'heater_power_w': t.electrical.power.heater.value,
@@ -2370,7 +2405,7 @@ script:
               diagnostics: "{{ _su_diag }}"
               generator: "{{ _gen }}"
               profile: "{{ _profile_name }}"
-              trust: "{{ 'flagged_by_household_note' if _su_sensor_flagged else ('interference_not_trusted' if _su_mps == 'recent' else ('exposure_unknown' if _su_mps == 'unknown' else 'as_measured')) }}"
+              trust: "{{ 'flagged_by_household_note' if _su_sensor_flagged else ('interference_not_trusted' if _su_mps == 'recent' else ('exposure_unknown' if _su_mps == 'unknown' else ('controller_' ~ _ctl | trim) if _ctl | trim in ['quiet', 'starting'] else 'as_measured')) }}"
               mps_exposure: "{{ _su_mps }}"
               mps_source: "{{ _mps_x_source }}"
               mps_last_added_at: "{{ _mps_x_last }}"
@@ -2504,6 +2539,7 @@ script:
       - variables:
           _db_out: "{{ _db_chem_reasons | select('match', '.*_(low|high|out_of_range)$') | list }}"
           _db_thin: "{{ not (_db_cur.get('device_online', false) | bool(false)) or 'chlorine' not in _db_readings or 'ph' not in _db_readings }}"
+          _db_link: "{{ (_db_cur.get('telemetry') or {}).get('link', 'none') }}"
       - variables:
           _db_tr: "{{ _db_chem.get('trends_24h') if _db_chem.get('trends_24h') is mapping else {} }}"
           _db_hard: "{{ _db_out + (_db_reasons | select('in', ['too_hot', 'freeze_risk', 'not_heating', 'below_range', 'spa_offline']) | list) }}"
@@ -2522,7 +2558,7 @@ script:
               {%- endif -%}
             {%- elif _db_thin -%}insufficient_evidence
             {%- elif _db_tpl == 'chemistry_attention' -%}{{ 'attention' if _db_out | count > 0 else '' }}
-            {%- elif _db_tpl == 'sensor_trust' -%}{{ 'suspect' if (_db_chem.get('mps_exposure') in ['unknown', 'recent']) else ('insufficient_evidence' if (_db_metrics | select('in', _db_tr.keys() | list) | list | count) == 0 else '') }}
+            {%- elif _db_tpl == 'sensor_trust' -%}{{ 'suspect' if (_db_chem.get('mps_exposure') in ['unknown', 'recent']) else ('insufficient_evidence' if _db_link in ['quiet', 'starting'] or (_db_metrics | select('in', _db_tr.keys() | list) | list | count) == 0 else '') }}
             {%- elif _db_tpl == 'soak_ready' -%}{{ 'not_ready' if _db_hard | count > 0 else ('ready' if _db_reasons | count == 0 else '') }}
             {%- endif -%}
           _db_reason: >-
@@ -2535,6 +2571,7 @@ script:
               {%- endif -%}
             {%- elif _db_thin -%}The spa is offline or has no chlorine or pH reading; the water is never judged on thin evidence.
             {%- elif _db_tpl == 'chemistry_attention' -%}{{ ('The rules score ' ~ (_db_out | join(', ')) ~ ' out of range; that is always attention.') if _db_out | count > 0 else '' }}
+            {%- elif _db_tpl == 'sensor_trust' and _db_link in ['quiet', 'starting'] and _db_chem.get('mps_exposure') not in ['unknown', 'recent'] -%}The spa controller has {{ 'gone quiet' if _db_link == 'quiet' else 'just restarted' }}, so its readings cannot be judged.
             {%- elif _db_tpl == 'sensor_trust' -%}{{ ('MPS exposure is ' ~ _db_chem.get('mps_exposure') ~ ': the IQ sensor readings are not trusted until a strip reading of the same analyte confirms them.') if (_db_chem.get('mps_exposure') in ['unknown', 'recent']) else ('There is no 24 hour history to judge the readings against.' if (_db_metrics | select('in', _db_tr.keys() | list) | list | count) == 0 else '') }}
             {%- elif _db_tpl == 'soak_ready' -%}{{ ('Not ready: ' ~ (_db_hard | join(', ')) ~ '.') if _db_hard | count > 0 else ('Nothing is flagged.' if _db_reasons | count == 0 else '') }}
             {%- endif -%}
@@ -2557,7 +2594,7 @@ script:
             evidence: >-
               {%- if _db_tpl == 'summary_refresh' -%}
                 {{ {'prior': {'urgency': _db_prior.get('urgency', none), 'attention': _db_prior.get('attention', []), 'general_inference': _db_prior.get('general_inference', ''), 'age_minutes': _db_prior_age_min},
-                    'current': {'urgency': _db_cur.get('urgency', 0), 'reasons': _db_reasons, 'attention': _db_cur.get('attention', []), 'device_online': _db_cur.get('device_online'), 'temperature': _db_cur.get('temperature'), 'chemistry_readings': _db_readings, 'cover': _db_cur.get('cover')}} }}
+                    'current': {'urgency': _db_cur.get('urgency', 0), 'reasons': _db_reasons, 'attention': _db_cur.get('attention', []), 'device_online': _db_cur.get('device_online'), 'temperature': _db_cur.get('temperature'), 'chemistry_readings': _db_readings, 'cover': _db_cur.get('cover'), 'controller_link': _db_link}} }}
               {%- elif _db_tpl == 'maintenance_advance' -%}
                 {{ {'monitor_sensor': _db_mon, 'readings': _db_readings, 'trends_24h': _db_tr, 'targets': _db_chem.get('targets'), 'reasons': _db_reasons} }}
               {%- elif _db_tpl == 'sensor_trust' -%}
@@ -3464,6 +3501,9 @@ script:
           # untrusted until a strip of the same analyte confirms them (#10933).
           _mps_exp: "{{ _mps_x_state }}"
           _mps_bad:      "{{ _mps_exp in ['recent', 'unknown'] }}"
+          # #1022: sensor readings are also untrusted while the controller is quiet or starting.
+          _iq_bad:       "{{ _mps_exp in ['recent', 'unknown'] or _ctl | trim in ['quiet', 'starting'] }}"
+          _iq_why:       "{{ ('MPS exposure is ' ~ _mps_exp) if _mps_exp in ['recent', 'unknown'] else _ctl_why | trim }}"
           _s_nacl:   "{{ salt_ppm | default(none) }}"
           _s_chl:    "{{ free_chlorine_ppm | default(none) }}"
           _s_ph:     "{{ ph | default(none) }}"
@@ -3509,10 +3549,10 @@ script:
           _ev_ph: >-
             {{ _s_ph if _s_ph is not none else (_m_ph | float(none) if _m_ph not in ['', 'unknown', 'unavailable'] else none) }}
           _ev_orp: "{{ (orp_mv | float(none)) if (orp_mv is defined and orp_mv is not none) else (_m_orp | float(none) if _m_orp not in ['', 'unknown', 'unavailable'] else none) }}"
-          _q_tds: "{{ 'offline' if _m_tds == 'unavailable' else ('interference' if _mps_bad else 'ok') }}"
-          _q_chl: "{{ 'ok' if _s_chl is not none else ('offline' if _m_chl == 'unavailable' else ('interference' if _mps_bad else 'ok')) }}"
-          _q_ph: "{{ 'ok' if _s_ph is not none else ('offline' if _m_ph == 'unavailable' else ('interference' if _mps_bad else 'ok')) }}"
-          _q_orp: "{{ 'ok' if (orp_mv is defined and orp_mv is not none) else ('offline' if _m_orp == 'unavailable' else ('interference' if _mps_bad else 'ok')) }}"
+          _q_tds: "{{ 'offline' if _m_tds == 'unavailable' else ('interference' if _iq_bad else 'ok') }}"
+          _q_chl: "{{ 'ok' if _s_chl is not none else ('offline' if _m_chl == 'unavailable' else ('interference' if _iq_bad else 'ok')) }}"
+          _q_ph: "{{ 'ok' if _s_ph is not none else ('offline' if _m_ph == 'unavailable' else ('interference' if _iq_bad else 'ok')) }}"
+          _q_orp: "{{ 'ok' if (orp_mv is defined and orp_mv is not none) else ('offline' if _m_orp == 'unavailable' else ('interference' if _iq_bad else 'ok')) }}"
           _src_tds: "{{ 'iq_sensor' if _ev_tds is not none else 'none' }}"
           _src_nacl: "{{ 'strip' if _s_nacl is not none else 'none' }}"
           _src_chl: "{{ 'strip' if _s_chl is not none else ('sensor' if _ev_chl is not none else 'none') }}"
@@ -3603,7 +3643,7 @@ script:
             {%- set ns = namespace(d={}) -%}
             {%- for k, e in _est.items() -%}
               {%- if untrusted.get(k, false) -%}
-                {%- set ns.d = dict(ns.d, **{k: {'estimated': false, 'bring_chemicals': false, 'reason': 'the IQ sensor reading is not trusted (MPS exposure ' ~ _mps_exp ~ '): confirm with a strip first'}}) -%}
+                {%- set ns.d = dict(ns.d, **{k: {'estimated': false, 'bring_chemicals': false, 'reason': 'the IQ sensor reading is not trusted (' ~ _iq_why ~ '): confirm with a strip first'}}) -%}
               {%- elif k == 'ph' and _alk_missing and e.get('estimated') -%}
                 {%- set ns.d = dict(ns.d, **{k: {'estimated': false, 'bring_chemicals': false, 'reason': 'a pH amount needs a measured total alkalinity (a test strip): none was given',
                                                   'hypothetical': {'planning_only': true, 'not_a_recommendation': true, 'product': e.get('product'), 'amount': e.get('amount'), 'unit': e.get('unit'), 'grams': e.get('grams'),
@@ -3617,12 +3657,12 @@ script:
           # band but never turned into a dose: the dose plans above only see trusted values, and the
           # recommendation says to confirm with a strip of the same analyte first (#10933).
           _ph_rec_out: >-
-            {{ ('The IQ sensor pH reading (' ~ _ev_ph ~ ') is not trusted: MPS exposure is ' ~ _mps_exp ~ '. No dose is calculated; confirm with a pH strip first.')
+            {{ ('The IQ sensor pH reading (' ~ _ev_ph ~ ') is not trusted: ' ~ _iq_why ~ '. No dose is calculated; confirm with a pH strip first.')
                if (_q_ph == 'interference' and _src_ph == 'sensor') else
                (('pH is ' ~ _j.ph.side ~ ' (' ~ _ev_ph ~ ', ' ~ _c_ph_min ~ '-' ~ _c_ph_max ~ '). No amount is given: a pH amount needs a measured total alkalinity, so test alkalinity with a strip first.')
                 if (_alk_missing and (_est.ph.get('estimated') | default(false))) else _ph_rec) }}
           _chl_rec_out: >-
-            {{ ('The IQ sensor chlorine reading (' ~ _ev_chl ~ ') is not trusted: MPS exposure is ' ~ _mps_exp ~ '. No dose is calculated; confirm with a chlorine strip first.')
+            {{ ('The IQ sensor chlorine reading (' ~ _ev_chl ~ ') is not trusted: ' ~ _iq_why ~ '. No dose is calculated; confirm with a chlorine strip first.')
                if (_q_chl == 'interference' and _src_chl == 'sensor') else _chl_rec }}
           _bring: >-
             {%- set ns = namespace(items=[]) -%}
@@ -3650,11 +3690,11 @@ script:
                   "note": "Cabinet not configured: the manufacturer reference ranges are used. Run mode=setup with model_preset= to load your spa's profile." if not _cfg_ok else none
                 },
                 "reference_revision": _j.tds.reference_revision,
-                "sensor_trust_state": "interference" if _mps_exp == 'recent' else ("exposure_unknown" if _mps_exp == 'unknown' else "normal"),
+                "sensor_trust_state": "interference" if _mps_exp == 'recent' else ("exposure_unknown" if _mps_exp == 'unknown' else ("controller_" ~ _ctl | trim if _ctl | trim in ['quiet', 'starting'] else "normal")),
                 "mps_exposure": _mps_exp,
                 "mps_source": _mps_x_source,
                 "mps_last_added_at": _mps_x_last,
-                "sensor_trust_note": _untrusted_note if _mps_bad else none,
+                "sensor_trust_note": _untrusted_note if _mps_bad else (('The IQ sensor readings are not trusted: ' ~ _ctl_why | trim ~ '. Confirm with a strip.') if _iq_bad else none),
                 "chloramine_trap": {
                   "suspected": _chloramine,
                   "warning": "Suspected chloramine/odor condition (ORP ok but free Cl low + pH elevated): open cover, vent 30 min, retest. Confirm with DPD total/free test before dosing." if _chloramine else ""

@@ -1,6 +1,10 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Print Shop
-# Version: 1.1.1
+# Version: 1.3.0
+# v1.3.0 (#1124): epson_workforce sensors join an IPP printer only when its hardware address, or its
+#   IP address and model, match. status reports the binding, ink conflicts and reading ages.
+# v1.2.0 (#811): status and filament say whether filament tracking is ready. Spoolman spools are
+#   read when there are any; Grocy is the fallback and is only proposed for exactly one product.
 # v1.1.1 (#101027): brief help says send, not notify, is what allows a dispatch. Text only; no behaviour change.
 # v1.1.0 (#101020): one target guard after the gates and before any provider call. An explicit printer_entity must be a real printer of a provider the mode can use, or the call is a typed refusal (not_found, unavailable, unsupported_device, not_a_printer_anchor, provider_not_supported, target_not_bound, no_printer) with side_effects none; it never falls back to the configured or default IPP printer. clean and nozzle_check accept only the cabinet printer (they reach it through the one saved endpoint). status names its provider, assigns no default IP to a target it does not belong to, and does not merge native counters when two printers share a model. Bambu readiness: can_start_remotely is always false (the tool cannot start a job); transport_control_available keeps the printer capability.
 # v1.0.1 (#10786): optional-plugin calls are guarded with if/then instead of enabled:, so the tool loads on HA 2026.10.4.
@@ -286,7 +290,7 @@ script:
             status: ok
             tool: zen_dojotools_print_shop
             display_name: Print Shop
-            version: 1.1.1
+            version: 1.3.0
             tier: dojotools
             required_labels: ['dojotools']
             optional_labels: ['printer']
@@ -535,6 +539,75 @@ script:
           {%- endif -%}
     - variables:
         _bl: "{{ _bl_json | from_json({}) }}"
+    # Spoolman spools this house can see (#811). Read only. No spool sensor means
+    # Spoolman is absent or empty; a script cannot tell the two apart.
+    - variables:
+        _sp: >-
+          {%- set ns = namespace(l=[], n=0) -%}
+          {%- if _mode in ['status', 'filament'] and _kind == 'fdm_bambu' -%}
+            {%- for e in integration_entities('spoolman') | select('match', 'sensor\\.') | sort -%}
+              {%- if state_attr(e, 'filament_material') is not none and state_attr(e, 'remaining_weight') is not none
+                     and not state_attr(e, 'archived') -%}
+                {%- set ns.n = ns.n + 1 -%}
+                {%- if ns.l | count < 20 -%}
+                  {%- set ns.l = ns.l + [{'entity_id': e, 'name': state_attr(e, 'filament_name'), 'material': state_attr(e, 'filament_material'),
+                                         'remaining_g': state_attr(e, 'remaining_weight') | float(0) | round(0), 'location': state_attr(e, 'location')}] -%}
+                {%- endif -%}
+              {%- endif -%}
+            {%- endfor -%}
+          {%- endif -%}
+          {{ {'total': ns.n, 'spools': ns.l} }}
+    # Which epson_workforce device is the same physical printer as each IPP
+    # printer (#1124). Bound only on a matching hardware address, or the same IP
+    # address and model; never on model alone. Two candidates, or one device
+    # claimed by two printers, bind nothing.
+    - variables:
+        _bind: >-
+          {%- set ns = namespace(nat=[], out={}, used=[], seen=[]) -%}
+          {%- if _mode in ['status', 'printers'] -%}
+            {%- for w in integration_entities('epson_workforce') -%}
+              {%- set d = device_id(w) -%}
+              {%- if d and d not in ns.seen -%}
+                {%- set ns.seen = ns.seen + [d] -%}
+                {%- set m = namespace(mac='') -%}
+                {%- for c in (device_attr(d, 'connections') or []) -%}
+                  {%- if c[0] == 'mac' -%}{%- set m.mac = c[1] | replace(':', '') | lower -%}{%- endif -%}
+                {%- endfor -%}
+                {%- set cid = config_entry_id(w) -%}
+                {%- set ns.nat = ns.nat + [{'d': d, 'mac': m.mac,
+                                           'title': (config_entry_attr(cid, 'title') or '') if cid else '',
+                                           'model': (device_attr(d, 'model') or '') | lower}] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {%- for e in integration_entities('ipp') if e.startswith('sensor.') and state_attr(e, 'uri_supported') is not none -%}
+              {%- set dev = device_id(e) -%}
+              {%- set model = ((device_attr(dev, 'model') or '') | lower | replace(' series', '') | trim) if dev else '' -%}
+              {%- set ident = ((device_attr(dev, 'identifiers') or []) | list | map('last') | join(' ') | replace('-', '') | lower) if dev else '' -%}
+              {%- set hosts = (state_attr(e, 'uri_supported') | string) | regex_findall('://([^:/,]+)') -%}
+              {%- set h = namespace(c=[], how='') -%}
+              {%- for n in ns.nat -%}
+                {%- if n.mac != '' and n.mac in ident -%}
+                  {%- set h.c = h.c + [n.d] -%}{%- set h.how = 'hardware_address' -%}
+                {%- elif hosts | count > 0 and hosts[0] in (n.title | regex_findall('[^ ]+')) and model != '' and model in n.model -%}
+                  {%- set h.c = h.c + [n.d] -%}{%- set h.how = h.how or 'network_address' -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {%- if h.c | count == 1 -%}
+                {%- if h.c[0] in ns.used -%}
+                  {%- for k, v in ns.out.items() if v.device == h.c[0] -%}
+                    {%- set ns.out = ns.out | combine({k: {'device': '', 'how': 'ambiguous'}}) -%}
+                  {%- endfor -%}
+                  {%- set ns.out = ns.out | combine({e: {'device': '', 'how': 'ambiguous'}}) -%}
+                {%- else -%}
+                  {%- set ns.used = ns.used + [h.c[0]] -%}
+                  {%- set ns.out = ns.out | combine({e: {'device': h.c[0], 'how': h.how}}) -%}
+                {%- endif -%}
+              {%- else -%}
+                {%- set ns.out = ns.out | combine({e: {'device': '', 'how': 'ambiguous' if h.c | count > 1 else ('unverified' if ns.nat else 'no_native')}}) -%}
+              {%- endif -%}
+            {%- endfor -%}
+          {%- endif -%}
+          {{ ns.out }}
     # The paper printers for mode=summary: one compact entry each (state, paper,
     # low ink), built from the IPP sensors only.
     - variables:
@@ -868,6 +941,15 @@ script:
                   job: "{{ _bl.digest.job }}"
                   nozzle: "{{ _bl.digest.nozzle }}"
                   filament: "{{ _bl.digest.filament }}"
+                  filament_tracking: >-
+                    {%- if _sp.total > 0 -%}
+                      {{ {'state': 'ready', 'ready': true, 'source': 'spoolman', 'spools': _sp.total,
+                          'next_read': {'mode': 'filament', 'printer_entity': _pe_in}} }}
+                    {%- else -%}
+                      {{ {'state': 'no_spools', 'ready': false, 'source': none, 'spools': 0,
+                          'reason': 'No Spoolman spool is visible: Spoolman is not set up here or holds no spool yet. Grocy was not checked.',
+                          'next_read': {'mode': 'filament', 'printer_entity': _pe_in}} }}
+                    {%- endif -%}
                   alarms: "{{ _bl.digest.alarms }}"
                   door_closed: "{{ _bl.digest.door_closed }}"
                   sd_card: "{{ _bl.digest.sd_card }}"
@@ -1141,9 +1223,10 @@ script:
 
         # ── filament: what a 3D job used (read-only report plus a proposal) ──────
         # Reports the printer's own estimate for the last or current job, the
-        # spool context from the AMS, and what Grocy (the inventory authority)
-        # has for filament. It PROPOSES a consumption entry for a person to
-        # confirm; it never changes Grocy stock.
+        # spool context from the AMS, the Spoolman spools when there are any and
+        # what Grocy has for filament. Without spools it PROPOSES a Grocy entry
+        # for a person to confirm, and only when exactly one product matches. It
+        # never changes Spoolman or Grocy.
         - conditions:
             - condition: template
               value_template: "{{ _mode == 'filament' and _kind == 'fdm_bambu' }}"
@@ -1159,13 +1242,52 @@ script:
                     mode: catalog_search
                     item: filament
             - variables:
-                _fl_res: "{{ _fl_inv.get('result', {}) if _fl_inv is mapping else {} }}"
+                # Inventory answers flat; accept a wrapped answer too.
+                _fl_res: >-
+                  {%- set r = _fl_inv if _fl_inv is defined and _fl_inv is mapping else {} -%}
+                  {{ r if 'products' in r else (r.get('result') if r.get('result') is mapping else {}) }}
             - variables:
                 _fl_prods: "{{ _fl_res.get('products', []) if _fl_res is mapping else [] }}"
             - variables:
-                _fl_prod: "{{ (_fl_prods | first) if _fl_prods | length > 0 else none }}"
+                _fl_prod: "{{ (_fl_prods | first) if _fl_prods | length == 1 else none }}"
+                _fl_grocy: >-
+                  {%- if _fl_res is not mapping or _fl_res.get('products') is none -%}unavailable
+                  {%- elif _fl_prods | length == 0 -%}no_product
+                  {%- elif _fl_prods | length == 1 -%}one_product
+                  {%- else -%}several_products
+                  {%- endif -%}
                 _fl_g: "{{ _bl.digest.job.estimated_weight_g if _bl.digest.job.estimated_weight_g is number else 0 }}"
                 _fl_done: "{{ _bl.digest.printer_state == 'finish' }}"
+            # A Grocy product only counts when it is stocked in grams (#811).
+            - variables:
+                _fl_meta: {}
+                _fl_units: {}
+            - if:
+                - condition: template
+                  value_template: "{{ _sp.total == 0 and _fl_grocy | trim == 'one_product' }}"
+              then:
+                - action: script.zen_dojotools_inventory
+                  continue_on_error: true
+                  response_variable: _fl_meta
+                  data:
+                    mode: get_product_meta
+                    product_id: "{{ _fl_prod.get('id') }}"
+                - action: script.zen_dojotools_inventory
+                  continue_on_error: true
+                  response_variable: _fl_units
+                  data:
+                    mode: units_list
+                    per_page: 250
+                - variables:
+                    _fl_grocy: >-
+                      {%- set m = _fl_meta if _fl_meta is mapping else {} -%}
+                      {%- set p = m.get('result') if m.get('result') is mapping else {} -%}
+                      {%- set p = p.get('result') if p.get('result') is mapping else p -%}
+                      {%- set u = _fl_units if _fl_units is mapping else {} -%}
+                      {%- set l = u.get('result') -%}
+                      {%- set l = l.get('result') if l is mapping else l -%}
+                      {%- set n = (l if l is list else []) | selectattr('id', 'eq', p.get('qu_id_stock')) | map(attribute='name') | first | default('', true) -%}
+                      {{ 'unit_unknown' if n == '' else ('one_product' if n | lower in ['g', 'gram', 'grams'] else 'not_in_grams') }}
             - variables:
                 final_response:
                   status: ok
@@ -1188,12 +1310,34 @@ script:
                   filament:
                     active_tray: "{{ _bl.digest.filament.active_tray }}"
                     ams_trays: "{{ _bl.digest.filament.ams_trays }}"
+                  tracking: >-
+                    {%- if _sp.total > 0 -%}
+                      {{ {'state': 'ready', 'ready': true, 'source': 'spoolman', 'spools': _sp.total} }}
+                    {%- elif _fl_grocy | trim == 'one_product' -%}
+                      {{ {'state': 'ready', 'ready': true, 'source': 'grocy', 'product': _fl_prod.get('name')} }}
+                    {%- else -%}
+                      {%- set why = {'no_product': 'No Spoolman spool is visible and Grocy has no filament product.',
+                                     'several_products': 'No Spoolman spool is visible and Grocy has several filament products, so none is assumed.',
+                                     'not_in_grams': 'No Spoolman spool is visible and the Grocy filament product is not stocked in grams.',
+                                     'unit_unknown': 'No Spoolman spool is visible and the unit of the Grocy filament product could not be read.',
+                                     'unavailable': 'No Spoolman spool is visible and Grocy did not answer, so it is unknown whether it has a product.'} -%}
+                      {{ {'state': 'unknown' if _fl_grocy | trim in ['unavailable', 'unit_unknown'] else _fl_grocy | trim, 'ready': false, 'source': none,
+                          'reason': why.get(_fl_grocy | trim),
+                          'next_step': 'Add the spool in Spoolman (or one filament product stocked in grams in Grocy), then run mode=filament again.'} }}
+                    {%- endif -%}
+                  spoolman: "{{ _sp }}"
                   grocy:
                     products: "{{ _fl_prods | map(attribute='name') | list if _fl_prods | length > 0 else [] }}"
                     product_found: "{{ _fl_prod is not none }}"
-                    note: "{{ 'Grocy has a filament product, but stock is only drawn down once it is stocked in grams.' if _fl_prod is not none else 'Grocy has no filament product. Add one (stocked in grams) so a job can draw it down.' }}"
+                    note: >-
+                      {{ {'one_product': 'Grocy has one filament product.',
+                          'not_in_grams': 'Grocy has one filament product, but it is not stocked in grams, so no amount is proposed.',
+                          'unit_unknown': 'Grocy has one filament product; its unit could not be read.',
+                          'several_products': 'Grocy has several filament products; none is assumed.',
+                          'no_product': 'Grocy has no filament product.',
+                          'unavailable': 'Grocy did not answer.'}.get(_fl_grocy | trim) }}
                   proposal: >-
-                    {%- if _fl_prod is none or _fl_g <= 0 -%}
+                    {%- if _sp.total > 0 or _fl_prod is none or _fl_grocy | trim != 'one_product' or _fl_g <= 0 -%}
                       {{ none }}
                     {%- else -%}
                       {{ {
@@ -1236,7 +1380,7 @@ script:
             # One answer from every source the printer has. The IPP sensors
             # give the job state, the paper reason and the ink markers (with
             # the printer's own low-level threshold). The epson_workforce
-            # sensors of the same physical printer (matched by device model,
+            # sensors of the same physical printer (bound in _bind,
             # no entity ids) add the maintenance level and page counters, and
             # fill any ink color IPP does not report. Nothing is hardcoded to
             # one printer's entity names.
@@ -1260,20 +1404,11 @@ script:
                       {%- endif -%}
                     {%- endif -%}
                   {%- endfor -%}
-                  {#- Native (epson_workforce) sensors are matched to this printer by model only. Two printers of the same model cannot be told apart
-                      that way, so with a duplicate model nothing is merged and the answer says so (never merge a printer with another's counters). -#}
-                  {%- set dup = namespace(n=0, seen=[]) -%}
-                  {%- if model != '' -%}
-                    {%- for e2 in integration_entities('ipp') if e2.startswith('sensor.') and state_attr(e2, 'uri_supported') is not none -%}
-                      {%- set d2 = device_id(e2) -%}
-                      {%- if d2 and d2 not in dup.seen and ((device_attr(d2, 'model') or '') | lower | replace(' series', '') | trim) == model -%}
-                        {%- set dup.seen = dup.seen + [d2] -%}{%- set dup.n = dup.n + 1 -%}
-                      {%- endif -%}
-                    {%- endfor -%}
-                  {%- endif -%}
-                  {%- if model != '' and dup.n <= 1 -%}
+                  {#- Native (epson_workforce) sensors join only through _bind. -#}
+                  {%- set link = _bind.get(pe, {'device': '', 'how': 'unverified'}) -%}
+                  {%- if link.device != '' -%}
                     {%- for e in integration_entities('epson_workforce') -%}
-                      {%- if model in ((device_attr(device_id(e), 'model') or '') | lower) -%}
+                      {%- if device_id(e) == link.device -%}
                         {%- set ns.wf_n = ns.wf_n + 1 -%}
                         {%- set raw = ((entity_name(e) if entity_name is defined else '') or (state_attr(e, 'friendly_name') or '')) | lower -%}
                         {%- set v = states(e) -%}
@@ -1296,9 +1431,12 @@ script:
                       {%- endif -%}
                     {%- endfor -%}
                   {%- endif -%}
-                  {%- set ink = namespace(d=ns.wf) -%}
+                  {%- set ink = namespace(d=ns.wf, x={}) -%}
                   {%- for k, v in ns.ipp.items() -%}
                     {%- if v is not none -%}
+                      {%- if ns.wf.get(k) is not none and (ns.wf.get(k) - v) | abs > 10 -%}
+                        {%- set ink.x = ink.x | combine({k: {'ipp': v, 'epson_workforce': ns.wf.get(k)}}) -%}
+                      {%- endif -%}
                       {%- set ink.d = ink.d | combine({k: v}) -%}
                     {%- endif -%}
                   {%- endfor -%}
@@ -1311,6 +1449,19 @@ script:
                   {%- set uri = (state_attr(pe, 'uri_supported') or '') if pe != '' else '' -%}
                   {%- set ips = uri | regex_findall('://([^:/,]+)') -%}
                   {%- set reason = (state_attr(pe, 'state_reason') or '') | string if pe != '' else '' -%}
+                  {%- set ages = {} -%}
+                  {%- set ag = namespace(d={}) -%}
+                  {%- for prov, d in [('ipp', dev), ('epson_workforce', link.device)] if d -%}
+                    {%- set newest = namespace(t=none) -%}
+                    {%- for e in device_entities(d) if e.startswith('sensor.') and states[e] is not none -%}
+                      {%- set t = states[e].last_reported -%}
+                      {%- if newest.t is none or t > newest.t -%}{%- set newest.t = t -%}{%- endif -%}
+                    {%- endfor -%}
+                    {%- if newest.t is not none -%}
+                      {%- set ag.d = ag.d | combine({prov: ((now() - newest.t).total_seconds() / 60) | round(0) | int}) -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                  {%- set ages = ag.d -%}
                   {{ {
                     'ink': ink.d,
                     'ink_low': low.l,
@@ -1321,7 +1472,9 @@ script:
                     'paper_empty': ('media-empty' in reason or 'media-needed' in reason),
                     'ink_source': 'ipp' if ns.ipp else ('epson_workforce' if ns.wf else 'none'),
                     'telemetry_sensors': ns.wf_n,
-                    'native_merge': 'ambiguous_duplicate_model' if dup.n > 1 else 'by_model'
+                    'native_binding': link.how,
+                    'ink_conflicts': ink.x,
+                    'age_minutes': ages
                   } | tojson }}
             - variables:
                 _pr: "{{ _pr_json | from_json({}) }}"
@@ -1356,7 +1509,10 @@ script:
                       sources:
                         state: "{{ _tg.provider if _tg.provider in ['ipp', 'epson_workforce'] else 'ipp' }}"
                         ink: "{{ _pr.ink_source }}"
-                        maintenance: "{{ 'epson_workforce' if _pr.telemetry_sensors > 0 else ('ambiguous: two printers share this model, native counters were not merged' if _pr.native_merge == 'ambiguous_duplicate_model' else 'not available') }}"
+                        maintenance: "{{ 'epson_workforce' if _pr.telemetry_sensors > 0 else 'not available' }}"
+                        native_binding: "{{ _pr.native_binding }}"
+                        ink_conflicts: "{{ _pr.ink_conflicts }}"
+                        age_minutes: "{{ _pr.age_minutes }}"
                         telemetry_sensors: "{{ _pr.telemetry_sensors }}"
 
         # ── printers ─────────────────────────────────────────────────────────────
@@ -1373,13 +1529,11 @@ script:
                   {%- for e in integration_entities('ipp') -%}
                     {%- if e.startswith('sensor.') and state_attr(e, 'uri_supported') is not none -%}
                       {%- set dev = device_id(e) -%}
-                      {%- set model = ((device_attr(dev, 'model') or '') | lower | replace(' series', '') | trim) if dev else '' -%}
+                      {%- set link = _bind.get(e, {'device': '', 'how': 'unverified'}) -%}
                       {%- set cnt = namespace(n=0) -%}
-                      {%- if model != '' -%}
-                        {%- for w in integration_entities('epson_workforce') -%}
-                          {%- if model in ((device_attr(device_id(w), 'model') or '') | lower) -%}
-                            {%- set cnt.n = cnt.n + 1 -%}
-                          {%- endif -%}
+                      {%- if link.device != '' -%}
+                        {%- for w in integration_entities('epson_workforce') if device_id(w) == link.device -%}
+                          {%- set cnt.n = cnt.n + 1 -%}
                         {%- endfor -%}
                       {%- endif -%}
                       {%- set ns.out = ns.out + [{
@@ -1391,6 +1545,7 @@ script:
                         'selected': e == _printer_entity,
                         'labels': labels(e),
                         'telemetry_sensors': cnt.n,
+                        'native_binding': link.how,
                         'kind': 'epson_ipp'
                       }] -%}
                     {%- endif -%}
@@ -1589,7 +1744,7 @@ script:
                   status: help
                   message: "{{ _ps_help_message }}"
                   mode: help
-                  version: "1.1.1"
+                  version: "1.3.0"
                   modes: "{{ _ps_modes }}"
                   modes_full:
                     configure: "Seed print_shop cabinet. Fields: epson_ip, epson_entity, and the 3D job-end steps, each off by default: job_end_camera_look (one vision call), job_end_summary (one summarizer call), notify_on_job_end (a Postman push)."
@@ -1616,7 +1771,7 @@ script:
                     - "PDF/binary printing is not supported; text and images only."
                     - "clean/nozzle_check hit printer IP directly (not CUPS). Must configure epson_ip first."
                     - "printer_entity field overrides cabinet default for multi-printer use."
-                    - "status reads the printer's own IPP sensors plus the epson_workforce sensors of the same physical printer (matched by device model). Label both 'print_shop' and 'epson_printer'; only the IPP status sensor carries 'printer' (it is the print target)."
+                    - "status reads the printer's own IPP sensors plus the epson_workforce sensors of the same physical printer (bound by hardware address, or the same IP address and model). Label both 'print_shop' and 'epson_printer'; only the IPP status sensor carries 'printer' (it is the print target)."
                     - "status: ink_low lists colors at or under the printer's own low-level threshold; paper_empty comes from the IPP state reason; maintenance is the epson_workforce cleaning level and page counters."
                     - "clean and nozzle_check still use the epson_ip in the print_shop cabinet (one printer)."
                     - "configure/test_page/print_text/print_image/clean/nozzle_check require zenos.media.print_control cert level 1. status/list_jobs/help stay open."

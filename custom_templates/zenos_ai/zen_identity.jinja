@@ -1,8 +1,10 @@
 {#-
 ###############################################################################
 # ZenOS-AI: zen_identity.jinja
-# Version: 1.13.0
+# Version: 1.15.0
 #
+# v1.15.0 (#10672): seed_key(), seed_tag() and seed_problem(), the one copy of the seed rules.
+# v1.14.0 (#101026): cert_entry_state() (valid, expired, not_yet_valid, unreadable); cert_held why says expired when the only matching grant is out of date; cert_expiry_due() lists grants at the 30, 7 and 1 day steps or expired.
 # v1.13.0 (#101012): cert_retired_aliases() (hot_tub_manager to zenos.actuation.spa_control, grocy_manager to zenos.knowledge.inventory_schema_edit, maintenance only). Maintenance now REMOVES a legacy grant whose dotted successor is already held and valid (the successor is not touched; the old entry is kept only in the backup, the event and the log); an expired successor keeps the legacy grant and reports canonical_exists_not_valid. This replaces canonical_exists as an exception.
 # v1.12.0 (#101012, #101025): (1) cert_entry_valid(): a held cert entry counts only inside its validity window (not_before passed, not_after not passed; an entry with neither is valid; an unreadable date is not valid), and cert_held() uses it, so an expired or not-yet-valid grant no longer satisfies a check. (2) cert_add_months(): calendar month arithmetic keeping time and offset (the day is clamped to the last day of a shorter month). (3) cert_maintenance_plan: a trusted legacy grant with no end date gets not_before = D (its migrated_at) and not_after = D + 3 calendar months once (validity_policy undated_legacy_3m); already migrated entries with migrated_undated are backfilled from their own migrated_at, never from today; an existing not_after is kept; no usable migrated_at is the exception undated_no_lineage.
 # v1.11.1 (#101012): a legacy flat-name grant with no recorded end date is renamed and stays undated (no expiry stays no expiry; migrated_undated true marks it). Maintenance still never calculates a lifetime, so nothing is extended or shortened. undated is no longer an exception.
@@ -173,7 +175,9 @@
         new dotted name -> old flat name. For one release a grant under either
         name satisfies a check against the other, and the match reports
         reissue_pending so the grant can be reissued under its new name.
-        Remove in 2026.12.
+        The map stays for good: certificate maintenance needs it to move an
+        upgrading install's grants (#10671). Only the either-name CHECK is to
+        be dropped later, on a date not yet set.
 @returns JSON {dotted_name: flat_name}.
 -#}
 {%- macro cert_aliases() -%}
@@ -236,6 +240,18 @@
 -#}
 {%- macro cert_retired_aliases() -%}
   {{- {'hot_tub_manager': 'zenos.actuation.spa_control', 'grocy_manager': 'zenos.knowledge.inventory_schema_edit'} | tojson -}}
+{%- endmacro -%}
+
+{#-
+@macro: cert_current_name
+@desc:  The name to save or ask for: the dotted name when given an old flat
+        one, otherwise the name unchanged (#10671).
+@returns the name.
+-#}
+{%- macro cert_current_name(name) -%}
+  {%- set _n = name | default('', true) | string | trim -%}
+  {%- set _a = cert_alias_of(_n) | trim -%}
+  {{- _a if _a.startswith('zenos.') and not _n.startswith('zenos.') else _n -}}
 {%- endmacro -%}
 
 {#-
@@ -363,10 +379,17 @@
   {%- set _lvl_ok = ns.level >= (level | int(1)) -%}
   {%- set _st_ok = _st in ns.st -%}
   {%- set _held = _eid != '' and ns.key != '' and _lvl_ok and _st_ok -%}
+  {#- A matching grant that is only out of date is said to be expired, not missing. -#}
+  {%- set out = namespace(expired=false) -%}
+  {%- if not _held and ns.key == '' and _rc != '' and _eid != '' -%}
+    {%- for _hk, _he in (_certs.items() if _certs is mapping else []) if (_hk == _rc or (_alias != '' and _hk == _alias) or (_st == 'i' and _rc.startswith(_hk ~ '.'))) and (cert_entry_state(_he) | trim) == 'expired' -%}
+      {%- set out.expired = true -%}
+    {%- endfor -%}
+  {%- endif -%}
   {{- {'held': _held, 'satisfied_by': ns.key, 'level': ns.level,
        'stages': ns.st if ns.key != '' else '',
        'reissue_pending': _alias != '' and ns.key == _alias and not (ns.key | string).startswith('zenos.'),
-       'why': '' if _held else ('none' if ns.key == '' else ('stage' if not _st_ok else 'level'))} | tojson -}}
+       'why': '' if _held else (('expired' if out.expired else 'none') if ns.key == '' else ('stage' if not _st_ok else 'level'))} | tojson -}}
 {%- endmacro -%}
 
 {#-
@@ -439,6 +462,69 @@
   {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
   {%- set _d = CABS.cabinet_drawer_value(states('sensor.zen_system_cabinet_resolved'), 'seed_cert_mode', {}) | from_json({}) -%}
   {{- 'enforce' if ((_d.get('mode', '') if _d is mapping else '') | string | lower | trim) == 'enforce' else 'audit' -}}
+{%- endmacro -%}
+
+{#-
+@macro: seed_key
+@desc:  The seed mode key that actually runs: the key itself, or its
+        replacement from the tool's seed_aliases {old: new} when the key is
+        undeclared and the replacement is declared. An alias never widens what
+        a tool allows.
+-#}
+{%- macro seed_key(key, modes, aliases) -%}
+  {%- set sm = modes if modes is sequence and modes is not string else [] -%}
+  {%- set ns = namespace(keys=[]) -%}
+  {%- for e in sm -%}{%- set ns.keys = ns.keys + [(e | string).split('@')[0] | trim] -%}{%- endfor -%}
+  {%- set al = aliases if aliases is mapping else {} -%}
+  {%- set k = (key or '') | string | trim -%}
+  {%- set to = (al.get(k) or '') | string | trim -%}
+  {{- to if k not in ns.keys and to != '' and to.split('@')[0] in ns.keys else k -}}
+{%- endmacro -%}
+
+{#-
+@macro: seed_tag
+@desc:  The read cert a seed mode carries (seed_modes 'mode@cert:level',
+        level defaults to 1). An exact 'mode:case' entry wins over a bare
+        'mode'. {} when the mode carries none. The one decoder of the tag.
+-#}
+{%- macro seed_tag(key, modes, aliases={}) -%}
+  {%- set sm = modes if modes is sequence and modes is not string else [] -%}
+  {%- set k = seed_key(key, sm, aliases) | trim -%}
+  {%- set ns = namespace(e='', r={}) -%}
+  {%- for want in [k, k.split(':')[0]] if ns.e == '' and want != '' -%}
+    {%- for e in sm if ns.e == '' and ((e | string).split('@')[0] | trim) == want -%}{%- set ns.e = e | string -%}{%- endfor -%}
+  {%- endfor -%}
+  {%- if '@' in ns.e -%}
+    {%- set t = ns.e.split('@')[1] | trim -%}
+    {%- set c = t.split(':')[0] | trim -%}
+    {%- if c != '' -%}{%- set ns.r = {'cert': c, 'level': ([(t.split(':')[1] | int(1)) if ':' in t else 1, 1] | max)} -%}{%- endif -%}
+  {%- endif -%}
+  {{- ns.r | tojson -}}
+{%- endmacro -%}
+
+{#-
+@macro: seed_problem
+@desc:  Whether the Ninja will accept a component's tool seed, by the same rule it
+        runs (#10672). '' accepted; seed_legacy: runs only through the old seed
+        whitelist; seed_undeclared: refused; seed_tool_missing: not a
+        zen_dojotools script. modes and aliases are the tool's own tool_manifest
+        seed_modes and seed_aliases.
+-#}
+{%- macro seed_problem(tool, key, modes, aliases) -%}
+  {%- set t = (tool or '') | string | replace('script.', '') | trim -%}
+  {%- set sm = modes if modes is sequence and modes is not string else [] -%}
+  {%- set ns = namespace(keys=[]) -%}
+  {%- for e in sm -%}{%- set ns.keys = ns.keys + [(e | string).split('@')[0] | trim] -%}{%- endfor -%}
+  {%- set use = seed_key(key, sm, aliases) | trim -%}
+  {%- if t == '' -%}
+  {%- elif not (t is match('^zen_dojotools_[a-z0-9_]+$')) or states['script.' ~ t] is none -%}seed_tool_missing
+  {%- elif use != '' and (use in ns.keys or use.split(':')[0] in ns.keys) -%}
+  {%- else -%}
+    {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+    {%- set w = CABS.cabinet_drawer_value(states('sensor.zen_system_cabinet_resolved'), 'zen_summarizer_seed_whitelist', {}) | from_json({}) -%}
+    {%- set wt = w.get('allowed_tools', []) if w is mapping else [] -%}
+    {{- 'seed_legacy' if sm | count == 0 and wt is sequence and wt is not string and t in wt else 'seed_undeclared' -}}
+  {%- endif -%}
 {%- endmacro -%}
 
 {#-
@@ -857,6 +943,52 @@
     {%- elif _nad is not none and now() > _nad -%}false
     {%- else -%}true{%- endif -%}
   {%- endif -%}
+{%- endmacro -%}
+
+{#-
+@macro: cert_entry_state
+@desc:  #101026. Why a held entry counts or not: valid, expired, not_yet_valid
+        or unreadable. Same rules as cert_entry_valid.
+-#}
+{%- macro cert_entry_state(e={}) -%}
+  {%- if (cert_entry_valid(e) | trim) == 'true' -%}valid
+  {%- elif e is not mapping -%}unreadable
+  {%- else -%}
+    {%- set _nb = e.get('not_before') -%}
+    {%- set _na = e.get('not_after') -%}
+    {%- set _nbd = as_datetime(_nb, none) if (_nb is not none and (_nb | string) != '') else none -%}
+    {%- set _nad = as_datetime(_na, none) if (_na is not none and (_na | string) != '') else none -%}
+    {%- if (_nb is not none and (_nb | string) != '' and _nbd is none) or (_na is not none and (_na | string) != '' and _nad is none) -%}unreadable
+    {%- elif _nbd is not none and now() < _nbd -%}not_yet_valid
+    {%- else -%}expired{%- endif -%}
+  {%- endif -%}
+{%- endmacro -%}
+
+{#-
+@macro: cert_expiry_due
+@desc:  #101026. Held grants with an end date at or inside the 30 day step, over
+        the given cabinets. step is 30, 7, 1 or 0 (expired).
+@returns JSON list of {cabinet, cert, not_after, days_left, step}, soonest first.
+-#}
+{%- macro cert_expiry_due(cabinets=[]) -%}
+  {%- set ns = namespace(l=[]) -%}
+  {%- for eid in cabinets -%}
+    {%- set _raw = (state_attr(eid, 'variables') or {}).get('zen_ai_certs', {}) -%}
+    {%- set _cev = _raw.get('value', _raw) if _raw is mapping else {} -%}
+    {%- set _cev = (_cev | from_json({})) if _cev is string else _cev -%}
+    {%- set _certs = (_cev.get('kfc_certifications', {}) if _cev is mapping else {}) or {} -%}
+    {%- for k, e in _certs.items() if e is mapping and e.get('not_after') is not none and (e.get('not_after') | string) != '' -%}
+      {%- set na = as_datetime(e.get('not_after'), none) -%}
+      {%- if na is not none -%}
+        {%- set dl = (na - now()).total_seconds() / 86400 -%}
+        {%- if dl <= 30 -%}
+          {%- set step = 0 if dl <= 0 else (1 if dl <= 1 else (7 if dl <= 7 else 30)) -%}
+          {%- set ns.l = ns.l + [{'cabinet': eid, 'cert': k, 'not_after': e.get('not_after') | string, 'days_left': dl | round(1), 'step': step}] -%}
+        {%- endif -%}
+      {%- endif -%}
+    {%- endfor -%}
+  {%- endfor -%}
+  {{- ns.l | sort(attribute='days_left') | tojson -}}
 {%- endmacro -%}
 
 {#-

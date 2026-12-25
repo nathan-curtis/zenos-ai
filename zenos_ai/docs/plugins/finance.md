@@ -3,7 +3,7 @@
 **File:** `packages/zenos_ai/plugins/firefly_iii/firefly_iii.yaml`  
 **Scripts:** `zen_dojotools_finance` (MCP-exposed), `zen_stack_firefly`, `zen_root_firefly`  
 **Codex files:** `zen_codex_finance_depreciation.yaml`, `zen_codex_finance_cogs.yaml` (same folder)  
-**Version:** 2.10.5  
+**Version:** 2.12.0  
 
 ---
 
@@ -32,6 +32,7 @@ The codices read Grocy only through `zen_dojotools_inventory`, never the Grocy R
 |------|-----------|-------|
 | `zenos.finance.transaction_write` | 1 | `transaction_add`, `transaction_update` and `transfer` with `confirm=true`. Previews (no `confirm`, or `dry_run`) stay open. A call no user started (boot, schedules) passes. Never part of a default grant. |
 | `zenos.finance.account_control` | 2 | `account_delete` (level 2, plus `confirm=true`) |
+| `zenos.finance.transaction_delete` | 2 | `transaction_delete`: permanently removes any transaction the user asks to delete (every split), after a preview and `confirm=true`. Needs a call a user started. No undo in Firefly; use `compensate` to correct history and keep the record |
 | `zenos.finance.cogs_control` | 1 | `cogs_configure` with an account (listing the accounts stays open). Automatic COGS posting from a stock consume is not gated. Never part of a default grant. |
 | `zenos.finance.read` | 1 | The four seed reads (`budget_summary`, `bills_list`, `net_worth_snapshot`, `finance_rollup`) for the background summary, granted with the Ninja seed stage `s`. Asking in conversation does not need it. |
 
@@ -48,7 +49,7 @@ MCP-exposed. All modes accessed via `mode=run case={case_name}`.
 `health`, `catalog`, `summary`, `accounts_list`, `account_get`, `account_balance`, `transactions_list`, `transactions_search`, `transaction_get`, `budget_overview`, `budget_summary`, `bills_list`, `bill_status`, `piggy_banks_list`, `piggybank_status`, `category_spend`, `net_worth_snapshot`, `liability_summary`, `finance_rollup`, `folio_report`
 
 **Write cases** (require `confirm=true`; `transaction_add`, `transaction_update` and `transfer` also need cert `zenos.finance.transaction_write` level 1 to really write):
-`account_create`, `account_update`, `account_delete` (irreversible, cert `zenos.finance.account_control` level 2), `transaction_add`, `transaction_update`, `transfer`, `transaction_link`, `budget_create`, `budget_limit_set`, `piggybank_create`, `piggybank_update`, `bill_create`, `category_create`
+`account_create`, `account_update`, `account_delete` (irreversible, cert `zenos.finance.account_control` level 2), `transaction_delete` (irreversible, cert `zenos.finance.transaction_delete` level 2), `transaction_add`, `transaction_update`, `transfer`, `transaction_link`, `budget_create`, `budget_limit_set`, `piggybank_create`, `piggybank_update`, `bill_create`, `category_create`
 
 **Compound cases:**
 `spend_summary`, `reconcile_prepare`, `transaction_normalize`, `project_account_status`

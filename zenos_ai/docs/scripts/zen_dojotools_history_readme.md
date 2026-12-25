@@ -127,3 +127,16 @@ The script rejects writes with named error codes:
 | `update` | Zen Violation | H-0003 |
 
 History is immutable. This is not configurable.
+
+## mode=timeline
+
+What changed across the house over a window, oldest first. Reads only; needs Home Assistant 2026.12.
+
+- **Window:** `minutes` (default 15), or `start_time`/`end_time` with a UTC offset, at most 24 hours.
+- **Selection:** the default `activity` profile (people, motion, occupancy and contacts, locks, covers, media players, vacuums, water flow). Power sensors are not in the default: ask for them with `include_query`. `index_query` replaces it, `include_query` adds to it, `exclude_query` is applied last. Each is an Index request (`label`, `entities_1`, `filter_json`, `index_1`/`index_2`, `operator`, `domain`); any other key is refused. `profile: none` starts empty.
+- **Events:** the state in force at the start is not an event. Power is reported when it moves 50 W (0.05 kW), water flow when it moves 0.5, other numbers when they move 5 percent.
+- **Consent:** a person, tracker or location-derived entity without its owner's consent is left out and only counted.
+- **Coverage:** `status` is `partial` when anything was left out: entities over `max_entities` (default and most 300), truncated series, consent, or more events than `max_events` (then `next_start_time` says where to continue). No rows or no change is not proof nothing happened.
+
+Not built yet: hints published by components, and following a derived sensor back to its sources.
+

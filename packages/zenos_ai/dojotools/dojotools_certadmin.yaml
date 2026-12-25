@@ -1,6 +1,7 @@
 ###############################################################################
 # ZENOS-AI ADMINTOOL: CERTADMIN (v1.17.3)
 #
+# v1.18.0 (#101026): new mode expiry_check: one warning at 30, 7 and 1 days before a grant ends and once when it has expired, raised as Alert Manager alert cert_expiry; Flynn runs it daily. Nothing is renewed.
 # v1.17.3 (#10858): enforcement readiness names a refused log read (cert zenos.system.log_read) and reports would_deny_lines as unknown when the log could not be read, not as 0.
 # v1.17.2 (#101059): the certadmin tool_manifest dependency list now matches the tools its script really calls (it listed only part of them). Added required: none. Added optional: ha_log_viewer, cabinet_writer. Manifest report only; no mode, gate, read or write behavior changed.
 # v1.17.1 (#10938): the enforcement readiness log search asks for lines=20000, because the log viewer search now sends only the first lines=N matches and this check counts every would-deny line.
@@ -171,6 +172,7 @@ script:
               - enforcement_apply
               - renewal_status
               - renewal_apply
+              - expiry_check
               - tool_manifest
 
       cert_bundle:
@@ -356,7 +358,7 @@ script:
                   summary='Admin: issue and revoke agent certifications',
                   display_name='CertAdmin — KFC Cert Issuance',
                   tier='admintools',
-                  version='1.17.3',
+                  version='1.18.0',
                   health={'configured': true, 'status': 'ok', 'notes': []},
                   required_labels=['admintools'],
                   optional_labels=[],
@@ -372,6 +374,8 @@ script:
                     {'tool': 'zen_sutra_filecabinet', 'required': true, 'uses': 'Keeps the zen_ai_certs drawer (get, create, upsert); without it no cert can be read, granted or revoked.'},
                     {'tool': 'zen_dojotools_ha_log_viewer', 'required': false,
                      'uses': 'Searches the log for the enforcement readiness evidence (tail, summary, search); without it readiness reads as unknown.'},
+                    {'tool': 'zen_dojotools_alertmanager', 'required': false,
+                     'uses': 'Raises and clears the certificate expiry warning; without it expiry_check reports but warns nobody.'},
                     {'tool': 'zen_admintools_cabinet_writer', 'required': false,
                      'uses': 'set writes cert records through the Cabinet Writer; without it those writes are refused.'}
                   ],
@@ -398,9 +402,94 @@ script:
                   enforcement_apply: "Governed cutover (through persona_editor with cert zenos.system.enforcement_cutover): needs the evidence_ref of a safe enforcement_status, recomputes before and after a fresh human approval of that exact transition, writes the mode through the admin door and reads it back. A move back to audit is always allowed."
                   renewal_status: "Read-only: held certs that are expiring (inside the 90 day window) or expired; with cert_component, the exact current and proposed validity and an evidence_ref. Never changes anything."
                   renewal_apply: "Explicit renewal of ONE held, dated, in-date cert inside its window (through persona_editor renewal_request): needs the evidence_ref, a fresh human approval of that cert, term and reference, a re-read after the answer, then one verified write of only the dates (term default and maximum 365 days from now); level, stages, scope, constraints and provenance are copied; the old window goes into renewal_lineage. Expired grants are never revived."
+                  expiry_check: "Operator and boot only (Flynn runs it once a day). Grants on every cabinet that end within 30 days or have ended; warns once per grant at 30, 7 and 1 days and at expiry through alert cert_expiry. Changes no grant."
                   cert_req_bundle_remove: "Delete a CUSTOM bundle (cert_bundle). Same gate and ack as cert_req_bundle_set. Standard bundles cannot be removed. Grants already given stay."
                   tool_manifest: "UMP self-description."
                 waives_live_ack_phrase: "I UNDERSTAND THIS CERT BYPASSES ACKNOWLEDGEMENT"
+                caller_token: "{{ caller_token }}"
+
+      ###########################################################################
+      # 0c - EXPIRY_CHECK (#101026): read grants, warn once per step. Sweeps every
+      # cabinet, so it needs no target. The ledger drawer remembers what was
+      # already said; it holds no authority and no grant is touched.
+      ###########################################################################
+      - if: "{{- final_response is not defined and _mode == 'expiry_check' -}}"
+        then:
+          - variables:
+              _xc_sys: "{{ states('sensor.zen_system_cabinet_resolved') | default('', true) }}"
+          - variables:
+              _xc_ledger: >-
+                {%- set v = (state_attr(_xc_sys, 'variables') or {}).get('cert_expiry_notices', {}) -%}
+                {%- set v = v.get('value', v) if v is mapping else v -%}
+                {%- set v = (v | from_json({})) if v is string else v -%}
+                {{ v if v is mapping else {} }}
+              _xc_due: >-
+                {%- import 'zenos_ai/zen_identity.jinja' as ID -%}
+                {{ ID.cert_expiry_due(label_entities('zen_cabinet') | select('match', 'sensor[.]') | list) }}
+          - variables:
+              _xc_new: >-
+                {%- set told = _xc_ledger.get('notified', {}) -%}
+                {%- set ns = namespace(l=[]) -%}
+                {%- for d in _xc_due -%}
+                  {%- set sig = (d.cabinet ~ '|' ~ d.cert ~ '|' ~ d.not_after) -%}
+                  {%- if d.step < (told.get(sig, 99) | int(99)) -%}{%- set ns.l = ns.l + [d] -%}{%- endif -%}
+                {%- endfor -%}
+                {{ ns.l }}
+              _xc_message: >-
+                {%- set ex = _xc_due | selectattr('step', 'eq', 0) | list -%}
+                {%- set soon = _xc_due | rejectattr('step', 'eq', 0) | list -%}
+                {%- set parts = [] -%}
+                {%- if ex -%}
+                  {%- set parts = parts + [(ex | count) ~ ' certificate(s) expired, for example ' ~ ex[0].cert ~ '. An expired grant needs a fresh one (persona_editor cert_req_grant).'] -%}
+                {%- endif -%}
+                {%- if soon -%}
+                  {%- set parts = parts + [(soon | count) ~ ' certificate(s) end within 30 days. First: ' ~ soon[0].cert ~ ' on ' ~ soon[0].not_after[:10] ~ '. Check with persona_editor renewal_status, renew with renewal_request before then.'] -%}
+                {%- endif -%}
+                {{ parts | join(' ') }}
+          - if: "{{ _xc_new | count > 0 and states('script.zen_dojotools_alertmanager') in ['on', 'off'] }}"
+            then:
+              - action: script.zen_dojotools_alertmanager
+                continue_on_error: true
+                response_variable: _xc_fired
+                data:
+                  mode: fire
+                  alert_key: cert_expiry
+                  severity: "{{ 'error' if (_xc_due | selectattr('step', 'le', 1) | list | count) > 0 else 'warn' }}"
+                  message: "{{ _xc_message }}"
+          - if: "{{ _xc_due | count == 0 and _xc_ledger.get('notified', {}) | count > 0 and states('script.zen_dojotools_alertmanager') in ['on', 'off'] }}"
+            then:
+              - action: script.zen_dojotools_alertmanager
+                continue_on_error: true
+                data:
+                  mode: clear
+                  alert_key: cert_expiry
+          - if: "{{ _xc_sys not in ['', 'unknown', 'unavailable'] }}"
+            then:
+              - action: script.zen_admintools_cabinet_writer
+                continue_on_error: true
+                data:
+                  mode: set
+                  volume_entity: "{{ _xc_sys }}"
+                  key: cert_expiry_notices
+                  caller: zen_admintools_certadmin
+                  reason: "expiry_check ledger"
+                  value: >-
+                    {%- set told = _xc_ledger.get('notified', {}) -%}
+                    {%- set warned = states('script.zen_dojotools_alertmanager') in ['on', 'off'] -%}
+                    {%- set ns = namespace(d={}) -%}
+                    {%- for d in _xc_due -%}
+                      {%- set sig = (d.cabinet ~ '|' ~ d.cert ~ '|' ~ d.not_after) -%}
+                      {%- if warned or sig in told -%}{%- set ns.d = dict(ns.d, **{sig: (d.step if warned else told[sig])}) -%}{%- endif -%}
+                    {%- endfor -%}
+                    {{ {'last_run': now().strftime('%Y-%m-%d'), 'notified': ns.d} | tojson }}
+          - variables:
+              final_response:
+                status: ok
+                mode: expiry_check
+                due: "{{ _xc_due | count }}"
+                new: "{{ _xc_new | count }}"
+                expired: "{{ _xc_due | selectattr('step', 'eq', 0) | list | count }}"
+                message: "{{ _xc_message if _xc_due | count > 0 else 'No certificate ends within 30 days.' }}"
                 caller_token: "{{ caller_token }}"
 
       ###########################################################################
@@ -708,6 +797,7 @@ script:
                     data:
                       variables:
                         mode: cert_audit
+                        full: true
                         force_refresh: true
                         exclude: zen_admintools_certadmin,zen_dojotools_persona_editor
               - if: "{{ _rb_err | trim != '' }}"
@@ -905,6 +995,7 @@ script:
                     data:
                       variables:
                         mode: cert_audit
+                        full: true
                         force_refresh: true
                         exclude: zen_admintools_certadmin,zen_dojotools_persona_editor
                   - variables:
@@ -1684,6 +1775,7 @@ script:
                         data:
                           variables:
                             mode: cert_audit
+                            full: true
                             force_refresh: true
                             exclude: zen_admintools_certadmin,zen_dojotools_persona_editor
                     - action: system_log.write
@@ -1707,6 +1799,7 @@ script:
                         continue_on_error: true
                         data:
                           mode: cert_audit
+                          full: true
                           force_refresh: true
                           scan_tools: "{{ _gx_tools | join(',') }}"
                           exclude: zen_admintools_certadmin,zen_dojotools_persona_editor
@@ -2010,6 +2103,7 @@ script:
                       data:
                         variables:
                           mode: cert_audit
+                          full: true
                           force_refresh: true
                           exclude: zen_admintools_certadmin,zen_dojotools_persona_editor
                   - action: system_log.write
@@ -2033,6 +2127,7 @@ script:
                       continue_on_error: true
                       data:
                         mode: cert_audit
+                        full: true
                         force_refresh: true
                         scan_tools: "{{ _gx_tools | join(',') }}"
                         exclude: zen_admintools_certadmin,zen_dojotools_persona_editor

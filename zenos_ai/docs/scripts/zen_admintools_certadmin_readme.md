@@ -83,6 +83,7 @@ This is not a full admin-role check — HA has no built-in `is_admin()` template
 | `cert_req_bundle_set` / `cert_req_bundle_remove` | The same edit for a custom bundle, reached only through Persona Editor with `zenos.identity.bundle_manage`. Reserved `zenos_agent_` names can be set by neither, and a standard bundle cannot be removed. |
 | `cert_maintenance` | Operator and boot only. Renames legacy flat names, caps over-level grants, dates undated legacy grants, drops superseded legacy grants. Never renews or revives. |
 | `renewal_status` | Read-only. Grants inside the 90 day renewal window, with eligibility and an `evidence_ref`. |
+| `expiry_check` | Operator and boot only. Warns about grants that end within 30 days or have ended. Changes no grant. |
 | `renewal_apply` | Renew one cert for up to 365 days (`validity_days`). Needs the `evidence_ref` and a person's approval of that cert and term. Not renewable outside the window. |
 | `enforcement_status` | Read-only readiness of the read-cert gate (`seed_cert_mode`), with an `evidence_ref`. |
 | `enforcement_apply` | Change `seed_cert_mode` to `enforcement_mode` (default `enforce`). Needs the `evidence_ref` and a fresh approval; recomputed after the answer. |
@@ -94,7 +95,7 @@ This is not a full admin-role check — HA has no built-in `is_admin()` template
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `mode` | select | `help` | `cert_req_grant` \| `cert_req_revoke` \| `cert_list` \| `cert_bundle_set` \| `cert_bundle_remove` \| `cert_req_bundle_set` \| `cert_req_bundle_remove` \| `cert_maintenance` \| `renewal_status` \| `renewal_apply` \| `enforcement_status` \| `enforcement_apply` \| `tool_manifest` \| `help` |
+| `mode` | select | `help` | `cert_req_grant` \| `cert_req_revoke` \| `cert_list` \| `cert_bundle_set` \| `cert_bundle_remove` \| `cert_req_bundle_set` \| `cert_req_bundle_remove` \| `cert_maintenance` \| `renewal_status` \| `renewal_apply` \| `expiry_check` \| `enforcement_status` \| `enforcement_apply` \| `tool_manifest` \| `help` |
 | `target` | text | `''` | Explicit target `ai_user` cabinet entity_id. Omit to resolve the default AI user. Refuses (does not fall back silently) if an explicit value is passed but doesn't resolve to a real entity. |
 | `cert_component` | text | `''` | `kata_key` of the KFC to certify. Required for `cert_req_grant`/`cert_req_revoke`. |
 | `cert_level` | number (1–4) | `2` | 1=Observer, 2=Advisor, 3=Operator, 4=Autonomous. |
@@ -128,6 +129,12 @@ This is not a full admin-role check — HA has no built-in `is_admin()` template
 - Certification and revocation both write through `script.zen_dojotools_filecabinet` (`mode: create`, `force_action: true`) to the `zen_ai_certs` drawer.
 
 ---
+
+## Expiry warnings (1.18.0)
+
+Flynn runs `expiry_check` once a day from 09:00, catching up if Home Assistant was off. It reads every cabinet and warns once per grant at 30, 7 and 1 days before the end date and once when it has ended, as one Alert Manager alert, `cert_expiry` (`error` severity at 1 day or expired, otherwise `warn`). The alert clears when nothing is due. What was already said is kept in the `cert_expiry_notices` drawer of the system cabinet. Nothing is renewed automatically: renew with `renewal_request` before the end date; an expired grant needs a fresh one.
+
+An expired grant no longer satisfies a check, reads as `held: false` with `cert_state: expired` in certificate lists, and a refusal names the date it ended.
 
 ## Related
 

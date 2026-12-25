@@ -695,3 +695,7 @@ Room Manager joins the gated tools. All ~35 modes were surveyed; read stays full
 `zenos.room.control_override` (the pre-existing unpause gate) is additive, not replaced by these two. `scene_stage` (a thin delegate to ZenLux) gates there instead — see `components/zenlux.md`. `room_occupant_prefs` is pure read despite the name and was deliberately excluded from both new certs.
 
 Grant either via `zen_dojotools_persona_editor mode=cert_req_grant cert_component=zenos.spatial.room_topology_edit` (or `zenos.room.behavior_control`). See the [Security & Certification System operator manual](../getting_started/security_certification_manual.md) for the full model.
+
+## Room wake (wake_arm)
+
+`mode=wake_arm area=<area_id>` arms a room for its next wake alarm; `wake_armed=false` disarms, and omitting it reads the state. Armed, the room fades into its `home_wake` scene, then disarms. An alarm on a device in the room needs no arming. The first arm creates `input_boolean.<area_id>_wake_armed` (labelled `zen_wake_armed`) through Ectoplasm, which needs Spook and its registry certificate on top of `zenos.room.behavior_control`. Full rules: the wake lights section of the Utilities readme.

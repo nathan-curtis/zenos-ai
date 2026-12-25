@@ -1,6 +1,6 @@
 # zen_dojotools_telephony (House Phone)
 
-Version 1.3.8. Finds the house phone, reports its state, calls approved people, answers, and speaks.
+Version 1.3.10. Finds the house phone, reports its state, calls approved people, answers, and speaks.
 
 ## Modes
 
@@ -85,7 +85,8 @@ assist_profiles:
 inbound_policy:
   enabled: false
   restricted_pipeline_confirmed: false
-  allow_internal: false                 # also answer any 3 to 6 digit extension
+  allow_internal: false                 # also answer known extensions
+  internal_extensions: []               # extensions with no household member, e.g. a door phone
   lines: []                             # extra lines besides default_line
 limits:
   max_calls_per_hour: 6
@@ -122,7 +123,7 @@ Extensions ring but an outside number is refused with `404 Not Found`: check tha
 
 **The risk.** Caller ID can be spoofed, so it screens callers and proves nothing about who they are. Anyone who gets through can ask the agent to do whatever its pipeline allows. ZenOS cannot verify what a pipeline's agent is able to do: `restricted_pipeline_confirmed` is your statement that you have limited it. Which pipeline to use is your decision. The same applies to `assist` on outgoing calls, where whoever picks up is talking to the agent.
 
-**`allow_internal`** takes the caller ID's word that a call is internal. Letters and punctuation are dropped before the digits are counted, so an outside caller presenting a short number would be answered too. Leave it off unless your phone system will not pass such a caller ID through.
+**Internal extensions.** With `allow_internal`, a caller is internal only if the number is a bare 3 to 6 digits (no `+`) and is a household member's station or listed in `internal_extensions`. Someone who can fake a real extension still gets through; only the phone system can prevent that.
 
 Also turn off the provider's own auto-answer and IVR, which would bypass these checks.
 

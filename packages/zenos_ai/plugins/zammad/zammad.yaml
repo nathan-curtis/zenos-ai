@@ -1,7 +1,9 @@
 ###############################################################################
 # ZenOS-AI Plugin: Zammad — Fulfillment (Service Desk / Help Tickets)
 # Codename: Radar
-# Version: 0.22.1
+# Version: 0.23.0
+# v0.22.2 (#101062): a required tool that is disabled or absent refuses before anything is read or written.
+# v0.23.0 (#101181): closing is never refused by the work model (the ticket_close guard is gone; delivered, resolution and attribution gaps are notes). work_move takes acting_agent and implementer, because every agent signs in as the same user.
 # v0.22.1 (#101172): an operator waiver also accepts a ticket that has no implementer on record (one adopted straight into uat).
 # v0.22.0 (#10834, bypass gates): triage_set and the tag modes (ticket_tag, ticket_untag, ticket_retag, single and bulk) no longer change a legacy value (rank, lane, module, milestone, release_train, work_responsibility, work_kind) on a ticket that already holds the matching typed field: they refuse with use_ticket_update and write nothing (the whole bulk call is refused). triage_set also checks rank, lane, milestone and release_train against the typed dictionary (invalid_work_value). The release tag in the tag modes keeps its own #101123 rule. UI edits and direct API calls cannot be prevented by Radar; work_audit detects.
 # v0.21.0 (#10834, lifecycle writer, audit, close guard): work_move is the only writer of lifecycle_phase, blocked, resolution and acceptance. All rules come from WK.plan_move (pure): the transition rules, the authenticated principal as reviewer and acceptor (never an input), the implementer from the radar_work_event.v1 receipts, authority from the caller certs (new zenos.service.work_review, work_accept, work_approve, in no default bundle), adoption of a ticket that never held a phase (level 2), the native state mapping (blocked with a date is pending reminder), a receipt note per move, read-back. work_audit lists tickets whose typed values are illegal (detection only). A ticket under the work model is closed only by work_move: ticket_close, ticket_complete and ticket_update state closed refuse with use_work_move. While every agent resolves to one identity the independence moves are refused (self_review, self_acceptance).
@@ -356,7 +358,7 @@ script:
             intent: "Move a ticket through the Radar work lifecycle (design 10834): the only writer of lifecycle_phase, blocked, resolution and acceptance. Every rule is the one work_check shows. Writes the typed fields, the native state, a radar_work_event.v1 receipt note and reads it back."
             needs: ["input_json.ticket_id", "input_json.to_phase (intake, triage, ready, in_progress, review, uat, accepted, blocked or closed)", "input_json.expected_revision (the work_revision you read, 0 for a ticket never written)"]
             optional: ["input_json.reason", "input_json.resolution (closing: delivered, duplicate, rejected, deferred, withdrawn)", "input_json.link_target (duplicate)", "input_json.blocked_reason and blocked_next_check (blocking; a date makes the native state pending reminder)", "input_json.blocker_cleared or disposition_reason (unblocking)", "input_json.commit_refs, fixture_refs, acceptance_evidence (lists of references, kept in the receipt)", "input_json.owner_accepted and start_receipt (ready to in_progress)", "input_json.triaged (intake to triage)", "input_json.waiver_actor and waiver_reason (accept by waiver, needs work_approve; also covers a ticket with no implementer on record)", "input_json.adopt (true baselines a ticket that never held a phase: needs work_approve level 2, a reason, a work_kind)", "input_json.dry_run (the decision and the exact write, nothing written)"]
-            note: "The reviewer and the acceptor are the authenticated caller, never an input, and may not be the principal that implemented the work (the receipts record it). Review needs zenos.service.work_review, acceptance zenos.service.work_accept, adoption and waivers zenos.service.work_approve level 2. A move the caller cannot prove is refused with its reasons and nothing is written. While every agent resolves to one identity, the independence moves (review to uat, uat to accepted) are refused as self_review and self_acceptance."
+            note: "Pass acting_agent=<your agent name>: every agent signs in as the same user, so the name is what tells builder, reviewer and acceptor apart. Pass implementer=<agent> when moving a ticket whose builder is not recorded. A missing or matching name is noted, never refused. Closing is never refused for missing acceptance, evidence, resolution or attribution; those are notes. Review needs zenos.service.work_review, acceptance zenos.service.work_accept, waivers and adoption zenos.service.work_approve."
           work_audit:
             intent: "List the tickets whose typed work values form an illegal combination (design 10834), read only: closed without a resolution, delivered without acceptance, blocked without reason, accepted without acceptance, and so on. Detection only: it also catches a person editing in the Zammad UI."
             optional: ["input_json.max_pages (1 to 20, pages of 100 tickets, default 20)"]
@@ -667,6 +669,20 @@ script:
                 input_json={{ {'ticket_search': '{"query": "leaking faucet"}', 'ticket_get': '{"ticket_id": 10001}', 'articles_list': '{"ticket_id": 10001}', 'ticket_list': '{"state_filter": "open"}'}.get(case_norm, '{"ticket_id": 10001}') }}
               message: "input_json must be a JSON object such as the valid_example (not a list, a number or a plain string), with any quotes inside it escaped. Nothing was sent to the service desk."
               caller_token: "{{ caller_token_norm }}"
+    # #101062: a required tool that is disabled or did not load refuses here,
+    # before anything is read or written, instead of failing part way.
+    - variables:
+        _dep_mode: "{{ (mode | default('', true) | string | trim | lower) or 'help' }}"
+        _dep_refusal: >-
+          {%- import 'zenos_ai/zenos_manifest.jinja' as MF -%}
+          {{- MF.required_dependency_refusal([['zen_sutra_zammad', 'No ticket was read or written.']]) | from_json -}}
+    - if: "{{ _dep_mode not in ['help', 'tool_manifest', 'kfc_manifest', 'register', 'unregister'] and _dep_refusal is mapping }}"
+      then:
+      - variables:
+          dep_response: "{{ dict(_dep_refusal, tool='zen_dojotools_servicedesk', mode=_dep_mode, caller_token=caller_token | default('')) }}"
+      - stop: required dependency unavailable
+        response_variable: dep_response
+
     - action: script.zen_sutra_filecabinet
       response_variable: _ic_fc_raw
       continue_on_error: true
@@ -750,7 +766,7 @@ script:
                 summary='Help desk tickets (Radar)',
                 display_name='Service Desk / Zammad',
                 tier='dojotools',
-                version='0.22.1',
+                version='0.23.0',
                 dependencies=[
                     {'tool': 'zen_sutra_zammad', 'required': true,
                      'uses': 'Every ticket read and write goes through the Zammad sutra (get, post, put); without it the Service Desk answers nothing.'},
@@ -811,7 +827,7 @@ script:
                   'live_ack_required_for': [],
                   'grant_via': "persona_editor mode=cert_req_grant cert_component=zenos.service.read cert_stages=islc"
                 }, {
-                  'cert': 'zenos.service.admin',
+                  'cert': 'zenos.service.admin', 'level': 1, 'resolve_modes': ['configure'],
                   'display_name': 'Service Desk Admin',
                   'description': "Change the service desk (Zammad) configuration",
                   'detail': 'mode=configure with a url saves the Zammad address that the stored API token is sent to. Needs level 2 (interactive stage i) and, for a url that is not the stored one, a fresh live approval from a person. Inspect stays open.',
@@ -824,7 +840,7 @@ script:
                   'cert': 'zenos.service.work_review',
                   'display_name': 'Work Review',
                   'description': "Independent technical review of Radar work (review to uat)",
-                  'detail': 'mode=work_move from review to uat needs this cert, and the reviewer (the authenticated caller) must not be the principal that implemented the work. Not part of any default bundle.',
+                  'detail': 'mode=work_move from review to uat needs this cert. Pass acting_agent; reviewing your own work is noted, not refused. Not part of any default bundle.',
                   'max_level': 1,
                   'st_ok': 'i',
                   'gates': ['work_move review to uat'],
@@ -834,7 +850,7 @@ script:
                   'cert': 'zenos.service.work_accept',
                   'display_name': 'Work Acceptance',
                   'description': "Accept Radar work with evidence (uat to accepted)",
-                  'detail': 'mode=work_move from uat to accepted, with acceptance evidence, needs this cert, and the acceptor (the authenticated caller) must not be the principal that implemented the work. Not part of any default bundle.',
+                  'detail': 'mode=work_move from uat to accepted, with acceptance evidence, needs this cert. Pass acting_agent; accepting your own work is noted, not refused. Not part of any default bundle.',
                   'max_level': 1,
                   'st_ok': 'i',
                   'gates': ['work_move uat to accepted'],
@@ -1750,34 +1766,6 @@ script:
                   message: "Missing required field: {{ _missing | trim }}"
                   caller_token: "{{ caller_token_norm }}"
 
-        # #10834 bypass control: a ticket that holds a lifecycle_phase (it is under the work model) is closed only by work_move, which checks the
-        # resolution, acceptance and evidence. A ticket that holds no phase closes as before.
-        - variables:
-            _cg_state_in: "{{ (input_data.get('state', '') | string | trim | lower) if input_data is mapping else '' }}"
-            _cg_on: "{{ (_missing | trim) == '' and (case_norm in ['ticket_close', 'ticket_complete'] or (case_norm == 'ticket_update' and _cg_state_in in ['closed', 'merged'])) }}"
-        - if: "{{ _cg_on }}"
-          then:
-          - action: script.zen_sutra_zammad
-            response_variable: _cg_raw
-            continue_on_error: true
-            data:
-              action_type: get
-              base_url: "{{ _base_url }}"
-              request_timeout: "{{ _request_timeout }}"
-              endpoint: "tickets/{{ _ticket_id }}"
-          - variables:
-              _cg_t: "{{ _cg_raw.get('result', {}).get('content', {}) if (_cg_raw is mapping) else {} }}"
-          - if: "{{ _cg_t is mapping and ((_cg_t.get('lifecycle_phase', '') or '') | string | trim) != '' and (_cg_t.get('state_id', 0) | int(0)) not in [4, 5] }}"
-            then:
-            - variables:
-                result:
-                  status: error
-                  tool: Zen DojoTools Fulfillment
-                  case: "{{ case_norm }}"
-                  error: use_work_move
-                  written: false
-                  message: "This ticket is under the work model (lifecycle_phase {{ _cg_t.get('lifecycle_phase') }}). Close it with work_move to_phase=closed and a resolution, so the acceptance and evidence rules apply. Nothing was written."
-                  caller_token: "{{ caller_token_norm }}"
         # #10834 bypass gates. The typed work fields are the source of truth. triage_set and the tag modes may not change a legacy value
         # (rank, lane, module, milestone, release_train, work_responsibility, work_kind) on a ticket that already holds the matching typed field:
         # use ticket_update, which validates and revision-checks it. triage_set also checks its values against the standard dictionary.
@@ -1878,7 +1866,7 @@ script:
             # resolves the caller's authenticated principal and certs, writes, appends the receipt and reads back. The reviewer and the acceptor are the
             # authenticated principal, never an input. Independence between principals can only be proved when Identity tells agents apart.
             - variables:
-                _wm_unknown: "{{ (input_data.keys() | list | reject('in', ['ticket_id', 'to_phase', 'expected_revision', 'reason', 'resolution', 'link_target', 'blocked_reason', 'blocked_next_check', 'blocker_cleared', 'disposition_reason', 'commit_refs', 'fixture_refs', 'acceptance_evidence', 'owner_accepted', 'start_receipt', 'triaged', 'waiver_actor', 'waiver_reason', 'adopt', 'dry_run', 'timeout_seconds', 'timeout']) | list) if input_data is mapping else [] }}"
+                _wm_unknown: "{{ (input_data.keys() | list | reject('in', ['ticket_id', 'to_phase', 'expected_revision', 'reason', 'resolution', 'link_target', 'blocked_reason', 'blocked_next_check', 'blocker_cleared', 'disposition_reason', 'commit_refs', 'fixture_refs', 'acceptance_evidence', 'owner_accepted', 'start_receipt', 'triaged', 'waiver_actor', 'waiver_reason', 'adopt', 'dry_run', 'acting_agent', 'implementer', 'timeout_seconds', 'timeout']) | list) if input_data is mapping else [] }}"
                 _wm_to: "{{ input_data.get('to_phase', '') | string | trim | lower if input_data is mapping else '' }}"
                 _wm_exp: "{{ input_data.get('expected_revision', '') | string | trim if input_data is mapping else '' }}"
                 _wm_dry: "{{ (input_data.get('dry_run', false) | string | lower) in ['true', '1', 'yes'] if input_data is mapping else false }}"

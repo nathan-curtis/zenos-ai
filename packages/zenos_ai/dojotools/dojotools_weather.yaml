@@ -1,6 +1,10 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Weather
-# zen_dojotools_weather (v1.4.2)
+# zen_dojotools_weather (v1.5.1)
+# v1.5.1 (#101196): observed is sent only when conditions changed; the 1.5.0 wording pushed an
+#   unchanged forecast to refresh.
+# v1.5.0 (#101196): the forecast_changed decision evidence carries observed: weather condition
+#   changes since the prior summary (History, 6 h at most).
 # v1.4.2 (#10656): mode=help carries a message, as the help contract requires.
 # v1.4.1 (#101059): the weather tool_manifest declares its real direct tool calls as dependencies (it declared none, so the toolmap reported it self_contained). Required: none. Optional: identity, taskmaster. Manifest report only; no mode, gate, read or write behavior changed.
 # v1.4.0 (#10770): outdoor_task_reschedule (subject= a household task): should it move
@@ -229,7 +233,7 @@ script:
             scheduled: true
             templates:
               - id: forecast_changed
-                version: 1
+                version: 3
                 purpose: Has the forecast changed enough since the last weather summary that a fresh one is warranted?
                 scope: [house]
                 fields: {required: [], optional: []}
@@ -246,7 +250,8 @@ script:
                       sooner or later, a high or low several degrees different, rain or snow
                       newly expected or no longer expected, or the prior summary now being
                       wrong. Not material: small temperature drift, the same hazards restated,
-                      or a change in cloud cover.
+                      or a change in cloud cover. observed, when present, lists condition changes since the prior
+                      summary.
                 policy: {question: material_change, yes_outcome: refresh, no_outcome: keep, yes_at: 0.6, no_below: 0.35}
               - id: hazard_relevance
                 version: 1
@@ -372,10 +377,11 @@ script:
                     {%- import 'zenos_ai/zenos_manifest.jinja' as MF -%}
                     {%- set _tm = MF.tool_manifest(
                         tool='zen_dojotools_weather',
+                        timeline_hints=[{'id': 'conditions', 'index_query': {'domain': 'weather'}}, {'id': 'rain_wind', 'index_query': {'label_1': 'rain_rate', 'label_2': 'outdoor_wind_speed', 'operator': 'OR'}}],
                         summary='Weather now and the forecast',
                         display_name='Weather',
                         tier='dojotools',
-                        version='1.4.2',
+                        version='1.5.1',
                         dependencies=[
                             {'tool': 'zen_dojotools_identity', 'required': false,
                              'uses': 'resolve_caller_identity gates a cert-gated weather alert setting; without it that setting refuses and the forecasts still work.'},
@@ -778,6 +784,35 @@ script:
                            ~ '|c:' ~ (_db_n24.get('condition') or '') ~ '|p:' ~ (_db_prior.get('last_run_at', '') | string))
                           if _db_tpl == 'forecast_changed'
                           else ('|m:' ~ _db_home_mode ~ '|n:' ~ _db_people)) }}
+              # What the sky actually did since the prior summary (#101196), 6 h at most. Its own
+              # selector, not subject=: History would call back into this script.
+              - variables:
+                  _db_tl_raw: {}
+              - if: >-
+                  {{ _db_tpl == 'forecast_changed' and _db_det | trim == '' and _db_prior_age_min | int(-1) > 0
+                     and states('script.zen_dojotools_history') not in ['unknown', 'unavailable'] }}
+                then:
+                  - action: script.zen_dojotools_history
+                    continue_on_error: true
+                    response_variable: _db_tl_raw
+                    data:
+                      mode: timeline
+                      minutes: "{{ [_db_prior_age_min | int, 360] | min }}"
+                      index_query: {domain: weather}
+                      max_events: 20
+                      caller_token: "{{ _token }}"
+              - variables:
+                  _db_observed: >-
+                    {%- set r = _db_tl_raw if _db_tl_raw is mapping else {} -%}
+                    {%- set t = r.get('result', r) -%}
+                    {%- if t is mapping and t.get('status') in ['ok', 'partial'] and t.get('events', []) | count > 0 -%}
+                      {%- set ns = namespace(l=[]) -%}
+                      {%- for e in t.get('events', []) -%}{%- set ns.l = ns.l + [[e.t, e.from, e.to]] -%}{%- endfor -%}
+                      {{ {'status': t.status, 'minutes': [_db_prior_age_min | int, 360] | min, 'condition_changes': ns.l,
+                          'coverage': t.get('coverage', {})} }}
+                    {%- else -%}
+                      {{ {} }}
+                    {%- endif -%}
               - variables:
                   result:
                     status: ok
@@ -792,7 +827,8 @@ script:
                     evidence: >-
                       {%- if _db_tpl == 'forecast_changed' -%}
                         {{ {'prior': {'urgency': _db_prior.get('urgency', none), 'attention': _db_prior.get('attention', []), 'general_inference': _db_prior.get('general_inference', ''), 'age_minutes': _db_prior_age_min},
-                            'current': {'urgency': _db_cur.get('urgency', 0), 'reasons': _db_reasons, 'hazards': _db_hz, 'now': _db_now_short, 'next_24h': _db_n24}} }}
+                            'current': {'urgency': _db_cur.get('urgency', 0), 'reasons': _db_reasons, 'hazards': _db_hz, 'now': _db_now_short, 'next_24h': _db_n24}}
+                           | combine({'observed': _db_observed} if _db_observed else {}) }}
                       {%- else -%}
                         {{ {'hazards': _db_hz, 'now': _db_now_short, 'next_24h': _db_n24,
                             'household': {'home_mode': _db_home_mode, 'people_home': _db_people, 'local_time': now().strftime('%a %H:%M')}} }}

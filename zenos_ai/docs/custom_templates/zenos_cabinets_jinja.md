@@ -229,7 +229,7 @@ Callers do **not** need to re-implement this. `cabinet_drawer_value()` returns a
 | `dojotools_filecabinet.yaml` | `initial_volume` and `prewrite_volume` reads |
 | `dojotools_identity.yaml` | Profile and VolumeInfo reads |
 | `dojotools_profile.yaml` | Profile drawer reads |
-| `dojotools_admintools.yaml` | KFC and manifest reads |
+| `dojotools_admintools_*.yaml` | KFC and manifest reads |
 | `dojotools_core.yaml` | Core drawer reads |
 | `dojotools_manifest.yaml` | Manifest drawer reads |
 | `sensors/zenos_cabinet_health.yaml` | Cabinet variable enumeration for health scoring |

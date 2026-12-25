@@ -1,6 +1,11 @@
 ###############################################################################
 # ZenOS-AI DojoTools: History
-# Version: 5.5.1
+# Version: 5.7.0
+# v5.7.0 (#101186-#101207, #101185, #101209): help carries timeline_recipes by subject; it names max_events
+#   (not limit) and says matching is always strict. New subject=: a tool's declared timeline_hints pick the entities.
+# v5.6.2 (#101208): mode=timeline takes the Index request grammar (entity_ids, domain, label, filter_json, compound), checked by the shared index_request_errors; a timed-out Index answer is an error, not an empty selection.
+# v5.6.1 (#101184): help and the tool description report the deployed version and include mode=timeline. No behavior change.
+# v5.6.0 (#101135): new mode=timeline: recorded changes across a selection (default activity profile, or index_query / include_query / exclude_query) over up to 24 hours, oldest first, with consent filtering, a numeric deadband and coverage counts.
 # v5.5.1 (#101059): the history tool_manifest declares its real direct tool calls as dependencies (it declared none, so the toolmap reported it self_contained). Required: none. Optional: ha_api. Manifest report only; no mode, gate, read or write behavior changed.
 # v5.5.0 (#101016): mode=history also refuses a KNOWN location-derived entity (the lineage registry) without the consent of all its sources, before any recorder call, as it does for a person or tracker. No registry, no change.
 # v5.4.0 (#10848): mode=history refuses (reason consent_required, nothing read) a request that names a person or device_tracker whose owner has not agreed to share location (tracking.gps_zone, default none), for a call a user started; a call no user started is unchanged. The state intervals of a person or tracker are its location.
@@ -63,10 +68,12 @@ script:
               summary='Entity history and statistics from the recorder',
               display_name='History — Recorder Statistics',
               tier='dojotools',
-              version='5.5.1',
+              version='5.7.0',
               dependencies=[
                   {'tool': 'zen_sutra_ha_api', 'required': false,
-                   'uses': 'Calls Home Assistant through the API sutra for some reads; without it those reads come back empty.'}
+                   'uses': 'Calls Home Assistant through the API sutra for some reads; without it those reads come back empty.'},
+                  {'tool': 'zen_dojotools_index', 'required': false,
+                   'uses': 'mode=timeline index_query, include_query and exclude_query; without it only the default profile works.'}
               ],
               health={'configured': true, 'status': 'ok', 'notes': []},
               required_labels=['dojotools'],
@@ -75,6 +82,7 @@ script:
               returns=['statistics', 'state_history', 'status'],
               modes={'read': 'Long-term statistics for sensors (recorder.get_statistics), time-bucketed',
                      'history': 'State intervals for up to 10 entities over up to 24 hours (recorder.get_history, needs HA 2026.12)',
+                     'timeline': 'What changed across the house over a window, oldest first (needs HA 2026.12)',
                      'help': 'This reference', 'tool_manifest': 'Tool identity and capabilities'},
               mcp_exposed=true,
               stripe=3,
@@ -115,13 +123,29 @@ script:
             statistics from Home Assistant's Recorder database (time-bucketed,
             not raw event logs). mode=history entity_id=[X,...] start_time=ISO8601-with-offset
             [end_time=ISO8601-with-offset] [allow_truncation=true] -- the state intervals of up
-            to 10 entities over up to 24 hours (needs Home Assistant 2026.12.0 or later, still in beta at the time of writing; recorder.get_history); mode=tool_manifest
+            to 10 entities over up to 24 hours (needs Home Assistant 2026.12.0 or later, still in beta at the time of writing; recorder.get_history); mode=timeline [minutes=N | start_time end_time]
+            [profile=activity|none] [subject | index_query] [include_query] [exclude_query] [max_events] [max_entities] --
+            what changed across a selection over up to 24 hours, oldest first (needs the same Home
+            Assistant; more events set next_start_time); mode=tool_manifest
             says whether it is available (capabilities.recorder_get_history: supported,
             unsupported or unknown). mode=tool_manifest -- this tool's manifest
             declaration. mode=help -- this reference.
+          timeline_recipes:
+            use: >-
+              "What happened with X?": mode=timeline subject=<the tool that owns X> [minutes=30..60] [max_events=N].
+              Tools that declare it: locks, covers, lights, climate, water_heater, media_manager, autovac,
+              security_manager, camera, plant, spamaster, weather (zen_dojotools_<name>), and any tool whose
+              tool_manifest has timeline_hints. A script calls it the same way and reads the response.
+              Otherwise give index_query: {"entity_ids":[...]} from the owning tool's read, or {"label":"..."}.
+            read_it_right:
+              - State changes only, never attributes.
+              - An entity with no recorded rows is unknown, not quiet. Read the coverage counts.
+              - It shows what changed, not who did it or why. It is not call history and not the log.
+              - Matching is always strict (there is no strict key); a selector that matches nothing returns nothing.
+              - For durations use mode=history; for trends and totals mode=read.
           help: true
           action: read
-          version: 5.3.1
+          version: 5.7.0
           description: '`Zen DojoTools History` provides a structured interface for
             querying long-term statistics from Home Assistant''s Recorder database.
             It supports time-bucketed statistical queries, not raw event logs.
@@ -171,6 +195,7 @@ script:
             required_fields:
             - statistic_ids (mode=read)
             - entity_id and start_time (mode=history)
+            - nothing for mode=timeline (default is the activity profile over the last 15 minutes)
             optional_fields:
             - start_time
             - end_time
@@ -271,6 +296,277 @@ script:
           sequence:
           - variables:
               history_result: '{{ help_text }}'
+        - conditions:
+          - condition: template
+            value_template: "{{ action_type == 'timeline' }}"
+            alias: TIMELINE
+          sequence:
+          # Chronological changes across a selection (#101135). Reads only. Selection, then consent,
+          # then one recorder call, then the reducer. Everything left out is counted in coverage.
+          - variables:
+              _tl_now: "{{ utcnow().isoformat() }}"
+              _tl_start_s: "{{ start_time | default('', true) | string | trim }}"
+              _tl_end_s: "{{ end_time | default('', true) | string | trim }}"
+              _tl_minutes: "{{ minutes | default(0, true) | int(0) }}"
+              _tl_profile: "{{ profile | default('activity', true) | string | lower | trim }}"
+              _tl_max_ids: "{{ [[max_entities | default(300, true) | int(300), 1] | max, 300] | min }}"
+              _tl_max_ev: "{{ [[max_events | default(150, true) | int(150), 1] | max, 400] | min }}"
+              _tl_iq: "{{ index_query | default({}, true) }}"
+              _tl_inc: "{{ include_query | default({}, true) }}"
+              _tl_exc: "{{ exclude_query | default({}, true) }}"
+          # subject=<tool>: the tool says which entities its history covers (timeline_hints in its
+          # tool_manifest). Read only through that declaration; no ids live here.
+          - variables:
+              _tl_subject: "{{ subject | default('', true) | string | trim }}"
+              _tl_sm: {}
+          - if: >-
+              {{ _tl_subject | regex_search('^zen_dojotools_[a-z0-9_]+$')
+                 and states('script.' ~ _tl_subject) not in ['unknown', 'unavailable'] }}
+            then:
+            - action: "script.{{ _tl_subject }}"
+              data:
+                mode: tool_manifest
+              continue_on_error: true
+              response_variable: _tl_sm_raw
+            - variables:
+                _tl_sm: "{{ _tl_sm_raw | default({}) }}"
+          - variables:
+              _tl_hints: >-
+                {%- set ns = namespace(r=(_tl_sm if _tl_sm is mapping else {})) -%}
+                {%- for _ in range(3) -%}
+                  {%- if 'timeline_hints' not in ns.r and ns.r.get('result') is mapping -%}{%- set ns.r = ns.r.get('result') -%}{%- endif -%}
+                {%- endfor -%}
+                {%- set h = ns.r.get('timeline_hints', []) -%}
+                {{ h | selectattr('index_query', 'defined') | map(attribute='index_query') | list if h is sequence and h is not string else [] }}
+          - variables:
+              _tl_subject_error: >-
+                {%- if _tl_subject == '' -%}
+                {%- elif _tl_iq | count > 0 -%}give subject or index_query, not both
+                {%- elif not (_tl_subject | regex_search('^zen_dojotools_[a-z0-9_]+$')) -%}subject is a zen_dojotools_ tool script name
+                {%- elif states('script.' ~ _tl_subject) in ['unknown', 'unavailable'] -%}subject {{ _tl_subject }} is not installed or is disabled
+                {%- elif _tl_hints | count == 0 -%}subject {{ _tl_subject }} declares no history; give index_query with the entity ids
+                {%- endif -%}
+          - variables:
+              _tl_iq: "{{ _tl_hints[0] if _tl_subject != '' and _tl_subject_error | trim == '' else _tl_iq }}"
+              _tl_inc: "{{ _tl_hints[1] if _tl_subject != '' and _tl_subject_error | trim == '' and _tl_hints | count > 1 and _tl_inc | count == 0 else _tl_inc }}"
+          - variables:
+              _tl_start_ts: >-
+                {%- if _tl_start_s != '' -%}
+                  {{ as_timestamp(_tl_start_s, 0) if _tl_start_s | regex_search('(Z|z|[+-][0-9]{2}:?[0-9]{2})$') else 0 }}
+                {%- else -%}
+                  {{ as_timestamp(_tl_now) - ((_tl_minutes if _tl_minutes > 0 else 15) * 60) }}
+                {%- endif -%}
+              _tl_end_ts: >-
+                {%- if _tl_end_s != '' -%}
+                  {{ [as_timestamp(_tl_end_s, 0), as_timestamp(_tl_now)] | min if _tl_end_s | regex_search('(Z|z|[+-][0-9]{2}:?[0-9]{2})$') else 0 }}
+                {%- else -%}
+                  {{ as_timestamp(_tl_now) }}
+                {%- endif -%}
+          - variables:
+              _tl_errors: >-
+                {%- set ns = namespace(l=[]) -%}
+                {%- if _tl_minutes > 0 and (_tl_start_s != '' or _tl_end_s != '') -%}{%- set ns.l = ns.l + ['give minutes or start_time/end_time, not both'] -%}{%- endif -%}
+                {%- if _tl_end_s != '' and _tl_start_s == '' -%}{%- set ns.l = ns.l + ['end_time needs start_time'] -%}{%- endif -%}
+                {%- if (_tl_start_ts | float(0)) <= 0 or (_tl_end_ts | float(0)) <= 0 -%}{%- set ns.l = ns.l + ['times must be ISO 8601 with a UTC offset'] -%}
+                {%- elif (_tl_end_ts | float(0)) <= (_tl_start_ts | float(0)) -%}{%- set ns.l = ns.l + ['the window is empty or in the future'] -%}
+                {%- elif (_tl_end_ts | float(0)) - (_tl_start_ts | float(0)) > 86400 -%}{%- set ns.l = ns.l + ['the window is longer than 24 hours'] -%}{%- endif -%}
+                {%- if _tl_subject_error | trim != '' -%}{%- set ns.l = ns.l + [_tl_subject_error | trim] -%}{%- endif -%}
+                {%- if _tl_profile not in ['activity', 'none'] -%}{%- set ns.l = ns.l + ['profile is activity or none'] -%}{%- endif -%}
+                {#- Index ignores a key it does not know, which would silently drop an exclusion. -#}
+                {%- import 'zenos_ai/zen_query.jinja' as ZQ -%}
+                {%- for n, q in [('index_query', _tl_iq), ('include_query', _tl_inc), ('exclude_query', _tl_exc)] if q is not mapping or q | count > 0 -%}
+                  {%- set ns.l = ns.l + (ZQ.index_request_errors(q, n) | from_json) -%}
+                {%- endfor -%}
+                {{ ns.l }}
+          - if: "{{ _tl_errors | count > 0 }}"
+            then:
+            - variables:
+                history_result:
+                  status: error
+                  mode: timeline
+                  reason: invalid_request
+                  errors: "{{ _tl_errors }}"
+                  caller_token: "{{ caller_token | default('') }}"
+            else:
+            # An explicit index_query replaces the default profile; include adds to it; exclude is applied last.
+            - variables:
+                _tl_q_res: {}
+                _tl_inc_res: {}
+                _tl_exc_res: {}
+            - if: "{{ _tl_iq | count > 0 }}"
+              then:
+              - action: script.zen_dojotools_index
+                response_variable: _tl_q_res
+                continue_on_error: true
+                data: {index_command: "{{ _tl_iq }}", limit: 1000, strict: true, ids_only: true, timeout: 5}
+            - if: "{{ _tl_inc | count > 0 }}"
+              then:
+              - action: script.zen_dojotools_index
+                response_variable: _tl_inc_res
+                continue_on_error: true
+                data: {index_command: "{{ _tl_inc }}", limit: 1000, strict: true, ids_only: true, timeout: 5}
+            - if: "{{ _tl_exc | count > 0 }}"
+              then:
+              - action: script.zen_dojotools_index
+                response_variable: _tl_exc_res
+                continue_on_error: true
+                data: {index_command: "{{ _tl_exc }}", limit: 1000, strict: true, ids_only: true, timeout: 5}
+            - variables:
+                _tl_sel_bad: >-
+                  {%- set ns = namespace(l=[]) -%}
+                  {%- for n, q, r in [('index_query', _tl_iq, _tl_q_res), ('include_query', _tl_inc, _tl_inc_res), ('exclude_query', _tl_exc, _tl_exc_res)] if q | count > 0 -%}
+                    {%- if r is not mapping or r.get('status') not in ['success', 'ok'] or r.get('result') is not mapping or r.result.get('simple') is none or r.result.get('error') -%}{%- set ns.l = ns.l + [n ~ ': Index did not answer'] -%}
+                    {%- elif r.result.get('truncated') -%}{%- set ns.l = ns.l + [n ~ ': more than 1000 entities; narrow it'] -%}{%- endif -%}
+                  {%- endfor -%}
+                  {{ ns.l }}
+            - if: "{{ _tl_sel_bad | count > 0 }}"
+              then:
+              - variables:
+                  history_result:
+                    status: error
+                    mode: timeline
+                    reason: selection_failed
+                    errors: "{{ _tl_sel_bad }}"
+                    detail: "Nothing was read. A selection that cannot be resolved is never widened."
+                    caller_token: "{{ caller_token | default('') }}"
+              else:
+              - variables:
+                  _tl_cand: >-
+                    {%- set ns = namespace(l=[]) -%}
+                    {%- if _tl_iq | count > 0 -%}
+                      {%- set ns.l = _tl_q_res.result.simple | list -%}
+                    {%- elif _tl_profile == 'activity' -%}
+                      {%- set ns.l = states.person | map(attribute='entity_id') | list -%}
+                      {%- for s in states.binary_sensor if s.attributes.get('device_class') in ['motion', 'occupancy', 'presence', 'door', 'window', 'garage_door', 'opening', 'moisture', 'smoke'] -%}{%- set ns.l = ns.l + [s.entity_id] -%}{%- endfor -%}
+                      {%- for d in ['lock', 'cover', 'media_player', 'vacuum'] -%}{%- set ns.l = ns.l + (states[d] | map(attribute='entity_id') | list) -%}{%- endfor -%}
+                      {%- for c in ['volume_flow_rate'] -%}
+                        {%- for s in states.sensor if s.attributes.get('device_class') == c -%}{%- set ns.l = ns.l + [s.entity_id] -%}{%- endfor -%}
+                      {%- endfor -%}
+                    {%- endif -%}
+                    {%- if _tl_inc | count > 0 -%}{%- set ns.l = ns.l + (_tl_inc_res.result.simple | list) -%}{%- endif -%}
+                    {%- set drop = (_tl_exc_res.result.simple | list) if _tl_exc | count > 0 else [] -%}
+                    {{ ns.l | unique | reject('in', drop) | list }}
+              # Same consent rule as mode=history. A protected entity is dropped and only counted.
+              - variables:
+                  _tl_denied: >-
+                    {%- import 'zenos_ai/zen_target_resolve.jinja' as TARGET -%}
+                    {%- set ns = namespace(l=[]) -%}
+                    {%- if ((context.user_id if context is defined else '') | default('', true) | string | trim) != '' -%}
+                      {%- for e in _tl_cand if (e.startswith('person.') or e.startswith('device_tracker.') or (TARGET.location_derived(e) | trim) == 'true') -%}
+                        {%- if not (TARGET.location_consent(e) | from_json({'zone': false})).get('zone', false) -%}{%- set ns.l = ns.l + [e] -%}{%- endif -%}
+                      {%- endfor -%}
+                    {%- endif -%}
+                    {{ ns.l }}
+              - variables:
+                  _tl_allowed: "{{ _tl_cand | reject('in', _tl_denied) | list }}"
+              - variables:
+                  _tl_ids: "{{ _tl_allowed[:(_tl_max_ids | int)] }}"
+              # recorder.get_history takes at most 100 entities a call.
+              - variables:
+                  _tl_raw1: {}
+                  _tl_raw2: {}
+                  _tl_raw3: {}
+              - if: "{{ _tl_ids | count > 0 }}"
+                then:
+                - action: recorder.get_history
+                  continue_on_error: true
+                  response_variable: _tl_raw1
+                  data:
+                    entity_id: "{{ _tl_ids[0:100] }}"
+                    start_time: "{{ (_tl_start_ts | float) | timestamp_utc }}"
+                    end_time: "{{ (_tl_end_ts | float) | timestamp_utc }}"
+                    allow_truncation: true
+              - if: "{{ _tl_ids | count > 100 }}"
+                then:
+                - action: recorder.get_history
+                  continue_on_error: true
+                  response_variable: _tl_raw2
+                  data:
+                    entity_id: "{{ _tl_ids[100:200] }}"
+                    start_time: "{{ (_tl_start_ts | float) | timestamp_utc }}"
+                    end_time: "{{ (_tl_end_ts | float) | timestamp_utc }}"
+                    allow_truncation: true
+              - if: "{{ _tl_ids | count > 200 }}"
+                then:
+                - action: recorder.get_history
+                  continue_on_error: true
+                  response_variable: _tl_raw3
+                  data:
+                    entity_id: "{{ _tl_ids[200:300] }}"
+                    start_time: "{{ (_tl_start_ts | float) | timestamp_utc }}"
+                    end_time: "{{ (_tl_end_ts | float) | timestamp_utc }}"
+                    allow_truncation: true
+              - if: >-
+                  {{ (_tl_ids | count > 0 and _tl_raw1.get('history') is not mapping)
+                     or (_tl_ids | count > 100 and _tl_raw2.get('history') is not mapping)
+                     or (_tl_ids | count > 200 and _tl_raw3.get('history') is not mapping) }}
+                then:
+                - variables:
+                    history_result:
+                      status: error
+                      mode: timeline
+                      reason: history_call_failed
+                      detail: "recorder.get_history did not answer. This is not a quiet house."
+                      caller_token: "{{ caller_token | default('') }}"
+                else:
+                # The first row is the state already in force: a baseline, not an event. Numbers are
+                # reported when they move past a deadband from the last reported value.
+                - variables:
+                    _tl_red: >-
+                      {%- set hist = dict(_tl_raw1.get('history', {}), **dict(_tl_raw2.get('history', {}), **_tl_raw3.get('history', {}))) -%}
+                      {%- set ns = namespace(ev=[], norows=0, still=0, last=none) -%}
+                      {%- for e in _tl_ids -%}
+                        {%- set rows = hist.get(e, []) -%}
+                        {%- if rows | count == 0 -%}{%- set ns.norows = ns.norows + 1 -%}
+                        {%- else -%}
+                          {%- set dc = state_attr(e, 'device_class') -%}
+                          {%- set unit = state_attr(e, 'unit_of_measurement') -%}
+                          {%- set band = (0.05 if unit == 'kW' else 50) if dc == 'power' else (0.5 if dc == 'volume_flow_rate' else none) -%}
+                          {%- set ns.last = rows[0].state -%}
+                          {%- set before = ns.ev | count -%}
+                          {%- for r in rows[1:] -%}
+                            {%- set new = r.state -%}
+                            {%- set a = ns.last | float(none) -%}
+                            {%- set b = new | float(none) -%}
+                            {%- if a is not none and b is not none -%}
+                              {%- set keep = (b - a) | abs >= (band if band is not none else [a | abs * 0.05, 0.000001] | max) -%}
+                            {%- else -%}
+                              {%- set keep = new != ns.last -%}
+                            {%- endif -%}
+                            {%- if keep -%}
+                              {%- set ns.ev = ns.ev + [{'ts': as_timestamp(r.start), 't': as_timestamp(r.start) | timestamp_custom('%Y-%m-%dT%H:%M:%S%z'), 'id': e, 'from': ns.last, 'to': new}] -%}
+                              {%- set ns.last = new -%}
+                            {%- endif -%}
+                          {%- endfor -%}
+                          {%- if ns.ev | count == before -%}{%- set ns.still = ns.still + 1 -%}{%- endif -%}
+                        {%- endif -%}
+                      {%- endfor -%}
+                      {%- set all = ns.ev | sort(attribute='ts') -%}
+                      {{ {'events': all[:(_tl_max_ev | int)], 'total': all | count, 'no_rows': ns.norows, 'unchanged': ns.still,
+                          'next': all[_tl_max_ev | int].t if all | count > (_tl_max_ev | int) else none} }}
+                - variables:
+                    history_result: >-
+                      {%- set ev = _tl_red.events -%}
+                      {%- set ns = namespace(ents={}, out=[]) -%}
+                      {%- for x in ev -%}
+                        {%- if x.id not in ns.ents -%}
+                          {%- set ns.ents = dict(ns.ents, **{x.id: {'name': state_attr(x.id, 'friendly_name'), 'area': area_name(x.id), 'class': state_attr(x.id, 'device_class'), 'unit': state_attr(x.id, 'unit_of_measurement')}}) -%}
+                        {%- endif -%}
+                        {%- set ns.out = ns.out + [{'t': x.t, 'id': x.id, 'from': x['from'], 'to': x.to}] -%}
+                      {%- endfor -%}
+                      {%- set over = _tl_allowed | count - _tl_ids | count -%}
+                      {%- set cut = (_tl_raw1.get('truncated', []) | list) + (_tl_raw2.get('truncated', []) | list) + (_tl_raw3.get('truncated', []) | list) -%}
+                      {%- set whole = over == 0 and cut | count == 0 and _tl_red.next is none and _tl_denied | count == 0 -%}
+                      {{ {'status': 'ok' if whole else 'partial', 'mode': 'timeline', 'source': 'recorder.get_history',
+                          'query': {'start_time': (_tl_start_ts | float) | timestamp_custom('%Y-%m-%dT%H:%M:%S%z'), 'end_time': (_tl_end_ts | float) | timestamp_custom('%Y-%m-%dT%H:%M:%S%z'),
+                                    'profile': 'index_query' if _tl_iq | count > 0 else _tl_profile},
+                          'coverage': {'candidates': _tl_cand | count, 'read': _tl_ids | count, 'omitted_over_max_entities': over,
+                                       'omitted_no_consent': _tl_denied | count, 'no_recorded_rows': _tl_red.no_rows, 'no_change': _tl_red.unchanged,
+                                       'truncated_series': cut | count, 'events_total': _tl_red.total, 'events_returned': ev | count},
+                          'next_start_time': _tl_red.next,
+                          'entities': ns.ents, 'events': ns.out,
+                          'note': 'Recorded changes only, oldest first. No rows or no change is not proof nothing happened. Derive no identity or activity as fact from this.',
+                          'caller_token': caller_token | default('')} }}
         - conditions:
           - condition: template
             value_template: "{{ action_type == 'history' }}"
@@ -524,6 +820,7 @@ script:
             options:
             - read
             - history
+            - timeline
             - create
             - update
             - delete
@@ -546,6 +843,46 @@ script:
         selector:
           entity:
             multiple: true
+        required: false
+      minutes:
+        description: "mode=timeline: how far back to look (default 15). Not with start_time/end_time."
+        selector:
+          number: {min: 1, max: 1440}
+        required: false
+      profile:
+        description: "mode=timeline: activity (default: people, motion, contacts, locks, covers, media, vacuums, water flow; not power) or none"
+        selector:
+          text:
+        required: false
+      index_query:
+        description: "mode=timeline: an Index request object that replaces the default profile"
+        selector:
+          object:
+        required: false
+      include_query:
+        description: "mode=timeline: Index request whose entities are added"
+        selector:
+          object:
+        required: false
+      exclude_query:
+        description: "mode=timeline: Index request whose entities are removed, applied last"
+        selector:
+          object:
+        required: false
+      subject:
+        description: "mode=timeline: a zen_dojotools_ script name (e.g. zen_dojotools_locks); its declared history entities are read. Not with index_query."
+        selector:
+          text:
+        required: false
+      max_events:
+        description: "mode=timeline: events returned (default 150, at most 400); more sets next_start_time"
+        selector:
+          number: {min: 1, max: 400}
+        required: false
+      max_entities:
+        description: "mode=timeline: entities read (default and at most 300); the rest are counted in coverage"
+        selector:
+          number: {min: 1, max: 300}
         required: false
       allow_truncation:
         description: "mode=history: when the recorder would cut a series (1000 rows an entity), return the earliest rows with the cut entities listed in truncated instead of failing"
@@ -604,8 +941,5 @@ script:
           text:
         description: 'Reserved. Governance stub: echoed in response. SP1 enforcement
           not yet active.'
-    description: "Zen DojoTools History (4.5.x)\nHistory Stats for Homeassistant.\nUses
-      recorder.get_statistics for current entity stats.\nCRITICAL:\n  Read HELP for
-      detailed use, including information on targeting.\n  Read HELP - cheat_sheet for
-      detailed use instructions and examples."
+    description: "Zen DojoTools History (5.7.0)\nRecorder history for Home Assistant.\nmode=read: long-term statistics. mode=history: state intervals of up to 10 entities.\nmode=timeline (\"what happened with the locks, lights, laundry...\"; subject=<tool> picks its entities): what changed across the house over a window, oldest first.\nRead mode=help first for targeting and fields."
     icon: mdi:feather

@@ -252,6 +252,8 @@ Every inspection lists the lenses that apply in `domain_context.lens_options`, b
 
 Beside it, `domain_context.act_options` (5.4.0) lists the certified acts that apply to the same anchors: each act's owner, its emit cert, whether the household agent holds it and its argument names. It is read from the act index a full `cert_audit` saves, with no call to any tool. Option values for an act's arguments come from [`zen_dojotools_manifest mode=act_directory`](zen_dojotools_manifest_readme.md#act_directory).
 
+For a `zen_*` tool script the `toolmap` lens answers health, what the tool declares and what uses it; see [the ToolMap lens](zen_dojotools_manifest_readme.md#the-toolmap-lens). A lens list that is cut carries `next_offset` and the call that reads the rest.
+
 Evidence is fetched only on request: `output_fields=+lenses` fetches every listed lens, and `lenses=<provider,...>` fetches the ones you name. A drawer peek no longer fetches lenses on its own. Fetched evidence lands in `domain_context.lenses`: `evidence` is merged by `evidence_id` across anchors and providers with every anchor context kept, `providers` carries each provider's status and count only, and `unavailable` names the providers that did not answer.
 
 ### 🏷 Label-Targeted Drawer Blurbs
