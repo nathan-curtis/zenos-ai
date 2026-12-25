@@ -704,3 +704,17 @@ The Weather tool grows out of TheFes' Weather Forecast tool, which ZenOS ran as 
 ---
 
 Keep the change, ya filthy animals.
+
+---
+
+## 2026.12.1 — Patch
+
+**Status:** In development (patch on 2026.12.0, `feat/2026.12.1`)
+
+### Fixed
+
+- **A certificate index that fails to save now says so.** A full `cert_audit` reads the saved index back and answers `index_saved` and `index_error`, and a failure is logged as an error. A grant refused for a missing index says to run `cert_audit` and read `index_error`. This shows the failure; it does not remove whatever blocks the save.
+
+### Read this before upgrading
+
+Reload scripts, then run Manifest `mode=cert_audit` once and check `index_saved`.
