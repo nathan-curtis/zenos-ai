@@ -79,6 +79,9 @@ This page is a work in progress. Items appear below as they are built.
 
 ## Changed
 
+- **Tool and field descriptions are much shorter.** Tools are at most 512 characters and carry no version numbers, fields at most 150; the detail is in `mode=help`. Agent tool choice with the shorter text has had little use so far.
+- **Cortex 51** is Cortex 50 plus shared tool conventions.
+- **Z-Wave tickets** are filed for dead nodes only, by an hourly automation that is off unless you turn it on. See [Infra](../components/infra.md).
 - **Reading mail and Teams chats needs its own cert**, `zenos.comms.mail_read` or `zenos.comms.teams_read`.
 - **Lock reads need `zenos.security.read`.** Without it you get lock names only.
 - **A cert grant must hold the interactive stage** to authorize a person-started call.
@@ -108,6 +111,9 @@ This page is a work in progress. Items appear below as they are built.
 
 ## Fixed
 
+- **A certificate index that fails to save now says so**, in the `cert_audit` answer and in the log.
+- **Z-Wave tickets can close on recovery**, and expired Display sessions are reported cleared only when the write worked.
+- **Tool directory summaries are no longer cut off.**
 - **Product merges work.** Grocy was refusing the empty request.
 - **An outdated legacy tag can be removed** from a Service Desk ticket when it disagrees with the typed field.
 - **A missing or disabled optional tool is skipped or refused cleanly**, instead of ending the run.
@@ -131,6 +137,7 @@ This page is a work in progress. Items appear below as they are built.
 
 ## Read this before upgrading
 
+- **Cortex loads itself** on a reload if `input_boolean.zen_cortex_auto_upgrade` is on. Otherwise run the Prompt Loader with `mode=load`.
 - **Remove `packages/zenos_ai/dojotools/dojotools_admintools.yaml`.** Six `dojotools_admintools_<tool>.yaml` files replace it. Leaving it beside them defines every script twice. Check that your way of updating actually deletes it.
 - **Grant what you use:** `zenos.comms.mail_read`, `zenos.comms.teams_read`, `zenos.security.read` for lock reads. None of this happens by itself.
 - **Run Manifest `mode=cert_audit` once**, or `component_certs` has no list to read.

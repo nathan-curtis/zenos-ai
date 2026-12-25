@@ -315,7 +315,8 @@ Use the `cortex_version` field to select which version to load. The three primit
 
 | Version | Codename | Notes |
 |---|---|---|
-| `50` / `latest` | True North | Cortex 49 with one change, in the ROUTING directive: Home Assistant's own `GetLiveContext` is not used on this system. The agent is told not to call it, never to relay its advice to expose entities, never to read its error as an entity being missing, to use the index as the way this system finds things, and to say "not found" when the index returns nothing. |
+| `51` / `latest` | True North | Cortex 50 plus a TOOL CONVENTIONS item, so tool fields need not repeat shared rules (2027.1.0). |
+| `50` | True North | Cortex 49 with one change, in the ROUTING directive: Home Assistant's own `GetLiveContext` is not used on this system. The agent is told not to call it, never to relay its advice to expose entities, never to read its error as an entity being missing, to use the index as the way this system finds things, and to say "not found" when the index returns nothing. |
 | `49` | True North | Cortex 48 plus one directive, COGNITIVE ROUTING (see the version history). |
 | `48` | True North | ROUTING is the first directive; RULE ZERO is gone. The cortex carries only what the agent steers by. |
 

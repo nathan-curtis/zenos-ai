@@ -1,5 +1,7 @@
 # ZenOS-AI Infrastructure Console
 
+> **2027.1.0 (1.11.2, 1.11.3):** the Z-Wave ticket sync tickets dead nodes only, and closes a ticket only when every kind of fault recorded on it has a readable, healthy sensor again. A new hourly automation runs it, and does nothing unless `integrations_config.infra.zwave_ticket_sync` is `true` (default off). The automation has not yet created or closed a ticket on a live system.
+
 **Version:** 1.11.0
 
 > **2026.12.0 (1.9.0, 1.10.0):** the container-control codex no longer configures itself. A read or action used to write the Portainer URL when the codex was unconfigured and a `portainer_url` was passed; that first-use write is gone. An unconfigured codex answers `not_configured`, says a passed `portainer_url` was ignored, and points to the admin path (`zen_admintools_portainer_acl config_set`, Developer Tools). The Z-Wave ticket sync (`caller_id=sync_tickets`) runs only from a call no user started (the internal scheduler); a call a user or agent started gets the same read plus a typed `ticket_sync` denial and no ticket writes. Auto-resolve closes a ticket only on verified recovery: the device was in the scan, at least one diagnostic sensor was readable, and it raised no flag, so an unavailable Z-Wave integration or an empty scan never closes tickets. No new cert.
