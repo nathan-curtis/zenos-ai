@@ -1,4 +1,5 @@
-{#- zen_target_resolve.jinja -- Version: 1.3.0 -#}
+{#- zen_target_resolve.jinja -- Version: 1.4.0 -#}
+{#- 1.4.0: person_room (#101110): where a person.* is right now, from the hps-labeled *_bps_zone sensors. One lookup for Room Manager pathfind and Media Manager room=person.x; it replaces the two copies pathfind carried. -#}
 {#- 1.3.0: location lineage (#101016). location_lineage, location_derived and location_derived_entities read an explicit registry (household cabinet drawer location_lineage) of KNOWN entities that copy or project a person or tracker location (a distance, a speed, an ETA, a presence fusion); location_consent answers such an entity by ALL of its sources (every source must be a person or tracker whose owner consented for the entity class, an empty or unknown source set is no consent). An entity that is not listed, a person and a tracker are unchanged, and a missing drawer changes nothing. -#}
 {#- 1.2.0: device_config_entries (#10654). HA deprecated the device
     attribute config_entries (removed in 2027.10); a device has one
@@ -495,4 +496,79 @@ device_entities_all(device_id)
   {{- {'remaining_seconds': _s,
        'remaining': (('%d:%02d:%02d' | format((_s // 3600), ((_s % 3600) // 60), (_s % 60))) if _s is not none else none),
        'countdown': o.why} | tojson -}}
+{%- endmacro -%}
+
+{#-
+@macro: person_room
+@desc:  (#101110) The room a person is in right now, or why it cannot be said.
+        Positioning sensors are the hps-labeled *_bps_zone sensors. A sensor is
+        the person's when it carries one of the person's own labels (generic
+        labels do not count); with none labeled, when its id or name carries the
+        person's name. Among several, the ones also labeled primary win. Nothing
+        is guessed: no reading is unavailable, two different rooms is ambiguous.
+        The sensors only change when the room changes, so there is no age to
+        check: unknown/unavailable is the only staleness they report.
+@param  person   a person.* entity.
+@param  strict   true (default): the person must be home and have consented to
+                 sharing their zone (location_consent). false keeps Room Manager
+                 pathfind's older behavior, which checks neither.
+@returns JSON {status: ok|not_a_person|consent_denied|away|unavailable|ambiguous,
+         area_id, area_name, source, message}
+-#}
+{%- macro person_room(person, strict=true) -%}
+  {%- set _p = person | default('', true) | string | trim | lower -%}
+  {%- set o = namespace(status='', area='', source='', message='', hits=[]) -%}
+  {%- if not _p.startswith('person.') or states[_p] is none -%}
+    {%- set o.status = 'not_a_person' -%}
+    {%- set o.message = _p ~ ' is not a person this house knows.' -%}
+  {%- elif strict and not ((location_consent(_p) | from_json({'zone': false})).get('zone', false)) -%}
+    {%- set o.status = 'consent_denied' -%}
+    {%- set o.message = _p ~ ' has not agreed to share where they are (profile tracking.gps_zone).' -%}
+  {%- elif strict and states(_p) != 'home' -%}
+    {%- set o.status = 'away' if states(_p) not in ['unknown', 'unavailable'] else 'unavailable' -%}
+    {%- set o.message = _p ~ (' is not home.' if o.status == 'away' else ' has no home or away reading.') -%}
+  {%- else -%}
+    {%- set _slug = _p.split('.')[1] -%}
+    {%- set _name = ((name_parts(_p) | from_json).entity_name or (_slug | replace('_', ' '))) | lower -%}
+    {%- set _zones = label_entities('hps') | select('match', '.*_bps_zone$') | list -%}
+    {%- set _mine = labels(_p) | reject('match', '^zen_') | reject('in', ['hps', 'room', 'room_tracker', 'phone', 'primary', 'trax', 'floor', 'arrival_tracker']) | list -%}
+    {%- set m = namespace(found=[]) -%}
+    {%- for eid in _zones if labels(eid) | select('in', _mine) | list | count > 0 -%}
+      {%- set m.found = m.found + [eid] -%}
+    {%- endfor -%}
+    {%- if m.found | count == 0 -%}
+      {%- for eid in _zones -%}
+        {%- set _n = name_parts(eid) | from_json -%}
+        {%- set _hay = ([_n.device_name, _n.entity_name, _n.friendly_name] | select | join(' ')) | lower -%}
+        {%- if _slug in eid or (_slug | replace('_', ' ')) in _hay or _name in _hay -%}
+          {%- set m.found = m.found + [eid] -%}
+        {%- endif -%}
+      {%- endfor -%}
+    {%- endif -%}
+    {%- set _primary = m.found | select('in', label_entities('primary')) | list -%}
+    {%- for eid in (_primary if _primary | count > 0 else m.found) -%}
+      {%- set _an = states(eid) | string | trim -%}
+      {%- if _an not in ['', 'unknown', 'unavailable', 'None'] -%}
+        {%- set _aid = area_id(_an) | default('', true) -%}
+        {%- set _aid = _aid if _aid else (area_id(_an | title) | default('', true)) -%}
+        {%- if _aid and _aid not in o.hits -%}
+          {%- set o.hits = o.hits + [_aid] -%}
+          {%- set o.source = eid -%}
+        {%- endif -%}
+      {%- endif -%}
+    {%- endfor -%}
+    {%- if o.hits | count == 1 -%}
+      {%- set o.status = 'ok' -%}
+      {%- set o.area = o.hits[0] -%}
+    {%- elif o.hits | count == 0 -%}
+      {%- set o.status = 'unavailable' -%}
+      {%- set o.source = '' -%}
+      {%- set o.message = 'No positioning sensor places ' ~ _p ~ ' in a room right now.' -%}
+    {%- else -%}
+      {%- set o.status = 'ambiguous' -%}
+      {%- set o.source = '' -%}
+      {%- set o.message = _p ~ ' has sensors in ' ~ (o.hits | count) ~ ' different rooms; label the one to trust primary.' -%}
+    {%- endif -%}
+  {%- endif -%}
+  {{- {'status': o.status, 'area_id': o.area, 'area_name': (area_name(o.area) if o.area else ''), 'source': o.source, 'message': o.message} | tojson -}}
 {%- endmacro -%}

@@ -276,6 +276,31 @@
   {{ (d if d is mapping and d.get('stages') is iterable and d.get('stages') is not string else none) | tojson }}
 {%- endmacro -%}
 
+{%- macro steps_read(extras) -%}
+  {%- set raw = extras.get('zen_steps') if extras is mapping else none -%}
+  {%- set d = (raw | from_json({})) if raw is string else raw -%}
+  {{ (d.get('steps') if d is mapping and d.get('steps') is iterable and d.get('steps') is not string else none) | tojson }}
+{%- endmacro -%}
+
+{#- recipe_setpoints_set takes stages (probe targets), steps (how long each
+    part takes, for planning), or both. What is not given is left as it was. -#}
+{%- macro recipe_build(payload) -%}
+  {%- set p = (payload | from_json({})) if payload is string else payload -%}
+  {%- set raw = p.get('steps') if p is mapping else none -%}
+  {%- if raw is none -%}{{ setpoints_build(payload) }}
+  {%- else -%}
+    {%- set st = steps_build(raw) | from_json -%}
+    {%- set sp = setpoints_build(payload) | from_json if p.get('stages') is not none else {'ok': true} -%}
+    {%- if not st.ok -%}{{ st | tojson }}
+    {%- elif not sp.ok -%}{{ sp | tojson }}
+    {%- else -%}
+      {{ dict(sp, steps=st.steps, steps_doc={'schema': 'zen_steps', 'version': 1,
+           'about': 'How long each part of this recipe takes, confirmed by the cook, for planning a serve time. after names the steps that must finish first; uses is the shared equipment held.',
+           'steps': st.steps}) | tojson }}
+    {%- endif -%}
+  {%- endif -%}
+{%- endmacro -%}
+
 {%- macro setpoints_build(payload) -%}
   {%- set p = (payload | from_json({})) if payload is string else payload -%}
   {%- set unit = (p.get('unit', '') | string | trim | upper).replace('°', '') if p is mapping else '' -%}
@@ -554,6 +579,117 @@
 {%- endmacro -%}
 
 
+{#- Steps of one dish: {id, minutes, uses oven|burner|none, temp, after,
+    hold_max}. after names earlier steps only (so there is no loop); without it
+    a step follows the one before it. minutes = longest chain through them. -#}
+{%- macro steps_build(raw) -%}
+  {%- set ns = namespace(out=[], ids=[], end={}, bad='') -%}
+  {%- if raw is string or raw is mapping or raw is not iterable or raw | count > 12 -%}{%- set ns.bad = 'steps must be a list of at most 12' -%}
+  {%- else -%}
+    {%- for s in raw -%}
+      {%- set id = s.get('id', '') | string | trim if s is mapping else '' -%}
+      {%- set mins = s.get('minutes') | int(0) if s is mapping else 0 -%}
+      {%- set uses = (s.get('uses') or 'none') | string | trim | lower if s is mapping else 'none' -%}
+      {%- set after = s.get('after') if s is mapping else none -%}
+      {%- set after = ns.ids[-1:] if after is none else [after] if after is string else after | map('string') | list -%}
+      {%- if not id or id in ns.ids -%}{%- set ns.bad = 'every step needs its own id' -%}
+      {%- elif mins < 1 or mins > 1440 -%}{%- set ns.bad = 'step ' ~ id ~ ' needs minutes (1 to 1440); propose a time to the cook and confirm it' -%}
+      {%- elif uses not in ['oven', 'burner', 'none'] -%}{%- set ns.bad = 'uses for step ' ~ id ~ ' must be oven, burner or none' -%}
+      {%- elif after | reject('in', ns.ids) | list -%}{%- set ns.bad = 'after for step ' ~ id ~ ' must name earlier steps' -%}
+      {%- else -%}
+        {%- set row = {'id': id, 'minutes': mins, 'uses': uses, 'after': after} -%}
+        {%- if s.get('temp') | float(0) > 0 -%}{%- set row = dict(row, temp=s.temp | float) -%}{%- endif -%}
+        {%- if s.get('hold_max') is not none -%}{%- set row = dict(row, hold_max=s.hold_max | int(0)) -%}{%- endif -%}
+        {%- set from = namespace(v=0) -%}
+        {%- for a in after -%}{%- set from.v = [from.v, ns.end[a]] | max -%}{%- endfor -%}
+        {%- set ns.end = dict(ns.end, **{id: from.v + mins}) -%}
+        {%- set ns.out = ns.out + [row] -%}
+        {%- set ns.ids = ns.ids + [id] -%}
+      {%- endif -%}
+    {%- endfor -%}
+  {%- endif -%}
+  {%- if ns.bad -%}{{ {'ok': false, 'reason': ns.bad} | tojson }}
+  {%- else -%}{{ {'ok': true, 'steps': ns.out, 'minutes': ns.end.values() | max if ns.end else 0} | tojson }}{%- endif -%}
+{%- endmacro -%}
+
+{#- Each dish timed backwards from the serve time on its own steps. What the
+    kitchen can run at once is not known, so dishes are never moved for each
+    other. A started dish stays where it was started; a finished one is left out. -#}
+{%- macro plan_steps(s, now_ts) -%}
+  {%- set serve = s.get('serve_ts') -%}
+  {%- set ns = namespace(todo=[], put=[], problems=[]) -%}
+  {%- for d in s.get('dishes', []) if serve and not d.get('done_ts') -%}
+    {%- set steps = d.get('steps') or [{'id': '', 'minutes': d.minutes, 'uses': d.get('uses', 'none'), 'temp': d.get('temp'), 'after': []}] -%}
+    {%- set f = namespace(end={}) -%}
+    {%- for st in steps -%}
+      {%- set from = namespace(v=0) -%}
+      {%- for a in st.after -%}{%- set from.v = [from.v, f.end[a]] | max -%}{%- endfor -%}
+      {%- set f.end = dict(f.end, **{st.id: from.v + st.minutes}) -%}
+      {%- set succ = namespace(l=[]) -%}
+      {%- for o in steps if st.id in o.after -%}{%- set succ.l = succ.l + [d.dish ~ '|' ~ o.id] -%}{%- endfor -%}
+      {%- set row = dict(st, k=d.dish ~ '|' ~ st.id, dish=d.dish, succ=succ.l) -%}
+      {%- if d.get('started_ts') -%}
+        {%- set ns.put = ns.put + [dict(row, start=d.started_ts + from.v * 60, end=d.started_ts + (from.v + st.minutes) * 60, fixed=true)] -%}
+      {%- else -%}{%- set ns.todo = ns.todo + [row] -%}{%- endif -%}
+    {%- endfor -%}
+  {%- endfor -%}
+  {%- for i in range(ns.todo | count) -%}
+    {%- set done = ns.put | map(attribute='k') | list -%}
+    {%- set best = namespace(r=none, by=0) -%}
+    {%- for r in ns.todo if r.k not in done and not (r.succ | reject('in', done) | list) -%}
+      {%- set nxt = ns.put | selectattr('k', 'in', r.succ) | map(attribute='start') | list -%}
+      {%- set by = [serve, nxt | min] | min if nxt else serve -%}
+      {%- if best.r is none or by > best.by -%}{%- set best.r = r -%}{%- set best.by = by -%}{%- endif -%}
+    {%- endfor -%}
+    {%- set r = best.r -%}
+    {%- set ns.put = ns.put + [dict(r, start=best.by - r.minutes * 60, end=best.by, fixed=false)] -%}
+  {%- endfor -%}
+  {%- set rows = ns.put | sort(attribute='start') -%}
+  {%- set short = namespace(v=0, dish='') -%}
+  {%- for r in rows if not r.fixed and now_ts - r.start > short.v -%}
+    {%- set short.v = now_ts - r.start -%}{%- set short.dish = r.dish -%}
+  {%- endfor -%}
+  {%- if short.v > 600 -%}
+    {%- set ns.problems = [short.dish ~ ' cannot be ready by the serve time: ' ~ (short.v / 60) | round(0, 'ceil') | int ~ ' minutes short; serve that much later or drop it'] -%}
+  {%- endif -%}
+  {%- set out = namespace(l=[]) -%}
+  {%- for r in rows -%}
+    {%- set row = {'dish': r.dish, 'step': r.id or none, 'uses': r.uses, 'temp': r.get('temp'), 'minutes': r.minutes,
+          'start_ts': r.start | int, 'end_ts': r.end | int, 'start_at': r.start | timestamp_custom('%a %H:%M'),
+          'start_in_minutes': ((r.start - now_ts) / 60) | round(0, 'ceil') | int, 'started': r.fixed} -%}
+    {%- set out.l = out.l + [row] -%}
+  {%- endfor -%}
+  {{ {'steps': out.l, 'problems': ns.problems} | tojson }}
+{%- endmacro -%}
+
+{#- The plan as an agent reads it: what to do now, then 20 steps a page. -#}
+{%- macro schedule_view(s, page, now_ts) -%}
+  {%- set p = plan_steps(s, now_ts) | from_json -%}
+  {%- set n = [page | int(1), 1] | max -%}
+  {%- set due = p.steps | rejectattr('started') | selectattr('start_in_minutes', 'le', 5) | list -%}
+  {%- set due = due or (p.steps | rejectattr('started') | list)[:1] -%}
+  {{ {'now': due[:10], 'now_total': due | count, 'steps': p.steps[(n - 1) * 20 : n * 20], 'total_steps': p.steps | count,
+      'page': n, 'has_more': p.steps | count > n * 20, 'problems': p.problems} | tojson }}
+{%- endmacro -%}
+
+{%- macro dishes_need_steps(x) -%}
+  {%- set out = namespace(l=[]) -%}
+  {%- set dishes = x.get('dishes') or [] -%}
+  {%- for d in dishes if dishes is not string and dishes is not mapping and d is mapping and d.get('recipe_id') and not d.get('steps') and not d.get('minutes') -%}
+    {%- set out.l = out.l + [d.recipe_id | string] -%}
+  {%- endfor -%}
+  {{ out.l | unique | list | tojson }}
+{%- endmacro -%}
+
+{%- macro dishes_with_steps(x, found) -%}
+  {%- set out = namespace(l=[]) -%}
+  {%- for d in x.get('dishes', []) -%}
+    {%- set st = found.get(d.get('recipe_id') | string) if d is mapping and not d.get('steps') and not d.get('minutes') else none -%}
+    {%- set out.l = out.l + [dict(d, steps=st) if st else d] -%}
+  {%- endfor -%}
+  {{ dict(x, dishes=out.l) | tojson }}
+{%- endmacro -%}
+
 {#- Serve time and timed dishes. x: serve_at, serve_ts, dishes, started, done,
     appliance. A dish is replaced by name. -#}
 {%- macro session_extras(doc, sid, x, now_iso, now_ts) -%}
@@ -567,12 +703,27 @@
     {%- if new is string or new is mapping -%}{%- set ns.bad = 'dishes must be a list of {dish, minutes}' -%}{%- set new = [] -%}{%- endif -%}
     {%- for d in new -%}
       {%- set name = d.get('dish', '') | string | trim if d is mapping else '' -%}
-      {%- set mins = d.get('minutes') | int(0) if d is mapping else 0 -%}
-      {%- if not name or mins < 1 or mins > 1440 -%}{%- set ns.bad = 'every dish needs dish and minutes (1 to 1440)' -%}
+      {%- set raw = d.get('steps') if d is mapping else none -%}
+      {%- if raw -%}
+        {%- set built = steps_build(raw) | from_json -%}
+        {%- if not built.ok -%}{%- set ns.bad = name ~ ': ' ~ built.reason -%}{%- endif -%}
+        {%- set steps = built.get('steps', []) -%}
+        {%- set mins = built.get('minutes', 0) -%}
       {%- else -%}
-        {%- set ns.dishes = (ns.dishes | rejectattr('dish', 'eq', name) | list) + [{'dish': name, 'minutes': mins, 'recipe_id': d.get('recipe_id'), 'told': []}] -%}
+        {%- set steps = [] -%}
+        {%- set mins = d.get('minutes') | int(0) if d is mapping else 0 -%}
+      {%- endif -%}
+      {%- if not name or mins < 1 or mins > 1440 -%}{%- set ns.bad = ns.bad or 'every dish needs dish and minutes (1 to 1440) or steps; a time nobody knows is proposed to the cook and confirmed first' -%}
+      {%- else -%}
+        {%- set row = {'dish': name, 'minutes': mins, 'recipe_id': d.get('recipe_id'), 'told': []} -%}
+        {%- if steps -%}{%- set row = dict(row, steps=steps) -%}
+        {%- elif d.get('uses') in ['oven', 'burner'] -%}{%- set row = dict(row, uses=d.uses, temp=d.get('temp') | float(none)) -%}{%- endif -%}
+        {%- set ns.dishes = (ns.dishes | rejectattr('dish', 'eq', name) | list) + [row] -%}
       {%- endif -%}
     {%- endfor -%}
+    {%- set total = namespace(n=0) -%}
+    {%- for d in ns.dishes -%}{%- set total.n = total.n + (d.get('steps') or [1]) | count -%}{%- endfor -%}
+    {%- if total.n > 60 -%}{%- set ns.bad = 'at most 60 steps in a session' -%}{%- endif -%}
     {%- for key, field in [('started', 'started_ts'), ('done', 'done_ts')] if x.get(key) -%}
       {%- set want = x.get(key) | string | trim | lower -%}
       {%- set m = namespace(l=[], hit=false) -%}
@@ -623,8 +774,10 @@
           'late_minutes': ((finish - serve) / 60) | round(0) | int if finish is not none and serve else none,
           'area': hit[0].area if hit else none, 'told': p.get('told', [])}] -%}
   {%- endfor -%}
+  {%- set planned = (plan_steps(s, now_ts) | from_json).steps if serve else [] -%}
   {%- for d in s.get('dishes', []) -%}
-    {%- set start_by = serve - d.minutes * 60 if serve else none -%}
+    {%- set mine = planned | selectattr('dish', 'eq', d.dish) | list -%}
+    {%- set start_by = (mine | map(attribute='start_ts') | min) if mine else serve - d.minutes * 60 if serve else none -%}
     {%- if d.get('done_ts') -%}{%- set status = 'ready' -%}{%- set left = 0 -%}
     {%- elif d.get('started_ts') -%}
       {%- set left = ((d.started_ts + d.minutes * 60 - now_ts) / 60) | round(0, 'ceil') | int -%}

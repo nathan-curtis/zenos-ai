@@ -1,4 +1,6 @@
-# Zen DojoTools ToDo — v5.7.0
+# Zen DojoTools ToDo — v5.8.0
+
+> **2027.1.0:** `mode=move` reorders one item within its list: `items=[title]` plus `position=top|bottom` or `after=<title or uid>`. It needs Spook and `zenos.agent.todo_control` level 1. A list that cannot be reordered, including Microsoft To Do lists, is refused with nothing changed. It never moves an item between lists. No successful move has been run on a live house yet.
 
 > **2026.12.0 (5.6.2):** the generic reads (every list under a label, and one list with a wildcard) ask Home Assistant for both open and completed items and filter afterwards, so a read for status `completed` no longer comes back empty. This fixes the wrapper only; the Microsoft To Do integration itself reports its own completion state.
 
@@ -40,7 +42,7 @@ Wraps HA todo services with `continue_on_error` isolation so auth failures (401s
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `mode` | select | `read`, `create`, `update`, `delete`, `help`. Deprecated aliases: `action_type`, `action`. |
+| `mode` | select | `read`, `create`, `update`, `delete`, `move`, `help`. Deprecated aliases: `action_type`, `action`. |
 | `list_name` | text | Friendly name or `todo.*` entity ID. Omit or `*` = wildcard (all lists). Alias: `list_id`. |
 | `items` | list | Strings or `{item, status, due_date, description, rename}` objects. Bulk complete: multiple strings + `status=completed`. On `update` and `delete`, `{uid: <uid>}` names one item exactly: the `uid` a read shows (an MS365 read always carries it; a multi-list read needs `+task_ids`). |
 | `status` | text | `needs_action` (default) or `completed`. Complete: `mode=update items=['Name'] status=completed list_name='X'`. Bulk update: applies to all `items`. |
@@ -144,6 +146,7 @@ items:
 
 | Version | Change |
 |---------|--------|
+| v5.8.0 | 2027.1.0: `mode=move` reorders one item within its list. |
 | v5.7.0 | 2026.12.0: the writer `zen_sutra_todo_writer` (1.1.0) is a queue; `backend_busy` means the queue is full, a late queued write is refused `expired`, and a write that does not confirm in time stops the writer and clears the queue (`writer_flushed`). The wait for one write is 20 seconds inside the unchanged 30 second limit. |
 | v5.6.1 | 2026.12.0: an update or delete of an item that is not on the list is `write_rejected` (`item_not_found`), found before anything is sent; a Microsoft delete reads open and completed items so a completed item is deleted by its id (#10927). |
 | v5.6.0 | 2026.12.0: list writes go through the private single-instance writer `zen_sutra_todo_writer`; `backend_busy`, `dispatch_unconfirmed`, `write_unconfirmed` and `write_rejected` with a `correlation` id, nothing retried (#10927). |

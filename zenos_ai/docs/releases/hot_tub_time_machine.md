@@ -24,7 +24,7 @@ This page is a work in progress. Items appear below as they are built.
 
 ### Kitchen
 
-- **Cooking probes and sessions.** Read a probe, set its target, follow a cook against a recipe's stages, and get spoken alerts with satellite timers. A session can carry a serve time and timed dishes, and keeps history only if you ask. Combustion probes are proven; MEATER is untested on real hardware. Alerts need Home Assistant 2026.12.
+- **Cooking probes and sessions.** Read a probe, set its target, follow a cook against a recipe's stages, and get spoken alerts with satellite timers. A session can carry a serve time and timed dishes, and keeps history only if you ask. Combustion probes are proven; MEATER is untested on real hardware. Alerts need Home Assistant 2026.12. Each dish is timed back from the serve time on its own steps; dishes are not fitted around an oven or burners.
 
 ### History
 
@@ -38,10 +38,17 @@ This page is a work in progress. Items appear below as they are built.
 
 - **A bedroom can wake you with its own light.** The room is armed by an alarm on a device in it; a phone alarm counts only if a wake light setting is turned on. No live wake has run yet. See [Room Manager](../components/room_manager.md).
 
+### Meditation
+
+- **The summarizer can check its own forecasts.** Off by default. A listed component makes a short forecast and is scored once the window closes. No History-backed score has been seen live yet. See [Summarizers](../scripts/zen_dojotools_summarizers_readme.md).
+
 ### Timers, inventory, finance and more
 
 - **Timers:** dismiss a ringing satellite timer, copy or move one between lists, and set a preferred household list.
 - **Inventory:** mark an asset in or out of service, link vendors, and set up a durable asset in one call.
+- **Inventory:** correct a stock entry's amount and location, with a preview and a stale-data guard.
+- **To Do:** move an item up or down within its list. Needs Spook. See [ToDo](../scripts/zen_dojotools_todo_readme.md).
+- **A person's room:** Media Manager takes `room=person.<name>`. See [Media Manager](../components/media_manager.md).
 - **Finance:** a guarded transaction delete.
 - **Media Manager** `ump_check` checks a room's Universal Media Player.
 - **Print Shop** says whether filament tracking is ready.
@@ -77,6 +84,7 @@ This page is a work in progress. Items appear below as they are built.
 - **A cert grant must hold the interactive stage** to authorize a person-started call.
 - **Certificates warn before they expire**, at 30, 7 and 1 days, and an expired grant no longer shows as held. Nothing renews itself. No real warning has been raised yet.
 - **Cert lists answer a page of 20.** A script that needs them all passes `full: true`.
+- **A summary asked while another runs answers `queued`** to an agent, and tool help no longer waits behind summaries.
 - **AdminTools is one file per script.** The combined `dojotools_admintools.yaml` is gone; scripts, entity ids and modes are unchanged.
 - **The spa distrusts a quiet controller** and gives no dose estimate from its readings.
 
@@ -101,6 +109,7 @@ This page is a work in progress. Items appear below as they are built.
 ## Fixed
 
 - **Product merges work.** Grocy was refusing the empty request.
+- **An outdated legacy tag can be removed** from a Service Desk ticket when it disagrees with the typed field.
 - **A missing or disabled optional tool is skipped or refused cleanly**, instead of ending the run.
 - **Service Desk never refuses a close.** Missing acceptance or evidence is noted.
 
@@ -131,6 +140,6 @@ This page is a work in progress. Items appear below as they are built.
 - **`child_rooms` takes full entity ids** (`sensor.powder_room_state`). A bare name now fails the template config at load and disables that one room sensor, and `ha_config_check` still passes. Read the log after a template reload; `home_overview` lists bad entries under `roomstate_wiring.child_rooms_invalid`.
 - **Grant what moved.** Disarm needs `zenos.actuation.security_disarm`, and log reads need `zenos.system.log_read`. Neither is in a bundle.
 - **Night close is now opt-in.** With `cover_night_close_enabled` off, turning to Night closes nothing.
-- **Restart Home Assistant once** for the snapshot cleanup and the new cabinet cap.
+- **Restart Home Assistant once** for the snapshot cleanup, the new cabinet cap, the new summarizer script and `input_boolean.zen_meditate`. Do not reload the scheduler without the new script.
 - **Certs:** `zenos.infra.zwave_control` is now max level 3, and `zenos.lighting.scene_snapshot_control` is new (max level 2). See the [certification manual](../getting_started/security_certification_manual.md).
 - **Service Desk:** run `radar_setup action=schema dry_run=true`, then without `dry_run`, on a new install to deploy the typed fields. A saved view or automation in Zammad that filters on a legacy release tag is not readable from the API; check them there.

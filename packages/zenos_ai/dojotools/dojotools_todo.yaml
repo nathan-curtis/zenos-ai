@@ -1,6 +1,7 @@
 ###############################################################################
 # ZenOS-AI DojoTools: ToDo
-# Version: 5.7.0
+# Version: 5.8.0
+# v5.8.0 (#10695): mode=move reorders one item within its own list (position=top|bottom or after=<uid or title>) through Spook's todo.move_item, behind todo_control level 1 and the single writer. A list that cannot be reordered, or a house without Spook's action, is refused with nothing changed; a title two items carry is refused.
 # v5.7.0 (#101074): a hung list write can no longer block every later write. (1) The writer takes a small queue (up to 5 writes waiting) instead of refusing the second one; a sixth is refused backend_busy with the queue depth. (2) Each write carries the time its caller will stop waiting; a queued write that reaches the front after that time is refused expired and never written late (certain: nothing was written). (3) A caller whose receipt does not arrive in time and finds the writer still running stops it, which ends the hung call and clears the queue behind it, and says so (writer_flushed true); its own write is still reported uncertain and nothing is ever retried. The call limit stays 30 s, the wait for one write is now up to 20 s (was 10 s) so a write behind others can finish. No new script, entity or automation.
 # v5.6.3 (#101059): the todo tool_manifest declares its real direct tool calls as dependencies (it declared none, so the toolmap reported it self_contained). Required: todo_writer, identity. Optional: none. Manifest report only; no mode, gate, read or write behavior changed.
 # v5.6.2 (#10927): the two generic reads (every list under a label, and one list read with a wildcard) called todo.get_items with no status, so Home Assistant returned only open items and a read for status completed always came back empty. Both now ask for needs_action and completed and filter to the requested status afterwards. This fixes the wrapper only: the Microsoft To Do integration itself reports zero completed items on Household Chores (its per-list show completed option, to be checked by the operator), which no wrapper change can fix.
@@ -103,7 +104,7 @@ script:
         is_list_wildcard: '{{ list_name in ['''', None, ''*''] }}'
         is_items_wildcard: '{{ items is not defined or items|length == 0 or (items|length
           == 1 and items[0] in ['''', None, ''*'']) }}'
-        list_query: '{{ is_list_wildcard or action_type not in [''create'',''read'',''update'',''delete'']
+        list_query: '{{ is_list_wildcard or action_type not in [''create'',''read'',''update'',''delete'',''move'']
           }}'
         todo_lists_data: >-
           {%- set _pool = states.todo | map(attribute='entity_id') | list -%}
@@ -123,6 +124,8 @@ script:
             {%- if entity_ids is string -%}{{ entity_ids | from_json | default([]) }}{%- elif entity_ids is iterable -%}{{ entity_ids | list }}{%- else -%}[]{%- endif -%}
           {%- else -%}[]{%- endif -%}
         include_task_ids: "{{ include_task_ids | default(false) | bool }}"
+        _td_position: "{{ position | default('', true) | string | trim | lower }}"
+        _td_after: "{{ after | default('', true) | string | trim }}"
 
     # Onboarding gate (zen_os_1 entry_gate): an agent without
     # zenos.agent.basic gets help and tool_manifest only. Calls no user
@@ -153,7 +156,7 @@ script:
     # Sequential pre-check before the dispatch choose: below, not a
     # competing branch -- a competing branch would swallow the real action
     # logic on every authorized call. ──
-    - if: "{{ final_response is not defined and action_type in ['create', 'update'] }}"
+    - if: "{{ final_response is not defined and action_type in ['create', 'update', 'move'] }}"
       then:
       - action: script.zen_dojotools_identity
         response_variable: _td_pii_id_raw
@@ -301,12 +304,14 @@ script:
                   summary='To-do and shopping lists',
                   display_name='ToDo',
                   tier='dojotools',
-                  version='5.7.0',
+                  version='5.8.0',
                   dependencies=[
                       {'tool': 'zen_sutra_todo_writer', 'required': true,
                        'uses': 'Every list write goes through the private single-instance writer; without it creates, updates and deletes are refused (reads still work).'},
                       {'tool': 'zen_dojotools_identity', 'required': true,
-                       'uses': 'resolve_caller_identity gates ToDo reads and writes; without it those modes refuse.'}
+                       'uses': 'resolve_caller_identity gates ToDo reads and writes; without it those modes refuse.'},
+                      {'tool': 'zen_sutra_ha_api', 'required': false,
+                       'uses': 'mode=move checks that the reorder action exists before queuing it; without it move is refused.'}
                   ],
                   health={'configured': true, 'status': 'ok', 'notes': []},
                   required_labels=['dojotools'],
@@ -319,6 +324,7 @@ script:
                     'create': 'Create new todo item',
                     'update': 'Update/complete a todo item',
                     'delete': 'Delete a todo item',
+                    'move': 'Reorder an item within one list',
                     'tool_manifest': 'Return tool identity'
                   },
                   icon='mdi:check-circle',
@@ -329,12 +335,12 @@ script:
 
                   caller_token=caller_token | default('')
                 ) | from_json | combine({'certs_required': [
-                  {'cert': 'zenos.comms.todo_control', 'max_level': 2, 'description': "Add and edit to-do items; level 2 also deletes", 'level': 1, 'modes': ['create', 'update'], 'bundle': ['zenos_agent_basic']},
+                  {'cert': 'zenos.comms.todo_control', 'max_level': 2, 'description': "Add and edit to-do items; level 2 also deletes", 'level': 1, 'modes': ['create', 'update', 'move'], 'bundle': ['zenos_agent_basic']},
                   {'cert': 'zenos.comms.todo_control', 'max_level': 2, 'description': "Add and edit to-do items; level 2 also deletes", 'level': 2, 'modes': ['delete'], 'bundle': ['zenos_agent_basic']}
                 ]}) -}}
         - conditions:
           - condition: template
-            value_template: '{{ action_type == ''help'' or action_type not in [''create'',''read'',''update'',''delete'']
+            value_template: '{{ action_type == ''help'' or action_type not in [''create'',''read'',''update'',''delete'',''move'']
               }}'
           sequence:
           - variables:
@@ -343,6 +349,7 @@ script:
                 create: "Create items as strings or {item, due_date, description, reminder} objects."
                 update: "Single-item full edit (rename/due_date/description/status) or bulk status update for multiple items."
                 delete: "Delete item(s) by exact name. Uses continue_on_error — check list if auth is stale."
+                move: "Reorder ONE item within its list: items=[title or {uid}] plus position=top|bottom or after=<title or uid>. Needs Spook and a list that can be reordered; it never moves an item between lists."
                 help: "Show this help."
           - variables:
               _todo_help_message: >-
@@ -356,7 +363,7 @@ script:
                 {{
                   {
                     "status": "help",
-                    "version": "5.5.2",
+                    "version": "5.8.0",
                     "message": _todo_help_message,
                     "why_use_this": "Wraps HA todo services with continue_on_error isolation. Auth failures (401s) return clean errors instead of crashing the pipeline. Consistent JSON responses, automatic list name resolution, label targeting.",
                     "actions": {
@@ -364,6 +371,7 @@ script:
                       "create": "Create items as strings or {item, due_date, description, reminder} objects.",
                       "update": "Single-item full edit (rename/due_date/description/status) or bulk status update for multiple items.",
                       "delete": "Delete item(s) by exact name. Uses continue_on_error — check list if auth is stale.",
+                      "move": "Reorder ONE item within its list: items=[title or {uid}] plus position=top|bottom or after=<title or uid>. Needs Spook and a list that can be reordered; it never moves an item between lists.",
                       "help": "Show this help."
                     },
                     "fields": {
@@ -374,6 +382,8 @@ script:
                       "description": "Notes text. Create or single-item update only.",
                       "rename": "New title. Single-item update only.",
                       "label_targets": "HA label names — reads across all todo lists bearing those labels.",
+                      "position": "move only: top or bottom. Give position or after, not both.",
+                      "after": "move only: the title or uid of the item to place this one after.",
                       "reminder": "MS365 only: ISO datetime. Routes create through ms365_todo.new_todo."
                     },
                     "errors": {
@@ -387,7 +397,8 @@ script:
                       "Create: {action_type: create, list_name: 'Household Chores', items: ['Take out trash'], due_date: '2026-05-25'}",
                       "Complete one: {action_type: update, list_name: 'Household Chores', items: ['Take out trash'], status: completed}",
                       "Bulk complete: {action_type: update, list_name: 'Household Chores', items: ['Task A', 'Task B'], status: completed}",
-                      "Delete: {action_type: delete, list_name: 'Household Chores', items: ['Old task']}"
+                      "Delete: {action_type: delete, list_name: 'Household Chores', items: ['Old task']}",
+                      "Move to the top: {mode: move, list_name: 'Shopping list', items: ['Milk'], position: top}"
                     ]
                   } | tojson
                 }}
@@ -757,6 +768,58 @@ script:
               final_response: "{{ (final_response if final_response is mapping else (final_response | from_json)) | combine({'caller_token': caller_token | default('')}) }}"
           - set_conversation_response: '{{ final_response }}'
           alias: delete items
+        - conditions:
+          - condition: template
+            value_template: "{{ action_type == 'move' and todo_list_entity_exists }}"
+          sequence:
+          - variables:
+              _mv_items: "{{ items | reject('in', ['', none]) | list }}"
+          - if: "{{ states('script.zen_sutra_ha_api') not in ['unavailable', 'unknown'] }}"
+            then:
+            - action: script.zen_sutra_ha_api
+              continue_on_error: true
+              data:
+                mode: services
+                has_service: todo.move_item
+              response_variable: _mv_svc
+          - variables:
+              _mv_item: >-
+                {%- set it = _mv_items[0] if _mv_items | length == 1 else '' -%}
+                {{ ((it.get('uid', '') or it.get('todo_id', '') or it.get('item', '')) if it is mapping else it) | string | trim }}
+          - variables:
+              _mv_refusal: >-
+                {%- if (state_attr(todo_list_entity, 'supported_features') | int(0)) | bitwise_and(8) == 0 -%}
+                  list_does_not_support_reorder|'{{ list_name }}' keeps its own order and cannot be reordered.
+                {%- elif not (_mv_svc is defined and _mv_svc is mapping and _mv_svc.get('found', false) == true) -%}
+                  reorder_unavailable|Reordering needs Spook's todo.move_item action, which is not available here.
+                {%- elif _mv_item == '' -%}
+                  item_required|items takes exactly one item: its title or {uid: <uid>}.
+                {%- elif (_td_position == '') == (_td_after == '') -%}
+                  destination_required|Give position (top or bottom) or after (a title or uid), one of the two.
+                {%- elif _td_position not in ['', 'top', 'bottom'] -%}
+                  bad_position|position is top or bottom.
+                {%- endif -%}
+          - choose:
+            - conditions: "{{ _mv_refusal | trim != '' }}"
+              sequence:
+              - variables:
+                  final_response:
+                    status: error
+                    error: "{{ (_mv_refusal | trim).split('|')[0] }}"
+                    message: "{{ (_mv_refusal | trim).split('|')[1] }} Nothing was changed."
+                    list_name: "{{ list_name }}"
+            default:
+            - variables:
+                _td_queue: >-
+                  {{ [{'op': 'move', 'label': _mv_item,
+                       'data': {'item': _mv_item} | combine({'position': _td_position} if _td_position else {'after': _td_after})}] }}
+            - variables:
+                final_response:
+                  status: success
+                  message: "Moved '{{ _mv_item }}' {{ ('to the ' ~ _td_position) if _td_position else ('after ' ~ _td_after) }} in list '{{ list_name }}'."
+                  list_name: "{{ list_name }}"
+          - set_conversation_response: '{{ final_response }}'
+          alias: move item
     # Writes (#10927): each queued write goes to the private single-instance writer
     # (zen_sutra_todo_writer), one at a time. A busy writer is answered backend_busy at
     # once; a write is never retried, and a write that was not confirmed is reported as
@@ -921,7 +984,7 @@ script:
           value_template: >-
             {{ final_response is not defined
                and not todo_list_entity_exists
-               and action_type in ['read','create','update','delete']
+               and action_type in ['read','create','update','delete','move']
                and not is_list_wildcard }}
       then:
         - variables:
@@ -968,6 +1031,7 @@ script:
             - update
             - delete
             - help
+            - move
             - tool_manifest
         default: read
       action_type:
@@ -1027,6 +1091,16 @@ script:
         required: false
         selector:
           text:
+      position:
+        description: 'move only: top or bottom. Give position or after, not both.'
+        required: false
+        selector:
+          text:
+      after:
+        description: 'move only: title or uid of the item to place this one after.'
+        required: false
+        selector:
+          text:
       entity_ids:
         description: 'JSON array of todo entity_ids for multi-entity read (inspect_export path). Passed by Inspect domain context: not for direct human use.'
         required: false
@@ -1076,7 +1150,7 @@ script:
         selector:
           text:
       mode:
-        description: "add, ms_new, update, remove, ms_delete (a write) or tool_manifest."
+        description: "add, ms_new, update, remove, ms_delete, move (a write) or tool_manifest."
         required: true
         selector:
           select:
@@ -1086,6 +1160,7 @@ script:
             - update
             - remove
             - ms_delete
+            - move
             - tool_manifest
       token:
         description: Correlation token the receipt event carries back to the caller.
@@ -1115,12 +1190,14 @@ script:
           remove: [item]
           ms_new: [subject, due, description, reminder]
           ms_delete: [todo_id]
+          move: [item, position, after]
         _w_required:
           add: item
           update: item
           remove: item
           ms_new: subject
           ms_delete: todo_id
+          move: item
     - if: "{{ _w_mode == 'tool_manifest' }}"
       then:
       - variables:
@@ -1131,7 +1208,7 @@ script:
               summary='Internal: single-instance write path for to-do lists',
               display_name='ToDo Writer Sutra (Internal)',
               tier='sutra',
-              version='1.1.0',
+              version='1.2.0',
               health={'configured': true, 'status': 'ok', 'notes': []},
               required_labels=['dojotools'],
               optional_labels=['todo'],
@@ -1161,6 +1238,7 @@ script:
             {%- elif _w_mode == 'add' and (_sf | bitwise_and(1)) == 0 -%}list_does_not_support_create
             {%- elif _w_mode == 'update' and (_sf | bitwise_and(4)) == 0 -%}list_does_not_support_update
             {%- elif _w_mode == 'remove' and (_sf | bitwise_and(2)) == 0 -%}list_does_not_support_delete
+            {%- elif _w_mode == 'move' and (_sf | bitwise_and(8)) == 0 -%}list_does_not_support_reorder
             {%- elif _w_mode in ['add', 'update'] and _due != '' and (':' in _due) and (_sf | bitwise_and(32)) == 0 -%}list_does_not_support_due_datetime
             {%- elif _w_mode in ['add', 'update'] and _due != '' and (':' not in _due) and (_sf | bitwise_and(16)) == 0 -%}list_does_not_support_due_date
             {%- elif _w_mode in ['add', 'update'] and _desc != '' and (_sf | bitwise_and(64)) == 0 -%}list_does_not_support_description
@@ -1169,7 +1247,7 @@ script:
       # sent (#10927): the target is looked up, open and completed, by id or by name, in both
       # the service answer and the list's own copy. If neither can be read, the write goes on and a
       # failure stays uncertain, as it is not known.
-      - if: "{{ _w_reason | trim == '' and _w_mode in ['update', 'remove', 'ms_delete'] }}"
+      - if: "{{ _w_reason | trim == '' and _w_mode in ['update', 'remove', 'ms_delete', 'move'] }}"
         then:
         - action: todo.get_items
           target:
@@ -1196,7 +1274,20 @@ script:
                   {%- if it is mapping -%}{%- set ns.known = ns.known + [it.get('todo_id', '') | string, it.get('subject', '') | string] -%}{%- endif -%}
                 {%- endfor -%}
               {%- endif -%}
-              {{ 'item_not_found' if (ns.readable and target not in ns.known) else '' }}
+              {#- A move names two items, and a title two items carry does not say which. -#}
+              {%- set after = (_w_data.get('after') | default('', true) | string | trim) if _w_mode == 'move' else '' -%}
+              {%- set rows = its if (its is not none and its is iterable and its is not string) else [] -%}
+              {%- set dupes = namespace(n=0) -%}
+              {%- if _w_mode == 'move' -%}
+                {%- for name in [target, after] if name != '' -%}
+                  {%- if rows | selectattr('summary', 'defined') | selectattr('summary', 'eq', name) | list | count > 1 -%}{%- set dupes.n = dupes.n + 1 -%}{%- endif -%}
+                {%- endfor -%}
+              {%- endif -%}
+              {%- if ns.readable and target not in ns.known -%}item_not_found
+              {%- elif ns.readable and after != '' and after not in ns.known -%}after_item_not_found
+              {%- elif dupes.n > 0 -%}ambiguous_item
+              {%- elif after != '' and after == target -%}cannot_move_after_itself
+              {%- endif -%}
       - if: "{{ _w_reason | trim != '' }}"
         then:
         # Same margin as a write, so the caller's listener is up before the receipt.
@@ -1233,6 +1324,12 @@ script:
           - conditions: "{{ _w_mode == 'remove' }}"
             sequence:
             - action: todo.remove_item
+              target:
+                entity_id: "{{ _w_entity }}"
+              data: "{{ _w_data }}"
+          - conditions: "{{ _w_mode == 'move' }}"
+            sequence:
+            - action: todo.move_item
               target:
                 entity_id: "{{ _w_entity }}"
               data: "{{ _w_data }}"

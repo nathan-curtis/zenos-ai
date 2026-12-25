@@ -1,5 +1,7 @@
 # ZenOS-AI Mealie / Kitchen Plugin
 
+> **2027.1.0 (Kitchen 5.37.0):** a session with a `serve_at` time times each dish back from it on the dish's own steps, and reports only a dish that can no longer be ready in time. It does not fit dishes around an oven or burners, because the kitchen is not mapped. A recipe can keep step times (`recipe_setpoints_set`, payload `steps`). Saving step times to a real Mealie is not yet proven.
+
 > **2026.12.0 (Kitchen 5.27.0):** writes need the right cert, decided once before any case runs.
 > - Stock cases (`recipe_consume`, `waste_log`, `leftovers_to_stock`, and `receipt_to_stock` unless it is a dry run) need `kitchen_stock_edit` level 1.
 > - Recipe, food, cookbook, organizer and unit writes, the note resolve and promote steps, list links and the sync cases need `kitchen_catalog_edit` level 1; deleting a recipe, cookbook, organizer, food or unit needs level 2.

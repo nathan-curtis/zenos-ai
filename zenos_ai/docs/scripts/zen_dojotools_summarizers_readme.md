@@ -1,4 +1,8 @@
-# Zen DojoTools Summarizers — Ninja Summarizer v5.17.0 · SuperSummary v4.10.1
+# Zen DojoTools Summarizers — Ninja Summarizer v5.23.1 · SuperSummary v4.10.1
+
+> **2027.1.0 (Ninja 5.22.0):** `help` and `tool_manifest` no longer wait behind model runs. Runs are held one at a time by the new internal script `zen_sutra_ninja_summarizer`. An agent that asks for a run while another is running gets `status: queued` and reads the component's kata drawer afterwards (a full queue says so and queues nothing); automations still wait for the result.
+>
+> **Meditate (5.21.0 to 5.23.1), off by default.** With `input_boolean.zen_meditate` on, each component listed in `zen_ninja_config` `meditate_components` makes a short forecast and scores it on a later run, once the forecast's own window has closed. It reads the entities in `meditation_history` `{component: {entity_id: [...]}}` (up to 5), else the seed's `watch_entities`. Scores go to the household history cabinet, 20 entries, 30 days. A live History-backed score has not been seen yet, and the checks can miss vague wording.
 
 > **2027.1.0:** (5.19.0, 5.20.0) the Ninja keeps its run records in the scratchpad cabinet, not Kata, and every Ninja and SuperSummary run is told the date in words.
 
