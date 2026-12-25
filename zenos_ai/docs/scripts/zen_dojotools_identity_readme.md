@@ -1,4 +1,6 @@
-# Zen DojoTools Identity — v5.18.2
+# Zen DojoTools Identity — v5.22.0
+
+> **2027.1.0 (5.18.4 to 5.22.0):** a held grant must hold the interactive stage (`i`) to authorize a person-started call (`cert_why=stage`). An expired grant reads as not held. `cert_list` answers a page of 20; pass `full: true` for all. An ask by an old flat cert name raises `cert_old_name_requested`.
 
 > **2026.12.0 (5.17.0 to 5.18.0):** the household and family wiring modes need a cert. `adds`, `provision` and `set_default_family` need `zenos.identity.household_admin` at level 1; `removes`, `set_principal`, `link_partners` and `unlink_partners` need it at level 2 plus a live acknowledgement; an `acl_migrate` that writes needs `zenos.system.cabinet_admin` level 1. `provision_member` checks both authorities (`household_admin` and `zenos.system.cabinet_lifecycle_control`, level 1, each against the chosen slot) before it provisions anything, so a refusal can't leave an allocated, unwired cabinet. A call no user started (boot, Flynn, automations) passes, and `confirm_action` and `force_action` are never a gate. Identity resolution only counts a held cert that is inside its validity window, so an expired grant stops satisfying a check; an entry with no dates is valid, and an unreadable date is not.
 

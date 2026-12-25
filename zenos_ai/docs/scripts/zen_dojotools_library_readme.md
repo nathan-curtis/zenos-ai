@@ -1,4 +1,4 @@
-# Zen DojoTools Library — v6.18.1
+# Zen DojoTools Library — v6.18.2
 
 > **2027.1.0:** (6.18.1) `browse`, `find` and `search` answer 100 works at a time, so a caller that relied on getting everything must page. Every catalog item is read; before, items past the first 500 were dropped.
 

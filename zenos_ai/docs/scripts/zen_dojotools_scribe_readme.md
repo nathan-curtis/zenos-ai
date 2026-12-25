@@ -1,4 +1,4 @@
-# Zen DojoTools Scribe — v5.23.0
+# Zen DojoTools Scribe — v5.25.0
 
 > **2026.12.0 (5.23.0):** a decision template may be a [plan](#plan-templates-v5230) instead of questions.
 

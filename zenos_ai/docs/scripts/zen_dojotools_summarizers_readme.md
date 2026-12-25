@@ -1,4 +1,4 @@
-# Zen DojoTools Summarizers — Ninja Summarizer v5.23.1 · SuperSummary v4.10.1
+# Zen DojoTools Summarizers — Ninja Summarizer v5.23.1 · SuperSummary v4.11.0
 
 > **2027.1.0 (Ninja 5.22.0):** `help` and `tool_manifest` no longer wait behind model runs. Runs are held one at a time by the new internal script `zen_sutra_ninja_summarizer`. An agent that asks for a run while another is running gets `status: queued` and reads the component's kata drawer afterwards (a full queue says so and queues nothing); automations still wait for the result.
 >

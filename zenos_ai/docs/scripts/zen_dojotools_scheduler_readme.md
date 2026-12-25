@@ -1,4 +1,4 @@
-# Zen DojoTools Scheduler — v5.9.4
+# Zen DojoTools Scheduler — v5.9.5
 
 > **2027.1.0:** (5.9.4) [Housekeeping](#housekeeping) also deletes camera snapshots older than 7 days at midnight.
 

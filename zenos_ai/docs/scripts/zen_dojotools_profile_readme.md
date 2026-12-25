@@ -1,4 +1,6 @@
-# Zen DojoTools Profile Editor — v5.4.2 · Persona Editor v1.9.0
+# Zen DojoTools Profile Editor — v5.7.0 · Persona Editor v1.9.1
+
+> **2027.1.0 (Profile Editor 5.5.0 to 5.7.0):** `wake_light_own` and `wake_light_shared` turn a person's [wake light](../components/room_manager.md) on or off. Turning it on for a shared bedroom answers with a warning.
 
 > **2026.12.0 (Persona Editor 1.6.0 to 1.9.0):**
 >

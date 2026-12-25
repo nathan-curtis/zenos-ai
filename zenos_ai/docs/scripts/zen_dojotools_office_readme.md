@@ -1,4 +1,4 @@
-# Zen DojoTools Office — Teams v1.3.2 · Mail v5.3.5
+# Zen DojoTools Office — Teams v1.4.0 · Mail v5.3.5
 
 > **2027.1.0:** (Teams 1.4.0, Mail 5.4.0) reading needs its own cert: `zenos.comms.mail_read` for Mail `list` and `read`, `zenos.comms.teams_read` for Teams `read`. Neither is in a bundle. Calls no user started pass. Sending is unchanged.
 

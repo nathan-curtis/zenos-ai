@@ -1,4 +1,4 @@
-# Zen DojoTools Provisioner — v1.3.2
+# Zen DojoTools Provisioner — v1.3.3
 
 **File:** `packages/zenos_ai/dojotools/dojotools_provisioner.yaml`
 **Script:** `zen_dojotools_provisioner`

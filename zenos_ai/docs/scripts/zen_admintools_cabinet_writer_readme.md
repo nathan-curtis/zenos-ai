@@ -1,4 +1,4 @@
-# Zen AdminTools Cabinet Writer — v1.8.1
+# Zen AdminTools Cabinet Writer — v1.8.2
 
 **File:** `packages/zenos_ai/dojotools/dojotools_cabinet_writer.yaml`
 **Script:** `zen_admintools_cabinet_writer`

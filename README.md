@@ -84,7 +84,7 @@ The year started with cabinets and a scheduler. It ends with a house that knows 
 
 ---
 
-**In development: 2027.1.0 'Hot Tub Time Machine'.** So far it adds a House Phone tool, gives disarm its own cert, holds and verifies unattended garage and gate closes, tracks cooking probes, puts reading mail and lock state behind their own certs, and raises the cabinet size cap. Not released yet; see the [draft release notes](zenos_ai/docs/releases/hot_tub_time_machine.md).
+**In development: 2027.1.0 'Hot Tub Time Machine'.** So far it adds a House Phone tool, gives disarm its own cert, holds and verifies unattended garage and gate closes, tracks cooking probes, puts reading mail and lock state behind their own certs, warns before certificates expire, adds a history timeline and wake lights, lets the summarizer check its own forecasts, shortens tool descriptions, and raises the cabinet size cap. Not released yet; see the [draft release notes](zenos_ai/docs/releases/hot_tub_time_machine.md).
 
 ---
 

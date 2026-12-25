@@ -1,4 +1,4 @@
-# Zen AdminTools Identity Writer — v1.2.0
+# Zen AdminTools Identity Writer — v1.2.2
 
 **File:** `packages/zenos_ai/dojotools/dojotools_identity_writer.yaml`
 **Script:** `zen_admintools_identity_writer`

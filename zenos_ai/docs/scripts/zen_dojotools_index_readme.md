@@ -1,4 +1,6 @@
-# Zen DojoTools Index — 5.8.3
+# Zen DojoTools Index — 5.8.6
+
+> **2027.1.0 (5.8.4 to 5.8.6):** Inspect `output_fields` `+timeline` adds the last 15 minutes of recorded changes. Large sets: Index can answer ids only and pages a full answer at 750 at most. The `index_command` handler now reads `entity_ids` and no longer cuts a set at 50.
 
 > **2026.12.0 (Index 5.6.0 to 5.8.0):** location answers by consent. `person_list` and `inspect` of a person or device tracker answer state, source, trackers and coordinates only by the owner's own consent (`tracking.gps_zone` for state, source and trackers, `tracking.gps_full` for coordinates, each on its own, default none); without it the state reads `consent_required` and the location attributes, including `in_zones`, are gone. The strict Index DSL and its compound children read the same consent-projected state. An entity listed in the household drawer `location_lineage` (a distance, speed, direction or ETA copied from a person or tracker) is answered only when every source has consented; otherwise it keeps its name, icon, unit and device class. Unlisted entities are unchanged, and with no registry nothing changes. `area_info` takes `projection=compact`: name, floor, labels and exact counts, with a bounded handoff to a strict read; `projection=full` is the default. A top-level `domain` in the strict DSL is no longer dropped.
 

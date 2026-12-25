@@ -1,5 +1,7 @@
 # ZenOS-AI Room Manager (RoomReg)
 
+> **2027.1.0, wake lights:** off unless armed. An alarm on a device in the room arms it; a phone alarm counts only with the person's `wake_light_own` or `wake_light_shared` setting on, or `mode=wake_arm`. No live wake has run yet.
+
 **Version:** 5.36.2
 
 > **2027.1.0 (5.35.10 to 5.36.2):**

@@ -102,6 +102,7 @@ Every certification has a short plain `description`, written for the phone appro
 | `zenos.actuation.water_heater_control` | Change water heater settings |
 | `zenos.alerts.camera_policy_edit` | Change which camera events alert you |
 | `zenos.alerts.policy_edit` | Change how and when alerts reach you |
+| `zenos.autovac.act` | Let a background decision start one room clean on its own |
 | `zenos.autovac.operate` | Start, pause and schedule the robot vacuum |
 | `zenos.autovac.setup` | Set up the robot vacuum's rooms and settings |
 | `zenos.autovac.status` | Read the robot vacuum's status summary |
@@ -173,6 +174,9 @@ Every certification has a short plain `description`, written for the phone appro
 | `zenos.system.reload_restart` | Restart or reload Home Assistant |
 | `zenos.weather.read` | Read the weather and forecast for the background summary |
 | `zenos.service.admin` | Change the service desk (Zammad) configuration (level 2, interactive stage) |
+| `zenos.service.work_accept` | Accept Radar work with evidence (uat to accepted); in no bundle |
+| `zenos.service.work_approve` | Operator approval: adopt a ticket into the work model, or waive acceptance (level 2); in no bundle |
+| `zenos.service.work_review` | Independent technical review of Radar work (review to uat); in no bundle |
 | `zenos.service.read` | Read the open work in the service desk for the background summary |
 | `zenos.spa.read` | Read the hot tub's water and chemistry for the background summary |
 

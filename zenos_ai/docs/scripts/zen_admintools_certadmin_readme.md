@@ -1,4 +1,6 @@
-# Zen AdminTools CertAdmin — v1.17.0
+# Zen AdminTools CertAdmin — v1.18.1
+
+> **2027.1.0 (1.18.0, 1.18.1):** `mode=expiry_check` warns once at 30, 7 and 1 days before a grant ends and once when it has expired, as Alert Manager alert `cert_expiry`; Flynn runs it daily and nothing is renewed. A grant refused for a missing cert index says to run Manifest `mode=cert_audit` and read `index_error`.
 
 > **2026.12.0 (1.17.0):** the `zenos_agent_parity` bundle is retired. Enforcement readiness reads `seed_requirements` and `seed_components` from the cert index: the certs the enabled summaries, acts and model spend need. A computed list, nothing grants it. The blocker is `seed_requirements_empty_or_index_missing` and the count key is `seed_certs`. A grant of `zenos_agent_background` defaults to stages `isc`, and `zenos_agent_autonomous` to `ie`. Existing grants keep their old `granted_via_bundle: zenos_agent_parity` text as history; nothing reads it for access.
 

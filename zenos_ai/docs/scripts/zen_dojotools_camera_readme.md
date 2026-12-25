@@ -1,4 +1,4 @@
-# Zen DojoTools Camera — v5.7.0
+# Zen DojoTools Camera — v5.7.1
 
 > **2027.1.0:** (5.7.0) camera snapshots older than 7 days are deleted from the two snapshot folders. The Housekeeping automation runs it at midnight. Restart Home Assistant once to load the new shell command.
 

@@ -1,4 +1,4 @@
-# Zen DojoTools Act Emitter — v1.0.0
+# Zen DojoTools Act Emitter — v1.0.2
 
 > **2026.12.0 (new, internal).** The one place a background act is gated and sent. Not exposed to MCP.
 

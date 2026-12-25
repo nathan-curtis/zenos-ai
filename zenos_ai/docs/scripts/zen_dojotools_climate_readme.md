@@ -1,4 +1,4 @@
-# Zen DojoTools Climate — v2.5.1
+# Zen DojoTools Climate — v2.5.4
 
 **Script:** `zen_dojotools_climate`
 **File:** `packages/zenos_ai/dojotools/dojotools_climate.yaml`

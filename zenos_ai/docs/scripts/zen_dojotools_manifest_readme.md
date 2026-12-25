@@ -1,4 +1,4 @@
-# Zen DojoTools Manifest — v6.37.0 (ZenOS-AI 2026.12.0)
+# Zen DojoTools Manifest — v6.44.0 (ZenOS-AI 2027.1.0)
 
 > **2027.1.0 (6.44.0):** a full `cert_audit` reads the saved cert index back and answers `index_saved` and `index_error`. A failed save is logged as an error.
 

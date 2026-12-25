@@ -1,4 +1,4 @@
-# Zen DojoTools Display — v0.12.6 (beta)
+# Zen DojoTools Display — v0.12.10 (beta)
 
 > **2026.12.0 (0.12.3 to 0.12.6):** the panel selects a specialist composition from the verified owner and template of a readout, with a native fallback. It renders registered Spa Master readouts, Room Manager's room and home compositions, and AutoVac's next-run and room-readiness compositions.
 

@@ -1,4 +1,6 @@
-# Zen DojoTools History — v5.5.1
+# Zen DojoTools History — v5.7.0
+
+> **2027.1.0 (5.6.0 to 5.7.0):** `mode=timeline` reports recorded changes across a selection (entity ids, domain, label, filter or compound query). `subject=<tool>` picks the entities that tool declares.
 
 > **2026.12.0 (5.4.0, 5.5.0):** `mode=history` refuses a request that names a person or device tracker whose owner hasn't agreed to share location (`tracking.gps_zone`, default none): the answer is `consent_required` and nothing is read, because a person's state intervals are their location. It also refuses a location-derived entity listed in the household drawer `location_lineage` unless every one of its sources has consented, before any recorder call. A call no user started is unchanged, and with no registry nothing changes.
 

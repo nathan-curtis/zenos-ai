@@ -1,4 +1,4 @@
-# Zen DojoTools Core — `zen_dojotools_filecabinet_gc` v4.7.0
+# Zen DojoTools Core — `zen_dojotools_filecabinet_gc` v4.7.2
 
 *FileCabinet garbage collector — drawer lifecycle management*
 

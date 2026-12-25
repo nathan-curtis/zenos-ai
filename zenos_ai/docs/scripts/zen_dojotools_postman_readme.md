@@ -1,4 +1,4 @@
-# Zen DojoTools Postman — v5.6.6
+# Zen DojoTools Postman — v5.6.7
 
 > **2026.12.0 (5.6.3 to 5.6.6):** `announce` (Announce 1.3.0) called by a user or an agent needs `zenos.comms.dispatch` level 1 before any satellite, media duck or speech. A call no user started (automations, and the internal notices of Climate, Dispatcher and Security Manager) passes, so if a user or agent started one of those and the agent lacks the cert, the spoken notice is dropped (they are fail-soft). The cert is a Steward bundle member, interactive stage. A kata that supplies no text (attention false, empty or a number) is skipped with `no_message` and nothing is sent; at life-safety urgency it still says Action required.
 

@@ -1,4 +1,4 @@
-# Zen DojoTools Image Generator — v1.1.2
+# Zen DojoTools Image Generator — v1.1.3
 
 **File:** `packages/zenos_ai/dojotools/dojotools_image_generator.yaml`
 **Script:** `zen_dojotools_generate_image`

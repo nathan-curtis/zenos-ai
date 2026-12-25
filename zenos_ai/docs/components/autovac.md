@@ -1,5 +1,7 @@
 # ZenOS-AI AutoVac
 
+> **2027.1.0 (5.39.x):** when an optional tool is absent or disabled, the read and run modes say so in `dependency_advisory`, and a missing Postman skips the push instead of ending the run.
+
 **Version:** 5.38.0
 
 > **2026.12.0 (5.34.0 to 5.38.0):**
