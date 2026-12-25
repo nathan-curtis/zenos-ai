@@ -12,7 +12,7 @@ ZenOS-AI is a cabinet-centric AI framework for deterministic, inspectable househ
 
 **2027.1.0 'Hot Tub Time Machine' — In development**
 
-So far: the House Phone tool, a separate cert for disarming, held and verified garage and gate closes, a cert for reading the log, a larger cabinet cap, paged long reads, Z-Wave mesh management, lighting snapshots and a Service Desk work model. The list will change.
+So far: the House Phone tool, a separate cert for disarming, held and verified garage and gate closes, a cert for reading the log, a larger cabinet cap, paged long reads, Z-Wave mesh management, lighting snapshots, a Service Desk work model, cooking probes and sessions, a history timeline, tool resolution, wake lights and new read certs for mail, Teams chats and locks. The list will change.
 
 See: [Release Notes — Hot Tub Time Machine](releases/hot_tub_time_machine.md)
 

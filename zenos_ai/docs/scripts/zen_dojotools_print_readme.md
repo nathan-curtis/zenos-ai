@@ -1,4 +1,6 @@
-# Zen DojoTools Print Shop — v1.1.0
+# Zen DojoTools Print Shop — v1.3.0
+
+> **2027.1.0:** (1.2.0, 1.3.0) `status` and `filament` say whether filament tracking is ready (Spoolman spools first, else Grocy). `epson_workforce` sensors join an IPP printer only on a matching hardware address, or the same IP address and model.
 
 *Household printers: paper, ink and maintenance status, 3D print status (read-only), text and image printing, and a certified `print_shop` summary*
 

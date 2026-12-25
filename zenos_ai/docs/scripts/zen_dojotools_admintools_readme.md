@@ -1,5 +1,7 @@
 # Zen DojoTools AdminTools
 
+> **2027.1.0:** each AdminTools script now lives in its own file, `dojotools_admintools_<tool>.yaml`, and the combined `dojotools_admintools.yaml` is gone. Scripts, entity ids and modes are unchanged. If you copy files by hand, remove the old one, or every script is defined twice.
+
 **Script versions** (per-script `tool_manifest`, canonical): `reset_template` 5.2.1 · `reset_labels` 1.1.1 · `cabinetadmin` 4.10.1 · `cabinetadmin_factory` 1.1.1 · `prompt_loader` 50.0 (5.21.5) · `run_repair` 5.2.1.
 
 *Ring-2 administrative tools: component registration, cabinet repair, template management, and prompt configuration*

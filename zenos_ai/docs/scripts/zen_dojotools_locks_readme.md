@@ -1,4 +1,6 @@
-# Zen DojoTools Locks — v1.8.1
+# Zen DojoTools Locks — v1.9.2
+
+> **2027.1.0:** (1.9.0) reads need `zenos.security.read`. Without it, `discover` and `status` list lock names only, and `inspect` is refused. Locks the cert scope denies are withheld. `set` is unchanged.
 
 *Room-targetable lock/unlock control for the `lock.*` domain, with a full Keymaster-aware inspect surface*
 

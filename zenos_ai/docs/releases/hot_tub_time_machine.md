@@ -22,6 +22,30 @@ This page is a work in progress. Items appear below as they are built.
 
 ## Added
 
+### Kitchen
+
+- **Cooking probes and sessions.** Read a probe, set its target, follow a cook against a recipe's stages, and get spoken alerts with satellite timers. A session can carry a serve time and timed dishes, and keeps history only if you ask. Combustion probes are proven; MEATER is untested on real hardware. Alerts need Home Assistant 2026.12.
+
+### History
+
+- **A timeline of what changed**, across a selection or for what another tool declares (`subject=`). Inspect and Room Manager can attach it with `+timeline`; both are off unless asked. See [History](../scripts/zen_dojotools_history_readme.md).
+
+### Asking what a tool can do
+
+- **`resolve` says whether a tool can be used, and why not**, including which of its certs you hold. ToolMap is now a lens with filters and paging. See [Manifest](../scripts/zen_dojotools_manifest_readme.md).
+
+### Wake lights
+
+- **A bedroom can wake you with its own light.** The room is armed by an alarm on a device in it; a phone alarm counts only if a wake light setting is turned on. No live wake has run yet. See [Room Manager](../components/room_manager.md).
+
+### Timers, inventory, finance and more
+
+- **Timers:** dismiss a ringing satellite timer, copy or move one between lists, and set a preferred household list.
+- **Inventory:** mark an asset in or out of service, link vendors, and set up a durable asset in one call.
+- **Finance:** a guarded transaction delete.
+- **Media Manager** `ump_check` checks a room's Universal Media Player.
+- **Print Shop** says whether filament tracking is ready.
+
 ### House Phone
 
 - **A new tool.** It finds the house phone, reports its state, calls approved people, answers, speaks and can hold a voice conversation. It does nothing until you set up a line, and inbound is off by default. Needs the SIP integration. A desk extension call is proven; outside-line calls and answering are not yet. See [House Phone](../scripts/zen_dojotools_telephony_readme.md).
@@ -48,6 +72,14 @@ This page is a work in progress. Items appear below as they are built.
 
 ## Changed
 
+- **Reading mail and Teams chats needs its own cert**, `zenos.comms.mail_read` or `zenos.comms.teams_read`.
+- **Lock reads need `zenos.security.read`.** Without it you get lock names only.
+- **A cert grant must hold the interactive stage** to authorize a person-started call.
+- **Certificates warn before they expire**, at 30, 7 and 1 days, and an expired grant no longer shows as held. Nothing renews itself. No real warning has been raised yet.
+- **Cert lists answer a page of 20.** A script that needs them all passes `full: true`.
+- **AdminTools is one file per script.** The combined `dojotools_admintools.yaml` is gone; scripts, entity ids and modes are unchanged.
+- **The spa distrusts a quiet controller** and gives no dose estimate from its readings.
+
 - **Disarm has its own cert.** `zenos.actuation.security_control` no longer disarms. See [Security Manager](../components/security_manager.md).
 - **Unattended garage and gate closes are held** when someone just got home, the room by the door is in use or not reporting, who is home is unknown, or the last close failed. Every close is read back.
 - **Reading the Home Assistant log needs `zenos.system.log_read`.**
@@ -68,6 +100,10 @@ This page is a work in progress. Items appear below as they are built.
 
 ## Fixed
 
+- **Product merges work.** Grocy was refusing the empty request.
+- **A missing or disabled optional tool is skipped or refused cleanly**, instead of ending the run.
+- **Service Desk never refuses a close.** Missing acceptance or evidence is noted.
+
 - **Alert Manager checks every labeled entity**, not only the first 25. It may report alerts it was missing.
 - **Rolodex saves phone numbers again.**
 - **Chores report due again.**
@@ -85,6 +121,10 @@ This page is a work in progress. Items appear below as they are built.
 ---
 
 ## Read this before upgrading
+
+- **Remove `packages/zenos_ai/dojotools/dojotools_admintools.yaml`.** Six `dojotools_admintools_<tool>.yaml` files replace it. Leaving it beside them defines every script twice. Check that your way of updating actually deletes it.
+- **Grant what you use:** `zenos.comms.mail_read`, `zenos.comms.teams_read`, `zenos.security.read` for lock reads. None of this happens by itself.
+- **Run Manifest `mode=cert_audit` once**, or `component_certs` has no list to read.
 
 - **Reload order:** templates, template entities, automations, then scripts. The shared scene and timer rules, the Media Manager read and the Radar rules are Jinja macro files, so templates come first. Reloading template entities re-renders every room-state sensor in the house.
 - **Spook 6.0.0 or later** is needed for Z-Wave mesh management and lighting snapshots. On older Spook each answers `spook_version_required`. Without it, make the nightlight scene in the Home Assistant UI and tag it `scene_nightlight` plus the room.

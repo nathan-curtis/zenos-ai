@@ -1,8 +1,10 @@
 # ZenOS-AI Media Manager (NyxMau5)
 
+> **2027.1.0:** (6.11.0) `mode=ump_check room=` is a read-only check of the room's running Universal Media Player against the [UMP spec](zen_mm_universal_spec.md), naming each fix.
+
 > **2027.1.0:** (6.10.1) `now_playing` with no `room` and no `entity_id` answers a paged whole-home list of what is actually playing. A room that resolves to no player is a typed error.
 
-**Version:** 6.10.0
+**Version:** 6.11.0
 
 > **2027.1.0 (6.10.0):** the whole-home `discover`, the room `discover` and `resolve_debug` share one read of who is in a room and what each player can do, so they cannot disagree. See [Role diagnostics](#role-diagnostics). A listen request that falls onto an announce-only player is refused `listen_not_commissioned`. The [Universal Media Player spec](zen_mm_universal_spec.md) is 1.3.0, with a build-and-verify guide.
 >

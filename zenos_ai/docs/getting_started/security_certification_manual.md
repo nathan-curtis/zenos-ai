@@ -108,13 +108,17 @@ Every certification has a short plain `description`, written for the phone appro
 | `zenos.comms.calendar_control` | Delete calendar events |
 | `zenos.climate.read` | Read the whole-house thermostat picture for the background summary |
 | `zenos.comms.dispatch` | Send you notifications (emergencies always go through) |
+| `zenos.comms.mail_read` | Read your private mail |
 | `zenos.comms.pii_disclosure` | Send messages and add events or tasks for you; level 2 also edits the mail safe list |
 | `zenos.comms.telephony.answer` | Answer the house phone, set do-not-disturb, and talk on an incoming call |
 | `zenos.comms.telephony.call` | Call an approved destination from the house phone and talk on that call |
 | `zenos.comms.telephony.read` | Read the house phone's recent calls, numbers masked |
 | `zenos.comms.teams_control` | Change your Teams status |
+| `zenos.comms.teams_read` | Read your private Teams chat messages |
+| `zenos.comms.teams_edit` | Reserved for editing Teams messages; nothing uses it yet |
 | `zenos.comms.todo_control` | Add and edit to-do items; level 2 also deletes |
 | `zenos.finance.account_control` | Delete finance accounts |
+| `zenos.finance.transaction_delete` | Delete a finance transaction (level 2) |
 | `zenos.finance.read` | Read your budget, bills and net worth for the background summary |
 | `zenos.finance.transaction_write` | Add, change and transfer finance transactions for real (previews stay open) |
 | `zenos.health.read` | Read your medication reminders for the background summary |

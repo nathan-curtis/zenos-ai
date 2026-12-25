@@ -1,4 +1,6 @@
-# Zen DojoTools Weather — v1.4.0
+# Zen DojoTools Weather — v1.5.1
+
+> **2027.1.0:** (1.5.0, 1.5.1) the `forecast_changed` decision also sees how conditions actually changed since the last summary, read through History (6 hours at most).
 
 > **2026.12.0 (1.3.0, 1.4.0):** supports [scheduled decisions](zen_dojotools_oracle_readme.md#modes), and adds the `outdoor_task_reschedule` question.
 
