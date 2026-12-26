@@ -58,7 +58,7 @@ Careful security hardening managed to lock the cabinet repair tool behind the ve
 
 Administrative tools now stay plain, with security gates placed on the resources the agent actually touches. Recovery should remain possible when the thing being recovered is broken.
 
-We would prefer to avoid having to travel back to the previous release to fix the current one.
+So naturally, we had to travel back to the previous release and fix it there too. That's 2026.12.1.
 
 ### Please don't erase anyone from existence.
 
