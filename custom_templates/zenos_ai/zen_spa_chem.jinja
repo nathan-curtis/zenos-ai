@@ -1,4 +1,5 @@
-{#- zen_spa_chem.jinja -- Version: 1.0.2 -#}
+{#- zen_spa_chem.jinja -- Version: 1.1.0 -#}
+{#- 1.1.0 (#101087, #101125, #101127): acquisition(), state_at(), timeline() and treatment() for sample time and treatment state. -#}
 {#- 1.0.2 (#101222): a judged reading is rounded to two places. -#}
 {#
 -----------------------
@@ -123,6 +124,177 @@ nacl_grams_needed(target_ppm, measured_ppm, liters)
 {%- set h = hours | float -%}
 {{ {'state': ('invalid' if h < 0 else ('expired' if h == 0 else ('due' if h <= w else 'ok'))), 'remaining_hours': h, 'remaining_days': (h / 24) | round(1), 'warn_remaining_hours': w, 'nominal': h > w} | tojson }}
 {%- endif -%}
+{%- endmacro -%}
+
+{#- acquisition(rows, state_now, now_ts, interval, grace): when the IQ unit last took a chemistry
+    sample. The unit's monitoring-sensor hours counter drops by exactly one with each hourly
+    measurement, also when no reading changes, so the last such step in recorded history is the last
+    proven sample. A step across unknown or unavailable is not proof. A value's own change time is
+    never used: an unchanged reading is still a sample. -#}
+{%- macro acquisition(rows, state_now, now_ts, interval=60, grace=5) -%}
+{%- set ns = namespace(at=none) -%}
+{%- set r = rows if (rows is sequence and rows is not string) else [] -%}
+{%- for i in range(1, r | count) -%}
+{%- set a = r[i - 1].state | string -%}
+{%- set b = r[i].state | string -%}
+{%- if a | is_number and b | is_number and (a | float) - (b | float) == 1 -%}
+{%- set ns.at = as_timestamp(r[i].start, none) -%}
+{%- endif -%}
+{%- endfor -%}
+{%- set every = interval | float(60) -%}
+{%- if ns.at is none -%}
+{{ {'sample_state': 'unknown', 'last_chem_sample_at': none, 'sample_age_minutes': none, 'sample_interval_minutes': every | int,
+    'next_expected_chem_sample_at': none, 'why': 'no hourly sample step is recorded in the last few hours'} | tojson }}
+{%- else -%}
+{%- set nxt = ns.at + every * 60 -%}
+{%- set live = state_now | string | is_number -%}
+{%- set late = now_ts > nxt + (grace | float(5)) * 60 -%}
+{{ {'sample_state': ('unavailable' if not live else ('overdue' if late else 'ok')),
+    'last_chem_sample_at': ns.at | round(0) | timestamp_local,
+    'sample_age_minutes': ((now_ts - ns.at) / 60) | round(0) | int,
+    'sample_interval_minutes': every | int,
+    'next_expected_chem_sample_at': (nxt | round(0) | timestamp_local) if live else none,
+    'why': ('the sample counter has no reading' if not live else ('the next sample has not been seen' if late else ''))} | tojson }}
+{%- endif -%}
+{%- endmacro -%}
+
+{#- state_at(rows, ts): the recorded state in force at ts, '' when no row covers it. -#}
+{%- macro state_at(rows, ts) -%}
+{%- set ns = namespace(v='') -%}
+{%- for x in rows if (as_timestamp(x.start, 0)) <= ts -%}
+{%- set ns.v = x.state | string -%}
+{%- endfor -%}
+{{- ns.v if ns.v not in ['unknown', 'unavailable'] else '' -}}
+{%- endmacro -%}
+
+{#- timeline(hist, ids, now_ts, hours, ranges): IQ samples lined up with what the spa was doing.
+    hist is recorder.get_history's history map; ids maps a role (counter, chlorine, ph, orp, tds,
+    output, boost, jets, jets2, cover, clean) to an entity id. A sample is a proven counter step
+    (see acquisition), so an unchanged reading is still a sample. Observations only: no cause is
+    inferred, nothing is stored. -#}
+{%- macro timeline(hist, ids, now_ts, hours=24, ranges={}) -%}
+{%- set h = hist if hist is mapping else {} -%}
+{%- set counter = h.get(ids.get('counter', ''), []) -%}
+{%- set ns = namespace(times=[], rows=[], events=[], seg=[], segs=[], out=[], rev=[]) -%}
+{%- for i in range(1, counter | count) -%}
+{%- set a = counter[i - 1].state | string -%}
+{%- set b = counter[i].state | string -%}
+{%- if a | is_number and b | is_number and (a | float) - (b | float) == 1 -%}
+{%- set ns.times = ns.times + [as_timestamp(counter[i].start, 0)] -%}
+{%- endif -%}
+{%- endfor -%}
+{%- set cols = ['at', 'chlorine', 'ph', 'orp', 'tds', 'output', 'boost', 'jets', 'cover'] -%}
+{%- for t in ns.times -%}
+{%- set v = namespace(row=[t | round(0) | timestamp_local]) -%}
+{%- for k in ['chlorine', 'ph', 'orp', 'tds', 'output'] -%}
+{%- set s = state_at(h.get(ids.get(k, ''), []), t + 30) -%}
+{%- set v.row = v.row + [(s | float | round(2)) if s | is_number else none] -%}
+{%- endfor -%}
+{%- set bs = state_at(h.get(ids.get('boost', ''), []), t + 30) -%}
+{%- set j1 = state_at(h.get(ids.get('jets', ''), []), t + 30) -%}
+{%- set j2 = state_at(h.get(ids.get('jets2', ''), []), t + 30) -%}
+{%- set cv = state_at(h.get(ids.get('cover', ''), []), t + 30) -%}
+{%- set v.row = v.row + [(bs or none), ('on' if 'on' in [j1, j2] else ('off' if 'off' in [j1, j2] else none)), (cv or none)] -%}
+{%- set ns.rows = ns.rows + [v.row] -%}
+{%- endfor -%}
+{%- for k in ['output', 'boost', 'jets', 'jets2', 'cover', 'clean'] if ids.get(k, '') -%}
+{%- set r = h.get(ids[k], []) -%}
+{%- for i in range(1, r | count) if r[i].state != r[i - 1].state -%}
+{%- set ns.events = ns.events + [[as_timestamp(r[i].start, 0) | round(0) | timestamp_local, k, r[i - 1].state, r[i].state]] -%}
+{%- endfor -%}
+{%- endfor -%}
+{#- Segments of unchanged output and boost; a rate needs three samples without a missed hour. -#}
+{%- for i in range(ns.rows | count) -%}
+{%- set same = ns.seg | count > 0 and ns.rows[i][5] == ns.rows[i - 1][5] and ns.rows[i][6] == ns.rows[i - 1][6] and ns.times[i] - ns.times[i - 1] < 5400 -%}
+{%- if not same and ns.seg | count > 0 -%}{%- set ns.segs = ns.segs + [ns.seg] -%}{%- set ns.seg = [] -%}{%- endif -%}
+{%- set ns.seg = ns.seg + [i] -%}
+{%- endfor -%}
+{%- if ns.seg | count > 0 -%}{%- set ns.segs = ns.segs + [ns.seg] -%}{%- endif -%}
+{%- for s in ns.segs if s | count >= 3 -%}
+{%- set span = (ns.times[s[-1]] - ns.times[s[0]]) / 3600 -%}
+{%- set d = namespace(o={'from': ns.rows[s[0]][0], 'to': ns.rows[s[-1]][0], 'samples': s | count, 'output': ns.rows[s[0]][5], 'boost': ns.rows[s[0]][6]}) -%}
+{%- for k, c in {'chlorine': 1, 'ph': 2, 'orp': 3} | dictsort -%}
+{%- set a = ns.rows[s[0]][c] -%}{%- set b = ns.rows[s[-1]][c] -%}
+{%- set d.o = dict(d.o, **{k ~ '_per_hour': (((b - a) / span) | round(3)) if (a is number and b is number and span > 0) else none}) -%}
+{%- endfor -%}
+{%- set ns.out = ns.out + [d.o] -%}
+{%- endfor -%}
+{#- Excursions: consecutive samples outside the active range. -#}
+{%- set ex = namespace(list=[]) -%}
+{%- for k, c in {'chlorine': 1, 'ph': 2, 'orp': 3} | dictsort if k in ranges -%}
+{%- set lo = ranges[k][0] -%}{%- set hi = ranges[k][1] -%}
+{%- set run = namespace(a=none, b=none, n=0, side='') -%}
+{%- for row in ns.rows + [none] -%}
+{%- set x = row[c] if row is not none else none -%}
+{%- set side = '' if x is not number else ('low' if (lo is number and x < lo) else ('high' if (hi is number and x > hi) else '')) -%}
+{%- if run.n > 0 and side != run.side -%}
+{%- set ex.list = ex.list + [{'metric': k, 'side': run.side, 'from': run.a, 'to': run.b, 'samples': run.n}] -%}
+{%- set run.n = 0 -%}
+{%- endif -%}
+{%- if side != '' -%}
+{%- if run.n == 0 -%}{%- set run.a = row[0] -%}{%- set run.side = side -%}{%- endif -%}
+{%- set run.b = row[0] -%}{%- set run.n = run.n + 1 -%}
+{%- endif -%}
+{%- endfor -%}
+{%- endfor -%}
+{#- Chlorine direction changes between samples; unchanged samples keep the direction. -#}
+{%- set rv = namespace(dir=0, prev=none) -%}
+{%- for row in ns.rows if row[1] is number -%}
+{%- if rv.prev is number and row[1] != rv.prev -%}
+{%- set dirn = 1 if row[1] > rv.prev else -1 -%}
+{%- if rv.dir != 0 and dirn != rv.dir -%}{%- set ns.rev = ns.rev + [[row[0], 'rising' if dirn > 0 else 'falling']] -%}{%- endif -%}
+{%- set rv.dir = dirn -%}
+{%- endif -%}
+{%- set rv.prev = row[1] -%}
+{%- endfor -%}
+{%- set n = ns.rows | count -%}
+{{ {'status': ('ok' if n >= hours - 2 else ('partial' if n >= 3 else 'insufficient_evidence')),
+    'window_hours': hours, 'samples_found': n, 'samples_expected': hours,
+    'columns': cols, 'samples': ns.rows[-30:],
+    'changes_columns': ['at', 'what', 'from', 'to'], 'changes': (ns.events | sort(attribute='0'))[-30:], 'changes_total': ns.events | count,
+    'segments': ns.out[-8:], 'excursions': ex.list[-10:], 'chlorine_reversals': ns.rev[-8:],
+    'entities': ids,
+    'note': 'Observed only. A change next to a reading is not proof it caused it. A sample is a recorded hourly counter step; readings between samples are not new measurements.'} | tojson }}
+{%- endmacro -%}
+
+{#- treatment(counter, jets, treated_at, source, now_ts, settle, interval): where a reported
+    treatment stands. Derived on request from the recorded counter steps (see acquisition) and jet
+    runs; nothing is stored. A sample counts only when it is later than treatment plus settling, so
+    a reading from before the treatment can never answer for it. -#}
+{%- macro treatment(counter, jets, treated_at, source, now_ts, settle=30, interval=60) -%}
+{%- set c = counter if (counter is sequence and counter is not string) else [] -%}
+{%- set ready = treated_at + (settle | float(30)) * 60 -%}
+{%- set ns = namespace(after=[], jet=[]) -%}
+{%- for i in range(1, c | count) -%}
+{%- set a = c[i - 1].state | string -%}
+{%- set b = c[i].state | string -%}
+{%- if a | is_number and b | is_number and (a | float) - (b | float) == 1 and as_timestamp(c[i].start, 0) > ready -%}
+{%- set ns.after = ns.after + [as_timestamp(c[i].start, 0)] -%}
+{%- endif -%}
+{%- endfor -%}
+{%- for rows in jets -%}
+{%- for i in range(rows | count) if rows[i].state | string == 'on' -%}
+{%- set from_ts = [as_timestamp(rows[i].start, 0), treated_at] | max -%}
+{%- set to_ts = as_timestamp(rows[i + 1].start, 0) if i + 1 < rows | count else now_ts -%}
+{%- if to_ts > from_ts -%}{%- set ns.jet = ns.jet + [((to_ts - from_ts) / 60) | round(0) | int] -%}{%- endif -%}
+{%- endfor -%}
+{%- endfor -%}
+{%- set late = now_ts > ready + (interval | float(60) + 5) * 60 -%}
+{%- set state = 'settling' if now_ts < ready else ('reassessment_due' if ns.after else ('insufficient_evidence' if c | count == 0 else 'awaiting_new_sample')) -%}
+{{ {'state': state,
+    'treated_at': treated_at | round(0) | timestamp_local,
+    'treatment_source': source,
+    'settle_minutes': settle | int,
+    'counts_from': ready | round(0) | timestamp_local,
+    'first_sample_after': (ns.after[0] | round(0) | timestamp_local) if ns.after else none,
+    'samples_after': ns.after | count,
+    'overdue': (state == 'awaiting_new_sample' and late),
+    'jets_minutes_since': (ns.jet | max) if ns.jet else 0,
+    'next_step': {'settling': 'Let it circulate; no reading counts yet.',
+                  'awaiting_new_sample': 'Wait for the next chemistry sample, or test with a strip.',
+                  'reassessment_due': 'A newer sample exists: reassess the readings.',
+                  'insufficient_evidence': 'No recorded sample history: test with a strip.'}[state],
+    'note': 'Only what was reported or recorded. It does not show the water is safe, and no dose or reminder is created.'} | tojson }}
 {%- endmacro -%}
 
 {#- products(): the product chemistry the dose model uses. A product is its active chemistry, molar

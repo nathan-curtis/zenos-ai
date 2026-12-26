@@ -1,5 +1,7 @@
 # ZenOS-AI SpaMaster
 
+> **2027.1.0 (5.18.0 to 5.20.0):** status, chemistry, summary and the water chemistry readout show the last chemistry sample and the next expected one, and `include_history` adds a 24 hour timeline of samples beside what the spa was doing. After a treatment, chemistry says whether a sample has landed since it. These read Recorder history (Home Assistant 2026.12); older versions answer unknown. Nothing is stored.
+
 > **2027.1.0 (5.17.1):** hot tub chore titles carry no reading, so a moved value no longer makes a second chore. Chores made under the old titles stay open until you close them.
 
 > **2027.1.0 (5.16.0, 5.16.1):** a stale, unavailable or just restarted spa controller gives no dose estimate from its readings; a spa with no heartbeat entity behaves as before. The cartridge block adds `due_date` and `generating_hours`, and the monitoring sensor's remaining life is also given in days.

@@ -1,6 +1,18 @@
 ###############################################################################
 # ZenOS-AI DojoTools: AdminTools - cabinetadmin
-# Version: 4.10.1
+# Version: 5.0.0
+# 5.0.0: no certificate checks and no approval prompts (admin plane, #101224).
+#
+# ADMIN PLANE. RULE:
+#   - NEVER EVER add a gate here (certificate, approval, identity). This is
+#     the repair tool: a gate locks it behind the very thing it repairs
+#     (#101224, a user could not set up the cabinet that grants need).
+#   - DO NOT expose this script to an agent on a general install. (The test
+#     instance is the one exception, for QA.)
+#   - If a function here is meant to be handed to an agent, it is passed
+#     through FileCabinet and GATED IN FILECABINET, never by exposing this
+#     script or by putting an agent certificate check on it.
+#
 # Split out of dojotools_admintools.yaml (#101064), no behavior change.
 # Earlier history: the header of dojotools_admintools_prompt_loader.yaml.
 ###############################################################################
@@ -132,12 +144,10 @@ script:
                 summary='Admin: provision, recover, or diagnose a cabinet sensor',
                 display_name='CabinetAdmin -- Cabinet Lifecycle Manager',
                 tier='admintools',
-                version='4.10.1',
+                version='5.0.0',
                 dependencies=[
                     {'tool': 'zen_admintools_cabinet_writer', 'required': true,
                      'uses': 'Every cabinet change is written through the Cabinet Writer (set, clear); without it cabinet admin changes nothing.'},
-                    {'tool': 'zen_dojotools_identity', 'required': true,
-                     'uses': 'resolve_caller_identity and request_live_ack gate cabinet admin changes; without it they refuse.'},
                     {'tool': 'zen_admintools_cabinetadmin_factory', 'required': true,
                      'uses': 'init builds a new cabinet through the factory; without it new cabinets cannot be created.'},
                     {'tool': 'zen_sutra_ha_api', 'required': false,
@@ -158,10 +168,7 @@ script:
                 icon='mdi:database-cog',
                 color='deep-orange',
                 caller_token=caller_token | default('')
-              ) | from_json | combine({'certs_required': [
-                    {'cert': 'zenos.system.cabinet_lifecycle_control', 'max_level': 1, 'description': "Set up and repair the assistant's storage", 'level': 1, 'modes': ['restore', 'repair_volumeinfo', 'reset', 'hammer', 'init', 'repair_mount', 'repair_dismount', 'flip_schema_version', 'reset_all']},
-                    {'cert': 'zenos.registry.label_lifecycle_control', 'max_level': 2, 'description': 'Create and edit labels; level 2 also deletes', 'level': 2, 'modes': ['reset_all']}
-              ]}) -}}
+              ) | from_json -}}
     # --------------------------------------------------------------
     # Always normalize User/AI inputs so we don't have to react JIT
     # --------------------------------------------------------------
@@ -267,7 +274,6 @@ script:
                 reset: >-
                   Wipe all drawers from the target cabinet. No _hammered marker.
                   Use when you want a clean cabinet without the destroyed tag.
-                  Asks a live household-admin ack every call, like hammer.
                 mount_status: >-
                   Return mounted/unmounted state for every zen_cabinet entity.
                   No target needed. Useful to see which cabinets are online_mounted
@@ -284,8 +290,8 @@ script:
                   list, every health-map slot incl. vault and expansions, every
                   zen_cabinet-labelled cabinet) and every zen_ label; scope core
                   wipes the ring-0 cabinets only. dry_run: true lists the plan and
-                  writes nothing. Needs the cabinet lifecycle cert, the label
-                  delete cert (level 2, scope all) and a live ack. No undo. Restarts
+                  writes nothing. Needs the label
+                  confirm: true. No undo. Restarts
                   Home Assistant when done (restart_ha, true for scope all, false
                   for core), after a config check.
                 repair_volumeinfo: >-
@@ -326,44 +332,8 @@ script:
                 confirm: Required for reset_all. Explicit safety gate.
                 restart_ha: "reset_all: restart Home Assistant when the wipe finishes (default true for scope all, false for scope core). false leaves it running."
 
-        # ── Cert-gate -- cabinet_lifecycle_control. Covers every
-        # moderate-to-nuclear write op
-        # (restore, repair_volumeinfo, reset, hammer, init, repair_mount,
-        # repair_dismount, flip_schema_version, reset_all).
-        # inspect/mount_status/help stay ungated (read-only). A denial sets
-        # result; the result-is-not-defined gate below keeps every op from
-        # running. ──
-      - if:
-          - condition: template
-            value_template: "{{- op not in ['help', 'inspect', 'mount_status'] -}}"
-        then:
-        - action: script.zen_dojotools_identity
-          response_variable: _ca_id_raw
-          continue_on_error: true
-          data:
-            mode: resolve_caller_identity
-            required_cert: zenos.system.cabinet_lifecycle_control
-            required_cert_level: 1
-            target_entity: "{{ target_cabinet | default('') }}"
-            caller_token: "{{ caller_token }}"
-        - variables:
-            _ca_id_fields: >-
-              {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
-              {%- set _raw = OS.resolve_identity_fields(_ca_id_raw) -%}
-              {{- (_raw | from_json) if _raw is string else _raw -}}
-            _ca_cert_policy: "{{ _ca_id_fields.policy_status }}"
-            _ca_cert_authorized: "{{ _ca_id_fields.authorized }}"
-            _ca_cert_level: "{{ _ca_id_fields.cert_level }}"
-            _ca_cert_block_reason: "{{ _ca_id_fields.block_reason }}"
-        - if: "{{ _ca_cert_policy != 'allowed' or not _ca_cert_authorized }}"
-          then:
-            - variables:
-                _ca_cd_raw: >-
-                  {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
-                  {{ OS.cert_denial(_ca_cert_policy, _ca_cert_authorized, _ca_cert_level, 'zenos.system.cabinet_lifecycle_control', 1, op, _ca_cert_block_reason) -}}
-            - variables:
-                result: >-
-                  {{ ((_ca_cd_raw | from_json) if _ca_cd_raw is string else _ca_cd_raw) | combine({'tool': 'zen_admintools_cabinetadmin', 'caller_token': caller_token}) }}
+        # Admin plane: no certificate and no approval prompt. hammer_ok, confirm
+        # and confirm_action are what the person running it types.
 
       - choose:
         - conditions:
@@ -376,45 +346,8 @@ script:
                 message: 'Hammer mode requires hammer_ok: true'
                 caller_token: "{{- caller_token -}}"
 
-        # ── Mandatory live-ack -- hammer and reset (both wipe every drawer).
-        # On top of the cert above (and hammer_ok for hammer) -- no waiver, no
-        # scope override, asks every single call. Same posture as locks'
-        # exterior-unlock / security_manager's disarm gate. The console override
-        # (thrown only by hand) stands in for the human, in request_live_ack. ──
-        - conditions:
-          - condition: template
-            value_template: "{{- op in ['hammer', 'reset'] -}}"
-          sequence:
-          - action: script.zen_dojotools_identity
-            response_variable: _hammer_ack_raw
-            continue_on_error: true
-            data:
-              mode: request_live_ack
-              ack_message: >-
-                {% if op == 'hammer' -%}
-                Hammer request: {{ target_cabinet | default('all ring-0 cabinets', true) }}.
-                This wipes all drawers and marks the cabinet destroyed
-                (_hammered marker). {{ 'Will also stamp a fresh VolumeInfo immediately after (confirm_init).' if confirm_init | default(false) | bool else '' }}
-                No undo. Approve this hammer?
-                {%- else -%}
-                Reset request: {{ target_cabinet | default('all ring-0 cabinets', true) }}.
-                This wipes every drawer on the cabinet. No undo. Approve this reset?
-                {%- endif %} (Asked on every call.)
-              caller_token: "{{ caller_token }}"
-          - variables:
-              _hammer_ack_approved: "{{ _hammer_ack_raw.get('approved', false) if _hammer_ack_raw is mapping else false }}"
-              _hammer_ack_reason: "{{ _hammer_ack_raw.get('reason', 'dispatch_failed') if _hammer_ack_raw is mapping else 'dispatch_failed' }}"
-          - if: "{{ not _hammer_ack_approved }}"
-            then:
-            - variables:
-                result:
-                  status: denied
-                  op: "{{ op }}"
-                  reason: "{{ _hammer_ack_reason }}"
-                  message: "{{ op | capitalize }} requires a fresh live household-admin ack every time -- not granted."
-                  caller_token: "{{ caller_token }}"
-      # Every guard above (help, tool_manifest, cert denial, hammer_ok,
-      # hammer/reset live ack) answers by setting result. Nothing below runs once
+      # Every guard above (help, tool_manifest, hammer_ok,
+      # confirm flags) answers by setting result. Nothing below runs once
       # result is set; the single exit at the end returns it.
       - if: "{{ result is not defined }}"
         then:
@@ -937,8 +870,6 @@ script:
                   {%- set s = scope | default('all', true) | string | lower | trim -%}
                   {{- s if s in ['all', 'core'] else 'all' -}}
                 _ra_dry: "{{- dry_run | default(false) | bool -}}"
-                _ra_label_ok: true
-                _ra_ack_ok: false
                 _ra_failed: []
             - variables:
                 _ra_all: >-
@@ -993,64 +924,7 @@ script:
                       scope core wipes the ring-0 cabinets only. Flynn rebuilds. No
                       undo. Run dry_run: true first to see the list.
                     caller_token: "{{- caller_token -}}"
-            # scope all also deletes labels: the label delete cert at level 2,
-            # on top of the cabinet cert above.
-            - if: "{{ not _ra_dry and (confirm | default(false) | bool) and _ra_scope == 'all' }}"
-              then:
-              - action: script.zen_dojotools_identity
-                response_variable: _ra_lid_raw
-                continue_on_error: true
-                data:
-                  mode: resolve_caller_identity
-                  required_cert: zenos.registry.label_lifecycle_control
-                  required_cert_level: 2
-                  caller_token: "{{ caller_token }}"
-              - variables:
-                  _ra_lid: >-
-                    {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
-                    {%- set _raw = OS.resolve_identity_fields(_ra_lid_raw) -%}
-                    {{- (_raw | from_json) if _raw is string else _raw -}}
-              - if: "{{ _ra_lid.policy_status != 'allowed' or not _ra_lid.authorized }}"
-                then:
-                - variables:
-                    _ra_label_ok: false
-                    _ra_lcd_raw: >-
-                      {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
-                      {{ OS.cert_denial(_ra_lid.policy_status, _ra_lid.authorized, _ra_lid.cert_level, 'zenos.registry.label_lifecycle_control', 2, op, _ra_lid.block_reason) -}}
-                - variables:
-                    result: >-
-                      {{ ((_ra_lcd_raw | from_json) if _ra_lcd_raw is string else _ra_lcd_raw) | combine({'tool': 'zen_admintools_cabinetadmin', 'caller_token': caller_token}) }}
-            # Mandatory live ack: on top of confirm and the certs, asks every
-            # single call (the console override stands in for the human, in
-            # request_live_ack). Gated on its own variables, not on result: this
-            # block runs inside the main loop's guard, where result is already {}.
-            - if: "{{ not _ra_dry and (confirm | default(false) | bool) and _ra_label_ok }}"
-              then:
-              - action: script.zen_dojotools_identity
-                response_variable: _resetall_ack_raw
-                continue_on_error: true
-                data:
-                  mode: request_live_ack
-                  ack_message: >-
-                    {{ ('reset_all request: wipes EVERY cabinet (' ~ (_ra_targets | count) ~ ', vault and expansions included) and deletes every zen_ label ('
-                        ~ (_ra_labels | count) ~ '). Flynn rebuilds from scratch. No undo.' ~ (' Home Assistant then RESTARTS.' if _ra_restart else ''))
-                       if _ra_scope == 'all' else
-                       ('reset_all request (core): wipes the ' ~ (_ra_targets | count) ~ ' ring-0 cabinets; vault, expansions and labels are kept. Flynn rebuilds. No undo.' ~ (' Home Assistant then RESTARTS.' if _ra_restart else '')) }}
-                    Approve this reset_all? (Asked on every call.)
-                  caller_token: "{{ caller_token }}"
-              - variables:
-                  _ra_ack_ok: "{{ _resetall_ack_raw.get('approved', false) if _resetall_ack_raw is mapping else false }}"
-                  _resetall_ack_reason: "{{ _resetall_ack_raw.get('reason', 'dispatch_failed') if _resetall_ack_raw is mapping else 'dispatch_failed' }}"
-              - if: "{{ not _ra_ack_ok }}"
-                then:
-                - variables:
-                    result:
-                      status: denied
-                      op: reset_all
-                      reason: "{{ _resetall_ack_reason }}"
-                      message: "reset_all requires a fresh live household-admin ack every time: not granted."
-                      caller_token: "{{ caller_token }}"
-            - if: "{{ _ra_ack_ok | bool }}"
+            - if: "{{ not _ra_dry and (confirm | default(false) | bool) }}"
               then:
               # Step 1: wipe the cabinets. A clear the writer refuses is
               # reported, not hidden.

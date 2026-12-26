@@ -1,6 +1,12 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Zen Spa
-# Version: 5.17.1
+# Version: 5.20.0
+# v5.20.0 (#101127): chemistry adds treatment{state, treated_at, first_sample_after, overdue, next_step} from treatment_hours_ago,
+#   hours_since_mps or a stored MPS record under 48h old. Only samples after settling count. Nothing stored or created.
+# v5.19.0 (#101125): chemistry include_history adds history.timeline: every proven IQ sample of the last 24h beside generator
+#   output, boost, jets and cover, with changes, rates per unchanged segment, excursions and chlorine reversals. Nothing stored.
+# v5.18.0 (#101087): status, chemistry, summary and the water_chemistry readout give sample{sample_state, last_chem_sample_at,
+#   sample_age_minutes, sample_interval_minutes, next_expected_chem_sample_at, why}, from the recorded hourly counter step.
 # v5.17.1 (#101222): hot tub chore titles carry no reading, so a moved value no longer makes a second chore; readings are rounded to two places.
 # v5.17.0 (#101222): monitor_sensor says remaining_hours, remaining_days and warn_remaining_hours, and the raw reading is monitor_remaining_hours. The bare hours and days read as age and are gone.
 # v5.16.1 (#101214): monitor_sensor carries days so no summary converts hours; mode=summary names watch_entities.
@@ -576,7 +582,7 @@ script:
         required: false
       include_history:
         name: Include History
-        description: 'chemistry: true adds 24h statistics and 6h trend for chlorine, ORP, salt and pH.'
+        description: 'chemistry: true adds 24h statistics and trend, plus history.timeline: each IQ sample beside generator, boost, jets and cover.'
         selector:
           boolean:
         required: false
@@ -617,6 +623,16 @@ script:
             options:
             - added
             - never
+        required: false
+      treatment_hours_ago:
+        name: Treatment Hours Ago
+        description: 'chemistry: hours since something was added (0 to 48). Says whether a newer sample has landed.'
+        selector:
+          number:
+            min: 0
+            max: 48
+            step: 0.25
+            mode: box
         required: false
       mps_hours_ago:
         name: MPS Hours Ago
@@ -786,7 +802,7 @@ script:
                 summary='Hot tub control, water chemistry and readouts',
                 display_name='Spa Master',
                 tier='dojotools',
-                version='5.17.1',
+                version='5.20.0',
                 health={'configured': true, 'status': 'ok', 'notes': []},
                 required_labels=['dojotools'],
                 optional_labels=['spa', 'hot_tub_manager'],
@@ -2126,6 +2142,31 @@ script:
             next_step: "{{ 'mode=status to verify live readings' if _rb_verified else 'The stored spa_config did not read back as written: call mode=setup preview=true to see what differs before trying again.' }}"
             note: "{{ 'Some roles not found — check discover for details' if _missing_roles | length > 0 else 'All roles resolved' }}"
 
+    # ── #101087: when the IQ unit last sampled. Read from Recorder history of the monitoring-sensor
+    # hours counter, never from a reading's change time and never stored. recorder.get_history
+    # exists from Home Assistant 2026.12; without it the answer is unknown.
+    - variables:
+        _acq_rows: []
+        _acq_ha: "{{ state_attr('update.home_assistant_core_update', 'installed_version') | default('', true) }}"
+    - if: "{{ _result is not defined and _mode in ['status', 'chemistry', 'summary', 'decision_bind', 'decision_bind_scheduled', 'display_bind'] and (_e_iq_monitor_hours | default('', true)) != '' and _acq_ha != '' and version(_acq_ha) >= version('2026.12.0') }}"
+      then:
+        - action: recorder.get_history
+          continue_on_error: true
+          response_variable: _acq_raw
+          data:
+            entity_id: ["{{ _e_iq_monitor_hours }}"]
+            start_time: "{{ (now() - timedelta(hours=4)).isoformat() }}"
+            end_time: "{{ now().isoformat() }}"
+            allow_truncation: true
+        - variables:
+            _acq_rows: >-
+              {{ ((_acq_raw.get('history') or {}).get(_e_iq_monitor_hours, [])) if (_acq_raw is defined and _acq_raw is mapping) else [] }}
+    - variables:
+        _acq: >-
+          {%- import 'zenos_ai/zen_spa_chem.jinja' as SC -%}
+          {{ SC.acquisition(_acq_rows, states(_e_iq_monitor_hours) if (_e_iq_monitor_hours | default('', true)) != '' else 'unknown',
+                            as_timestamp(now()), _chem.get('sample_interval_minutes', 60)) | from_json }}
+
     # ── SUMMARY (KF6, #10702): one scored, read-only answer about the spa ─────
     # Reads the same resolved entities and chemistry profile as status, and
     # scores in code: urgency 0-5, action_required at 3, reasons[] highest first,
@@ -2416,6 +2457,7 @@ script:
               mps_last_added_at: "{{ _mps_x_last }}"
               mps_note: >-
                 {{ 'MPS exposure is not known: no application is on record. The Watkins owner manual prohibits MPS with the IQ monitor and says it can read uncalibrated chemistry for up to a week afterward. Treat the IQ chlorine, pH and ORP as unconfirmed until a strip test of the same analyte agrees. Record what is known with mode=log mps_record=added (mps_hours_ago for an earlier dose) or mps_record=never, or pass hours_since_mps or days_since_mps for this call. The mps_mode profile is the household practice, not a manufacturer endorsement.' if _su_mps == 'unknown' else ('MPS was added within the last 7 days: the IQ readings are not trusted until a strip test of the same analyte confirms them.' if _su_mps == 'recent' else '') }}
+              sample: "{{ _acq }}"
               monitor_sensor: >-
                 {%- import 'zenos_ai/zen_spa_chem.jinja' as SC -%}
                 {{ SC.sensor_life(_su_n.get('monitor_remaining_hours'), _chem.get('monitor_sensor_hours_warn', 1440)) | from_json }}
@@ -2476,6 +2518,7 @@ script:
                 } | combine({'alert_severity': ('error' if urg >= 5 else 'warn'), 'alert_text': ((_dp_sum.get('attention', []) | map(attribute='detail') | list | first | default('')) | string)[:200]} if urg >= 3 else {}) | tojson }}
               {%- elif tpl == 'water_chemistry' -%}
                 {%- set j = _dp_judged -%}
+                {%- set smp = _dp_ch.get('sample', {}) if _dp_ch.get('sample') is mapping else {} -%}
                 {%- set mon = _dp_ch.get('monitor_sensor', {}) if _dp_ch.get('monitor_sensor') is mapping else {} -%}
                 {%- set tg = _dp_ch.get('targets', {}) if _dp_ch.get('targets') is mapping else {} -%}
                 {%- set diag = _dp_ch.get('diagnostics', []) if _dp_ch.get('diagnostics') is sequence else [] -%}
@@ -2486,6 +2529,7 @@ script:
                     {'label': 'pH', 'value': ((rd.get('ph') | round(1) | string) ~ ', ' ~ word(j.ph.band)) if rd.get('ph') is number else 'No reading', 'detail': 'Range ' ~ (tg.get('ph', ['', '']) | join(' to '))},
                     {'label': 'ORP', 'value': ((rd.get('orp') | round(0) | int | string) ~ ' mV, ' ~ ('In range' if j.orp.in_active_range else 'Low')) if rd.get('orp') is number else 'No reading', 'detail': 'Minimum ' ~ (tg.get('orp_mv_min', '') | string)},
                     {'label': 'IQ TDS (conductivity)', 'value': ((rd.get('tds') | round(0) | int | string) ~ ' ppm, ' ~ word(j.tds.band)) if rd.get('tds') is number else 'No reading', 'detail': 'Not salt. ' ~ (tg.get('tds_range_source', 'manufacturer') | string | title) ~ ' range ' ~ (tg.get('tds_ppm', ['', '']) | join(' to '))},
+                    {'label': 'Last sample', 'value': ((as_timestamp(smp.last_chem_sample_at) | timestamp_custom('%-I:%M %p')) if smp.get('last_chem_sample_at') else 'Unknown'), 'detail': ('Next about ' ~ (as_timestamp(smp.next_expected_chem_sample_at) | timestamp_custom('%-I:%M %p')) ~ (', overdue' if smp.get('sample_state') == 'overdue' else '')) if smp.get('next_expected_chem_sample_at') else (smp.get('why', '') | string)},
                     {'label': 'Monitoring sensor', 'value': (mon.get('state', 'unavailable') | string | title) ~ ((', ' ~ (mon.get('remaining_hours') | round(0) | int | string) ~ ' h left') if mon.get('remaining_hours') is number else '')},
                     {'label': 'Findings', 'value': ((diag | count | string) ~ ' to check') if diag | count > 0 else 'None', 'detail': (diag[0].get('summary', '') | string)[:160] if diag | count > 0 else ''}
                   ],
@@ -2819,6 +2863,7 @@ script:
                 "chemistry": {
                   "iq_chlorine_ppm": _iq_chl, "iq_ph": _iq_ph, "iq_orp_mv": _iq_orp,
                   "iq_tds_ppm": _iq_tds, "iq_monitor_sensor_remaining_hours": _iq_hrs, "iq_monitor_sensor": _iq_mon,
+                  "sample": _acq,
                   "salt_generator": _gen,
                   "salt_output": {"raw_value": _salt_pwr, "label": "salt output", "semantics": "controller-specific level, not literal percent"},
                   "profile": {
@@ -3724,6 +3769,7 @@ script:
                                 "Cover open/absent: normal pH drift rate." if _cover_state in ['open','opening'] else
                                 "Cover state unknown: cannot factor into pH drift.",
                   "monitor_sensor": _monitor,
+                  "sample": _acq,
                   "salt_generator": _gen,
                   "salt_output": {"raw_value": _m_salt_pwr, "label": "salt output", "semantics": "controller-specific level, not literal percent"},
                   "salt_output_note": "IQ running at low output: expected when salt is high." if (_m_salt_pwr is not none and _m_salt_pwr | float < 20) else
@@ -3832,8 +3878,71 @@ script:
                   'tds': metric_hist(_e_iq_tds, _c_tds_min, _c_tds_max) | from_json({'available': false, 'reason': 'history render failed'}),
                   'ph': metric_hist(_e_iq_ph, _c_ph_min, _c_ph_max) | from_json({'available': false, 'reason': 'history render failed'})
                 } }}
+          # #101125: the same 24 hours lined up sample by sample with what the spa was doing.
           - variables:
-              _result: "{{ _result | combine({'history': _history}) }}"
+              _tl_ids: >-
+                {%- set m = {'counter': _e_iq_monitor_hours, 'chlorine': _e_iq_chl, 'ph': _e_iq_ph, 'orp': _e_iq_orp, 'tds': _e_iq_tds,
+                             'output': _e_salt_power, 'boost': _e_salt_boost, 'jets': _e_jets_l, 'jets2': _e_jets_r,
+                             'cover': _e_cover, 'clean': _e_clean_cycle} -%}
+                {%- set ns = namespace(d={}) -%}
+                {%- for k, v in m.items() if (v | default('', true)) != '' -%}{%- set ns.d = dict(ns.d, **{k: v}) -%}{%- endfor -%}
+                {{ ns.d }}
+              _tl_raw: {}
+          - if: "{{ _tl_ids.counter is defined and _acq_ha != '' and version(_acq_ha) >= version('2026.12.0') }}"
+            then:
+              - action: recorder.get_history
+                continue_on_error: true
+                response_variable: _tl_raw
+                data:
+                  entity_id: "{{ _tl_ids.values() | unique | list }}"
+                  start_time: "{{ (now() - timedelta(hours=24)).isoformat() }}"
+                  end_time: "{{ now().isoformat() }}"
+                  allow_truncation: true
+          - variables:
+              _tl: >-
+                {%- if _tl_raw is mapping and _tl_raw.get('history') is mapping -%}
+                  {%- import 'zenos_ai/zen_spa_chem.jinja' as SC -%}
+                  {%- set t = SC.timeline(_tl_raw.history, _tl_ids, as_timestamp(now()), 24,
+                        {'chlorine': [_c_cl_min | float(none), _c_cl_max | float(none)], 'ph': [_c_ph_min | float(none), _c_ph_max | float(none)], 'orp': [_c_orp | float(none), none]}) | from_json -%}
+                  {{ dict(t, truncated=(_tl_raw.get('truncated') or []) | list) }}
+                {%- else -%}
+                  {{ {'status': 'unsupported', 'why': 'no sample counter, or recorder.get_history is not available or did not answer'} }}
+                {%- endif -%}
+              _result: "{{ _result | combine({'history': dict(_history, timeline=_tl)}) }}"
+
+      # #101127: where a treatment stands. The time comes only from this call or the stored MPS
+      # record, never from a jump in a reading. Derived here, stored nowhere.
+      - variables:
+          _tr_src: >-
+            {%- if treatment_hours_ago is defined and treatment_hours_ago not in [none, ''] -%}call
+            {%- elif hours_since_mps is defined and hours_since_mps not in [none, ''] -%}call_mps
+            {%- elif _mps_store is mapping and _mps_store.get('state') == 'added' and (as_timestamp(now()) - as_timestamp(_mps_store.get('last_added_at'), 0)) <= 172800 -%}mps_record
+            {%- endif -%}
+      - if: "{{ _tr_src | trim != '' }}"
+        then:
+          - variables:
+              _tr_at: >-
+                {%- set s = _tr_src | trim -%}
+                {%- if s == 'mps_record' -%}{{ as_timestamp(_mps_store.get('last_added_at'), 0) }}
+                {%- else -%}{{ as_timestamp(now()) - 3600 * ((treatment_hours_ago if s == 'call' else hours_since_mps) | float(0)) }}{%- endif -%}
+              _tr_raw: {}
+          - if: "{{ _e_iq_monitor_hours != '' and _acq_ha != '' and version(_acq_ha) >= version('2026.12.0') }}"
+            then:
+              - action: recorder.get_history
+                continue_on_error: true
+                response_variable: _tr_raw
+                data:
+                  entity_id: "{{ [_e_iq_monitor_hours, _e_jets_l, _e_jets_r] | reject('eq', '') | unique | list }}"
+                  start_time: "{{ ((_tr_at | float) - 3600) | timestamp_utc }}"
+                  end_time: "{{ now().isoformat() }}"
+                  allow_truncation: true
+          - variables:
+              _tr: >-
+                {%- import 'zenos_ai/zen_spa_chem.jinja' as SC -%}
+                {%- set h = (_tr_raw.get('history') or {}) if _tr_raw is mapping else {} -%}
+                {{ SC.treatment(h.get(_e_iq_monitor_hours, []), [h.get(_e_jets_l, []), h.get(_e_jets_r, [])],
+                                _tr_at | float, _tr_src | trim, as_timestamp(now()), _chem.get('treatment_settle_minutes', 30)) | from_json }}
+              _result: "{{ _result | combine({'treatment': _tr}) }}"
 
 
     # ── LOG ───────────────────────────────────────────────────────────────────
@@ -4331,6 +4440,7 @@ script:
                       ph: "pH level (6–9)"
                       alkalinity_ppm: "Total Alkalinity (ppm)"
                       hardness_ppm: "Calcium Hardness (ppm)"
+                      treatment_hours_ago: "0 to 48: when something was added. Adds treatment: whether a newer sample has landed"
                     notes: "Omit any field to skip that parameter. Returns eval against cabinet targets (or defaults if not configured)."
                   log:
                     fields:

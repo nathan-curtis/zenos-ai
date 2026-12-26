@@ -22,6 +22,10 @@ This page is a work in progress. Items appear below as they are built.
 
 ## Added
 
+### Spa
+
+- **The spa says when it last sampled.** Status and chemistry show the last chemistry sample and the next expected one, history adds a 24 hour timeline beside salt output, boost, jets and cover, and after a treatment it says whether a sample has landed since. Needs Home Assistant 2026.12. See [SpaMaster](../components/spamaster.md).
+
 ### Kitchen
 
 - **Cooking probes and sessions.** Read a probe, set its target, follow a cook against a recipe's stages, and get spoken alerts with satellite timers. A session can carry a serve time and timed dishes, and keeps history only if you ask. Combustion probes are proven; MEATER is untested on real hardware. Alerts need Home Assistant 2026.12. Each dish is timed back from the serve time on its own steps; dishes are not fitted around an oven or burners. A session's temperature history can still be read after the probe disconnects, and can include an appliance you name; sessions started on an earlier build list the probe under `no_sensor`. Not tried live with a real probe.
@@ -98,6 +102,7 @@ This page is a work in progress. Items appear below as they are built.
 - **Disarm has its own cert.** `zenos.actuation.security_control` no longer disarms. See [Security Manager](../components/security_manager.md).
 - **Unattended garage and gate closes are held** when someone just got home, the room by the door is in use or not reporting, who is home is unknown, or the last close failed. Every close is read back.
 - **Reading the Home Assistant log needs `zenos.system.log_read`.**
+- **CabinetAdmin has no certificate or approval gates.** It is the repair tool; do not expose it to an agent. Its own flags (`hammer_ok`, `confirm`, `confirm_action`) stay. `mode: reset` with no `target_cabinet` wipes every Ring-0 cabinet.
 - **Cabinets hold more.** The cap is 196,608 bytes, with a soft warning at 163,840.
 - **Long lists are paged.** Library browse, find and search answer 100 at a time, and so do the battery, unit audit and area volatile reads (250 at most). A caller that relied on getting everything must page.
 - **Plant converts electrical values from each sensor's stated unit** and ranks breaker circuits only. Label circuits and meters as the [Emporia](../plugins/emporia_vue_codex.md) and [SPAN](../plugins/span_panel_codex.md) guides say.
@@ -115,6 +120,7 @@ This page is a work in progress. Items appear below as they are built.
 
 ## Fixed
 
+- **A cabinet that grants depend on can be set up again** without a grant.
 - **A certificate index that fails to save now says so**, in the `cert_audit` answer and in the log.
 - **Z-Wave tickets can close on recovery**, and expired Display sessions are reported cleared only when the write worked.
 - **Tool directory summaries are no longer cut off.**

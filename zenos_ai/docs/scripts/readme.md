@@ -292,7 +292,7 @@ MCP-exposed image generation, dispatching `image_generated` correlated by an opt
 ## 29. Zen DojoTools Provisioner — v1.3.3
 **File:** [`zen_dojotools_provisioner_readme.md`](zen_dojotools_provisioner_readme.md)
 
-MCP-exposed household-member/AI-identity provisioning — activates/releases a cabinet. `provision`/`deprovision`/`replace` are cert-gated (`zenos.system.cabinet_lifecycle_control`, reused from AdminTools' `cabinetadmin`) as of the 2026.10.0 cert-gate rollout. `mode=help` returns the full field reference and gate order.
+MCP-exposed household-member/AI-identity provisioning — activates/releases a cabinet. `provision`/`deprovision`/`replace` are cert-gated (`zenos.system.cabinet_lifecycle_control`) as of the 2026.10.0 cert-gate rollout. `mode=help` returns the full field reference and gate order.
 
 ---
 
