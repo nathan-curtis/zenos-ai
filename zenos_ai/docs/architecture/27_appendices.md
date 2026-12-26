@@ -67,7 +67,7 @@ This catalog is a snapshot. The live catalog is built from each tool's `certs_re
 | `zenos.alerts.policy_edit` | alertmanager | `set_policy` (L1) |
 | `zenos.autovac.operate` | autovac | Vacuum dispatch and per-room queue state |
 | `zenos.autovac.setup` | autovac | Room definitions and system settings |
-| `zenos.system.cabinet_lifecycle_control` | admintools, provisioner | Cabinet restore, repair, reset, init, mount, schema, expand; provision and deprovision (L1) |
+| `zenos.system.cabinet_lifecycle_control` | systemtools, provisioner | Cabinet schema upgrade; provision and deprovision (L1) |
 | `zenos.comms.calendar_control` | calendar | `delete` (L2) |
 | `zenos.alerts.camera_policy_edit` | camera | `set_alert_policy` (L1) |
 | `zenos.actuation.climate_control` | utilities (climate) | Setpoint, mode, and fan speed |

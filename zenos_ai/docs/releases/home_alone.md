@@ -709,12 +709,30 @@ Keep the change, ya filthy animals.
 
 ## 2026.12.1 — Patch
 
-**Status:** Release candidate 1, release planned for Monday 2026-12-28 if nothing changes (patch on 2026.12.0, `feat/2026.12.1`)
+**Status:** Release candidate 2, release planned for Monday 2026-12-28 if nothing changes (patch on 2026.12.0, `feat/2026.12.1`)
 
 ### Fixed
 
 - **A certificate index that fails to save now says so.** A full `cert_audit` reads the saved index back and answers `index_saved` and `index_error`, and a failure is logged as an error. A grant refused for a missing index says to run `cert_audit` and read `index_error`. This shows the failure; it does not remove whatever blocks the save.
+- **The storage repair tool can set up a cabinet that grants depend on.** CabinetAdmin asked for a certificate, and a certificate needs the cert index saved on the scratchpad cabinet, so an install whose scratchpad was never set up could not fix it.
+
+### Changed
+
+- **CabinetAdmin has no certificate or approval gates.** `hammer_ok`, `confirm` and `confirm_action` stay. Do not expose it to an agent. `mode: reset` with no `target_cabinet` wipes every Ring-0 cabinet at once, so name the cabinet and back up first.
 
 ### Read this before upgrading
 
 Reload scripts, then run Manifest `mode=cert_audit` once and check `index_saved`.
+
+If `index_saved` is false because the scratchpad cabinet was never set up, run this from Developer Tools, Actions, then run `cert_audit` again and retry the grant:
+
+```yaml
+action: script.zen_admintools_cabinetadmin
+data:
+  mode: init
+  target_cabinet: sensor.zenos_scratchpad_cabinet
+  cab_type: Index Cabinet
+  confirm_action: true
+```
+
+Do not use `hammer` on a cabinet whose state is `unknown`.

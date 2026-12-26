@@ -241,7 +241,7 @@ Only a logged-in person can switch it, and only from the console. It works befor
 3. Check it: `zen_flynn_oobe` with `mode: status` shows `badge_held: true`.
 4. **Switch it off.** Same action, `action_type: disable`. `action_type: status` reads it.
 
-> **Don't leave it on.** While the override is on, every live ack approves itself: exterior unlocks, disarming the alarm, cabinet wipes. Home Assistant has no admin check that templates can read, so an MCP client's service account, which also carries a logged-in user, looks the same as you at the console. The override is the strongest gate available, not a role check. A cabinet wipe (`reset_all`) clears it.
+> **Don't leave it on.** While the override is on, every live ack approves itself: exterior unlocks, disarming the alarm, label wipes. Home Assistant has no admin check that templates can read, so an MCP client's service account, which also carries a logged-in user, looks the same as you at the console. The override is the strongest gate available, not a role check. A cabinet wipe (`reset_all`) clears it.
 
 With the override on, `zen_admintools_certadmin mode=cert_req_grant`, run yourself from the console, grants without a push too, recorded as `console_admin_bypass` with your user ID. That's how you fully certify an agent without a phone, at the cost of a lot of typing.
 
@@ -443,7 +443,7 @@ No phone? The console override stands in for the approval, the same as any other
 | `zen_dojotools_climate` (also owns `fan.*`) | `zenos.actuation.climate_control` | All real setters on a `climate.*` or `fan.*` target | — |
 | `zen_dojotools_spa_manager` | `zenos.actuation.spa_control` | `scene`, `lights`, `jets`, `temperature`, `cover` | — |
 | `zen_dojotools_display` | `zenos.actuation.display_control` | `mode=show` — cast a Lovelace view to a house display | — (no live-ack tier; an info surface, not a physical-security action) |
-| `zen_admintools_cabinetadmin` | `zenos.system.cabinet_lifecycle_control`; `reset_all` with `scope: all` also needs `zenos.registry.label_lifecycle_control` level 2 | Every moderate-to-nuclear write op (`restore`, `repair_volumeinfo`, `reset`, `hammer`, `init`, `repair_mount`, `repair_dismount`, `flip_schema_version`, `reset_all`, `expand_drawer`); `inspect`/`mount_status`/`help` stay ungated | `hammer`, `reset`, `reset_all` (a live household-admin yes every time) |
+| `zen_admintools_cabinetadmin` | none (admin plane) | Nothing is cert-gated; never expose it to an agent. `hammer_ok`, `confirm` and `confirm_action` are the only guards | — |
 | `zen_admintools_reset_labels` | `zenos.registry.label_lifecycle_control` (level 2) | Every call | Every call (deletes every `zen_` label) |
 | `zen_dojotools_provisioner` | `zenos.system.cabinet_lifecycle_control` (reused) | `provision`, `deprovision`, `replace` | — |
 | `zen_dojotools_camera` | `zenos.alerts.camera_policy_edit` | `set_alert_policy` | — |

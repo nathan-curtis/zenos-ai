@@ -1,6 +1,6 @@
 # Zen DojoTools AdminTools
 
-**Script versions** (per-script `tool_manifest`, canonical): `reset_template` 5.2.1 · `reset_labels` 1.1.1 · `cabinetadmin` 4.10.1 · `cabinetadmin_factory` 1.1.1 · `prompt_loader` 50.0 (5.21.5) · `run_repair` 5.2.1.
+**Script versions** (per-script `tool_manifest`, canonical): `reset_template` 5.2.1 · `reset_labels` 1.1.1 · `cabinetadmin` 4.10.2 · `cabinetadmin_factory` 1.1.1 · `prompt_loader` 50.0 (5.21.6) · `run_repair` 5.2.1.
 
 *Ring-2 administrative tools: component registration, cabinet repair, template management, and prompt configuration*
 
@@ -24,7 +24,7 @@ For KFC component registration (writing Dojo drawers), use `zen_dojotools_scribe
 |---|---|---|---|
 | `zen_admintools_reset_template` | 5.2.0 | **No** | Press zen_template and kfc_template into cabinets |
 | `zen_admintools_reset_labels` | 1.1.0 | No | Nuclear: delete all zen_ labels and assignments, trigger Flynn rebuild. Label delete cert and a live ack on every call |
-| `zen_admintools_cabinetadmin` | 4.10.0 | No | Inspect, restore, reset, hammer, init, repair_volumeinfo, or reset_all (every cabinet and label, or the Ring-0 cabinets) |
+| `zen_admintools_cabinetadmin` | 4.10.2 | No | Inspect, restore, reset, hammer, init, repair_volumeinfo, or reset_all (every cabinet and label, or the Ring-0 cabinets) |
 | `zen_admintools_cabinetadmin_factory` | 1.x | No | Factory-stamp or repair a cabinet's VolumeInfo drawer |
 | `zen_admintools_kfc_migration_press` | 1.1.0 | No | One-time migration: seed scheduling fields into KFC drawers |
 | `zen_admintools_prompt_loader` | 50.0 | No (never exposed) | Load versioned Cortex, Directives, and Purpose (v50 = True North (default/latest), v49 and v48 = True North; v46 retired). Also manages `zen_summarizer_act_whitelist`, `zen_summarizer_seed_whitelist`, and `fc_mount_callout_whitelist` via `mode=whitelist`, the FileCabinet lock via `mode=fc_acl_mode`, and the read-cert switch via `mode=seed_cert_mode` (both console only). Declares `never_expose`: it is never exposed to the agent. |
@@ -96,7 +96,7 @@ To completely rebuild from scratch (cabinets + labels), one call is enough: `zen
 
 Ring-2 cabinet maintenance tool. Provisions new expansion cabinets, inspects cabinet state, recovers broken cabinets, and manages mount state. Also handles Ring-0 system cabinet repair and nuclear resets.
 
-**Not MCP-exposed.** Admin use only. Destructive modes require explicit safety gates — do not bypass them. Run `mode: help` for a full operation guide.
+**Not MCP-exposed.** Admin use only. It has no certificate checks and no approval prompts (4.10.2): it is the repair tool. Do not expose it to an agent. What remains are the flags you type: `hammer_ok`, `confirm`, `confirm_action`. `mode: reset` with no `target_cabinet` wipes every Ring-0 cabinet at once, so name the cabinet and back up first. Run `mode: help` for a full operation guide.
 
 ### Input Fields
 
@@ -121,11 +121,11 @@ Ring-2 cabinet maintenance tool. Provisions new expansion cabinets, inspects cab
 | `init` | Conditional | Stamp a virgin cabinet with VolumeInfo + GUID. Refuses if already initialized (`good`) or has residue (`potentially_bad` — hammer first). Requires `confirm_action: true` when state is `unknown` |
 | `hammer` | **Yes** | Clear all drawers + stamp `_hammered` marker. Set `confirm_init: true` to re-stamp immediately. Requires `hammer_ok: true` |
 | `restore` | No | Attempt recovery of a cabinet that lost VolumeInfo after HA restart |
-| `reset` | **Yes** | Clear all drawers with no audit marker. Asks for the same per-call live household-admin acknowledgement as `hammer` |
+| `reset` | **Yes** | Clear all drawers with no audit marker. Nothing asks for confirmation |
 | `mount_status` | No | Return mounted/unmounted state for all `zen_cabinet` entities. No target needed |
 | `repair_mount` | No | Force `meta.mounted: true` on a stuck cabinet. Does not touch drawer content |
 | `repair_dismount` | No | Force `meta.mounted: false` on a stuck cabinet. Mirror of `repair_mount` |
-| `reset_all` | **NUCLEAR** | A true fresh start (`scope: all`, the default) or the Ring-0 cabinets only (`scope: core`), then Flynn rebuilds. `confirm: true` and a live household-admin ack required; `scope: all` also needs the label delete cert. See [reset_all](#reset_all-scope-and-dry-run) |
+| `reset_all` | **NUCLEAR** | A true fresh start (`scope: all`, the default) or the Ring-0 cabinets only (`scope: core`), then Flynn rebuilds. `confirm: true` required. |
 | `flip_schema_version` | No | Toggle `cab_schema_version` in syscab (0=legacy, 1+=mount-aware). Controls Flynn operating mode |
 | `repair_volumeinfo` | No | Targeted repair for a cabinet whose `VolumeInfo` is a JSON string instead of a mapping — parses and rewrites as a proper dict. Also self-heals the missing-header case (cabinet in `init` state with no VolumeInfo at all): stamps a fresh header via `cabinetadmin_factory`, no `hammer`/rearm needed. Skips silently if VolumeInfo is already a valid mapping |
 
@@ -183,15 +183,14 @@ sensor.zenos_default_ai_user_history_cabinet
 |---|---|---|
 | Cabinets | Every cabinet a fresh install wouldn't have: the Ring-0 list, every slot in the health map (the vault and expansions included), and every `zen_cabinet`-labelled cabinet, so your provisioned user and AI user cabinets too | The 14 Ring-0 cabinets only |
 | Labels | Every `zen_` label on the house is untagged and deleted, your own included. Flynn recreates only its own | Kept |
-| Certs needed | `zenos.system.cabinet_lifecycle_control` and `zenos.registry.label_lifecycle_control` at level 2 | `zenos.system.cabinet_lifecycle_control` |
 
-Either way it needs `confirm: true` and a live household-admin yes on every call, and the prompt says how many cabinets and labels it will wipe. Only a cabinet that holds something is wiped; an empty one is listed as skipped.
+Either way it needs `confirm: true`. Only a cabinet that holds something is wiped; an empty one is listed as skipped.
 
 `dry_run: true` answers `status: dry_run` with `targets`, `target_count`, `skipped_empty`, `labels` and `label_count`, and writes nothing. Run it first.
 
 A clear the cabinet writer refuses is not hidden: the answer is `status: partial` with a `failed` list of `{cabinet, answer}`.
 
-**It restarts Home Assistant (4.10.0).** When the wipe finishes, `restart_ha` (default `true` for `scope: all`, `false` for `scope: core`) restarts Home Assistant, because a wipe that leaves it running leaves the running system out of step with its emptied cabinets. `restart_ha: false` keeps it running. The live approval names the restart, `dry_run` answers `will_restart`, and the restart goes ahead only after the config check passes; a failed check is reported and Home Assistant is left running.
+**It restarts Home Assistant (4.10.0).** When the wipe finishes, `restart_ha` (default `true` for `scope: all`, `false` for `scope: core`) restarts Home Assistant, because a wipe that leaves it running leaves the running system out of step with its emptied cabinets. `restart_ha: false` keeps it running. `dry_run` answers `will_restart`, and the restart goes ahead only after the config check passes; a failed check is reported and Home Assistant is left running.
 
 The wipe also clears the console override and every cert, which live in those cabinets: throw the override from the console and re-request certs afterwards. Flynn sets the system cabinet up again as on a fresh install, so the FileCabinet lock arms and then locks once the ACL migration runs.
 

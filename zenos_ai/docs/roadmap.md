@@ -10,7 +10,7 @@ ZenOS-AI is a cabinet-centric AI framework for deterministic, inspectable househ
 
 > **Versioning:** Public ZenOS releases follow Home Assistant's `YYYY.M.patch` convention. Each new month starts at `.0`. Internal architecture versioning (`4.5.x` series) is retained in commit history and internal tooling.
 
-**2026.12.1 'Home Alone' patch — Release candidate 1, planned for Monday 2026-12-28**
+**2026.12.1 'Home Alone' patch — Release candidate 2, planned for Monday 2026-12-28**
 
 One fix: a certificate index that fails to save now says so. See [the patch notes](releases/home_alone.md#2026121--patch).
 
