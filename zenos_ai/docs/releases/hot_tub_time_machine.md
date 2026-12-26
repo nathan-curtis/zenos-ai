@@ -10,11 +10,21 @@
 
 Spinal Tap asked what an agent is permitted to do. Home Alone asked what it should do on its own. Hot Tub Time Machine asks the next question: what am I doing, why, and what happens next?
 
-A house is not a series of requests. A pump runs for a week, a chemical is dosed and needs three days before the next reading, a delivery is expected, a decision was made on Tuesday for a reason that matters on Friday. Today most of that lives in a conversation, and conversations end. January is about the house keeping hold of its own work: what is in flight, the intent behind it, its history, and the next step, whatever the conversation boundary and however much time has passed.
+**It started in the tub.** Stubborn chemistry, a sensible looking reading, and no good answer to the only questions that mattered: when was that sampled, and what has happened since? The answer was not a better reading but a better memory. The spa now says when it last sampled, lines each sample up with what it was doing, knows whether one has landed since you treated the water, and after three days at one salt output says whether chlorine is holding, rising or falling. The joke is real. So is the engineering.
 
-The release name came from a very real source. Stubborn hot tub chemistry led to a much bigger question about time, and the answer was not a better reading but a better memory. The joke is real. So is the engineering.
+**What year is it?** Before a house can act it has to know what is true now, and stop believing what was true earlier. A quiet spa controller gives no dose. A person's position that stopped updating is not used. An expired grant no longer shows as held. A save that failed says it failed.
 
-It works through the departments ZenOS already has, not a new one beside them: the Scheduler, Taskmaster, the Oracle, Spa Master, Inventory and the rest, coordinated so that an ongoing piece of work is one thing the house can follow, not a string of unrelated moments. Like the film, the risk is the butterfly effect. A small change made now shows up later somewhere you didn't expect, so every step that reaches into the future keeps its reason and its record.
+**What happened back there?** The past is something you can go and read. There is a timeline of what changed, a cook's temperature curve after the probe is gone, and a run ID for what AutoVac and the Oracle did.
+
+**And what happens next?** Work now reaches forward: a dinner timed back from the serve time, a bedroom armed to wake you, a forecast that is scored once its window closes, a warning before a certificate runs out.
+
+**Mind the butterflies.** Like the film, the risk is a small change made earlier showing up somewhere you didn't expect. We supplied our own example. Careful hardening on the cabinet repair tool locked it behind the very thing it repairs. Admin tools now stay plain, and the gates belong on what the agent actually touches.
+
+**Don't change what you didn't mean to.** Finding a person takes their consent. Disarming and reading logs have their own certificates. Closing up at night is opt-in. With guests in the house, household notices stay out of the conversation.
+
+The goal is that an ongoing piece of work is one thing the house can follow, with its reason and its record, rather than a string of unrelated moments. Spa treatments, cooking sessions and Service Desk tickets are where that starts.
+
+Meanwhile, back at the lodge: a House Phone, Z-Wave mesh repair, lighting snapshots and much shorter tool descriptions.
 
 This page is a work in progress. Items appear below as they are built.
 
