@@ -1,5 +1,7 @@
 # ZenOS-AI SpaMaster
 
+> **2027.1.0 (5.21.0 to 5.22.1):** the timeline shows water temperature, power and jet minutes beside each sample, and after 3 days at one generator setting says whether chlorine is rising, falling or holding (advisory only). Treatment answers list open spa tasks and running spa timers. Alert rows carry a stable key and a level, and readings are shown at measurement precision.
+
 > **2027.1.0 (5.18.0 to 5.20.0):** status, chemistry, summary and the water chemistry readout show the last chemistry sample and the next expected one, and `include_history` adds a 24 hour timeline of samples beside what the spa was doing. After a treatment, chemistry says whether a sample has landed since it. These read Recorder history (Home Assistant 2026.12); older versions answer unknown. Nothing is stored.
 
 > **2027.1.0 (5.17.1):** hot tub chore titles carry no reading, so a moved value no longer makes a second chore. Chores made under the old titles stay open until you close them.

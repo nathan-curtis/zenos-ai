@@ -1,6 +1,8 @@
 ###############################################################################
 # ZenOS-AI DojoTools: History
-# Version: 5.7.0
+# Version: 5.8.0
+# v5.8.0 (#101135): timeline brings the sources a derived sensor declares, groups them with it, and gives
+#   each reported entity its state at the start of the window.
 # v5.7.0 (#101186-#101207, #101185, #101209): help carries timeline_recipes by subject; it names max_events
 #   (not limit) and says matching is always strict. New subject=: a tool's declared timeline_hints pick the entities.
 # v5.6.2 (#101208): mode=timeline takes the Index request grammar (entity_ids, domain, label, filter_json, compound), checked by the shared index_request_errors; a timed-out Index answer is an error, not an empty selection.
@@ -68,7 +70,7 @@ script:
               summary='Entity history and statistics from the recorder',
               display_name='History — Recorder Statistics',
               tier='dojotools',
-              version='5.7.0',
+              version='5.8.0',
               dependencies=[
                   {'tool': 'zen_sutra_ha_api', 'required': false,
                    'uses': 'Calls Home Assistant through the API sutra for some reads; without it those reads come back empty.'},
@@ -145,7 +147,7 @@ script:
               - For durations use mode=history; for trends and totals mode=read.
           help: true
           action: read
-          version: 5.7.0
+          version: 5.8.0
           description: '`Zen DojoTools History` provides a structured interface for
             querying long-term statistics from Home Assistant''s Recorder database.
             It supports time-bucketed statistical queries, not raw event logs.
@@ -446,6 +448,30 @@ script:
                     {%- if _tl_inc | count > 0 -%}{%- set ns.l = ns.l + (_tl_inc_res.result.simple | list) -%}{%- endif -%}
                     {%- set drop = (_tl_exc_res.result.simple | list) if _tl_exc | count > 0 else [] -%}
                     {{ ns.l | unique | reject('in', drop) | list }}
+              # A derived sensor brings the physical sources it declares (threshold, group and meter
+              # attributes), one step, never by name. Excluded entities stay excluded, and sources
+              # go through the same consent rule and limits as anything selected.
+              - variables:
+                  _tl_src: >-
+                    {%- set drop = (_tl_exc_res.result.simple | list) if _tl_exc | count > 0 else [] -%}
+                    {%- set ns = namespace(m={}, n=0) -%}
+                    {%- for e in _tl_cand if (e.startswith('sensor.') or e.startswith('binary_sensor.')) and ns.n < 40 -%}
+                      {%- set a = state_attr(e, 'entity_id') or state_attr(e, 'source') -%}
+                      {%- set l = [a] if a is string else (a | list if a is sequence else []) -%}
+                      {%- set k = namespace(l=[]) -%}
+                      {%- for x in l[:5] if x is string and x != e and x not in drop and states(x) != 'unknown' and x is match('^[a-z0-9_]+[.][a-z0-9_]+$') -%}
+                        {%- set k.l = k.l + [x] -%}
+                      {%- endfor -%}
+                      {%- if k.l | count > 0 -%}{%- set ns.m = dict(ns.m, **{e: k.l}) -%}{%- set ns.n = ns.n + k.l | count -%}{%- endif -%}
+                    {%- endfor -%}
+                    {{ ns.m }}
+              - variables:
+                  _tl_cand: >-
+                    {%- set ns = namespace(l=_tl_cand | list) -%}
+                    {%- for k, v in _tl_src.items() -%}
+                      {%- for x in v if x not in ns.l -%}{%- set ns.l = ns.l + [x] -%}{%- endfor -%}
+                    {%- endfor -%}
+                    {{ ns.l }}
               # Same consent rule as mode=history. A protected entity is dropped and only counted.
               - variables:
                   _tl_denied: >-
@@ -547,12 +573,27 @@ script:
                 - variables:
                     history_result: >-
                       {%- set ev = _tl_red.events -%}
-                      {%- set ns = namespace(ents={}, out=[]) -%}
+                      {%- set ns = namespace(ents={}, out=[], of={}) -%}
+                      {%- for d, l in _tl_src.items() if d in _tl_ids -%}
+                        {%- for x in l if x in _tl_ids -%}{%- set ns.of = dict(ns.of, **{x: d}) -%}{%- endfor -%}
+                      {%- endfor -%}
+                      {%- set hist = dict(_tl_raw1.get('history', {}), **dict(_tl_raw2.get('history', {}), **_tl_raw3.get('history', {}))) -%}
                       {%- for x in ev -%}
                         {%- if x.id not in ns.ents -%}
                           {%- set ns.ents = dict(ns.ents, **{x.id: {'name': state_attr(x.id, 'friendly_name'), 'area': area_name(x.id), 'class': state_attr(x.id, 'device_class'), 'unit': state_attr(x.id, 'unit_of_measurement')}}) -%}
                         {%- endif -%}
-                        {%- set ns.out = ns.out + [{'t': x.t, 'id': x.id, 'from': x['from'], 'to': x.to}] -%}
+                        {%- set row = {'t': x.t, 'id': x.id, 'from': x['from'], 'to': x.to} -%}
+                        {#- One group = one declared source chain: its events are the same evidence, not two. -#}
+                        {%- if x.id in ns.of -%}{%- set row = dict(row, group=ns.of[x.id]) -%}
+                        {%- elif x.id in _tl_src and _tl_src[x.id] | select('in', _tl_ids) | list | count > 0 -%}{%- set row = dict(row, group=x.id) -%}{%- endif -%}
+                        {%- set ns.out = ns.out + [row] -%}
+                      {%- endfor -%}
+                      {#- Baseline: what each reported entity was when the window opened. Not an event. -#}
+                      {%- for k in ns.ents.keys() | list -%}
+                        {%- set rows = hist.get(k, []) -%}
+                        {%- set extra = {'at_start': rows[0].state if rows | count > 0 else none} -%}
+                        {%- if k in _tl_src and _tl_src[k] | select('in', _tl_ids) | list | count > 0 -%}{%- set extra = dict(extra, sources=_tl_src[k] | select('in', _tl_ids) | list) -%}{%- endif -%}
+                        {%- set ns.ents = dict(ns.ents, **{k: dict(ns.ents[k], **extra)}) -%}
                       {%- endfor -%}
                       {%- set over = _tl_allowed | count - _tl_ids | count -%}
                       {%- set cut = (_tl_raw1.get('truncated', []) | list) + (_tl_raw2.get('truncated', []) | list) + (_tl_raw3.get('truncated', []) | list) -%}

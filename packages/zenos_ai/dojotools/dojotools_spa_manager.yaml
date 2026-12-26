@@ -1,6 +1,16 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Zen Spa
-# Version: 5.20.0
+# Version: 5.22.1
+# v5.22.1: chemistry mode reports sensor readings to two decimals.
+# v5.22.0 (#101126): chemistry include_history adds history.equilibrium: 3 days at one generator setting judged
+# rising, falling, possibly_stable, still_settling or insufficient_evidence; criteria in chemistry config
+# 'equilibrium'. Advisory only.
+# v5.22.0 (#101129): readings are compared and shown at measurement precision; summary attention rows carry a
+# stable key, level (action from urgency 3, else info) and the open tasks for that parameter; unavailable names
+# a configured part that is away (the cover).
+# v5.21.0 (#101127): treatment adds follow_ups{open spa tasks, running spa timers}. Read only.
+# v5.21.0 (#101125): the timeline adds water temperature, power and jet minutes per sample and readings typed into the call;
+# status and summary return it too with include_history.
 # v5.20.0 (#101127): chemistry adds treatment{state, treated_at, first_sample_after, overdue, next_step} from treatment_hours_ago,
 #   hours_since_mps or a stored MPS record under 48h old. Only samples after settling count. Nothing stored or created.
 # v5.19.0 (#101125): chemistry include_history adds history.timeline: every proven IQ sample of the last 24h beside generator
@@ -582,7 +592,7 @@ script:
         required: false
       include_history:
         name: Include History
-        description: 'chemistry: true adds 24h statistics and trend, plus history.timeline: each IQ sample beside generator, boost, jets and cover.'
+        description: 'true adds history.timeline to status, chemistry, summary: each IQ sample beside generator, jets, temp, power. chemistry adds statistics, equilibrium.'
         selector:
           boolean:
         required: false
@@ -802,7 +812,7 @@ script:
                 summary='Hot tub control, water chemistry and readouts',
                 display_name='Spa Master',
                 tier='dojotools',
-                version='5.20.0',
+                version='5.22.1',
                 health={'configured': true, 'status': 'ok', 'notes': []},
                 required_labels=['dojotools'],
                 optional_labels=['spa', 'hot_tub_manager'],
@@ -856,7 +866,7 @@ script:
                   'bundle': ['zenos_agent_basic'],
                   'display_name': 'Spa Read',
                   'description': "Read the hot tub's water and chemistry for the background summary",
-                  'detail': 'The spamaster summary seeds through mode=summary (water temperature against its range, chlorine, pH, ORP and salt against the active chemistry profile, the sanitizer cartridge hours, the cover, whether the controller is online). Read-only. Granted with the Ninja seed stage (s), the background summary may read it; without it the summary stops and its last kata leaves the prompt. Asking in conversation does not need it.',
+                  'detail': 'The spamaster summary seeds through mode=summary (water temperature against its range, chlorine, pH, ORP and salt against the active chemistry profile, the IQ monitoring sensor life, the cover, whether the controller is online). Read-only. Granted with the Ninja seed stage (s), the background summary may read it; without it the summary stops and its last kata leaves the prompt. Asking in conversation does not need it.',
                   'max_level': 1,
                   'level': 1,
                   'modes': ['summary'],
@@ -925,7 +935,7 @@ script:
                     chlorine_high, ph_out_of_range, orp_low, monitor_sensor_due,
                     monitor_sensor_expired, monitor_sensor_invalid, monitor_sensor_unavailable,
                     tds_out_of_range, cover_open, chemistry_unreadable, not_configured),
-                    attention[]{reason, detail}, device_online, temperature{current_f,
+                    unavailable[] (a part that is away), attention[]{reason, detail, key, level action|info, open_tasks}, device_online, temperature{current_f,
                     target_f, heater, range_f}, chemistry{readings{temp, chlorine, ph,
                     orp, tds, monitor_remaining_hours}, monitor_sensor{state, remaining_hours, remaining_days,
                     warn_remaining_hours} (life LEFT, not age; use remaining_days, never convert),
@@ -2173,6 +2183,42 @@ script:
     # attention[] with what to do. The seed of the spamaster KFC (cert
     # zenos.spa.read, background only: asking in conversation needs no cert).
     # A reading that is not a number is skipped, never scored.
+    # #101125: the last 24 hours lined up sample by sample with what the spa was doing. One read,
+    # shared by status, chemistry and summary when include_history is asked for.
+    - if: "{{ _result is not defined and (include_history | default(false) | bool) and _mode in ['status', 'chemistry', 'summary'] }}"
+      then:
+          - variables:
+              _tl_ids: >-
+                {%- set m = {'counter': _e_iq_monitor_hours, 'chlorine': _e_iq_chl, 'ph': _e_iq_ph, 'orp': _e_iq_orp, 'tds': _e_iq_tds,
+                             'output': _e_salt_power, 'boost': _e_salt_boost, 'jets': _e_jets_l, 'jets2': _e_jets_r,
+                             'cover': _e_cover, 'clean': _e_clean_cycle, 'temp': _e_temp_sensor,
+                             'heater_w': _dev_ents | select('match', 'sensor\\..*_heater_power$') | list | first | default(''),
+                             'pumps_w': _dev_ents | select('match', 'sensor\\..*_pumps_power$') | list | first | default('')} -%}
+                {%- set ns = namespace(d={}) -%}
+                {%- for k, v in m.items() if (v | default('', true)) != '' -%}{%- set ns.d = dict(ns.d, **{k: v}) -%}{%- endfor -%}
+                {{ ns.d }}
+              _tl_raw: {}
+          - if: "{{ _tl_ids.counter is defined and _acq_ha != '' and version(_acq_ha) >= version('2026.12.0') }}"
+            then:
+              - action: recorder.get_history
+                continue_on_error: true
+                response_variable: _tl_raw
+                data:
+                  entity_id: "{{ _tl_ids.values() | unique | list }}"
+                  start_time: "{{ (now() - timedelta(hours=24)).isoformat() }}"
+                  end_time: "{{ now().isoformat() }}"
+                  allow_truncation: true
+          - variables:
+              _tl: >-
+                {%- if _tl_raw is mapping and _tl_raw.get('history') is mapping -%}
+                  {%- import 'zenos_ai/zen_spa_chem.jinja' as SC -%}
+                  {%- set t = SC.timeline(_tl_raw.history, _tl_ids, as_timestamp(now()), 24,
+                        {'chlorine': [_ar.chlorine['min'] | float(none), _ar.chlorine['max'] | float(none)], 'ph': [_ar.ph['min'] | float(none), _ar.ph['max'] | float(none)], 'orp': [_ar.orp['min'] | float(none), none]}) | from_json -%}
+                  {{ dict(t, truncated=(_tl_raw.get('truncated') or []) | list) }}
+                {%- else -%}
+                  {{ {'status': 'unsupported', 'why': 'no sample counter, or recorder.get_history is not available or did not answer'} }}
+                {%- endif -%}
+
     - if: "{{ _result is not defined and _mode in ['summary', 'decision_bind', 'decision_bind_scheduled', 'display_bind'] }}"
       then:
       - variables:
@@ -2180,7 +2226,9 @@ script:
             {%- set ns = namespace(d={}) -%}
             {%- for k, e in {'temp': _e_temp_sensor, 'chlorine': _e_iq_chl, 'ph': _e_iq_ph, 'orp': _e_iq_orp, 'tds': _e_iq_tds, 'monitor_remaining_hours': _e_iq_monitor_hours}.items() -%}
               {%- set v = states(e) if (e | default('', true)) != '' else 'unknown' -%}
-              {%- if v | is_number -%}{%- set ns.d = dict(ns.d, **{k: v | float}) -%}{%- endif -%}
+              {#- Measurement precision: the sensor serves 7.80000019 for 7.8, which must not read as above 7.8. -#}
+              {%- set places = {'orp': 0, 'tds': 0, 'monitor_remaining_hours': 0, 'temp': 1}.get(k, 2) -%}
+              {%- if v | is_number -%}{%- set ns.d = dict(ns.d, **{k: v | float | round(places)}) -%}{%- endif -%}
             {%- endfor -%}
             {#- A spa with no water-temperature sensor of its own: the controller's
                 climate entity reports the water temperature. -#}
@@ -2428,16 +2476,24 @@ script:
                   so, and carries unconfirmed true, so no one reads it as a confirmed out-of-range. -#}
               {%- set ns = namespace(out=[]) -%}
               {%- set unc = _su_mps in ['unknown', 'recent'] -%}
+              {%- set open_items = (((_su_todo_resp | default({})).get(_su_todo, {}) or {}).get('items', [])) if _su_todo != '' else [] -%}
+              {%- set words = {'ph_out_of_range': 'pH ', 'chlorine_low': 'Chlorine LOW', 'chlorine_high': 'Chlorine HIGH', 'tds_out_of_range': 'IQ TDS ',
+                               'monitor_sensor_due': 'monitoring sensor', 'monitor_sensor_expired': 'monitoring sensor'} -%}
               {%- for r in _su_scored | sort(attribute=0, reverse=true) if r[0] > 0 -%}
+                {%- set word = words.get(r[1], '') -%}
+                {%- set tasks = [] if word == '' else open_items | selectattr('summary', 'search', '^Hot Tub:.*' ~ word) | map(attribute='summary') | list -%}
+                {%- set extra = {'key': 'spa:' ~ _e_climate ~ ':' ~ r[1], 'level': ('action' if r[0] >= 3 else 'info')} -%}
+                {%- if tasks | count > 0 -%}{%- set extra = dict(extra, open_tasks=tasks[:3]) -%}{%- endif -%}
                 {%- set chem_row = r[1] in ['chlorine_low', 'chlorine_high', 'ph_out_of_range', 'orp_low', 'tds_out_of_range', 'salt_out_of_range'] -%}
                 {%- if unc and chem_row -%}
-                  {%- set ns.out = ns.out + [{'reason': r[1], 'detail': 'Unconfirmed (MPS exposure is ' ~ _su_mps ~ ', so the IQ sensor reading is not trusted until a strip of the same analyte agrees): ' ~ r[2], 'unconfirmed': true}] -%}
+                  {%- set ns.out = ns.out + [dict({'reason': r[1], 'detail': 'Unconfirmed (MPS exposure is ' ~ _su_mps ~ ', so the IQ sensor reading is not trusted until a strip of the same analyte agrees): ' ~ r[2], 'unconfirmed': true}, **extra)] -%}
                 {%- else -%}
-                  {%- set ns.out = ns.out + [{'reason': r[1], 'detail': r[2]}] -%}
+                  {%- set ns.out = ns.out + [dict({'reason': r[1], 'detail': r[2]}, **extra)] -%}
                 {%- endif -%}
               {%- endfor -%}
               {{ ns.out }}
             device_online: "{{ _su_online }}"
+            unavailable: "{{ ['cover'] if (_e_cover | default('', true)) != '' and _su_cover in ['unavailable', 'unknown'] else [] }}"
             watch_entities: "{{ [_e_climate, _e_iq_chl, _e_iq_ph, _e_iq_orp, _e_iq_tds] | map('default', '', true) | reject('eq', '') | list }}"
             temperature:
               current_f: "{{ _su_n.get('temp') }}"
@@ -2697,10 +2753,14 @@ script:
           _artist:      "{{ states(_e_artist) | default('', true) }}"
           _cover_st:    "{{ states(_e_cover) }}"
           _active:      "{{ is_state(_e_active, 'on') }}"
-          _iq_chl:      "{{ states(_e_iq_chl) | default('unknown', true) }}"
-          _iq_ph:       "{{ states(_e_iq_ph) | default('unknown', true) }}"
-          _iq_orp:      "{{ states(_e_iq_orp) | default('unknown', true) }}"
-          _iq_tds:      "{{ states(_e_iq_tds) | default('unknown', true) }}"
+          _iq_chl:      >-
+            {%- set v = states(_e_iq_chl) | default('unknown', true) -%}{{ v | float | round(2) if v | is_number else v }}
+          _iq_ph:       >-
+            {%- set v = states(_e_iq_ph) | default('unknown', true) -%}{{ v | float | round(2) if v | is_number else v }}
+          _iq_orp:      >-
+            {%- set v = states(_e_iq_orp) | default('unknown', true) -%}{{ v | float | round(0) if v | is_number else v }}
+          _iq_tds:      >-
+            {%- set v = states(_e_iq_tds) | default('unknown', true) -%}{{ v | float | round(0) if v | is_number else v }}
           _iq_hrs:      "{{ states(_e_iq_monitor_hours) | default('unknown', true) }}"
           _iq_mon: >-
             {%- import 'zenos_ai/zen_spa_chem.jinja' as SC -%}
@@ -3592,13 +3652,13 @@ script:
           # Value in use per analyte: a strip reading wins over the sensor. A sensor value is
           # judged with quality offline (entity unavailable), interference (hours_since_mps
           # given) or ok; a value that is not a number is unknown, never fine.
-          _ev_tds: "{{ _m_tds | float(none) if _m_tds not in ['', 'unknown', 'unavailable'] else none }}"
+          _ev_tds: "{{ (_m_tds | float | round(2)) if (_m_tds | is_number) else none }}"
           _ev_nacl: "{{ _s_nacl }}"
           _ev_chl: >-
-            {{ _s_chl if _s_chl is not none else (_m_chl | float(none) if _m_chl not in ['', 'unknown', 'unavailable'] else none) }}
+            {{ _s_chl if _s_chl is not none else ((_m_chl | float | round(2)) if (_m_chl | is_number) else none) }}
           _ev_ph: >-
             {{ _s_ph if _s_ph is not none else ((_m_ph | float | round(2)) if (_m_ph | is_number) else none) }}
-          _ev_orp: "{{ (orp_mv | float(none)) if (orp_mv is defined and orp_mv is not none) else (_m_orp | float(none) if _m_orp not in ['', 'unknown', 'unavailable'] else none) }}"
+          _ev_orp: "{{ (orp_mv | float(none)) if (orp_mv is defined and orp_mv is not none) else ((_m_orp | float | round(2)) if (_m_orp | is_number) else none) }}"
           _q_tds: "{{ 'offline' if _m_tds == 'unavailable' else ('interference' if _iq_bad else 'ok') }}"
           _q_chl: "{{ 'ok' if _s_chl is not none else ('offline' if _m_chl == 'unavailable' else ('interference' if _iq_bad else 'ok')) }}"
           _q_ph: "{{ 'ok' if _s_ph is not none else ('offline' if _m_ph == 'unavailable' else ('interference' if _iq_bad else 'ok')) }}"
@@ -3878,37 +3938,6 @@ script:
                   'tds': metric_hist(_e_iq_tds, _c_tds_min, _c_tds_max) | from_json({'available': false, 'reason': 'history render failed'}),
                   'ph': metric_hist(_e_iq_ph, _c_ph_min, _c_ph_max) | from_json({'available': false, 'reason': 'history render failed'})
                 } }}
-          # #101125: the same 24 hours lined up sample by sample with what the spa was doing.
-          - variables:
-              _tl_ids: >-
-                {%- set m = {'counter': _e_iq_monitor_hours, 'chlorine': _e_iq_chl, 'ph': _e_iq_ph, 'orp': _e_iq_orp, 'tds': _e_iq_tds,
-                             'output': _e_salt_power, 'boost': _e_salt_boost, 'jets': _e_jets_l, 'jets2': _e_jets_r,
-                             'cover': _e_cover, 'clean': _e_clean_cycle} -%}
-                {%- set ns = namespace(d={}) -%}
-                {%- for k, v in m.items() if (v | default('', true)) != '' -%}{%- set ns.d = dict(ns.d, **{k: v}) -%}{%- endfor -%}
-                {{ ns.d }}
-              _tl_raw: {}
-          - if: "{{ _tl_ids.counter is defined and _acq_ha != '' and version(_acq_ha) >= version('2026.12.0') }}"
-            then:
-              - action: recorder.get_history
-                continue_on_error: true
-                response_variable: _tl_raw
-                data:
-                  entity_id: "{{ _tl_ids.values() | unique | list }}"
-                  start_time: "{{ (now() - timedelta(hours=24)).isoformat() }}"
-                  end_time: "{{ now().isoformat() }}"
-                  allow_truncation: true
-          - variables:
-              _tl: >-
-                {%- if _tl_raw is mapping and _tl_raw.get('history') is mapping -%}
-                  {%- import 'zenos_ai/zen_spa_chem.jinja' as SC -%}
-                  {%- set t = SC.timeline(_tl_raw.history, _tl_ids, as_timestamp(now()), 24,
-                        {'chlorine': [_c_cl_min | float(none), _c_cl_max | float(none)], 'ph': [_c_ph_min | float(none), _c_ph_max | float(none)], 'orp': [_c_orp | float(none), none]}) | from_json -%}
-                  {{ dict(t, truncated=(_tl_raw.get('truncated') or []) | list) }}
-                {%- else -%}
-                  {{ {'status': 'unsupported', 'why': 'no sample counter, or recorder.get_history is not available or did not answer'} }}
-                {%- endif -%}
-              _result: "{{ _result | combine({'history': dict(_history, timeline=_tl)}) }}"
 
       # #101127: where a treatment stands. The time comes only from this call or the stored MPS
       # record, never from a jump in a reading. Derived here, stored nowhere.
@@ -3942,7 +3971,37 @@ script:
                 {%- set h = (_tr_raw.get('history') or {}) if _tr_raw is mapping else {} -%}
                 {{ SC.treatment(h.get(_e_iq_monitor_hours, []), [h.get(_e_jets_l, []), h.get(_e_jets_r, [])],
                                 _tr_at | float, _tr_src | trim, as_timestamp(now()), _chem.get('treatment_settle_minutes', 30)) | from_json }}
-              _result: "{{ _result | combine({'treatment': _tr}) }}"
+          # What is already on the books for the spa: open tasks and running timers. Read only;
+          # nothing is created from a read.
+          - variables:
+              _tr_todo: "{{ label_entities('hot_tub') | select('match', 'todo\\..*') | list | first | default('') }}"
+              _tr_todo_resp: {}
+          - if: "{{ _tr_todo != '' and has_value(_tr_todo) }}"
+            then:
+              - action: todo.get_items
+                continue_on_error: true
+                target:
+                  entity_id: "{{ _tr_todo }}"
+                data:
+                  status: needs_action
+                response_variable: _tr_todo_resp
+          - variables:
+              _tr_follow: >-
+                {%- set resp = _tr_todo_resp if _tr_todo_resp is mapping else {} -%}
+                {%- set ns = namespace(tasks=[], timers=[]) -%}
+                {%- for it in (resp.get(_tr_todo, {}) or {}).get('items', []) -%}
+                  {%- set txt = ((it.summary | default('')) ~ ' ' ~ (it.description | default('') or '')) | lower -%}
+                  {%- if txt | regex_search('\\b(hot[ _]?tub|spa|caldera|freshwater|iq2020|mps|oxidi[sz]er|chlorine|bromine|alkalinity|sanitizer)\\b|\\bph (up|down)\\b|\\bsalt (cartridge|generator|system|cell)\\b') -%}
+                    {%- set ns.tasks = ns.tasks + [{'summary': it.summary, 'uid': it.uid | default(none), 'due': it.due | default(none)}] -%}
+                  {%- endif -%}
+                {%- endfor -%}
+                {%- for t in label_entities('hot_tub') if t.startswith('timer.') and states(t) in ['active', 'paused'] -%}
+                  {%- set ns.timers = ns.timers + [{'entity_id': t, 'state': states(t), 'finishes_at': state_attr(t, 'finishes_at')}] -%}
+                {%- endfor -%}
+                {{ {'tasks': ns.tasks[:5], 'tasks_total': ns.tasks | count, 'timers': ns.timers[:3],
+                    'task_list': _tr_todo if _tr_todo != '' else none,
+                    'tasks_read': _tr_todo != '' and _tr_todo in resp} }}
+              _result: "{{ _result | combine({'treatment': dict(_tr, follow_ups=_tr_follow)}) }}"
 
 
     # ── LOG ───────────────────────────────────────────────────────────────────
@@ -5130,6 +5189,52 @@ script:
           _result: >-
             {{ {"error": "unknown_mode", "mode": _mode,
                 "valid_modes": ["status","scene","discover","setup","lights","jets","audio","temperature","cover","chemistry","log","consumables","help","summary","decision","decision_bind"]} }}
+
+    # #101126: three days at one setting, read on request for chemistry only. Advisory: nothing is
+    # adjusted or stored, and suspected MPS interference answers insufficient_evidence.
+    - if: "{{ _tl_raw is defined and _mode == 'chemistry' and _tl_ids.output is defined and _tl_ids.chlorine is defined and _tl_ids.counter is defined and _acq_ha != '' and version(_acq_ha) >= version('2026.12.0') }}"
+      then:
+        - action: recorder.get_history
+          continue_on_error: true
+          response_variable: _eq_raw
+          data:
+            entity_id: "{{ [_tl_ids.counter, _tl_ids.output, _tl_ids.boost | default(''), _tl_ids.chlorine, _tl_ids.jets | default(''), _tl_ids.jets2 | default('')] | reject('eq', '') | unique | list }}"
+            start_time: "{{ (now() - timedelta(hours=72)).isoformat() }}"
+            end_time: "{{ now().isoformat() }}"
+            allow_truncation: true
+        - variables:
+            _eq: >-
+              {%- if _eq_raw is defined and _eq_raw is mapping and _eq_raw.get('history') is mapping -%}
+                {%- import 'zenos_ai/zen_spa_chem.jinja' as SC -%}
+                {%- set e = SC.equilibrium(_eq_raw.history, _tl_ids, as_timestamp(now()), _chem.get('equilibrium', {})) | from_json -%}
+                {%- if _mps_x_state in ['recent', 'unknown'] -%}{%- set e = dict(e, state='insufficient_evidence', why='MPS exposure is ' ~ _mps_x_state ~ ', so the chlorine readings are not trusted') -%}{%- endif -%}
+                {%- if _eq_raw.get('truncated') -%}{%- set e = dict(e, state='insufficient_evidence', why='the history answer was cut short') -%}{%- endif -%}
+                {{ dict(e, output_range={'min': state_attr(_tl_ids.output, 'min'), 'max': state_attr(_tl_ids.output, 'max'), 'step': state_attr(_tl_ids.output, 'step')}) }}
+              {%- else -%}
+                {{ {'state': 'insufficient_evidence', 'why': 'the history read did not answer'} }}
+              {%- endif -%}
+
+    # The timeline joins the answer it was asked with. Readings typed into this call are shown
+    # beside it, never saved.
+    - if: "{{ _tl is defined and _result is mapping and _result.get('status') not in ['error', 'denied'] and 'error' not in _result }}"
+      then:
+      - variables:
+          _tl_manual: >-
+            {%- set m = {'chlorine': free_chlorine_ppm | default(none), 'ph': ph | default(none), 'alkalinity': alkalinity_ppm | default(none),
+                         'hardness': hardness_ppm | default(none), 'orp_mv': orp_mv | default(none), 'salt_nacl': salt_ppm | default(none)} -%}
+            {%- set ns = namespace(d={}) -%}
+            {%- for k, v in m.items() if v is not none and (v | string | trim) != '' -%}{%- set ns.d = dict(ns.d, **{k: v}) -%}{%- endfor -%}
+            {{ ns.d }}
+      - variables:
+          _result: >-
+            {%- set h = _result.get('history') if _result.get('history') is mapping else {} -%}
+            {%- set t = _tl -%}
+            {%- if _tl_manual | count > 0 -%}
+              {%- set t = dict(t, manual={'readings': _tl_manual, 'source': 'this call', 'measured_at': none, 'saved': false}) -%}
+            {%- endif -%}
+            {%- set h = dict(h, timeline=t) -%}
+            {%- if _eq is defined and _eq is mapping -%}{%- set h = dict(h, equilibrium=_eq) -%}{%- endif -%}
+            {{ _result | combine({'history': h}) }}
 
     # ═══════════════════════════════════════════════════════════════════════
     # SINGLE EXIT — envelope() wrap

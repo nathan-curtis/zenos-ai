@@ -1,8 +1,10 @@
 # ZenOS-AI Zammad (Radar) Plugin
 
+> **2027.1.0 :** (0.24.0) a ticket with a very long note thread opens again: an unpaged read returns the newest articles that fit and counts the rest in `older_omitted`.
+
 > **2027.1.0:** (0.22.1) an operator waiver also accepts a ticket with no implementer on record.
 
-**Version:** 0.22.0 (`zen_dojotools_servicedesk`; 0.11.0 to 0.22.0, 2027.1.0: bulk tag modes, paged article reads, one tag per triage dimension, honest search totals, one release tag, the work model and its gates; 0.10.3: `ticket_search` refuses a `field:` in the query that is not a Zammad search field (`status: error`, `error: unsupported_filter`, no tickets, and the accepted fields in the help) instead of answering with an empty list; use the `tags`, `states`, queue, owner and priority parameters; 0.10.1: a malformed or non-object `input_json` is refused with `guarded: input_json must be a JSON object` before any case runs; 0.9.0 and 0.10.0: scheduled decisions, `human_decision` and `duplicate_check`; 0.7.0 and 0.8.0: an Oracle decision host, see [Decisions (KF6.5)](#decisions-kf65)) / 1.0.0 (`zen_stack_radar`)
+**Version:** 0.24.0 (`zen_dojotools_servicedesk`; 0.11.0 to 0.24.0, 2027.1.0: bulk tag modes, paged article reads, one tag per triage dimension, honest search totals, one release tag, the work model and its gates; 0.10.3: `ticket_search` refuses a `field:` in the query that is not a Zammad search field (`status: error`, `error: unsupported_filter`, no tickets, and the accepted fields in the help) instead of answering with an empty list; use the `tags`, `states`, queue, owner and priority parameters; 0.10.1: a malformed or non-object `input_json` is refused with `guarded: input_json must be a JSON object` before any case runs; 0.9.0 and 0.10.0: scheduled decisions, `human_decision` and `duplicate_check`; 0.7.0 and 0.8.0: an Oracle decision host, see [Decisions (KF6.5)](#decisions-kf65)) / 1.0.0 (`zen_stack_radar`)
 **Package:** `packages/zenos_ai/plugins/zammad/zammad.yaml`
 **MCP-facing script:** `zen_dojotools_servicedesk`
 **Lens Bus stack provider:** `zen_stack_radar`

@@ -1,4 +1,5 @@
-{#- zen_spa_chem.jinja -- Version: 1.1.0 -#}
+{#- zen_spa_chem.jinja -- Version: 1.2.0 -#}
+{#- 1.2.0 (#101125, #101126): timeline carries temperature, power and jet minutes; equilibrium() judges the salt generator. -#}
 {#- 1.1.0 (#101087, #101125, #101127): acquisition(), state_at(), timeline() and treatment() for sample time and treatment state. -#}
 {#- 1.0.2 (#101222): a judged reading is rounded to two places. -#}
 {#
@@ -183,7 +184,7 @@ nacl_grams_needed(target_ppm, measured_ppm, liters)
 {%- set ns.times = ns.times + [as_timestamp(counter[i].start, 0)] -%}
 {%- endif -%}
 {%- endfor -%}
-{%- set cols = ['at', 'chlorine', 'ph', 'orp', 'tds', 'output', 'boost', 'jets', 'cover'] -%}
+{%- set cols = ['at', 'chlorine', 'ph', 'orp', 'tds', 'output', 'boost', 'jets', 'cover', 'temp', 'heater_w', 'pumps_w', 'jets_on_min'] -%}
 {%- for t in ns.times -%}
 {%- set v = namespace(row=[t | round(0) | timestamp_local]) -%}
 {%- for k in ['chlorine', 'ph', 'orp', 'tds', 'output'] -%}
@@ -195,6 +196,26 @@ nacl_grams_needed(target_ppm, measured_ppm, liters)
 {%- set j2 = state_at(h.get(ids.get('jets2', ''), []), t + 30) -%}
 {%- set cv = state_at(h.get(ids.get('cover', ''), []), t + 30) -%}
 {%- set v.row = v.row + [(bs or none), ('on' if 'on' in [j1, j2] else ('off' if 'off' in [j1, j2] else none)), (cv or none)] -%}
+{%- for k in ['temp', 'heater_w', 'pumps_w'] -%}
+{%- set s = state_at(h.get(ids.get(k, ''), []), t + 30) -%}
+{%- set v.row = v.row + [(s | float | round(1)) if s | is_number else none] -%}
+{%- endfor -%}
+{#- Minutes of jet running since the sample before: the longer of the two zones, so at least this. -#}
+{%- set jm = namespace(best=none) -%}
+{%- set since = ns.times[loop.index0 - 1] if loop.index0 > 0 else t - 3600 -%}
+{%- for k in ['jets', 'jets2'] -%}
+{%- set r = h.get(ids.get(k, ''), []) -%}
+{%- if r | count > 0 -%}
+{%- set on = namespace(s=0) -%}
+{%- for i in range(r | count) if r[i].state | string == 'on' -%}
+{%- set a = [as_timestamp(r[i].start, 0), since] | max -%}
+{%- set b = [as_timestamp(r[i + 1].start, 0) if i + 1 < r | count else now_ts, t] | min -%}
+{%- if b > a -%}{%- set on.s = on.s + (b - a) -%}{%- endif -%}
+{%- endfor -%}
+{%- set jm.best = [jm.best if jm.best is number else 0, (on.s / 60) | round(0) | int] | max -%}
+{%- endif -%}
+{%- endfor -%}
+{%- set v.row = v.row + [jm.best] -%}
 {%- set ns.rows = ns.rows + [v.row] -%}
 {%- endfor -%}
 {%- for k in ['output', 'boost', 'jets', 'jets2', 'cover', 'clean'] if ids.get(k, '') -%}
@@ -255,6 +276,100 @@ nacl_grams_needed(target_ppm, measured_ppm, liters)
     'segments': ns.out[-8:], 'excursions': ex.list[-10:], 'chlorine_reversals': ns.rev[-8:],
     'entities': ids,
     'note': 'Observed only. A change next to a reading is not proof it caused it. A sample is a recorded hourly counter step; readings between samples are not new measurements.'} | tojson }}
+{%- endmacro -%}
+
+{#- equilibrium(hist, ids, now_ts, cfg): whether chlorine has held level at one generator setting (#101126).
+    Net observed trend only: it says nothing about what the generator produced or what was consumed.
+    Only proven samples (counter steps) since the latest output or boost change count, and a sample
+    after 30 or more jet minutes is left out as likely use. Criteria, each overridable in cfg:
+    settle_hours 24, min_hours 48, min_coverage 0.75, trend_ppm_per_day 0.25, day_spread_ppm 0.5.
+    Read on request; nothing is stored or changed. -#}
+{%- macro equilibrium(hist, ids, now_ts, cfg={}, hours=72) -%}
+{%- set h = hist if hist is mapping else {} -%}
+{%- set c = cfg if cfg is mapping else {} -%}
+{%- set settle = c.get('settle_hours', 24) | float(24) -%}
+{%- set need = c.get('min_hours', 48) | float(48) -%}
+{%- set cover_min = c.get('min_coverage', 0.75) | float(0.75) -%}
+{%- set trend = c.get('trend_ppm_per_day', 0.25) | float(0.25) -%}
+{%- set spread_max = c.get('day_spread_ppm', 0.5) | float(0.5) -%}
+{%- set counter = h.get(ids.get('counter', ''), []) -%}
+{%- set out = h.get(ids.get('output', ''), []) -%}
+{%- set boost = h.get(ids.get('boost', ''), []) -%}
+{%- set chl = h.get(ids.get('chlorine', ''), []) -%}
+{%- set ch = namespace(at=none, boost_off=none, boosts=0, prev='') -%}
+{%- for x in out if x.state | string | is_number -%}
+{%- if ch.prev != '' and (x.state | float) != (ch.prev | float) -%}{%- set ch.at = as_timestamp(x.start, 0) -%}{%- endif -%}
+{%- set ch.prev = x.state | string -%}
+{%- endfor -%}
+{%- set bp = namespace(prev='') -%}
+{%- for x in boost if x.state | string in ['on', 'off'] -%}
+{%- if bp.prev == 'on' and x.state | string == 'off' -%}{%- set ch.boost_off = as_timestamp(x.start, 0) -%}{%- set ch.boosts = ch.boosts + 1 -%}{%- endif -%}
+{%- set bp.prev = x.state | string -%}
+{%- endfor -%}
+{%- set boost_on = bp.prev == 'on' -%}
+{%- set start = [now_ts - hours * 3600, ch.at or 0, ch.boost_off or 0] | max -%}
+{%- set p = namespace(pts=[], used=0, steps=0) -%}
+{%- set prev = namespace(t=none) -%}
+{%- for i in range(1, counter | count) -%}
+{%- set a = counter[i - 1].state | string -%}
+{%- set b = counter[i].state | string -%}
+{%- if a | is_number and b | is_number and (a | float) - (b | float) == 1 -%}
+{%- set t = as_timestamp(counter[i].start, 0) -%}
+{%- if t >= start -%}
+{%- set p.steps = p.steps + 1 -%}
+{%- set since = prev.t if prev.t is not none else t - 3600 -%}
+{%- set jm = namespace(s=0) -%}
+{%- for k in ['jets', 'jets2'] -%}
+{%- set r = h.get(ids.get(k, ''), []) -%}
+{%- set z = namespace(s=0) -%}
+{%- for n in range(r | count) if r[n].state | string == 'on' -%}
+{%- set lo = [as_timestamp(r[n].start, 0), since] | max -%}
+{%- set hi = [as_timestamp(r[n + 1].start, 0) if n + 1 < r | count else now_ts, t] | min -%}
+{%- if hi > lo -%}{%- set z.s = z.s + (hi - lo) -%}{%- endif -%}
+{%- endfor -%}
+{%- set jm.s = [jm.s, z.s] | max -%}
+{%- endfor -%}
+{%- set v = state_at(chl, t + 30) -%}
+{%- if v | is_number and jm.s < 1800 -%}{%- set p.pts = p.pts + [[((t - start) / 86400), v | float | round(2), t]] -%}{%- else -%}{%- set p.used = p.used + 1 -%}{%- endif -%}
+{%- endif -%}
+{%- set prev.t = t -%}
+{%- endif -%}
+{%- endfor -%}
+{%- set n = p.pts | count -%}
+{%- set span = ((p.pts[-1][2] - p.pts[0][2]) / 3600) if n > 1 else 0 -%}
+{%- set coverage = ((p.steps / ((now_ts - start) / 3600)) | round(2)) if now_ts > start else 0 -%}
+{%- set m = namespace(sx=0, sy=0, sxy=0, sxx=0, lo=none, hi=none) -%}
+{%- for q in p.pts -%}
+{%- set m.sx = m.sx + q[0] -%}{%- set m.sy = m.sy + q[1] -%}{%- set m.sxy = m.sxy + q[0] * q[1] -%}{%- set m.sxx = m.sxx + q[0] * q[0] -%}
+{%- set m.lo = q[1] if m.lo is none or q[1] < m.lo else m.lo -%}{%- set m.hi = q[1] if m.hi is none or q[1] > m.hi else m.hi -%}
+{%- endfor -%}
+{%- set den = n * m.sxx - m.sx * m.sx -%}
+{%- set slope = (((n * m.sxy - m.sx * m.sy) / den) | round(2)) if n > 2 and den > 0 else none -%}
+{%- set d = namespace(list=[]) -%}
+{%- for day in range((hours / 24) | int) -%}
+{%- set vals = p.pts | selectattr('2', 'ge', now_ts - (day + 1) * 86400) | selectattr('2', 'lt', now_ts - day * 86400) | map(attribute='1') | list -%}
+{%- if vals | count >= 12 -%}{%- set d.list = d.list + [{'days_ago': day, 'mean': ((vals | sum) / (vals | count)) | round(2), 'samples': vals | count}] -%}{%- endif -%}
+{%- endfor -%}
+{%- set means = d.list | map(attribute='mean') | list -%}
+{%- set spread = ((means | max) - (means | min)) | round(2) if means | count > 1 else none -%}
+{%- if boost_on -%}{%- set state, why = 'still_settling', 'boost is on' -%}
+{%- elif (ch.at or ch.boost_off) and now_ts - start < settle * 3600 -%}{%- set state, why = 'still_settling', 'the output or boost changed less than ' ~ (settle | round(0) | int) ~ ' hours ago' -%}
+{%- elif span < need or coverage < cover_min or slope is none or means | count < 2 -%}{%- set state, why = 'insufficient_evidence', 'needs ' ~ (need | round(0) | int) ~ ' hours of samples at one setting, over two days, with coverage of ' ~ cover_min -%}
+{%- elif slope >= trend -%}{%- set state, why = 'rising', 'net chlorine is rising' -%}
+{%- elif slope <= 0 - trend -%}{%- set state, why = 'falling', 'net chlorine is falling' -%}
+{%- elif spread <= spread_max -%}{%- set state, why = 'possibly_stable', 'daily means agree and there is no clear trend' -%}
+{%- else -%}{%- set state, why = 'insufficient_evidence', 'no clear trend, but the daily means disagree' -%}
+{%- endif -%}
+{{ {'state': state, 'why': why,
+    'output_level': (ch.prev | float) if ch.prev != '' else none,
+    'hours_at_level': ((now_ts - (ch.at if ch.at else now_ts - hours * 3600)) / 3600) | round(0) | int,
+    'hours_at_level_is_minimum': ch.at is none,
+    'boost': 'on' if boost_on else ('off' if bp.prev == 'off' else 'unknown'),
+    'boost_ended_in_window': ch.boosts,
+    'window_hours': hours, 'hours_used': span | round(0) | int, 'samples_used': n, 'samples_left_out': p.used, 'coverage': coverage,
+    'net_ppm_per_day': slope, 'chlorine_min': m.lo, 'chlorine_max': m.hi, 'daily_means': d.list,
+    'unknown': 'doses, bathing without jets and cover use are not all recorded, so a trend is not proof of what the generator produced',
+    'advisory_only': true} | tojson }}
 {%- endmacro -%}
 
 {#- treatment(counter, jets, treated_at, source, now_ts, settle, interval): where a reported

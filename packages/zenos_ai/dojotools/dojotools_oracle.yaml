@@ -1,6 +1,7 @@
 ###############################################################################
 # DojoTools: Oracle
-# zen_dojotools_oracle (v1.1.0)
+# zen_dojotools_oracle (v1.2.0)
+# v1.2.0 (#101028): decide and ask answer with a run_id; mode=decision run_id=<id> returns that run's receipt (last 20 kept).
 # v1.1.0 (#10142): creating the label zen_decision_evaluator selects the evaluator by label: exactly one ai_task carrying it is the pin; none, two or an unusable one refuses, with no fallback. Delete the label to go back to zen_decision_config.evaluate_entity_id.
 # v1.0.2 (#10656): mode=help answers status help with a message, as the help contract requires.
 # v1.0.1 (#10937): the zenos.oracle counter line ends with usage_basis=estimated|unknown|not_attempted. estimated: a model answer (tokens= is the existing estimate). unknown: the evaluator was called and the call did not return a usable answer (timeout, no answers, invalid answers); tokens=0 there is a legacy placeholder, not measured usage. not_attempted: no evaluator call was made (a switch, cert or config refusal before dispatch, a deterministic answer, a cached answer). Every existing field keeps its name and place, so old readers still parse the line; no retry, decision or act behavior changes.
@@ -235,6 +236,11 @@ script:
         description: "by_anchor (lens provider): JSON array or comma list of label ids."
         selector:
           text:
+      run_id:
+        name: Run id
+        description: "mode=decision: the run_id of an earlier decide or ask; answers what happened. The last 20 are kept."
+        selector:
+          text:
       caller_token:
         name: Caller token
         selector:
@@ -458,6 +464,22 @@ script:
               mode: register
               outcome: decision_disabled
               message: Decision mode is off (input_boolean.zen_decision_enabled). Register after the operator turns it on.
+    # #101028: what an earlier run did, by its id. Only the person who ran it (or anyone, for a run
+    # with no user behind it) gets it back; anything else reads as not kept.
+    - if: "{{ final_response is not defined and _mode == 'decision' and (run_id | default('', true) | string | trim) != '' }}"
+      then:
+        - variables:
+            final_response: >-
+              {%- set v = state_attr('sensor.zenos_scratchpad_cabinet', 'variables') or {} -%}
+              {%- set d = v.get('_oracle_receipts', {}) -%}
+              {%- set d = d.get('value', d) if d is mapping else {} -%}
+              {%- set r = d.get(run_id | string | trim) if d is mapping else none -%}
+              {%- set who = (context.user_id if context is defined else '') or '' -%}
+              {%- if r is mapping and (r.get('by', '') == '' or r.get('by') == who) -%}
+                {{ {'status': 'ok', 'mode': 'decision', 'receipt': dict(r.items() | rejectattr('0', 'eq', 'by'))} }}
+              {%- else -%}
+                {{ {'status': 'error', 'mode': 'decision', 'outcome': 'receipt_unavailable', 'message': 'No receipt under that run_id: it was never issued, has aged out (the last 20 are kept), or belongs to someone else.'} }}
+              {%- endif -%}
     - if: "{{ final_response is not defined and _mode in ['register', 'unregister'] }}"
       then:
         - variables:
@@ -2616,6 +2638,45 @@ script:
             {{ _oa_fr | combine({'act': {'status': r.get('status', 'no_answer'), 'tool': _oa_act.get('tool'), 'pick': (_oa_pick | trim),
                  'layer': r.get('layer', ''), 'reason': r.get('reason', ''), 'args_errors': r.get('args_errors', []),
                  'would_send_args': r.get('would_send_args', {}), 'sent': r.get('sent', false)}}) }}
+
+    # #101028: one short receipt per decide or ask, the last 20. No prompts and no evidence.
+    - if: "{{ _op in ['decide', 'ask'] and final_response is defined and final_response is mapping }}"
+      then:
+      - variables:
+          _or_rid: "{{ 'or-' ~ (((_or_t0 | string) ~ '|' ~ _host ~ '|' ~ _tpl ~ '|' ~ _area ~ '|' ~ _subject) | md5)[:12] }}"
+      - variables:
+          _or_receipts: >-
+            {%- set v = state_attr('sensor.zenos_scratchpad_cabinet', 'variables') or {} -%}
+            {%- set d = v.get('_oracle_receipts', {}) -%}
+            {%- set d = d.get('value', d) if d is mapping else {} -%}
+            {%- set d = d if d is mapping else {} -%}
+            {%- set dec = final_response.get('decision') if final_response.get('decision') is mapping else {} -%}
+            {%- set refused = final_response.get('status') == 'error' -%}
+            {%- set how = 'refused' if refused else ({'deterministic': 'rules', 'cached': 'cached'}.get(dec.get('basis'), 'model')) -%}
+            {%- set new = {'run_id': _or_rid, 'component': 'oracle', 'started_at': (_or_t0 | float(0)) | timestamp_local, 'finished_at': now().isoformat(),
+                           'scope': {'mode': _mode, 'host': _host, 'template': _tpl, 'area': _area, 'subject': _subject},
+                           'outcome': (final_response.get('outcome') or 'refused') if refused else (dec.get('outcome') or final_response.get('outcome') or 'unknown'),
+                           'answered': how,
+                           'usage_basis': 'estimated' if how == 'model' else ('unknown' if (_or_eval_attempted | default(false)) else 'not_attempted'),
+                           'by': (context.user_id if context is defined else '') or ''} -%}
+            {%- set all = dict(d, **{_or_rid: new}) -%}
+            {%- set ns = namespace(out={}) -%}
+            {%- for x in (all.values() | list | sort(attribute='finished_at', reverse=true))[:20] -%}
+              {%- set ns.out = dict(ns.out, **{x.run_id: x}) -%}
+            {%- endfor -%}
+            {{ ns.out }}
+      - action: script.zen_sutra_filecabinet
+        continue_on_error: true
+        data:
+          mode: upsert
+          write_mode: replace
+          force_action: true
+          volume_entity_id:
+            - sensor.zenos_scratchpad_cabinet
+          key: _oracle_receipts
+          value: "{{ _or_receipts }}"
+      - variables:
+          final_response: "{{ final_response | combine({'run_id': _or_rid}) }}"
 
     # ── counters: one line per call (grep zenos.oracle) ─────────────────────
     - if: "{{ _op in ['decide', 'ask'] and final_response is defined and final_response is mapping }}"

@@ -1,4 +1,6 @@
-# Zen DojoTools History — v5.7.0
+# Zen DojoTools History — v5.8.0
+
+> **2027.1.0 (5.8.0):** `timeline` brings the source sensors a derived sensor declares, groups them with it, and gives each reported entity its state at the start of the window.
 
 > **2027.1.0 (5.6.0 to 5.7.0):** `mode=timeline` reports recorded changes across a selection (entity ids, domain, label, filter or compound query). `subject=<tool>` picks the entities that tool declares.
 

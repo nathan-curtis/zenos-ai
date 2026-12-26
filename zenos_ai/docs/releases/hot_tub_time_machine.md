@@ -24,7 +24,11 @@ This page is a work in progress. Items appear below as they are built.
 
 ### Spa
 
-- **The spa says when it last sampled.** Status and chemistry show the last chemistry sample and the next expected one, history adds a 24 hour timeline beside salt output, boost, jets and cover, and after a treatment it says whether a sample has landed since. Needs Home Assistant 2026.12. See [SpaMaster](../components/spamaster.md).
+- **The spa says when it last sampled.** Status and chemistry show the last chemistry sample and the next expected one, history adds a 24 hour timeline beside salt output, boost, jets and cover, and after a treatment it says whether a sample has landed since. The timeline shows what the spa was doing beside each sample, and after three days at one salt output says whether chlorine is holding, rising or falling. Needs Home Assistant 2026.12. See [SpaMaster](../components/spamaster.md).
+
+### Run receipts
+
+- **AutoVac and Oracle runs can be looked up by run ID.** MCP clients need a reconnect to see the field. See [AutoVac](../components/autovac.md) and [Oracle](../scripts/zen_dojotools_oracle_readme.md).
 
 ### Kitchen
 
@@ -103,6 +107,7 @@ This page is a work in progress. Items appear below as they are built.
 - **Unattended garage and gate closes are held** when someone just got home, the room by the door is in use or not reporting, who is home is unknown, or the last close failed. Every close is read back.
 - **Reading the Home Assistant log needs `zenos.system.log_read`.**
 - **CabinetAdmin has no certificate or approval gates.** It is the repair tool; do not expose it to an agent. Its own flags (`hammer_ok`, `confirm`, `confirm_action`) stay. `mode: reset` with no `target_cabinet` wipes every Ring-0 cabinet.
+- **Guest mode keeps household notices out of replies and the prompt.** Critical alerts still show. Calendar, mail, contacts and tasks are not hidden yet, so this is not full guest privacy.
 - **Cabinets hold more.** The cap is 196,608 bytes, with a soft warning at 163,840.
 - **Long lists are paged.** Library browse, find and search answer 100 at a time, and so do the battery, unit audit and area volatile reads (250 at most). A caller that relied on getting everything must page.
 - **Plant converts electrical values from each sensor's stated unit** and ranks breaker circuits only. Label circuits and meters as the [Emporia](../plugins/emporia_vue_codex.md) and [SPAN](../plugins/span_panel_codex.md) guides say.
@@ -120,6 +125,7 @@ This page is a work in progress. Items appear below as they are built.
 
 ## Fixed
 
+- **Service Desk tickets with very long note threads open again.**
 - **A cabinet that grants depend on can be set up again** without a grant.
 - **A certificate index that fails to save now says so**, in the `cert_audit` answer and in the log.
 - **Z-Wave tickets can close on recovery**, and expired Display sessions are reported cleared only when the write worked.
