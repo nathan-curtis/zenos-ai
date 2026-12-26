@@ -8,25 +8,87 @@
 
 ## Summary
 
-Spinal Tap asked what an agent is permitted to do. Home Alone asked what it should do on its own. Hot Tub Time Machine asks the next question: what am I doing, why, and what happens next?
+Great Scott. Wrong franchise. Right problem.
 
-**It started in the tub.** Stubborn chemistry, a sensible looking reading, and no good answer to the only questions that mattered: when was that sampled, and what has happened since? The answer was not a better reading but a better memory. The spa now says when it last sampled, lines each sample up with what it was doing, knows whether one has landed since you treated the water, and after three days at one salt output says whether chlorine is holding, rising or falling. The joke is real. So is the engineering.
+Spinal Tap asked what an agent is permitted to do. Home Alone asked what it should do on its own. Hot Tub Time Machine asks the next question: what am I doing, why am I doing it, and where does this thing go from here?
 
-**What year is it?** Before a house can act it has to know what is true now, and stop believing what was true earlier. A quiet spa controller gives no dose. A person's position that stopped updating is not used. An expired grant no longer shows as held. A save that failed says it failed.
+Apparently, building an intelligent house eventually requires messing with the space-time continuum.
 
-**What happened back there?** The past is something you can go and read. There is a timeline of what changed, a cook's temperature curve after the probe is gone, and a run ID for what AutoVac and the Oracle did.
+### It started in the tub.
 
-**And what happens next?** Work now reaches forward: a dinner timed back from the serve time, a bedroom armed to wake you, a forecast that is scored once its window closes, a warning before a certificate runs out.
+Stubborn chemistry, a perfectly sensible-looking reading, and no good answer to the questions that actually mattered: when was that sampled, and what has happened since?
 
-**Mind the butterflies.** Like the film, the risk is a small change made earlier showing up somewhere you didn't expect. We supplied our own example. Careful hardening on the cabinet repair tool locked it behind the very thing it repairs. Admin tools now stay plain, and the gates belong on what the agent actually touches.
+What followed was a rather disproportionate amount of engineering for a soak in the hot tub.
 
-**Don't change what you didn't mean to.** Finding a person takes their consent. Disarming and reading logs have their own certificates. Closing up at night is opt-in. With guests in the house, household notices stay out of the conversation.
+The spa now knows when it last sampled, what it was doing at the time, and whether a fresh reading has arrived since you treated the water. After three days at a consistent salt output, it can tell you whether chlorine is holding, rising or falling.
 
-The goal is that an ongoing piece of work is one thing the house can follow, with its reason and its record, rather than a string of unrelated moments. Spa treatments, cooking sessions and Service Desk tickets are where that starts.
+Somewhere between adjusting the alkalinity and waiting for the chlorine, we accidentally gave the house a better understanding of time.
 
-Meanwhile, back at the lodge: a House Phone, Z-Wave mesh repair, lighting snapshots and much shorter tool descriptions.
+### What year is it, anyway?
 
-This page is a work in progress. Items appear below as they are built.
+Before a house can make a sensible decision, it needs to know whether the information it has belongs to the present or is a souvenir from the past.
+
+A quiet spa controller gives no dose. A person's position that has stopped updating is no longer trusted. An expired grant no longer appears as held. A failed save admits that it failed.
+
+Yesterday's truth comes with an expiration date.
+
+### Previously, on ZenOS...
+
+The past is now somewhere the house can actually visit. A timeline tells it what changed. A cook's temperature curve survives the removal of the probe. AutoVac and the Oracle leave behind identifiable runs that can be revisited and examined.
+
+The house is developing a sense of its own history, and the ability to consult that history when it needs to understand the present.
+
+No questionable energy drinks required.
+
+### Greetings from the future.
+
+Time works in the other direction, too.
+
+Dinner can be planned backward from when it needs to reach the table. A bedroom can prepare for a future wake-up. Forecasts can be evaluated against what eventually happens, and expiring certificates can prompt warnings while there is still time to do something about them.
+
+Some of these journeys into the future are still awaiting their first live validation. Temporal mechanics is a notoriously unforgiving branch of quality assurance.
+
+### Mind the butterfly effect.
+
+Anyone who has seen the film knows that a seemingly insignificant decision in the past can have spectacularly inconvenient consequences in the present.
+
+Naturally, we supplied our own example.
+
+Careful security hardening managed to lock the cabinet repair tool behind the very cabinet it was supposed to repair.
+
+Administrative tools now stay plain, with security gates placed on the resources the agent actually touches. Recovery should remain possible when the thing being recovered is broken.
+
+We would prefer to avoid having to travel back to the previous release to fix the current one.
+
+### Please don't erase anyone from existence.
+
+Finding a person requires their consent. Disarming the house and reading its logs have their own certificates. Closing up at night remains opt-in, and when guests are present, private household notices stay out of the conversation.
+
+A better understanding of time does nothing to diminish the importance of permission, privacy or human agency.
+
+The rules established in Spinal Tap and Home Alone still apply, regardless of which year we find ourselves in.
+
+### The space-time continuum.
+
+The larger ambition of this release is continuity.
+
+An ongoing piece of work should have an identity, a reason for existing, a history and a future. The house should be able to follow it across conversations, decisions, observations and interruptions.
+
+A spa treatment continues after you put the chemicals away. A cooking session has a life beyond the thermometer. A Service Desk ticket carries the context of the problem through to its resolution.
+
+The house is learning to recognize these as persistent activities unfolding over time.
+
+That is the real Time Machine.
+
+### Meanwhile, back at the lodge...
+
+We also picked up a House Phone, gained Z-Wave mesh repair, added lighting snapshots and put our tool descriptions on a rather aggressive diet.
+
+Because apparently nobody packed light for this trip.
+
+Hot Tub Time Machine remains a work in progress. Some capabilities described here are implemented but awaiting live operational validation. Items appear below as they are built.
+
+*The water is warm. The timeline is mostly intact. Please enjoy your stay.*
 
 ---
 
