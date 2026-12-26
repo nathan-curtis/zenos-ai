@@ -1,6 +1,8 @@
 # Zen DojoTools Utilities
 
-> **2027.1.0 (Timekeeper 1.8.0 to 1.15.0):** `operation=dismiss` silences a ringing satellite timer; `copy` and `move` carry a timer to another list with the time left; `set_default` sets the household preferred timer list. `mode=alarms` resolves personal devices to household members and reports each person's room and wake light settings.
+> **2027.1.0 (Timekeeper 1.15.1):** a new room timer goes on that room's timer list; no timer entity is needed.
+
+> **2027.1.0 (Timekeeper 1.8.0 to 1.15.1):** `operation=dismiss` silences a ringing satellite timer; `copy` and `move` carry a timer to another list with the time left; `set_default` sets the household preferred timer list. `mode=alarms` resolves personal devices to household members and reports each person's room and wake light settings.
 
 **Script versions** (per-script `tool_manifest`, canonical): `help` 3.3.0 · `calculator` 1.4.0 · `dice_roller` 1.1.0 · `wait` 1.1.0 · `select_control` 1.3.1 · `boolean` 1.3.1 · `number` 1.3.1 · `text` 1.3.1 · `timekeeper` 1.8.0 · `water_heater` 1.3.1 · `datetime` 1.3.1 · `zones` 1.4.1.
 

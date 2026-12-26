@@ -1,4 +1,6 @@
-# Zen DojoTools Scribe — v5.25.0
+# Zen DojoTools Scribe — v5.25.1
+
+> **2027.1.0 (5.25.1):** preflight reads an act stage declared as `a` or `act` the same as `e`.
 
 > **2026.12.0 (5.23.0):** a decision template may be a [plan](#plan-templates-v5230) instead of questions.
 

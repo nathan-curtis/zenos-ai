@@ -1,5 +1,7 @@
 # ZenOS-AI Mealie / Kitchen Plugin
 
+> **2027.1.0 (Kitchen 5.38.0):** a session remembers which sensor each probe used, so its temperature history can be read after the probe disconnects. `session_get` with `{"timeline": true, "appliance": "<entity_id>"}` adds that appliance. A probe with no readable history is listed under `no_sensor`.
+
 > **2027.1.0, probes and cooking sessions (5.29.0 to 5.37.0):** `probes_list`, `probe_read` and `probe_set_target` read and set cooking probes. `session_start`, `session_list`, `session_get`, `session_update`, `session_finish` and `session_cancel` follow a cook; `recipe_setpoints_get` and `recipe_setpoints_set` keep stages on the recipe. `session_update` with `alerts=true` announces each stage (Home Assistant 2026.12). `session_get` with `{"timeline": true}` adds the cook's temperature curve. MEATER is untested on real hardware. Modes and fields: `mode=help`.
 
 > **2027.1.0 (Kitchen 5.37.0):** a session with a `serve_at` time times each dish back from it on the dish's own steps, and reports only a dish that can no longer be ready in time. It does not fit dishes around an oven or burners, because the kitchen is not mapped. A recipe can keep step times (`recipe_setpoints_set`, payload `steps`). Saving step times to a real Mealie is not yet proven.

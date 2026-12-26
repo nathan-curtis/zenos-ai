@@ -1,6 +1,6 @@
 # ZenOS-AI Media Manager (NyxMau5)
 
-> **2027.1.0 (6.12.0):** `room=person.<name>` targets the room that person is in now. It needs `hps`-labeled BPS zone sensors and `tracking.gps_zone` on the person's profile, and is refused when they are away, unplaced or in two rooms. Room Manager `pathfind` uses the same lookup. The away and two-room cases are not yet proven live.
+> **2027.1.0 (6.12.0):** `room=person.<name>` targets the room that person is in now. A person with a `zen_presence_room` sensor is placed by it; anyone else needs `hps`-labeled BPS zone sensors that reported in the last 2 minutes. It needs `tracking.gps_zone` on the person's profile, and is refused when they are away, unplaced or in two rooms. Room Manager `pathfind` uses the same lookup. The away and two-room cases are not yet proven live.
 
 > **2027.1.0:** (6.11.0) `mode=ump_check room=` is a read-only check of the room's running Universal Media Player against the [UMP spec](zen_mm_universal_spec.md), naming each fix.
 

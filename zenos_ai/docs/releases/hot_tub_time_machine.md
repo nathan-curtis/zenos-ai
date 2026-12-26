@@ -24,7 +24,7 @@ This page is a work in progress. Items appear below as they are built.
 
 ### Kitchen
 
-- **Cooking probes and sessions.** Read a probe, set its target, follow a cook against a recipe's stages, and get spoken alerts with satellite timers. A session can carry a serve time and timed dishes, and keeps history only if you ask. Combustion probes are proven; MEATER is untested on real hardware. Alerts need Home Assistant 2026.12. Each dish is timed back from the serve time on its own steps; dishes are not fitted around an oven or burners.
+- **Cooking probes and sessions.** Read a probe, set its target, follow a cook against a recipe's stages, and get spoken alerts with satellite timers. A session can carry a serve time and timed dishes, and keeps history only if you ask. Combustion probes are proven; MEATER is untested on real hardware. Alerts need Home Assistant 2026.12. Each dish is timed back from the serve time on its own steps; dishes are not fitted around an oven or burners. A session's temperature history can still be read after the probe disconnects, and can include an appliance you name; sessions started on an earlier build list the probe under `no_sensor`. Not tried live with a real probe.
 
 ### History
 
@@ -48,7 +48,7 @@ This page is a work in progress. Items appear below as they are built.
 - **Inventory:** mark an asset in or out of service, link vendors, and set up a durable asset in one call.
 - **Inventory:** correct a stock entry's amount and location, with a preview and a stale-data guard.
 - **To Do:** move an item up or down within its list. Needs Spook. See [ToDo](../scripts/zen_dojotools_todo_readme.md).
-- **A person's room:** Media Manager takes `room=person.<name>`. See [Media Manager](../components/media_manager.md).
+- **A person's room:** Media Manager takes `room=person.<name>`. A person with a presence sensor is placed by it. See [Media Manager](../components/media_manager.md).
 - **Finance:** a guarded transaction delete.
 - **Media Manager** `ump_check` checks a room's Universal Media Player.
 - **Print Shop** says whether filament tracking is ready.
@@ -81,6 +81,10 @@ This page is a work in progress. Items appear below as they are built.
 
 - **Tool and field descriptions are much shorter.** Tools are at most 512 characters and carry no version numbers, fields at most 150; the detail is in `mode=help`. Agent tool choice with the shorter text has had little use so far.
 - **Cortex 51** is Cortex 50 plus shared tool conventions.
+- **Where a person is takes consent.** A pathfind from or to a person needs them at home and sharing their location. A person with a presence sensor is placed by it; anyone else by positioning that has reported in the last 2 minutes. See [Room Manager](../components/room_manager.md).
+- **A labeled room sensor works without wiring.** An entity with a room label and a sensing label (motion, occupied, hold and so on) updates the room on every change, including when it clears.
+- **Cert stage `e` can also be written `a`, `act` or `emit`.** Grants and declarations are still stored as `e`.
+- **A new room timer goes on the room's timer list.** The assistant is told not to create a timer entity for it.
 - **Z-Wave tickets** are filed for dead nodes only, by an hourly automation that is off unless you turn it on. See [Infra](../components/infra.md).
 - **Reading mail and Teams chats needs its own cert**, `zenos.comms.mail_read` or `zenos.comms.teams_read`.
 - **Lock reads need `zenos.security.read`.** Without it you get lock names only.
@@ -114,6 +118,7 @@ This page is a work in progress. Items appear below as they are built.
 - **A certificate index that fails to save now says so**, in the `cert_audit` answer and in the log.
 - **Z-Wave tickets can close on recovery**, and expired Display sessions are reported cleared only when the write worked.
 - **Tool directory summaries are no longer cut off.**
+- **Hot tub chores no longer repeat** when a reading moves, and sensor pH and chlorine are rounded to two places.
 - **Product merges work.** Grocy was refusing the empty request.
 - **An outdated legacy tag can be removed** from a Service Desk ticket when it disagrees with the typed field.
 - **A missing or disabled optional tool is skipped or refused cleanly**, instead of ending the run.
@@ -138,6 +143,7 @@ This page is a work in progress. Items appear below as they are built.
 ## Read this before upgrading
 
 - **Breaking: the spa monitoring sensor keys are renamed.** `monitor_sensor` answers `remaining_hours`, `remaining_days` and `warn_remaining_hours` in place of `hours`, `days` and `warn_hours`, the raw reading is `monitor_remaining_hours`, and the household fact is `iq_monitor_sensor_remaining_hours`. Update any automation of yours that reads the old names.
+- **Close old hot tub chores.** Chores made under a title that carried a reading stay open until you close them.
 - **Cortex loads itself** on a reload if `input_boolean.zen_cortex_auto_upgrade` is on. Otherwise run the Prompt Loader with `mode=load`.
 - **Remove `packages/zenos_ai/dojotools/dojotools_admintools.yaml`.** Six `dojotools_admintools_<tool>.yaml` files replace it. Leaving it beside them defines every script twice. Check that your way of updating actually deletes it.
 - **Grant what you use:** `zenos.comms.mail_read`, `zenos.comms.teams_read`, `zenos.security.read` for lock reads. None of this happens by itself.

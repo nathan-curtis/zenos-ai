@@ -1,4 +1,6 @@
-# Zen DojoTools Manifest — v6.44.0 (ZenOS-AI 2027.1.0)
+# Zen DojoTools Manifest — v6.45.0 (ZenOS-AI 2027.1.0)
+
+> **2027.1.0 (6.45.0):** a tool that declares its act stage as `a` or `act` is read the same as `e`.
 
 > **2027.1.0 (6.44.0):** a full `cert_audit` reads the saved cert index back and answers `index_saved` and `index_error`. A failed save is logged as an error.
 

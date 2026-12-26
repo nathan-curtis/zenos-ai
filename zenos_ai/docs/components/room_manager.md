@@ -1,8 +1,12 @@
 # ZenOS-AI Room Manager (RoomReg)
 
+> **2027.1.0 (5.40.0), people:** `pathfind` from or to a person needs them at home and sharing their location. A person with a `zen_presence_room` sensor is placed by it alone (unknown there is refused, unless its own input is active); anyone else by positioning sensors that reported in the last 2 minutes.
+
+> **2027.1.0, labeled sensors:** an entity with a room label and a sensing label updates the room on every change, including when it clears, without being in the wired list. Entities with only the room label are ignored. Relabeling an idle sensor waits for its next change.
+
 > **2027.1.0, wake lights:** off unless armed. An alarm on a device in the room arms it; a phone alarm counts only with the person's `wake_light_own` or `wake_light_shared` setting on, or `mode=wake_arm`. No live wake has run yet.
 
-**Version:** 5.36.2
+**Version:** 5.40.1
 
 > **2027.1.0 (5.35.10 to 5.36.2):**
 > - **`timer_commission`** finds the timers a room needs and lacks, and sets one up on request. See [Timer commissioning](#timer-commissioning).

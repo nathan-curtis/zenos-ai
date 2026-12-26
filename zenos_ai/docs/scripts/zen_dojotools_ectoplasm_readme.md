@@ -1,4 +1,4 @@
-# Zen DojoTools Ectoplasm — v6.10.1
+# Zen DojoTools Ectoplasm — v6.10.2
 
 > **2027.1.0 (6.9.0, 6.10.0):** Z-Wave mesh modes (`zwave_rebuild_node_routes`, `zwave_reinterview_node`, `zwave_rebuild_routes`) and lighting snapshots (`scene_snapshot_list`, `scene_snapshot`, `scene_restore`, `scene_forget`). Both need **Spook 6.0.0 or later**; on older Spook each answers `spook_version_required`. See [Z-Wave mesh management](#z-wave-mesh-management-v690-requires-spook-600) and [Lighting snapshots](#lighting-snapshots-v6100-requires-spook-600).
 

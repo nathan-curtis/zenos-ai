@@ -802,6 +802,21 @@ FileCabinet enforces access rules, so a tool that keeps state in a cabinet works
 
 See the [FileCabinet readme](scripts/zen_dojotools_filecabinet_readme.md#access-control-acl-v2).
 
+### Version numbers
+
+These version different things and are not meant to match.
+
+| Where you see it | What it versions | Moves when |
+|---|---|---|
+| `# Version:` in a file header | That file (the package) | Anything in the file changes |
+| `version=` in a tool's manifest, shown by `tool_manifest` | That one tool | The tool's behavior, modes or fields change |
+| `os_version`, `os_tag` | The ZenOS release | A release is cut |
+| `cortex`, `cortex_codename` | The prompt Cortex | A new Cortex is pressed |
+| `schema_version` | The shape of the manifest answer | A reader would have to change |
+| Prompt Loader manifest version | Follows the Cortex number, not the file | A new Cortex is pressed |
+
+A tool's behavior version is the manifest's `version=`; tool descriptions carry none. A file with several tools has one header and one version per tool, so a header may match none of them. To check whether a tool is current, compare its `tool_manifest` version.
+
 ## 10. Decision Guide
 
 Start with the caller and responsibility.
