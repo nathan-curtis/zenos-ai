@@ -1,6 +1,8 @@
 ###############################################################################
 # ZenOS-AI Plugin: Kitchen — Mealie Recipe/Kitchen Integration
-# Version: 5.37.1
+# Version: 5.38.0
+# v5.38.0 (#101225): a session remembers each probe's sensor, so its temperature history can be read after the probe
+#   has gone. session_get timeline takes appliance entity ids, and names probes it has no sensor for.
 # v5.37.0 (#10734): no oven or burner fitting. The kitchen is not mapped, so each dish is timed on its own steps and nothing is
 #   said about clashes. burners is no longer taken.
 # v5.36.0 (#10734): a timed dish may be steps (uses oven or burner, after, hold_max); session_get plans them backwards from the serve time round one oven and the burners given, with what to do now and the clashes. recipe_setpoints_set also saves step times on the recipe.
@@ -1136,7 +1138,7 @@ script:
                 summary='Meals, recipes, meal plans and retailer availability',
                 display_name='Kitchen',
                 tier='dojotools',
-                version='5.37.1',
+                version='5.38.0',
                 health={'configured': true, 'status': 'ok', 'notes': []},
                 required_labels=['mealie'],
                 optional_labels=['mealie'],
@@ -1255,7 +1257,7 @@ script:
             description: 'Cooking sessions, active first. page for more than 20. payload = {"history":true} lists saved past cooks instead (5 a page, recipe_id filters) to compare with.'
             writes: {level: none}
           session_get:
-            description: 'One session with live readings for its probes, and with a serve time or timed dishes a plan: status, ready_in_minutes and start_in_minutes per dish (unknown when the probe gives no estimate); and schedule: now (what to do), steps in start order (20 a page, page=), and problems (too late for the serve time). Dishes are timed one by one and never moved for each other. item_id = session_id. payload = {"timeline":true} adds retrospective: each probe temperature curve since the cook started (24 h at most), recorded minutes, and changes of the session timers.'
+            description: 'One session with live readings for its probes, and with a serve time or timed dishes a plan: status, ready_in_minutes and start_in_minutes per dish (unknown when the probe gives no estimate); and schedule: now (what to do), steps in start order (20 a page, page=), and problems (too late for the serve time). Dishes are timed one by one and never moved for each other. item_id = session_id. payload = {"timeline":true} adds retrospective: each probe temperature curve since the cook started (24 h at most), recorded minutes, and changes of the session timers. Add "appliance":"<entity_id>" (or a list) to include that appliance. no_sensor lists probes whose history cannot be read.'
             writes: {level: none}
           session_update:
             description: 'Change an active session: item_id = session_id; title renames; recipe_id binds a recipe; item = probe_id adds or changes a probe (text = dish, quantity and unit = target); checked=false with item detaches that probe. payload = {"timers":["timer.x"]} with item binds timers to that probe. A probe belongs to one active session. payload = {"alerts":true} announces each recipe stage (or the target) when the probe reaches it, in the probe room, warns about 10 minutes ahead from the probe estimate, keeps the probe setpoint on the current stage, and runs a timer for a stage with minutes; only when the cook says yes. payload serve_at, dishes, appliance as in session_start; {"started":"Rolls"} or {"done":"Rolls"} when the cook says so; armed, it says when to start each dish, when one is missed or due, and when a probe dish will be late. Optional notify = person.x for a phone message; alerts:false stops them.'
@@ -2889,7 +2891,8 @@ script:
                       {%- set out = namespace(d={}) -%}
                       {%- for p in _pk_doc.sessions[_pk_sid].get('probes', []) -%}
                         {%- set hit = _pk_probes | selectattr('probe_id', 'eq', p.probe_id) | list -%}
-                        {%- if hit -%}{%- set out.d = dict(out.d, **{p.probe_id: hit[0].source.core_entity}) -%}{%- endif -%}
+                        {%- set e = hit[0].source.core_entity if hit else p.get('core_entity') -%}
+                        {%- if e -%}{%- set out.d = dict(out.d, **{p.probe_id: e}) -%}{%- endif -%}
                       {%- endfor -%}
                       {{ out.d }}
                     _pk_timers: >-
@@ -2899,6 +2902,15 @@ script:
                         {%- set out.l = out.l + (t if t is sequence and t is not string else []) -%}
                       {%- endfor -%}
                       {{ out.l | select('match', '^timer[.]') | unique | list }}
+                    _pk_appliance: >-
+                      {#- only entities the caller or the session names; the kitchen is not searched -#}
+                      {%- set a = _pk_payload.get('appliance') or _pk_doc.sessions[_pk_sid].get('appliance') -%}
+                      {%- set a = [a] if a is string else (a if a is sequence else []) -%}
+                      {%- set out = namespace(l=[]) -%}
+                      {%- for e in a if e is string and e is match('^[a-z_]+[.][a-z0-9_]+$') and states[e] is not none -%}
+                        {%- set out.l = out.l + [e] -%}
+                      {%- endfor -%}
+                      {{ out.l[:4] }}
                 - variables:
                     _pk_stats_raw: {}
                     _pk_tl_raw: {}
@@ -2914,7 +2926,7 @@ script:
                         period: 5minute
                         types: [max, mean]
                 - if: >-
-                    {{ _pk_timers | count > 0
+                    {{ (_pk_timers + _pk_appliance) | count > 0
                        and states('script.zen_dojotools_history') not in ['unknown', 'unavailable'] }}
                   then:
                     - action: script.zen_dojotools_history
@@ -2924,7 +2936,7 @@ script:
                         mode: timeline
                         start_time: "{{ (_pk_from | float | as_datetime | as_local).isoformat() }}"
                         end_time: "{{ (_pk_to | float | as_datetime | as_local).isoformat() }}"
-                        index_query: "{{ {'entity_ids': _pk_timers} }}"
+                        index_query: "{{ {'entity_ids': _pk_timers + _pk_appliance} }}"
                         max_events: 50
                 - variables:
                     _pk_retro: >-
@@ -2940,7 +2952,9 @@ script:
                       {%- set t = (_pk_tl_raw.get('result', _pk_tl_raw) if _pk_tl_raw is mapping else {}) -%}
                       {{ {'from': (_pk_from | float | as_datetime | as_local).isoformat(), 'elapsed_minutes': elapsed,
                           'recorded_minutes': rec.d, 'probes': e.probes,
-                          'timers': t if t is mapping and t | count > 0 else none,
+                          'state_changes': t if t is mapping and t | count > 0 else none,
+                          'timers': _pk_timers, 'appliance': _pk_appliance,
+                          'no_sensor': _pk_doc.sessions[_pk_sid].get('probes', []) | map(attribute='probe_id') | reject('in', _pk_cores) | list,
                           'note': 'Recorded in 5 minute steps. Minutes not recorded are unknown; never judge food safety from them.'} }}
             - variables:
                 final_response: >-
@@ -3158,6 +3172,10 @@ script:
                       message: "{{ _pk_apply.reason }}"
                 - stop: return
                   response_variable: final_response
+            - variables:
+                _pk_apply: >-
+                  {%- import 'zenos_ai/zen_kitchen_probe.jinja' as PK -%}
+                  {{ PK.stamp_sources(_pk_apply, _pk_probes) | from_json }}
             - action: script.zen_sutra_filecabinet
               continue_on_error: true
               response_variable: _pk_saved
@@ -3194,9 +3212,8 @@ script:
             - variables:
                 _pk_cores: >-
                   {%- set out = namespace(d={}) -%}
-                  {%- for p in _pk_apply.session.probes -%}
-                    {%- set hit = _pk_probes | selectattr('probe_id', 'eq', p.probe_id) | list -%}
-                    {%- if hit -%}{%- set out.d = dict(out.d, **{p.probe_id: hit[0].source.core_entity}) -%}{%- endif -%}
+                  {%- for p in _pk_apply.session.probes if p.get('core_entity') -%}
+                    {%- set out.d = dict(out.d, **{p.probe_id: p.core_entity}) -%}
                   {%- endfor -%}
                   {{ out.d }}
             - if: "{{ _pk_cores | count > 0 }}"
