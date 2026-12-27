@@ -715,6 +715,7 @@ Keep the change, ya filthy animals.
 
 - **A certificate index that fails to save now says so.** A full `cert_audit` reads the saved index back and answers `index_saved` and `index_error`, and a failure is logged as an error. A grant refused for a missing index says to run `cert_audit` and read `index_error`. This shows the failure; it does not remove whatever blocks the save.
 - **The storage repair tool can set up a cabinet that grants depend on.** CabinetAdmin asked for a certificate, and a certificate needs the cert index saved on the scratchpad cabinet, so an install whose scratchpad was never set up could not fix it.
+- **A cabinet that reads `unknown` with no contents is named in a notice** and is never initialized automatically. If it held data before, restore from a backup.
 - **A dispatched CabinetAdmin call now reaches the cabinet it names.** The dispatcher sent the wrong field, so the tool saw no target.
 - **Tool help no longer shows examples that a small model could repeat as real data.**
 
