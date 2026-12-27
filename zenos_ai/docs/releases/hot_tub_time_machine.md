@@ -116,7 +116,7 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 
 ### Summary settings
 
-- **The summary pipeline can be tuned by name.** `zen_dojotools_systemtools tool=pipeline_tuning` lists eight settings, previews a change and applies it with `confirm_action=true`. It includes `run_timeout_seconds`, how long one summary may run before it is stopped (default 120, 60 to 1800). Raise it for a slow model. See [SystemTools](../components/systemtools.md#pipeline_tuning).
+- **The summary pipeline can be tuned by name.** `zen_dojotools_systemtools tool=pipeline_tuning` lists eight settings, previews a change and applies it with `confirm_action=true`. It includes `run_timeout_seconds`, whose double is how long one model call may run before it is treated as hung (default 120, so 240 seconds; 60 to 1800). See [SystemTools](../components/systemtools.md#pipeline_tuning).
 
 ### Wake lights
 
@@ -201,6 +201,8 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 
 ## Fixed
 
+- **A slow or busy summary pipeline is no longer reset.** The watchdog times the model call that is running, not the queue behind it.
+- **The household summary is sent less.** Bookkeeping fields and empty values are left out of what the model reads.
 - **A cabinet that reads `unknown` with no contents is named in a notice** and is never initialized automatically. If it held data before, restore from a backup.
 - **A dispatched CabinetAdmin call now reaches the cabinet it names.**
 - **SpaMaster consumables** no longer reorders a maintenance action, or a stock it cannot read or compare.

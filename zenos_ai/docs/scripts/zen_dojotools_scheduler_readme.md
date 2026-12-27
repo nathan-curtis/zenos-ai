@@ -1,4 +1,4 @@
-# Zen DojoTools Scheduler — v5.9.6
+# Zen DojoTools Scheduler — v5.9.7
 
 > **2027.1.0:** (5.9.4) [Housekeeping](#housekeeping) also deletes camera snapshots older than 7 days at midnight.
 
@@ -107,7 +107,7 @@ The scheduler hands its work to `script.zen_abbot_launch`, one parallel run per 
 
 | Job | What it does |
 |---|---|
-| `ninja` | Sleeps the component's delay, reads its prior kata (with `events[]` older than 24 hours dropped), waits for room (FileCabinet at 30 or fewer running, up to 30 s; the Ninja's queue, up to 2 minutes, else the launch is dropped with a warning), starts the Ninja Summarizer and stops it if it runs past the run limit |
+| `ninja` | Sleeps the component's delay, reads its prior kata (with `events[]` older than 24 hours dropped), waits for room (FileCabinet at 30 or fewer running, up to 30 s; the Ninja's queue, up to 2 minutes, else the launch is dropped with a warning), starts the Ninja Summarizer and resets it if one model call runs past twice the run limit |
 | `supersummary` | Waits for the Ninja burst to settle (fewer than 2 runs, 30 s ceiling), then starts SuperSummary. A `supersummary_request` skips the wait: its kata is already written |
 | `heartbeat` | Waits for FileCabinet (30 s ceiling), then writes the `zen_scheduler` drawer |
 
@@ -197,7 +197,7 @@ The deferred script reload and `reload_all` also rebuild the cert catalog cache 
 
 ## Stuck-Run Guard
 
-If a model backend stops answering mid-call, the summarizer script waits forever and never takes another run. A run normally takes under a minute or two, so a `supersummary` or `ninja_summarizer` run past the run limit (`run_timeout_seconds` in the household `zen_ninja_config` drawer, default 120, 60 to 1800; set it with [`pipeline_tuning`](../components/systemtools.md#pipeline_tuning)) is stopped and a warning is logged, letting the next dispatch start. The launcher enforces this on the runs it starts; the scheduler's next tick catches the rest. The queue-depth gate sheds frequent ticks when the queue backs up; the daily anchors always dispatch, since they fire once with no retry.
+If a model backend stops answering mid-call, the summarizer script waits forever and the line behind it sticks. Each summarizer records when its model call starts and ends (`zen_ninja_call`, `zen_super_call` in the scratchpad). A call still running at twice `run_timeout_seconds` (household `zen_ninja_config`, default 120, 60 to 1800, so 240 seconds by default; set it with [`pipeline_tuning`](../components/systemtools.md#pipeline_tuning)) is hung: the script is turned off, which also drops its waiting runs. A slow run or a long queue is left alone. The launcher enforces this on the runs it starts; the scheduler's next tick catches the rest. The queue-depth gate sheds frequent ticks when the queue backs up; the daily anchors always dispatch, since they fire once with no retry.
 
 ---
 
