@@ -1,6 +1,10 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Zen Spa
-# Version: 5.22.1
+# Version: 5.23.0
+# v5.23.0 (#101128): consumables reads a preset part's kind: a maintenance action (filter rinse) is not stock, is
+# never reordered and uses no spare. An unreadable stock is unknown and a stock unit that differs from the one
+# min_stock is counted in is needs_reconcile; neither is reordered.
+# v5.22.2: mode=log reports iq_monitor_sensor_remaining_hours, as status does.
 # v5.22.1: chemistry mode reports sensor readings to two decimals.
 # v5.22.0 (#101126): chemistry include_history adds history.equilibrium: 3 days at one generator setting judged
 # rising, falling, possibly_stable, still_settling or insufficient_evidence; criteria in chemistry config
@@ -812,7 +816,7 @@ script:
                 summary='Hot tub control, water chemistry and readouts',
                 display_name='Spa Master',
                 tier='dojotools',
-                version='5.22.1',
+                version='5.23.0',
                 health={'configured': true, 'status': 'ok', 'notes': []},
                 required_labels=['dojotools'],
                 optional_labels=['spa', 'hot_tub_manager'],
@@ -955,8 +959,8 @@ script:
                        range.
 
                   OUTPUT FORMAT:
-                    Nominal: "Hot tub 102F, chemistry in range." One line.
-                    Attention: "Hot tub chlorine is 0.4 ppm, below 1: add sanitizer."
+                    Nominal: one line with the water temperature that was read and whether chemistry is in range.
+                    Attention: one line naming the reading that is out, its value and limit, and what to do.
 
                   TONE: Plain and brief, like a note by the tub. Chemistry is routine
                     care, not an alarm.
@@ -4322,7 +4326,7 @@ script:
               ph: "{{ _ph_live }}"
               orp_mv: "{{ _orp }}"
               iq_tds_ppm: "{{ _tds }}"
-              iq_monitor_sensor_hours: "{{ _hours }}"
+              iq_monitor_sensor_remaining_hours: "{{ _hours }}"
               iq_monitor_sensor: "{{ _mon }}"
               salt_output: "{{ _salt_pwr }}"
               temp_current_f: "{{ _cur_temp }}"
@@ -4563,6 +4567,15 @@ script:
           _gc_parts:     "{{ _gc.get('parts', {}) }}"
           _gc_chems:     "{{ _gc.get('chem_supplies', {}) }}"
           _cons_catalog: "{{ _gc_parts | combine(_gc_chems) }}"
+          # Preset plus commissioned parts. kind 'maintenance' is work done on an installed part, not a
+          # thing held in stock; unit is what min_stock is counted in (#101128).
+          _cons_defs: >-
+            {%- set pre = _preset_lib.get(_gc.get('preset', '') | string, {}) -%}
+            {%- set v = _cfg.get('value', _cfg) if _cfg is mapping else {} -%}
+            {%- set v = (v | from_json({})) if v is string else v -%}
+            {%- set v = v if v is mapping else {} -%}
+            {{ pre.get('parts', {}) | combine(pre.get('chem_supplies', {}))
+               | combine(v.get('parts', {}), recursive=True) | combine(v.get('chem_supplies', {}), recursive=True) }}
 
       # Gate: not provisioned (except provision action itself)
       - if: "{{ not _gc_parts and _cons_action != 'provision' }}"
@@ -4862,7 +4875,7 @@ script:
                       'note': ('No product resolved, nothing was written.' if _prov_resolved | int(0) == 0 else ('The stored catalog did not read back as written: mode=consumables action=status to check.' if not _prov_verified else 'Catalog merged into the stored one and read back. No stock was booked: a new product starts at zero. Record real stock with action=log_purchased part=<key> amount=<n>.'))} }}
 
       # ── shared stock check (status + add_to_shopping) ──────────────────────
-      - if: "{{ _cons_action in ['status', 'add_to_shopping'] }}"
+      - if: "{{ _cons_action in ['status', 'add_to_shopping'] and _gc_parts | length > 0 }}"
         then:
         - variables:
             _unique_locs: >-
@@ -4910,6 +4923,7 @@ script:
         # reported as 0. The location index above is only the fallback when the product read fails.
         - variables:
             _stock_by_pid: {}
+            _unit_by_pid: {}
         - repeat:
             for_each: "{{ _cons_catalog.values() | selectattr('product_id', 'defined') | map(attribute='product_id') | select('ne', none) | map('int') | unique | list }}"
             sequence:
@@ -4933,6 +4947,9 @@ script:
                 then:
                   - variables:
                       _stock_by_pid: "{{ dict(_stock_by_pid, **{(repeat.item | string): _sp_amt | float}) }}"
+                      _unit_by_pid: >-
+                        {%- set u = _sp_raw.get('result', {}).get('quantity_unit_stock') -%}
+                        {{ dict(_unit_by_pid, **{(repeat.item | string): (u.get('name', '') if u is mapping else '') | string}) }}
 
         - variables:
             _consumables_report: >-
@@ -4941,19 +4958,26 @@ script:
                 {%- if pv.get('product_id') is not none -%}
                   {%- set pid   = pv.product_id | string -%}
                   {%- set loc_k = pid ~ ':' ~ (pv.get('storage_location_id', '') | string) -%}
-                  {%- set amt   = (_stock_by_pid[pid] | round(0) | int(0)) if pid in _stock_by_pid else (_stock_by_loc.get(loc_k, 0) | int(0)) -%}
+                  {%- set amt   = (_stock_by_pid[pid] | round(0) | int(0)) if pid in _stock_by_pid else (_stock_by_loc[loc_k] | int(0) if loc_k in _stock_by_loc else none) -%}
                   {%- set min_s = pv.get('min_stock', 1) | int(1) -%}
-                  {%- set status = 'ok' if amt >= min_s else ('low' if amt > 0 else 'out') -%}
+                  {%- set def = _cons_defs.get(pk, {}) -%}
+                  {%- set maint = def.get('kind', '') == 'maintenance' -%}
+                  {%- set want_u = def.get('unit', '') | string | lower -%}
+                  {%- set have_u = _unit_by_pid.get(pid, '') | string | lower -%}
+                  {%- set mismatch = want_u != '' and have_u != '' and want_u.rstrip('s') != have_u.rstrip('s') -%}
+                  {%- set status = 'maintenance' if maint else ('unknown' if amt is none else ('needs_reconcile' if mismatch else ('ok' if amt >= min_s else ('low' if amt > 0 else 'out')))) -%}
                   {%- set ns.parts = ns.parts + [{
                     'part':      pk,
                     'name':      pv.get('name', pk),
                     'sku':       pv.get('sku'),
                     'category':  pv.get('category', 'part'),
-                    'stock':     amt,
-                    'min_stock': min_s,
+                    'stock':     none if maint else amt,
+                    'min_stock': none if maint else min_s,
+                    'unit':      none if maint else (_unit_by_pid.get(pid, '') or none),
                     'status':    status,
                     'chore_id':  pv.get('chore_id', none)
-                  }] -%}
+                  } | combine({'min_stock_unit': def.get('unit')} if mismatch and not maint else {})
+                    | combine({'acts_on': def.get('acts_on')} if maint else {})] -%}
                   {%- if status in ['low', 'out'] -%}
                     {%- set needed = [min_s - amt, 1] | max -%}
                     {%- set ns.shopping = ns.shopping + [{
@@ -4967,7 +4991,9 @@ script:
               {%- endfor -%}
               {{ {'parts': ns.parts, 'shopping_actions': ns.shopping} }}
             _cons_status_result: >-
-              {{ 'ok' if _consumables_report.get('shopping_actions', []) | length == 0 else 'needs_reorder' }}
+              {%- set st = _consumables_report.get('parts', []) | map(attribute='status') | list -%}
+              {{ 'needs_reorder' if _consumables_report.get('shopping_actions', []) | length > 0
+                 else ('needs_reconcile' if 'needs_reconcile' in st or 'unknown' in st else 'ok') }}
 
         - if: "{{ _cons_action == 'add_to_shopping' }}"
           then:
@@ -5010,7 +5036,7 @@ script:
                   'spa_entity': _e_climate,
                   'consumables': _consumables_report.get('parts', []),
                   'shopping_actions': _consumables_report.get('shopping_actions', []),
-                  'note': 'action=add_to_shopping queues all out/low items. action=provision to set up from scratch.'} }}
+                  'note': 'action=add_to_shopping queues all out/low items. A maintenance row is work on an installed part and is never reordered. unknown or needs_reconcile rows are never reordered: count the shelf and correct the stock in Inventory. action=provision to set up from scratch.'} }}
 
       # ── action=log_replaced ─────────────────────────────────────────────────
       - if: "{{ _cons_action == 'log_replaced' }}"
@@ -5023,6 +5049,7 @@ script:
                     'note': 'part= required. Valid keys: ' ~ (_cons_catalog.keys() | list | join(', '))} }}
         - variables:
             _lr_part: "{{ _cons_catalog[_cons_part] }}"
+            _lr_maint: "{{ _cons_defs.get(_cons_part, {}).get('kind', '') == 'maintenance' }}"
         - if: "{{ _lr_part.get('chore_id') is not none }}"
           then:
           - if:
@@ -5035,7 +5062,7 @@ script:
                   chore_id: "{{ _lr_part.chore_id }}"
                 response_variable: _lr_chore_raw
           else:
-          - if: "{{ _lr_part.get('product_id') is not none }}"
+          - if: "{{ not _lr_maint and _lr_part.get('product_id') is not none }}"
             then:
             - if:
                 - condition: template
@@ -5048,7 +5075,7 @@ script:
                     amount: 1
                     location_id: "{{ _lr_part.get('storage_location_id') }}"
                   response_variable: _lr_consume_raw
-        - if: "{{ _lr_part.get('product_id') is not none }}"
+        - if: "{{ not _lr_maint and _lr_part.get('product_id') is not none }}"
           then:
           - if:
               - condition: template
@@ -5066,7 +5093,7 @@ script:
                   'product': _lr_part.get('name', _cons_part),
                   'sku': _lr_part.get('sku'),
                   'chore_executed': _lr_part.get('chore_id') is not none,
-                  'note': 'Installed unit consumed from slot. Next spare opened and moved to install location.'} }}
+                  'note': 'Maintenance logged on the installed part. No stock was used.' if _lr_maint else 'Installed unit consumed from slot. Next spare opened and moved to install location.'} }}
 
       # ── action=log_purchased ────────────────────────────────────────────────
       - if: "{{ _cons_action == 'log_purchased' }}"
@@ -5077,46 +5104,53 @@ script:
               _result: >-
                 {{ {'mode': 'consumables', 'action': 'log_purchased', 'result': 'error',
                     'note': 'part= required. Valid keys: ' ~ (_cons_catalog.keys() | list | join(', '))} }}
-        - variables:
-            _lp_part: "{{ _cons_catalog[_cons_part] }}"
-        - if: "{{ _lp_part.get('unit_id') is none }}"
+        - if: "{{ _cons_defs.get(_cons_part, {}).get('kind', '') == 'maintenance' }}"
           then:
+          - variables:
+              _result: >-
+                {{ {'mode': 'consumables', 'action': 'log_purchased', 'result': 'error',
+                    'note': _cons_part ~ ' is maintenance on an installed part, not stock. Log the purchase on ' ~ (_cons_defs.get(_cons_part, {}).get('acts_on') or 'the spare part') ~ '.'} }}
+          else:
+          - variables:
+              _lp_part: "{{ _cons_catalog[_cons_part] }}"
+          - if: "{{ _lp_part.get('unit_id') is none }}"
+            then:
+            - if:
+                - condition: template
+                  value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
+              then:
+                - action: script.zen_dojotools_inventory
+                  data:
+                    mode: stock_get_product_details
+                    product_id: "{{ _lp_part.product_id }}"
+                  response_variable: _lp_details_raw
+                  continue_on_error: true
+            - variables:
+                _lp_unit_id: >-
+                  {{ _lp_details_raw.get('result', {}).get('product', {}).get('qu_id_stock') | int(none) }}
+            else:
+            - variables:
+                _lp_unit_id: "{{ _lp_part.get('unit_id') }}"
           - if:
               - condition: template
                 value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
             then:
               - action: script.zen_dojotools_inventory
                 data:
-                  mode: stock_get_product_details
+                  mode: stock_add_purchase
                   product_id: "{{ _lp_part.product_id }}"
-                response_variable: _lp_details_raw
-                continue_on_error: true
+                  amount: "{{ _cons_amount }}"
+                  location_id: "{{ _lp_part.get('storage_location_id') }}"
+                  unit_id: "{{ _lp_unit_id | default(none, true) }}"
+                response_variable: _lp_buy_raw
           - variables:
-              _lp_unit_id: >-
-                {{ _lp_details_raw.get('result', {}).get('product', {}).get('qu_id_stock') | int(none) }}
-          else:
-          - variables:
-              _lp_unit_id: "{{ _lp_part.get('unit_id') }}"
-        - if:
-            - condition: template
-              value_template: "{{ states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
-          then:
-            - action: script.zen_dojotools_inventory
-              data:
-                mode: stock_add_purchase
-                product_id: "{{ _lp_part.product_id }}"
-                amount: "{{ _cons_amount }}"
-                location_id: "{{ _lp_part.get('storage_location_id') }}"
-                unit_id: "{{ _lp_unit_id | default(none, true) }}"
-              response_variable: _lp_buy_raw
-        - variables:
-            _result: >-
-              {{ {'mode': 'consumables', 'action': 'log_purchased', 'result': 'ok',
-                  'part': _cons_part,
-                  'product': _lp_part.get('name', _cons_part),
-                  'sku': _lp_part.get('sku'),
-                  'amount': _cons_amount,
-                  'stored_at': _lp_part.get('storage_location_id')} }}
+              _result: >-
+                {{ {'mode': 'consumables', 'action': 'log_purchased', 'result': 'ok',
+                    'part': _cons_part,
+                    'product': _lp_part.get('name', _cons_part),
+                    'sku': _lp_part.get('sku'),
+                    'amount': _cons_amount,
+                    'stored_at': _lp_part.get('storage_location_id')} }}
 
       # ── repoint (#10779): move catalog entries from one product id to another ──
       - if: "{{ _cons_action == 'repoint' }}"

@@ -1,7 +1,10 @@
 ###############################################################################
 # ZenOS-AI DojoTools: SystemTools Package
 # 2027.1.0: cabinet cap 196,608 and soft warning 163,840, defined once in zenos_cabinets.jinja (#101170).
-# Version: 5.10.4
+# Version: 5.11.0
+# v5.11.0 (#101228): mode=pipeline_tuning lists, previews and sets the summary pipeline settings in the
+#   household zen_ninja_config and zen_scheduler_config drawers. Writes need confirm_action=true and
+#   zenos.system.home_config_write. value=defaults removes the overrides.
 # v5.10.4: the pipeline view reads the Ninja queue from zen_sutra_ninja_summarizer, which now holds it.
 # v5.10.3: tool_manifest names the level and modes of each cert it declares.
 # v5.10.2: home_config_write also belongs to the zenos_telecom_basic bundle (House Phone setup writes).
@@ -887,9 +890,9 @@ script:
                    'description': "Restart or reload Home Assistant", 'detail': 'Supplementary to the existing confirm_action gate on ha_restart/ha_reload_all -- a standing cert layer so a compromised/confused agent cannot even attempt the call, not just get refused at the confirm step.',
                    'max_level': 1, 'gates': ['tool=ha_restart/ha_reload_all (cert only, in addition to confirm_action)', 'tool=ha_reload_scripts/ha_reload_automations/ha_reload_templates/ha_reload_template_entities (cert only)'],
                    'grant_via': 'persona_editor mode=cert_req_grant cert_component=zenos.system.reload_restart (or zen_dojotools_identity mode=cert_list to see current status)'},
-                  {'cert': 'zenos.system.home_config_write', 'level': 1, 'resolve_modes': ['home_mode', 'quiet_hours', 'work_hours', 'scheduler_anchors', 'guest_mode', 'entertaining'], 'bundle': ['zenos_agent_steward', 'zenos_telecom_basic'], 'display_name': 'Home Config Write',
+                  {'cert': 'zenos.system.home_config_write', 'level': 1, 'resolve_modes': ['home_mode', 'quiet_hours', 'work_hours', 'scheduler_anchors', 'guest_mode', 'entertaining', 'pipeline_tuning'], 'bundle': ['zenos_agent_steward', 'zenos_telecom_basic'], 'display_name': 'Home Config Write',
                    'description': "Change home mode, quiet hours and schedules", 'detail': 'Durable household-config writes: home_mode, quiet_hours, work_hours, scheduler_anchors, guest_mode, entertaining. Write path only -- reads stay open.',
-                   'max_level': 1, 'gates': ['tool=home_mode/quiet_hours/work_hours/scheduler_anchors/guest_mode/entertaining (write only, cert only)'],
+                   'max_level': 1, 'gates': ['tool=home_mode/quiet_hours/work_hours/scheduler_anchors/guest_mode/entertaining/pipeline_tuning (write only, cert only)'],
                    'grant_via': 'persona_editor mode=cert_req_grant cert_component=zenos.system.home_config_write (or zen_dojotools_identity mode=cert_list to see current status)'}
                 ]
               }) -}}
@@ -1579,6 +1582,7 @@ script:
               zen_health_report: 'Reads all 5 health sensors + 7 resolver states, overall ok/issues_found diagnosis, and a certs section (what the agent may do and whose problem a cert gap is).'
               zen_resolver_refresh: 'Kicks cabinet resolvers, monastery health, resolver-subscribed sensors. Use after ha_reload_all.'
               pipeline: 'Ninja summarizer pipeline monitor -- queue depth, freshness, scheduler history.'
+              pipeline_tuning: 'Summary pipeline settings. value empty lists them; a JSON dict of settings, or defaults, previews; add confirm_action=true to apply.'
             home_settings_doc:
               home_status: 'Full snapshot: home mode, quiet/work hours, anchors, persons, weather, priority context.'
               home_mode: 'Get or set (value=<mode>). Refused while Paused, no bypass.'
@@ -1637,6 +1641,7 @@ script:
                 'halmark_fgs': ['FG-35: automation.reload kills in-flight automations', 'FG-36: reload_all silent abort on config check failure (mitigated here by explicit preflight)', 'FG-37: partial reload state from incorrect surgical reload sequencing'],
                 'health_and_pipeline': {
                   'zen_health_report': 'Reads all 5 health sensors + 7 resolver states. Returns overall ok/issues_found, resolver all_ok, timestamps, monk_status, schema_ok, kill switches, plain-English diagnosis, and certs (agent_side / system_side / posture, with next_step).',
+                  'pipeline_tuning': 'Summary pipeline settings. value empty lists them; a JSON dict of settings, or defaults, previews; add confirm_action=true to apply.',
                   'pipeline': 'Ninja summarizer pipeline monitor — queue depth, per-component freshness, scheduler history, logbook invocations (period_hours param, paginated), dynamic flags, static KFC trigger pattern recommendations.'
                 },
                 'prompt_inspection': {
@@ -3452,6 +3457,191 @@ script:
                   - Paused
 
       - conditions:
+        - alias: pipeline_tuning get/preview/set
+          condition: template
+          value_template: "{{ response is not defined and tool == 'pipeline_tuning' }}"
+        sequence:
+        - variables:
+            _pt_cab: "{{ states('sensor.zen_default_household_cabinet_resolved') }}"
+            _pt_plan: >-
+              {%- set table = {
+                'run_timeout_seconds':      ['zen_ninja_config', 120, 60, 1800, 'How long one summary may run before it is stopped. Raise for a slow model.'],
+                'burnout_seconds':          ['zen_ninja_config', 300, 0, 3600, 'Gap before the same component summarizes again.'],
+                'super_burnout_seconds':    ['zen_ninja_config', 300, 0, 3600, 'Gap between rollup summaries.'],
+                'max_context_tokens':       ['zen_ninja_config', 28000, 4000, 200000, 'Context budget of one summary. Lower for a small model.'],
+                'push_gate_urgency_floor':  ['zen_ninja_config', 4, 0, 10, 'Urgency a summary needs before its suggested act can push.'],
+                'shed_ambient_at':          ['zen_scheduler_config', 4, 1, 50, 'Queue depth at which ambient components are skipped.'],
+                'shed_keeper_at':           ['zen_scheduler_config', 8, 1, 50, 'Queue depth at which keeper components are skipped.'],
+                'drain_below':              ['zen_scheduler_config', 3, 0, 50, 'Queue depth under which stale summaries are refreshed.']} -%}
+              {%- set vars = state_attr(_pt_cab, 'variables') -%}
+              {%- set ns = namespace(errors=[], drawers={}, stored={}, rows={}, changed=[], all={}, write=[]) -%}
+              {%- if vars is not mapping -%}
+                {%- set ns.errors = ['The household cabinet cannot be read (' ~ _pt_cab ~ ').'] -%}
+              {%- else -%}
+                {%- for d in ['zen_ninja_config', 'zen_scheduler_config'] -%}
+                  {%- set r = vars.get(d, {}) -%}
+                  {%- set v = r.get('value', r) if r is mapping else r -%}
+                  {%- set v = (v | from_json(none)) if v is string else v -%}
+                  {%- if v is not mapping -%}
+                    {%- set ns.errors = ns.errors + [d ~ ' is stored but is not a dictionary; fix or delete it first.'] -%}
+                    {%- set v = {} -%}
+                  {%- endif -%}
+                  {%- set ns.stored = dict(ns.stored, **{d: v}) -%}
+                {%- endfor -%}
+              {%- endif -%}
+              {%- set raw = value | default('', true) -%}
+              {%- set raw = raw | trim if raw is string else raw -%}
+              {%- set ask = {} -%}
+              {%- if raw is string and raw | lower == 'defaults' -%}
+                {%- for k in table -%}{%- set ask = dict(ask, **{k: 'default'}) -%}{%- set ns.all = dict(ns.all, **{k: 'default'}) -%}{%- endfor -%}{%- set ask = ns.all -%}
+              {%- elif raw is mapping -%}
+                {%- set ask = raw -%}
+              {%- elif raw != '' -%}
+                {%- set parsed = raw | from_json(none) -%}
+                {%- if parsed is mapping -%}
+                  {%- set ask = parsed -%}
+                {%- else -%}
+                  {%- set ns.errors = ns.errors + ['value must be empty, "defaults", or a JSON dictionary of settings.'] -%}
+                {%- endif -%}
+              {%- endif -%}
+              {%- for k, v in ask.items() -%}
+                {%- if k not in table -%}
+                  {%- set ns.errors = ns.errors + ['Unknown setting: ' ~ k] -%}
+                {%- elif not (v is string and v | lower == 'default') -%}
+                  {%- set n = none if v is boolean else v | int(none) -%}
+                  {%- if n is none or (n | string) != (v | string | trim) -%}
+                    {%- set ns.errors = ns.errors + [k ~ ' needs a whole number or "default".'] -%}
+                  {%- elif n < table[k][2] or n > table[k][3] -%}
+                    {%- set ns.errors = ns.errors + [k ~ ' must be ' ~ table[k][2] ~ ' to ' ~ table[k][3] ~ '.'] -%}
+                  {%- endif -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {%- set ns.drawers = ns.stored -%}
+              {%- for k, t in table.items() -%}
+                {%- set d = t[0] -%}
+                {%- set have = ns.stored.get(d, {}) -%}
+                {%- set over = k in have -%}
+                {%- set current = have[k] if over else t[1] -%}
+                {%- set proposed = current -%}
+                {%- set reset = false -%}
+                {%- if k in ask and not ns.errors -%}
+                  {%- if ask[k] is string and ask[k] | lower == 'default' -%}
+                    {%- set proposed = t[1] -%}
+                    {%- set reset = over -%}
+                  {%- else -%}
+                    {%- set proposed = ask[k] | int -%}
+                  {%- endif -%}
+                  {%- set cur = ns.drawers.get(d, {}) -%}
+                  {%- if ask[k] is string and ask[k] | lower == 'default' -%}
+                    {%- set new = dict(cur.items() | rejectattr('0', 'eq', k) | list) -%}
+                  {%- else -%}
+                    {%- set new = dict(cur, **{k: proposed}) -%}
+                  {%- endif -%}
+                  {%- set ns.drawers = dict(ns.drawers, **{d: new}) -%}
+                  {%- if reset or proposed != current -%}
+                    {%- set ns.changed = ns.changed + [k] -%}
+                  {%- endif -%}
+                {%- endif -%}
+                {%- set ns.rows = dict(ns.rows, **{k: {'current': current, 'default': t[1], 'overridden': over, 'proposed': proposed, 'range': t[2] ~ ' to ' ~ t[3], 'affects': t[4]}}) -%}
+              {%- endfor -%}
+              {%- set ns.write = [] -%}
+              {%- for d in ['zen_ninja_config', 'zen_scheduler_config'] -%}
+                {%- if not ns.errors and ns.drawers.get(d, {}) != ns.stored.get(d, {}) -%}
+                  {%- set ns.write = ns.write + [{'drawer': d, 'value': ns.drawers[d]}] -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ {'errors': ns.errors, 'settings': ns.rows, 'changed': ns.changed, 'write': ns.write, 'asked': ask | length > 0} | tojson }}
+        - variables:
+            _pt: "{{ _pt_plan | from_json({}) if _pt_plan is string else _pt_plan }}"
+        - if: "{{ _pt.errors | count > 0 }}"
+          then:
+          - variables:
+              response:
+                tool: "{{ tool }}"
+                result: error
+                status: error
+                applied: false
+                errors: "{{ _pt.errors }}"
+                settings: "{{ _pt.settings }}"
+          else:
+          - if: "{{ confirm | bool(false) and _pt.write | count > 0 }}"
+            then:
+            # zenos.system.home_config_write cert gate -- write path only.
+            - action: script.zen_dojotools_identity
+              response_variable: _hc_id_raw
+              continue_on_error: true
+              data:
+                mode: resolve_caller_identity
+                required_cert: zenos.system.home_config_write
+                required_cert_level: 1
+                caller_token: "{{ caller_token | default('') }}"
+            - variables:
+                _hc_id_fields: >-
+                  {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+                  {%- set _raw = OS.resolve_identity_fields(_hc_id_raw) -%}
+                  {{- (_raw | from_json) if _raw is string else _raw -}}
+                _hc_authorized: "{{ _hc_id_fields.authorized }}"
+            - if: "{{ not _hc_authorized }}"
+              then:
+              - variables:
+                  response:
+                    tool: "{{ tool }}"
+                    result: error
+                    status: error
+                    applied: false
+                    error: cert_insufficient
+                    message: zenos.system.home_config_write level 1 is needed to change pipeline settings.
+                    request_via:
+                      tool: zen_dojotools_persona_editor
+                      mode: cert_req_grant
+                      cert_component: zenos.system.home_config_write
+                      cert_level: 1
+              else:
+              - variables:
+                  _pt_results: []
+              - repeat:
+                  for_each: "{{ _pt.write }}"
+                  sequence:
+                  - action: script.zen_dojotools_filecabinet
+                    response_variable: _pt_w
+                    continue_on_error: true
+                    data:
+                      mode: upsert
+                      write_mode: replace
+                      volume_entity_id: "{{ _pt_cab }}"
+                      path: "{{ repeat.item.drawer }}"
+                      value: "{{ repeat.item.value }}"
+                      caller_token: "{{ caller_token | default('') }}"
+                  - variables:
+                      _pt_results: >-
+                        {%- set r = _pt_w | default({}) -%}
+                        {%- set r = r.get('result', r) if r is mapping else {} -%}
+                        {{ _pt_results + [{'drawer': repeat.item.drawer, 'status': r.get('status', 'no_answer') if r is mapping else 'no_answer'}] }}
+              - variables:
+                  response:
+                    tool: "{{ tool }}"
+                    result: "{{ 'ok' if _pt_results | rejectattr('status', 'eq', 'success') | list | count == 0 else 'error' }}"
+                    status: "{{ 'success' if _pt_results | rejectattr('status', 'eq', 'success') | list | count == 0 else 'error' }}"
+                    applied: "{{ _pt_results | selectattr('status', 'eq', 'success') | list | count > 0 }}"
+                    changed: "{{ _pt.changed }}"
+                    writes: "{{ _pt_results }}"
+                    settings: "{{ _pt.settings }}"
+                    note: proposed is what is now set. Runs already started keep the old limit.
+            else:
+            - variables:
+                response:
+                  tool: "{{ tool }}"
+                  result: ok
+                  status: success
+                  applied: false
+                  dry_run: "{{ _pt.asked }}"
+                  changed: "{{ _pt.changed }}"
+                  settings: "{{ _pt.settings }}"
+                  note: >-
+                    {{ 'Dry run: nothing written. Send the same value with confirm_action=true to apply.' if _pt.asked
+                       else 'Current settings. value={"run_timeout_seconds":300} previews a change, value=defaults previews a reset; confirm_action=true applies it.' }}
+
+      - conditions:
         - alias: quiet_hours get/set
           condition: template
           value_template: "{{ response is not defined and tool == 'quiet_hours' }}"
@@ -3947,6 +4137,7 @@ script:
             - ha_update_clear_skipped
             - cabinet_schema_upgrade
             - pipeline
+            - pipeline_tuning
             - render_dojo
             - render_system
             - prompt_health
@@ -4043,7 +4234,7 @@ script:
       value:
         selector:
           text:
-        description: 'home settings: quiet_hours, work_hours HH:MM/HH:MM; anchors HH:MM; home_mode name; guest_mode, entertaining on/off.'
+        description: 'home settings: quiet_hours, work_hours HH:MM/HH:MM; anchors HH:MM; home_mode name; guest_mode, entertaining on/off; pipeline_tuning a JSON dict or defaults.'
       anchor:
         selector:
           text:

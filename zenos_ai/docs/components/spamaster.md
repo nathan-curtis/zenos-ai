@@ -1,5 +1,7 @@
 # ZenOS-AI SpaMaster
 
+> **2027.1.0 (5.23.0):** consumables treats a maintenance action as work, not stock. See [Consumables](#consumables).
+
 > **2027.1.0 (5.21.0 to 5.22.1):** the timeline shows water temperature, power and jet minutes beside each sample, and after 3 days at one generator setting says whether chlorine is rising, falling or holding (advisory only). Treatment answers list open spa tasks and running spa timers. Alert rows carry a stable key and a level, and readings are shown at measurement precision.
 
 > **2027.1.0 (5.18.0 to 5.20.0):** status, chemistry, summary and the water chemistry readout show the last chemistry sample and the next expected one, and `include_history` adds a 24 hour timeline of samples beside what the spa was doing. After a treatment, chemistry says whether a sample has landed since it. These read Recorder history (Home Assistant 2026.12); older versions answer unknown. Nothing is stored.
@@ -421,7 +423,7 @@ For the shared Grocy inventory contract used by SpaMaster and AutoVac, see [Groc
 | Action | Description |
 |--------|-------------|
 | `provision` | Builds parts + chem catalog from a model preset using `provision_bom` — handles unit resolution, product create/find, meta update, HA label tagging (`spamaster,spamaster_part` / `spamaster,spamaster_chem`), chore create/find and chore tagging. A new product starts at zero stock; nothing is booked. Two BOM calls: parts + chem supplies. Idempotent — safe to re-run. |
-| `status` | Returns catalog with current stock levels, last-replaced dates, reorder flags. |
+| `status` | Returns catalog with current stock levels, last-replaced dates, reorder flags. A maintenance action such as a filter rinse is not stock: it is never reordered and uses no spare. A stock that cannot be read is `unknown`, and one counted in a different unit from `min_stock` is `needs_reconcile`; neither is reordered (5.23.0). |
 | `add_to_shopping` | Adds flagged items to a Grocy shopping list. |
 | `log_replaced` | If `chore_id` set: executes chore (handles stock internally). If no chore: consumes installed unit from `storage_location_id`. Always: opens next spare via `stock_open_item` — Grocy moves it to the install slot. Requires `part`. |
 | `log_purchased` | Records a supply purchase (quantity received). Requires `part`. `amount` defaults to 1; decimals supported. |

@@ -73,7 +73,9 @@ Ring-2 administrative tools: cabinet repair, template management, label reset, p
 
 ---
 
-## 2. Flynn — Stepgate Sentinel & Bootstrap Engine — v5.7.0
+## 2. Flynn — Stepgate Sentinel & Bootstrap Engine — v5.8.0
+
+**2027.1.0 (5.8.0):** a cabinet that reads `unknown` with no contents raises one notice naming it and how to initialize it by hand. The init step never stamps an `unknown` or `unavailable` cabinet (the vault's first write excepted).
 **File:** [`zen_flynn_readme.md`](zen_flynn_readme.md)
 
 Boot guard, initializer, OOBE driver, and prompt fallback. Gates 0–4 drive the full bootstrap sequence. Prompt fallback routes to `prompt_system_flynn()` with zero cabinet dependencies when the system isn't ready. If the system isn't coming up clean, Flynn is why — and where to look first.

@@ -114,6 +114,10 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 
 - **`resolve` says whether a tool can be used, and why not**, including which of its certs you hold. ToolMap is now a lens with filters and paging. See [Manifest](../scripts/zen_dojotools_manifest_readme.md).
 
+### Summary settings
+
+- **The summary pipeline can be tuned by name.** `zen_dojotools_systemtools tool=pipeline_tuning` lists eight settings, previews a change and applies it with `confirm_action=true`. It includes `run_timeout_seconds`, how long one summary may run before it is stopped (default 120, 60 to 1800). Raise it for a slow model. See [SystemTools](../components/systemtools.md#pipeline_tuning).
+
 ### Wake lights
 
 - **A bedroom can wake you with its own light.** The room is armed by an alarm on a device in it; a phone alarm counts only if a wake light setting is turned on. No live wake has run yet. See [Room Manager](../components/room_manager.md).
@@ -197,6 +201,10 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 
 ## Fixed
 
+- **A cabinet that reads `unknown` with no contents is named in a notice** and is never initialized automatically. If it held data before, restore from a backup.
+- **A dispatched CabinetAdmin call now reaches the cabinet it names.**
+- **SpaMaster consumables** no longer reorders a maintenance action, or a stock it cannot read or compare.
+- **Tool help no longer shows examples that a small model could repeat as real data.**
 - **Service Desk tickets with very long note threads open again.**
 - **A cabinet that grants depend on can be set up again** without a grant.
 - **A certificate index that fails to save now says so**, in the `cert_audit` answer and in the log.
