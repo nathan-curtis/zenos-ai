@@ -103,6 +103,7 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 - **Turn tools on in batches.** `zen_dojotools_systemtools mode=tool_setup` lists, exposes and unexposes ZenOS tools. Exposing needs `zenos.registry.lifecycle_control` level 2. Index says whether a tool is exposed and set up.
 - **Friendlier setup.** Flynn keeps you up to date at every step, with time estimates. His notices say in plain words what is happening and what you need to do, and a new install gets a step card. A new install also starts with only its first tools turned on; more come in batches. See [What to Expose](../getting_started/entity_exposure.md).
 - **Fewer things to set.** With one conversation agent, Flynn picks it, along with a data AI Task and the only decision evaluator.
+- **The summarizer switches are yours.** The assistant cannot turn them, the decision switch or automatic Cortex upgrades on or off without `zenos.system.pipeline_switch` at level 4, which no bundle grants.
 - **Setup offers your summaries.** For each thing you opt in to, your AI offers the tools and the summary together. Every summary except system health starts off.
 - **A reminder about your AI's instructions.** Flynn asks you to paste the ZenOS prompt into your conversation agent and label it `zenos_conversation_agent`; the label clears the notice. Existing installs see it once too, until the label is added.
 
@@ -221,6 +222,7 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 - **The Library reads every catalog item**, not only the first 500.
 - **An unchanged forecast no longer makes the weather summary refresh.**
 - **The summary backlog warning** says how many summaries are running and waiting.
+- **`lights` toggle takes only lights and switches.** It used to switch any entity it was given.
 - **A slow or busy summary pipeline is no longer reset.** The watchdog times the model call that is running, not the queue behind it.
 - **The household summary is sent less.** Bookkeeping fields and empty values are left out of what the model reads.
 - **A cabinet that reads `unknown` with no contents is named in a notice** and is never initialized automatically. If it held data before, restore from a backup.

@@ -176,7 +176,7 @@ Flynn cannot read an agent's instructions, so this label is how you tell him. Un
 
 Your conversation agent must be allowed to call the ZenOS tools.
 
-On a new install, Flynn exposes the first tools for you, once: the core tools (Index, Inspect, Help, SystemTools, Labels, FileCabinet, Identity, History, Todo, Persona Editor), onboarding (`zen_flynn_oobe`), Room Manager and the Profile Editor. Everything else stays off until you turn it on. An existing install is never changed.
+On a new install, Flynn exposes the first tools for you, once: the core tools (Index, Inspect, Help, SystemTools, Labels, FileCabinet, Identity, History, Todo, Persona Editor), onboarding (`zen_flynn_oobe`), Room Manager, the Profile Editor and Scribe. Everything else stays off until you turn it on. An existing install is never changed.
 
 Turn more on by asking your AI, or with `zen_dojotools_systemtools mode=tool_setup`: `value=list` shows the batches, `value=on:home` previews one, and repeating with `confirm_action: true` applies it. Turning tools on needs the `zenos.registry.lifecycle_control` level 2 certification, which you approve.
 
@@ -251,7 +251,7 @@ conversation.claude
 > **Note:** Flynn confirms the entity exists and is reachable but does not perform a live inference test at boot. If your model is misconfigured or offline it will pass this gate — the failure surfaces at runtime when the summarizer first calls it.
 
 > **⚠️ WARNING — Background Summarization Costs:**
-> **The summarizer switches are manual on purpose, and your AI cannot turn them on.** Continuous summaries can cost real money.
+> **The summarizer switches are manual on purpose, and your AI cannot turn them on unless you grant it a level 4 certification.** Continuous summaries can cost real money.
 > ZenOS-AI ships with the background summarizers **disabled by default** (`input_boolean.zen_summarizers_enabled` = `off`). This is intentional — you should configure your AI task entity and verify your setup before enabling them.
 >
 > When you are ready to enable background summarization, turn on the master switch and the individual switches in **Settings → Helpers**:

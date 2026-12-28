@@ -71,7 +71,7 @@ This is the whole of a new install, and what you do at each point.
 
 ### The three switches are yours
 
-**This step is manual on purpose. Your AI will never be able to turn these on.** Summaries make model calls around the clock. On a paid API that is real money, so the decision to start spending it is yours.
+**This step is manual on purpose, and your AI cannot do it for you.** It is blocked in code behind a level 4 certification that no bundle includes and setup never asks for. If you grant it anyway, your AI can flip them. The cert bypass grants everything, this included. Summaries make model calls around the clock. On a paid API that is real money, so the decision to start spending it is yours.
 
 They are in **Settings → Devices & services → Helpers**:
 
@@ -197,7 +197,7 @@ These opt-ins do not make the AI "magically automate everything." They turn on g
 A new install starts small. Tools and summaries are separate, and both start off (only system health ships on).
 
 1. **Tools** decide what your AI can call. Only the first set is exposed. Ask your AI for more, or use `zen_dojotools_systemtools mode=tool_setup`: `value=list` shows the batches, `value=on:comms` previews one, and repeating with `confirm_action: true` applies it. You approve `zenos.registry.lifecycle_control` level 2.
-2. **Summaries** are standing reports your AI keeps up to date. One runs when its component is turned on, the three switches above are on, and its read access is granted. It does not need the tool exposed. Turn one on by asking your AI, or with `zen_dojotools_scribe mode=enable key=<key>` (Scribe is in the `knowledge` batch). A component with nothing set up answers `not_configured` and no model is called.
+2. **Summaries** are standing reports your AI keeps up to date. One runs when its component is turned on, the three switches above are on, and its read access is granted. It does not need the tool exposed. Turn one on by asking your AI, or with `zen_dojotools_scribe mode=enable key=<key>` (Scribe comes with a new install's first tools; on an older install it is in the `knowledge` batch). A component with nothing set up answers `not_configured` and no model is called.
 
 Onboarding offers both for what you opt in to. To add one later, just ask.
 

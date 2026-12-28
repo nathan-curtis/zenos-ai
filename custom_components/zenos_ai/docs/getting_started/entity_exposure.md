@@ -125,7 +125,7 @@ In Settings → Voice assistants → Expose, turn off "expose new entities by de
 
 ### Step 1: Expose the tools you use, unexpose everything else
 
-On a new install, Flynn exposes the first tools for you, once: the core tools (Index, Inspect, Help, SystemTools, Labels, FileCabinet, Identity, History, Todo, Persona Editor), onboarding (`zen_flynn_oobe`), Room Manager and the Profile Editor. Everything else stays off until you turn it on. An existing install is never changed.
+On a new install, Flynn exposes the first tools for you, once: the core tools (Index, Inspect, Help, SystemTools, Labels, FileCabinet, Identity, History, Todo, Persona Editor), onboarding (`zen_flynn_oobe`), Room Manager, the Profile Editor and Scribe. Everything else stays off until you turn it on. An existing install is never changed.
 
 Turn more on by asking your AI, or with `zen_dojotools_systemtools mode=tool_setup`: `value=list` shows the batches, `value=on:home` previews one, and repeating with `confirm_action: true` applies it. Turning tools on needs the `zenos.registry.lifecycle_control` level 2 certification, which you approve.
 

@@ -171,6 +171,7 @@ Every certification has a short plain `description`, written for the phone appro
 | `zenos.system.enforcement_cutover` | Move the read-cert gate from audit to enforce (asks you each time) |
 | `zenos.system.home_config_write` | Change home mode, quiet hours and schedules |
 | `zenos.system.log_read` | Read the Home Assistant log |
+| `zenos.system.pipeline_switch` | Level 4, in no bundle: lets the assistant flip the summarizer, decision and Cortex auto upgrade switches, which are otherwise yours alone |
 | `zenos.system.reload_restart` | Restart or reload Home Assistant |
 | `zenos.weather.read` | Read the weather and forecast for the background summary |
 | `zenos.service.admin` | Change the service desk (Zammad) configuration (level 2, interactive stage) |
