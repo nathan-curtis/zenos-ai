@@ -14,6 +14,12 @@ Five steps. Start to finish. This is the fast path — it gets scheduled runs an
 
 ---
 
+## Before You Start
+
+On a new install, turn on the `household` and `comms` tool batches: ask your AI, or use `zen_dojotools_systemtools mode=tool_setup`. See [Your First Components](first_run.md#your-first-components).
+
+---
+
 ## Step 1 — Tag Your Vacuum Entity
 
 AutoVac finds your vacuum through HA labels, not by entity ID. You'll tag the vacuum entity and a few optional sensors to unlock features.

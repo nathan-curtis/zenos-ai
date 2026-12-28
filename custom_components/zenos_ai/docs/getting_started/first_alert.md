@@ -1,6 +1,6 @@
 # Your First Alert
 
-> **Version:** 2026.12.0 | **Last Updated:** Dec 2026
+> **Version:** 2027.1.0 | **Last Updated:** Dec 2026
 
 *The fastest way to prove ZenOS-AI can get your attention.*
 
@@ -82,6 +82,8 @@ By default, alerts expire after 24 hours. Use `clear_after_minutes: 0` only for 
 ---
 
 ## Step 1 — Confirm AlertManager Exists
+
+On a new install your agent does not have this tool yet. Turn on the `comms` batch first: ask your AI, or run `zen_dojotools_systemtools` with `mode: tool_setup`, `value: on:comms`, `confirm_action: true`. You approve `zenos.registry.lifecycle_control` level 2.
 
 After installing, AlertManager should be present as:
 

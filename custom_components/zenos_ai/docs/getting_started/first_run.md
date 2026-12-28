@@ -1,6 +1,6 @@
 # ZenOS-AI: First Run Guide
 
-> **Version:** 2026.12.0 | **Last Updated:** Dec 2026
+> **Version:** 2027.1.0 | **Last Updated:** Dec 2026
 
 *What this covers: what happens automatically the first time Home Assistant starts with ZenOS-AI installed, and the one conversation (OOBE) where your AI learns your home. By the end, your AI will know your rooms, your household, and be ready to actually do things.*
 
@@ -38,6 +38,9 @@ The moment HA starts with ZenOS-AI installed, an automation called **Flynn Stepg
 2. **Assign** — Attaches those labels to the right cabinet entities
 3. **Cabinets** — Initializes the required storage cabinets (AI user, household, family, user, plus the system, vault, dojo and kata cabinets)
 4. **Bootstrap** — Writes default starting values so the system has something to work with
+5. **First tools**: on a new install only, exposes the first set of tools to your agent
+
+A new install takes about 10 to 15 minutes, with step cards. Wait for the "Come say hello" card.
 
 If everything passes and your AI is already named and approved you'll see a **"Flynn: All green, man"** notification. If the AI persona isn't configured yet you'll see this instead:
 
@@ -96,7 +99,7 @@ flowchart LR
 
 OOBE stands for Out-of-Box Experience. It's a one-time conversation where your AI learns your home.
 
-**To start:** Open the Assist panel in HA — the chat bubble icon in the top-right of the UI, or via the sidebar if you've added it — and say something like:
+**To start:** Open the Assist panel in HA — the chat bubble icon in the top-right of the UI, or via the sidebar if you've added it — and say hello, or something like:
 
 > "Set up my profile"
 > "Let's do first-time setup"
@@ -152,6 +155,22 @@ These opt-ins do not make the AI "magically automate everything." They turn on g
 - Writes as it goes — nothing is batched
 - "Skip" or "later" always works — nothing is blocking
 - If a write fails, it logs it and moves on
+
+---
+
+## Your First Components
+
+A new install starts small, in two ways. Each is off until you turn it on:
+
+1. **Tools.** Only the first set is exposed. Ask your AI for more, or use `zen_dojotools_systemtools mode=tool_setup`: `value=list` shows the batches, `value=on:comms` previews one, and repeating with `confirm_action: true` applies it. You approve `zenos.registry.lifecycle_control` level 2.
+2. **Summaries.** A summary component is off until you turn it on. Ask your AI to turn it on, or run `zen_dojotools_scribe mode=enable` with the component's `key`. It also needs the summarizer switches in [Install, Step 5](install.md#step-5--point-flynn-at-your-conversation-agent). A component with nothing set up answers `not_configured` and no model is called.
+
+| To do this | Turn on this tool batch |
+|---|---|
+| [Your First Alert](first_alert.md), and anything that notifies you | `comms` |
+| [AutoVac](autovac_quick_start.md) | `household` and `comms` |
+| Lights, climate, locks, security | `home` |
+| Spa, water, energy | `systems` |
 
 ---
 

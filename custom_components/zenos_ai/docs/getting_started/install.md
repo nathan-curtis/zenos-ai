@@ -1,10 +1,10 @@
 # ZenOS-AI: Install Guide
 
-> **Version:** 2026.12.0 | **Last Updated:** Dec 2026
+> **Version:** 2027.1.0 | **Last Updated:** Dec 2026
 
 *What this covers: getting the ZenOS-AI files into your Home Assistant install, confirming it started up correctly, and making sure your phone can actually receive the notifications the system will depend on almost immediately. By the end, Flynn (the system's own startup checker — see [Concepts](concepts.md)) will confirm everything loaded, and you'll be ready to talk to your AI for the first time in [First Run](first_run.md).*
 
-**Time:** ~15 minutes on a clean install.
+**Time:** about 30 minutes on a clean install, 10 to 15 of them waiting while Flynn sets up.
 
 ---
 
@@ -164,7 +164,7 @@ ZenOS-AI uses a custom prompt template to build its context. You need to paste t
 
 You can test the template output in **Developer Tools → Templates** before pasting.
 
-4. Add the label `zenos_conversation_agent` to the conversation agent entity (Settings → Devices & services → Entities → the agent → gear → Labels)
+4. Add the label `zenos_conversation_agent` to the conversation agent entity (Settings → Devices & services → Entities → the agent → gear → Labels). Before ZenOS has started once the label may not be in the list; type the name to create it.
 
 Flynn cannot read an agent's instructions, so this label is how you tell him. Until it is there he keeps a **"Flynn: Your AI needs its instructions"** notice up, and clears it within 5 minutes of the label appearing. Put it on exactly one agent, the one set in `input_text.zenos_conversation_agent`; on several, the notice stays.
 
@@ -244,7 +244,7 @@ Set this to the entity ID of your HA conversation agent, for example:
 conversation.claude
 ```
 
-> **Fresh install?** If neither `select.zenos_conversation_agent` nor `input_text.zenos_conversation_agent` exists yet, the packages have not loaded. Skip to Step 6 (restart), wait for HA to come back up, then return here and choose the conversation agent from the dashboard dropdown before continuing. Flynn completes its full boot pass on the second restart.
+> **Fresh install?** If neither `select.zenos_conversation_agent` nor `input_text.zenos_conversation_agent` exists yet, the packages have not loaded. Skip to Step 6 (restart), wait for HA to come back up, then return here. With one conversation agent besides the built-in one there is nothing to choose. With more, pick it from the dashboard dropdown; if Flynn asks for a restart, give him one.
 
 > **Note:** Flynn confirms the entity exists and is reachable but does not perform a live inference test at boot. If your model is misconfigured or offline it will pass this gate — the failure surfaces at runtime when the summarizer first calls it.
 
@@ -298,6 +298,10 @@ After restart, watch the **Notifications** panel. Within a minute Flynn starts p
 - **"Flynn: Just waiting on your OK"**: setup is done but the agent has not been approved yet; ask it to run `zen_flynn_oobe mode=run` again
 - **"Flynn: All green, man"** (or **"Flynn: Good to go, still settling in"** while the Monastery catches up): all gates passed
 - **"Flynn: One restart and we're rolling"**: Flynn just created the labels; restart once more
+- **"Flynn: Who do I talk through, man?"**: you have more than one conversation agent; set `input_text.zenos_conversation_agent` and restart
+- **"Flynn: Which AI Task, man?"** or **"Flynn: I'm missing an AI provider"**: set `input_text.zenos_ai_task_entity`, or add an integration that gives you a data AI Task
+- **"Flynn: Your AI needs its instructions"**: do Step 4; the note clears within 5 minutes of the label
+- **"Flynn: Hold up, I didn't touch this one"** or **"Flynn: I left something alone, man"**: a cabinet needs a person. If it ever held data, restore from a backup rather than initializing it
 - Nothing visible yet — check `sensor.zen_agent_health` and `sensor.zen_cabinet_health` in Developer Tools → States
 
 If you see errors in the HA logs related to missing labels or cabinets, wait for Flynn to finish — it runs automatically and is self-correcting.
@@ -332,7 +336,7 @@ Continue to [first_run.md](first_run.md) to complete OOBE and enable the summari
 
 If any other sensor shows `warn` or `error`, check its attributes for detail. Flynn will attempt self-repair on the next HA restart or health sensor change.
 
-**Upgrading from 2026.11?** Read [Read this before upgrading](../releases/home_alone.md#read-this-before-upgrading) first: it lists the reload order, the new folders and templates, and the bundles you'll be asked to approve.
+**Upgrading?** Read [Read this before upgrading](../releases/hot_tub_time_machine.md#read-this-before-upgrading) first. Coming from 2026.11, read [2026.12's list](../releases/home_alone.md#read-this-before-upgrading) too.
 
 **Your agent needs its backstage pass.** Until you approve it at the start of onboarding, every ZenOS tool answers the agent with help and `guarded: onboarding_required`, and points it at `zen_flynn_oobe mode=run`. Home Assistant can't tell a dashboard button or your own Developer Tools call from the agent, so those are refused too until then. Approve the agent first; the plugin configure calls below work after that. See the [Security & Certification manual, Section 2.5](security_certification_manual.md#25-the-backstage-pass-zenosagentbasic).
 

@@ -1,4 +1,4 @@
-# Getting Started — ZenOS-AI 2026.12.0 'Home Alone'
+# Getting Started — ZenOS-AI 2027.1.0 'Hot Tub Time Machine'
 
 *From fresh install to live agent*
 
@@ -44,7 +44,7 @@ Start here. Covers:
 * Restarting HA and verifying Flynn initializes cleanly
 * Checking `sensor.zen_agent_health` for first-boot confirmation
 
-**Time:** ~15 minutes on a clean install.
+**Time:** about 30 minutes on a clean install, 10 to 15 of them waiting while Flynn sets up.
 
 ---
 
