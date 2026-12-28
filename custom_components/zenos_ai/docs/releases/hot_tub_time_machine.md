@@ -222,6 +222,7 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 - **The Library reads every catalog item**, not only the first 500.
 - **An unchanged forecast no longer makes the weather summary refresh.**
 - **The summary backlog warning** says how many summaries are running and waiting.
+- **Clearing the music queue from here works.** It never ran, and answered that it had. It now reports what is left in the queue.
 - **`lights` toggle takes only lights and switches.** It used to switch any entity it was given.
 - **A slow or busy summary pipeline is no longer reset.** The watchdog times the model call that is running, not the queue behind it.
 - **The household summary is sent less.** Bookkeeping fields and empty values are left out of what the model reads.
