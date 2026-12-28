@@ -147,7 +147,7 @@ That wording matters for first-time users. A camera is not "watching you" in the
 
 Opt-in activation of available KFC components. The AI presents only the components that make sense given your integrations.
 
-When a component needs a tool your agent does not have yet, the AI offers to turn its batch on. Summaries stay off until you turn each one on: see [Your First Components](first_run.md#your-first-components).
+For each option you pick, the AI offers two things: the tool batch, and the standing summary. Both stay off unless you say yes. If you enable any summary it then asks you to turn on **Zen Summarizers (Master)**, **Zen Ninja Summarizer** and **Zen SuperSummarizer** in Helpers; only you can. See [Your First Components](first_run.md#your-first-components).
 
 Options offered (if applicable):
 
@@ -155,9 +155,9 @@ Options offered (if applicable):
 |--------|-----------|------|
 | Security alerts | `lock` or `alarm_control_panel` domain found | `zen_dojotools_security_manager` |
 | Vacuum scheduler | `vacuum` domain found | `zen_dojotools_autovac` |
-| Spa manager | User mentions a hot tub or spa | `zen_dojotools_spa_manager` |
+| Spa manager | User mentions a hot tub or spa | `zen_dojotools_spamaster` |
 | Trash reminders | Always offered | `zen_dojotools_todo` — creates recurring reminder items |
-| Energy monitoring | `sensor` with `device_class: energy` found | No dedicated tool — surfaced via `zen_dojotools_index` or `zen_dojotools_history` |
+| Energy monitoring | `sensor` with `device_class: energy` found | `zen_dojotools_plant` |
 
 If you have locks or an alarm panel, see the **[Security Manager reference](../components/security_manager.md)** for what activating this component actually gives you: arm/disarm, zone inventory, camera cross-reference by area, and the security lens pattern other tools read from.
 

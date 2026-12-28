@@ -51,6 +51,24 @@ That notification means setup completed successfully. The OOBE (onboarding) step
 
 ---
 
+## Start to Finish
+
+This is the whole of a new install, and what you do at each point.
+
+| You see | What is happening | What you do |
+|---|---|---|
+| "Setting up, step 1 of 3" to "step 3 of 3" | After about 90 seconds Flynn makes the labels, cabinets and identities. 10 to 15 minutes in all | Wait. If he says "One restart and we're rolling", restart once |
+| "Who do I talk through", "I'm missing an AI provider" or "Which AI Task" | He cannot choose for you | Do what the note says. You see these only when there is something to choose or add |
+| "Your AI needs its instructions" | Your agent has no ZenOS prompt yet | Paste the prompt template into the agent and label it `zenos_conversation_agent` |
+| "Ready when you are. Come say hello" | The first tools are on | Open Assist and say hello |
+| A request on your phone | Your agent is asking for its pass | Approve it |
+| The conversation | Household, rooms, people, your AI's name, labels, then components | Answer, skip what you like |
+| Component offers, and more phone requests | For each thing you pick, your AI offers its tools and its summary | Say yes to what you want. Everything you decline stays off |
+| "Turn on three switches" | Summaries need them, and your AI cannot touch them | In Settings, then Devices & services, then Helpers: **Zen Summarizers (Master)**, **Zen Ninja Summarizer**, **Zen SuperSummarizer** |
+| "All green, man" | Close out asks for the read access your summaries need | Approve, then start a fresh conversation as your AI |
+
+---
+
 ## What OOBE Is Building
 
 OOBE is not just a profile wizard. It builds the first version of the graph ZenOS uses to operate safely:
@@ -160,17 +178,21 @@ These opt-ins do not make the AI "magically automate everything." They turn on g
 
 ## Your First Components
 
-A new install starts small, in two ways. Each is off until you turn it on:
+A new install starts small. Tools and summaries are separate, and both start off (only system health ships on).
 
-1. **Tools.** Only the first set is exposed. Ask your AI for more, or use `zen_dojotools_systemtools mode=tool_setup`: `value=list` shows the batches, `value=on:comms` previews one, and repeating with `confirm_action: true` applies it. You approve `zenos.registry.lifecycle_control` level 2.
-2. **Summaries.** A summary component is off until you turn it on. Ask your AI to turn it on, or run `zen_dojotools_scribe mode=enable` with the component's `key`. It also needs the summarizer switches in [Install, Step 5](install.md#step-5--point-flynn-at-your-conversation-agent). A component with nothing set up answers `not_configured` and no model is called.
+1. **Tools** decide what your AI can call. Only the first set is exposed. Ask your AI for more, or use `zen_dojotools_systemtools mode=tool_setup`: `value=list` shows the batches, `value=on:comms` previews one, and repeating with `confirm_action: true` applies it. You approve `zenos.registry.lifecycle_control` level 2.
+2. **Summaries** are standing reports your AI keeps up to date. One runs when its component is turned on, the three switches above are on, and its read access is granted. It does not need the tool exposed. Turn one on by asking your AI, or with `zen_dojotools_scribe mode=enable key=<key>` (Scribe is in the `knowledge` batch). A component with nothing set up answers `not_configured` and no model is called.
 
-| To do this | Turn on this tool batch |
-|---|---|
-| [Your First Alert](first_alert.md), and anything that notifies you | `comms` |
-| [AutoVac](autovac_quick_start.md) | `household` and `comms` |
-| Lights, climate, locks, security | `home` |
-| Spa, water, energy | `systems` |
+Onboarding offers both for what you opt in to. To add one later, just ask.
+
+| You want | Tool batch | Summary keys |
+|---|---|---|
+| Alerts and notifications ([Your First Alert](first_alert.md)) | `comms` | none needed |
+| Security | `home` | `security_manager`, `security_perimeter`, `security_panel`, `security_cameras` |
+| Vacuum ([AutoVac](autovac_quick_start.md)) | `household` and `comms` | `autovac` |
+| Spa | `systems` | `spamaster` |
+| Energy | `systems` | `electrical` |
+| Only if you care | as needed | `climate`, `weather`, `water`, `taskmaster`, `taskmaster_meds`, `trapper_keeper` |
 
 ---
 

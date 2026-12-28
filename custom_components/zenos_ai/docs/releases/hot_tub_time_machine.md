@@ -103,6 +103,7 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 - **Turn tools on in batches.** `zen_dojotools_systemtools mode=tool_setup` lists, exposes and unexposes ZenOS tools. Exposing needs `zenos.registry.lifecycle_control` level 2. Index says whether a tool is exposed and set up.
 - **Friendlier setup.** Flynn keeps you up to date at every step, with time estimates. His notices say in plain words what is happening and what you need to do, and a new install gets a step card. A new install also starts with only its first tools turned on; more come in batches. See [What to Expose](../getting_started/entity_exposure.md).
 - **Fewer things to set.** With one conversation agent, Flynn picks it, along with a data AI Task and the only decision evaluator.
+- **Setup offers your summaries.** For each thing you opt in to, your AI offers the tools and the summary together. Every summary except system health starts off.
 - **A reminder about your AI's instructions.** Flynn asks you to paste the ZenOS prompt into your conversation agent and label it `zenos_conversation_agent`; the label clears the notice. Existing installs see it once too, until the label is added.
 
 ### Spa
