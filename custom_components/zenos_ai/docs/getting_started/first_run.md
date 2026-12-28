@@ -13,7 +13,7 @@ You'll need:
 - Home Assistant running with the ZenOS-AI packages installed (`packages/zenos_ai/` and `custom_templates/zenos_ai/`)
 - A conversation agent configured in HA and pointed at a compatible AI model (tool-calling support required; models smaller than ~8B parameters or with short context windows are not recommended)
 - The conversation agent prompt template loaded from `custom_templates/zenos_ai/conversation_agent_prompt_template.yaml`
-- The DojoTools scripts exposed to Assist (`script.zen_dojotools_*`) and the onboarding script (`script.zen_flynn_oobe`), and no other entities. As of 2026.10.0 the recommendation is tools only; see [What to Expose](entity_exposure.md).
+- The first tools exposed to Assist, and no other entities. Flynn does this once on a new install; more are turned on in batches. See [What to Expose](entity_exposure.md).
 
 If you haven't done those steps yet, see the **[Install Guide](install.md)** first.
 
@@ -39,10 +39,10 @@ The moment HA starts with ZenOS-AI installed, an automation called **Flynn Stepg
 3. **Cabinets** — Initializes the required storage cabinets (AI user, household, family, user, plus the system, vault, dojo and kata cabinets)
 4. **Bootstrap** — Writes default starting values so the system has something to work with
 
-If everything passes and your AI is already named and approved you'll see a **"ZenOS-AI: All green — your agent is ready"** notification. If the AI persona isn't configured yet you'll see this instead:
+If everything passes and your AI is already named and approved you'll see a **"Flynn: All green, man"** notification. If the AI persona isn't configured yet you'll see this instead:
 
-> *ZenOS-AI: Ready — let's name your agent*
-> *Hey, I'm Flynn. Grid's up, clean, holding steady — but nobody's moved in yet...*
+> *Flynn: Ready when you are. Come say hello*
+> *The Grid's up, clean and quiet, man. Nobody's moved in yet...*
 
 That notification means setup completed successfully. The OOBE (onboarding) step is next.
 

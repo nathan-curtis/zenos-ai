@@ -1,6 +1,6 @@
 # ZenOS-AI SystemTools
 
-**Version:** 5.11.1 (see the [SystemTools readme](../scripts/zen_dojotools_systemtools_readme.md) for the version history)
+**Version:** 5.15.0 (see the [SystemTools readme](../scripts/zen_dojotools_systemtools_readme.md) for the version history)
 
 > **2026.12.0 (5.6.2 to 5.9.0):** `ha_log_viewer` answers what it found: `match_state` (`matched`, `no_matches`, `source_error`, `ok`), `returned_count`, `match_count` (null when the output was cut or hit the 200k cap, which also sets `truncated`), `match_range`, and for `search` a `coverage` block with the oldest and newest timestamped lines of the current log file and a note that rotated logs aren't searched, so no matches isn't proof. A grep error is `status: error`. A log line with no timezone offset is read. `zen_health_report` carries `log_findings`: advisory findings for known recurring log noise (cabinet attributes over the recorder limit, an unconfigured Grocy or Twenty plugin polling a placeholder, oversize service-call events), each with a count, first and last time, a plain explanation and the fix text, from one bounded scan. It never changes the verdict and is absent from the limited pre-onboarding report. An unknown-icon repair is cosmetic, not a missing dependency. The event emitter reserves the kind `room_state_changed`, which only the room-state blueprint may fire. `ha_log_viewer` `mode=search` honors `lines=N` and sends the first N matching lines in file order; `match_count` counts the whole buffer, `returned_count` and `line_count` count the rows sent, and `truncated` is true when more matched than were sent.
 
@@ -129,6 +129,12 @@ zen_dojotools_systemtools:
 | `shed_ambient_at` | 4 | 1 to 50 | Queue depth at which ambient components are skipped |
 | `shed_keeper_at` | 8 | 1 to 50 | Queue depth at which keeper components are skipped |
 | `drain_below` | 3 | 0 to 50 | Queue depth under which stale summaries are refreshed |
+
+---
+
+## tool_setup
+
+`mode=tool_setup` lists, exposes and unexposes ZenOS tools in batches (5.12.0). Exposing needs `zenos.registry.lifecycle_control` level 2. A new install gets its first tools exposed once by Flynn; an install that is already onboarded is never changed. An install's own tools are in no batch.
 
 ---
 

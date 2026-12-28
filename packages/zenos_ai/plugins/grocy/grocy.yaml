@@ -1,6 +1,13 @@
 ###############################################################################
 # ZenOS-AI Plugin: Grocy ERP Integration
-# Version: 5.29.0
+# Version: 5.30.2
+# v5.30.2 (#101254): the seed reads answer not_configured with no Grocy address (battery status: no Battery Notes sensors).
+# v5.30.1 (#101232): stock_audit_perishable leaves never-expires (non-perishable) products out. It lists
+#   perishable stock in perishable locations that has no date.
+# v5.30.0 (#101230, #101231, #101232): a stock date carries where it came from (verified, recorded,
+#   estimated, default_derived, unknown); stock_waste_expired wastes a review-required entry only when
+#   its id is also in verified_ids. Volatile stock, house and area, is counted by stock entry and paged.
+#   stock_audit_perishable keeps only its violations and pages them.
 # v5.29.0 (#10728): bulk_stock_entry_update also corrects amount and location_id per row. Every preview row returns expected (the values it saw); a write that changes an amount or a location must send it back, and a row that changed in between is refused stale. (#10299): tool_manifest modes lists the main operation families, not only help.
 # v5.28.4 (#101062): a missing or disabled add-on tool skips its step instead of ending the run.
 # v5.28.3 (#101062): a required tool that is disabled or absent refuses before anything is read or written.
@@ -1591,6 +1598,11 @@ script:
         description: 'shelf_classify: catalog counts unassigned products by suggestion, read only.'
         selector:
           text:
+      verified_ids:
+        name: Verified IDs
+        description: 'stock_waste_expired only: entry ids a person checked in hand; lets a review-required date be wasted.'
+        selector:
+          text:
       allow_non_suspect:
         name: Allow Non-Suspect
         description: 'bulk_stock_entry_update: true also changes entries whose best-before differs from the purchase date.'
@@ -1640,12 +1652,39 @@ script:
         selector:
           boolean:
     sequence:
+    # #101254: the seed read of a summary stops here when there is nothing set up.
+    - if:
+        - condition: template
+          value_template: >-
+            {{ (mode | default('', true) | string | lower | trim) in ['stock_list_by_location', 'stock_list_volatile'] and (states('input_text.grocy_url') | trim | lower in ['', 'unknown', 'unavailable', 'none']) }}
+      then:
+        - variables:
+            _nc_result:
+              status: not_configured
+              tool: zen_dojotools_inventory
+              message: 'The Grocy URL is not set.'
+              caller_token: "{{ caller_token | default('', true) }}"
+        - stop: not configured
+          response_variable: _nc_result
+    - if:
+        - condition: template
+          value_template: >-
+            {{ (mode | default('', true) | string | lower | trim) == 'battery_status' and integration_entities('battery_notes') | select('match', 'sensor\\..*_battery_plus') | list | count == 0 }}
+      then:
+        - variables:
+            _nc_result:
+              status: not_configured
+              tool: zen_dojotools_inventory
+              message: 'No Battery Notes battery+ sensor exists.'
+              caller_token: "{{ caller_token | default('', true) }}"
+        - stop: not configured
+          response_variable: _nc_result
     # Onboarding gate (zen_os_1 entry_gate): an agent without
     # zenos.agent.basic gets help and tool_manifest only. This script exits
     # early on every path, so the gate is the first step and stops here.
     # Automations, the scheduler and Flynn's lens registration (no user) pass.
     - variables:
-        tool_version: '5.29.0'
+        tool_version: '5.30.2'
         _inv_gate: >-
           {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
           {{ OS.entry_gate((context.user_id if context is defined else '') or '', 'zen_dojotools_inventory', (mode | default('', true) | string | trim | lower) or 'help') | from_json({'pass': false, 'reason': 'guarded: the onboarding gate could not be read'}) }}
@@ -3437,24 +3476,20 @@ script:
                 audit:
                   mode: stock_audit_perishable
                   what_it_does: >-
-                    Paginated cross-reference: loads all locations, all raw stock entries, and all
-                    never-expires products. Builds perishable_location_ids set from tagged locations
-                    plus their children (excluding non_perishable children). Returns every stock entry
-                    where a never-expires product sits in a perishable location as a violation.
+                    Lists stock in perishable locations (tagged ones and their children, not
+                    non_perishable ones) whose product does expire but whose entry has no real date.
+                    A never-expires product (default_best_before_days=-1) is non-perishable and is
+                    never listed.
                   response_shape:
                     perishable_location_ids: List of Grocy location IDs currently classified as perishable
-                    never_expires_product_count: How many products in catalog have default_best_before_days=-1
-                    violations.count: Number of never-expires products currently stocked in perishable locations
+                    perishable_product_count: Products not marked never-expires
+                    violations.count: Stock entries with no date
                     violations.items: >-
-                      Each item has product_id, product_name, location_id, location_name, amount,
-                      best_before_date, and a fix command ready to copy-paste.
+                      One page (per_page, default 50): entry_id, product_id, product_name, location_id,
+                      location_name, amount, best_before_date and a fix command.
                   how_to_act_on_violations: >-
-                    For each violation, decide: is this product genuinely perishable (food in a fridge)?
-                    → run the fix command: update_product_meta item='X' best_before_days=N where N
-                    comes from the best_before_days_defaults table in the cases.stock_audit_perishable
-                    help entry. Or is it a non-food item in a perishable zone (filter, battery, etc.)?
-                    → either set best_before_days=-1 is already correct (leave it) or tag its location
-                    non_perishable to silence it permanently.
+                    A person reads the date off the item and it is set with stock_entry_update. If the
+                    item does not perish at all, mark the product best_before_days=-1.
                 management_workflow:
                   tag_a_new_perishable_location: >-
                     locations_metadata_set location='Name' catalog_class=perishable_storage
@@ -6826,7 +6861,7 @@ script:
           \     \"price\": (price_in if price_in is not none else none),\n      \"location_id\":
           (location_id_resolved if location_id_resolved is not none else none),\n      \"shopping_location_id\":
           (shopping_location_id_resolved if shopping_location_id_resolved is not none
-          else none),\n      \"note\": (note_in if has_note else none)\n    }\n  }}\n{%
+          else none),\n      \"note\": (([note_in] if has_note else []) + (['Date from product default (estimate).'] if bbd_in is none else [])) | join(' ') or none\n    }\n  }}\n{%
           elif mode_norm == 'stock_consume' %}\n  {{ { \"amount\": amt_in, \"location_id\": (location_id_resolved if location_id_resolved is not none else none), \"spoiled\": spoiled_in, \"transaction_type\": \"consume\" } | combine({\"exact_amount\": true} if (tare_on | default(false)) else {}) }}\n{% elif
           mode_norm == 'stock_inventory_adjust' %}\n  {{ { \"new_amount\": ((tare_w + amt_in) if (tare_on | default(false)) else amt_in), \"location_id\": (location_id_resolved if location_id_resolved is not none else none), \"best_before_date\": (bbd_in if bbd_in is not none else none), \"note\": (note_in if has_note else none) }
           }}\n{% elif mode_norm == 'stock_transfer_location' %}\n  {{\n    {\n      \"amount\":
@@ -9124,7 +9159,8 @@ script:
                     {%- else -%}
                       {%- set marker = 'Estimated review date set ' ~ nd ~ ' on ' ~ now().strftime('%Y-%m-%d') ~ ' (authorized estimate): not a verified expiration date. Check the package date.' -%}
                       {%- set oldnote = (cur.get('note') or '') | string -%}
-                      {%- set newnote = (oldnote ~ ((' ' if oldnote != '' else '') ~ marker)) if est else oldnote -%}
+                      {%- if not est -%}{%- set marker = 'Date verified ' ~ nd ~ ' on ' ~ now().strftime('%Y-%m-%d') ~ '.' -%}{%- endif -%}
+                      {%- set newnote = (oldnote ~ ((' ' if oldnote != '' else '') ~ marker)) if d_date else oldnote -%}
                       {%- set ns.r = dict(ns.r, plan='apply', before=cd, after=after, estimated=est, note_after=newnote, note_changes=(newnote != oldnote),
                                           amount=[ca, na], location_id=[cl, nloc], expected={'amount': ca, 'location_id': cl, 'best_before_date': cd}) -%}
                     {%- endif -%}
@@ -9509,7 +9545,7 @@ script:
     #     Each row is a suspect, not a verdict: some things do expire the same day. Fix one
     #     with stock_entry_update entry_id=<id> best_before_date=<real date> after a person
     #     confirms the date. Nothing is changed here.
-    - alias: stock_bbd_audit — best-before equal to purchase date on 0-day products
+    - alias: stock_bbd_audit — best-before equal to purchase date
       choose:
       - conditions:
         - condition: template
@@ -9578,9 +9614,9 @@ script:
                     {%- set pr = _sba_pmap.get(s.get('product_id') | string, [none, 0]) -%}
                     {%- set bbd = (s.get('best_before_date') or '') | string -%}
                     {%- set pd = (s.get('purchased_date') or '') | string -%}
-                    {%- if bbd[:10] != '' and bbd[:10] == pd[:10] and pr[1] == 0 and (s.get('amount', 0) | float(0)) > 0 -%}
+                    {%- if bbd[:10] != '' and bbd[:10] == pd[:10] and (s.get('amount', 0) | float(0)) > 0 -%}
                       {%- set ns.o = ns.o + [{'entry_id': s.get('id'), 'stock_id': s.get('stock_id'), 'product_id': s.get('product_id'), 'product': pr[0],
-                                              'amount': s.get('amount'), 'purchased_date': pd[:10], 'best_before_date': bbd[:10], 'location_id': s.get('location_id')}] -%}
+                                              'amount': s.get('amount'), 'purchased_date': pd[:10], 'best_before_date': bbd[:10], 'location_id': s.get('location_id'), 'default_days_now': pr[1]}] -%}
                     {%- endif -%}
                   {%- endfor -%}
                   {{ ns.o }}
@@ -9633,6 +9669,11 @@ script:
               {%- set v = (v | from_json([])) if (v is string and v | trim | first in ['[', '{']) else v -%}
               {%- set v = (v | string).split(',') if v is string else v -%}
               {{ (v if (v is sequence and v is not string) else []) | map('trim') | map('int', 0) | select('gt', 0) | list }}
+            _swe_checked: >-
+              {%- set v = verified_ids | default([], true) if verified_ids is defined else [] -%}
+              {%- set v = (v | from_json([])) if (v is string and v | trim | first in ['[', '{']) else v -%}
+              {%- set v = (v | string).split(',') if v is string else v -%}
+              {{ (v if (v is sequence and v is not string) else [v]) | map('int', 0) | select('gt', 0) | list }}
             _swe_today: "{{ now().strftime('%Y-%m-%d') }}"
             _swe_pid: "{{ product_id_resolved | int(0) if product_id_resolved is not none else 0 }}"
             _swe_lid: "{{ location_id_resolved | int(0) if location_id_resolved is not none else 0 }}"
@@ -9711,12 +9752,22 @@ script:
                     {%- if bbd != '' and bbd < _swe_today and bbd != '2999-12-31' and (s.get('amount', 0) | float(0)) > 0
                            and (_swe_pid == 0 or (s.get('product_id') | int(0)) == _swe_pid)
                            and (_swe_lid == 0 or (s.get('location_id') | int(0)) == _swe_lid) -%}
-                      {%- set suspect = bbd == pd and pr[1] == 0 -%}
+                      {%- set dbd = pr[1] -%}
+                      {%- set n = (s.get('note') or '') | string | lower -%}
+                      {%- set derived = (strptime(pd, '%Y-%m-%d') + timedelta(days=dbd)).strftime('%Y-%m-%d') if (dbd > 0 and pd is match('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')) else '' -%}
+                      {%- if ('date verified ' ~ bbd) in n -%}{%- set kind = 'verified' -%}
+                      {%- elif 'authorized estimate' in n or 'default (estimate)' in n -%}{%- set kind = 'estimated' -%}
+                      {%- elif (bbd != '' and bbd == pd) or n is search('placeholder|unverified[^.]{0,30}(date|expir)|unknown[^.]{0,30}(acquisition|expir|date)|(acquisition|expir|date)[^.]{0,30}unknown') -%}{%- set kind = 'unknown' -%}
+                      {%- elif derived != '' and bbd == derived -%}{%- set kind = 'default_derived' -%}
+                      {%- else -%}{%- set kind = 'recorded' -%}{%- endif -%}
+                      {%- set checked = (s.get('id') | int(0)) in _swe_checked -%}
+                      {%- set review = kind not in ['recorded', 'verified'] -%}
                       {%- set ns.o = ns.o + [{'entry_id': s.get('id') | int(0), 'stock_id': s.get('stock_id'), 'product_id': s.get('product_id') | int(0), 'product': pr[0],
                                               'amount': s.get('amount') | float(0), 'best_before_date': bbd, 'purchased_date': pd, 'location_id': s.get('location_id'),
                                               'days_expired': ((strptime(_swe_today, '%Y-%m-%d') - strptime(bbd, '%Y-%m-%d')).days) if bbd is match('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') else none,
-                                              'eligible': not suspect,
-                                              'excluded_because': ('best-before equals the purchase date on a 0-day product: likely a false date (stock_bbd_audit), not spoilage') if suspect else none}] -%}
+                                              'date_kind': kind, 'review_required': review,
+                                              'eligible': (not review) or checked,
+                                              'excluded_because': ('review required: the date is ' ~ kind.replace('_', ' ') ~ ', not a confirmed expiry. A person checks the item, then lists its id in verified_ids') if (review and not checked) else none}] -%}
                     {%- endif -%}
                   {%- endfor -%}
                   {{ ns.o }}
@@ -9813,66 +9864,192 @@ script:
         - stop: stock_waste_expired done
           response_variable: final_response
 
-    - alias: stock_audit_perishable — find never-expires stock in perishable locations
+    # #101231: past-date and due-soon stock, entry by entry (Grocy /stock/volatile gives one row per
+    # product with the whole amount and no location). Only the entries that are due are counted.
+    - alias: stock_list_volatile and stock_area_volatile — by stock entry
+      choose:
+      - conditions:
+        - condition: template
+          value_template: "{{ mode_norm in ['stock_list_volatile', 'stock_area_volatile'] }}"
+        sequence:
+        - variables:
+            _sv_scope: "{{ 'area' if mode_norm == 'stock_area_volatile' else 'house' }}"
+            _sv_area_id: "{{ area_id_norm if mode_norm == 'stock_area_volatile' else '' }}"
+            _sv_today: "{{ now().strftime('%Y-%m-%d') }}"
+            _sv_soon: "{{ (now() + timedelta(days=5)).strftime('%Y-%m-%d') }}"
+            _sv_page: "{{ [page | default(1, true) | int(1), 1] | max }}"
+            _sv_size: "{{ [[per_page | default(100, true) | int(100), 1] | max, 250] | min }}"
+            _sv_err: ''
+            _sv_pmap: {}
+            _sv_rows: []
+        - action: script.zen_sutra_grocy
+          response_variable: _sv_locs_raw
+          continue_on_error: true
+          data:
+            action_type: read
+            endpoint: /objects/locations
+            read_all: true
+        - variables:
+            _sv_locs: >-
+              {%- set c = _sv_locs_raw['result']['content'] if _sv_locs_raw is mapping and _sv_locs_raw['result'] is mapping else none -%}
+              {{ c if (c is sequence and c is not string and c is not mapping) else none }}
+        - variables:
+            _sv_err: "{{ 'the locations read failed' if _sv_locs is none else '' }}"
+            _sv_lnames: >-
+              {%- set ns = namespace(m={}) -%}
+              {%- for l in (_sv_locs or []) if l is mapping -%}{%- set ns.m = dict(ns.m, **{(l.get('id') | string): l.get('name')}) -%}{%- endfor -%}
+              {{ ns.m }}
+            _sv_area_ids: >-
+              {%- set ns = namespace(o=[]) -%}
+              {%- for l in (_sv_locs or []) if l is mapping and _sv_area_id != '' -%}
+                {%- if ((l.get('userfields') or {}).get('homeassistant_area') or '') | string | lower == _sv_area_id | string | lower -%}{%- set ns.o = ns.o + [l.get('id') | int(0)] -%}{%- endif -%}
+              {%- endfor -%}
+              {{ ns.o }}
+        - variables:
+            _sv_products_pg: 1
+            _sv_products_done: false
+        - repeat:
+            while: "{{ not _sv_products_done and _sv_err == '' and _sv_products_pg <= 80 }}"
+            sequence:
+            - action: script.zen_sutra_grocy
+              response_variable: _sv_products_raw
+              continue_on_error: true
+              data:
+                action_type: read
+                endpoint: /objects/products
+                read_page: "{{ _sv_products_pg }}"
+                read_per_page: 500
+                keep: ['id', 'name', 'default_best_before_days', 'due_type']
+            - variables:
+                _sv_products_items: >-
+                  {%- set c = _sv_products_raw['result']['content'] if _sv_products_raw is mapping and _sv_products_raw['result'] is mapping else none -%}
+                  {{ c if (c is sequence and c is not string and c is not mapping) else none }}
+            - variables:
+                _sv_err: "{{ ('the products read failed at page ' ~ _sv_products_pg) if _sv_products_items is none else '' }}"
+                _sv_pmap: >-
+                  {%- set ns = namespace(m=_sv_pmap) -%}
+                  {%- for q in (_sv_products_items or []) if q is mapping -%}
+                    {%- set ns.m = dict(ns.m, **{(q.get('id') | string): [q.get('name'), q.get('default_best_before_days', 0) | int(0), q.get('due_type', 1) | int(1)]}) -%}
+                  {%- endfor -%}
+                  {{ ns.m }}
+                _sv_products_done: "{{ _sv_products_items is not none and (_sv_products_items | length) < 500 }}"
+                _sv_products_pg: "{{ _sv_products_pg + 1 }}"
+        - variables:
+            _sv_stock_pg: 1
+            _sv_stock_done: false
+        - repeat:
+            while: "{{ not _sv_stock_done and _sv_err == '' and _sv_stock_pg <= 80 }}"
+            sequence:
+            - action: script.zen_sutra_grocy
+              response_variable: _sv_stock_raw
+              continue_on_error: true
+              data:
+                action_type: read
+                endpoint: /objects/stock
+                read_page: "{{ _sv_stock_pg }}"
+                read_per_page: 250
+                keep: ['id', 'product_id', 'amount', 'best_before_date', 'purchased_date', 'location_id', 'note']
+            - variables:
+                _sv_stock_items: >-
+                  {%- set c = _sv_stock_raw['result']['content'] if _sv_stock_raw is mapping and _sv_stock_raw['result'] is mapping else none -%}
+                  {{ c if (c is sequence and c is not string and c is not mapping) else none }}
+            - variables:
+                _sv_err: "{{ ('the stock read failed at page ' ~ _sv_stock_pg) if _sv_stock_items is none else '' }}"
+                _sv_rows: >-
+                  {%- set ns = namespace(o=_sv_rows) -%}
+                  {%- for s in (_sv_stock_items or []) if s is mapping -%}
+                    {%- set bbd = ((s.get('best_before_date') or '') | string)[:10] -%}
+                    {%- set pd = ((s.get('purchased_date') or '') | string)[:10] -%}
+                    {%- if bbd != '' and bbd <= _sv_soon and (s.get('amount', 0) | float(0)) > 0
+                           and (_sv_scope == 'house' or (s.get('location_id') | int(0)) in _sv_area_ids) -%}
+                      {%- set pr = _sv_pmap.get(s.get('product_id') | string, [none, 0, 1]) -%}
+                      {%- set dbd = pr[1] -%}
+                      {%- set n = (s.get('note') or '') | string | lower -%}
+                      {%- set derived = (strptime(pd, '%Y-%m-%d') + timedelta(days=dbd)).strftime('%Y-%m-%d') if (dbd > 0 and pd is match('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')) else '' -%}
+                      {%- if ('date verified ' ~ bbd) in n -%}{%- set kind = 'verified' -%}
+                      {%- elif 'authorized estimate' in n or 'default (estimate)' in n -%}{%- set kind = 'estimated' -%}
+                      {%- elif (bbd != '' and bbd == pd) or n is search('placeholder|unverified[^.]{0,30}(date|expir)|unknown[^.]{0,30}(acquisition|expir|date)|(acquisition|expir|date)[^.]{0,30}unknown') -%}{%- set kind = 'unknown' -%}
+                      {%- elif derived != '' and bbd == derived -%}{%- set kind = 'default_derived' -%}
+                      {%- else -%}{%- set kind = 'recorded' -%}{%- endif -%}
+                      {%- set bucket = 'due_soon' if bbd >= _sv_today else ('expiring' if pr[2] == 2 else 'overdue') -%}
+                      {%- set ns.o = ns.o + [{'b': bucket, 'pid': s.get('product_id') | int(0), 'name': pr[0], 'entry_id': s.get('id') | int(0),
+                                              'amount': s.get('amount') | float(0), 'bbd': bbd, 'lid': s.get('location_id') | int(0), 'kind': kind}] -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                  {{ ns.o }}
+                _sv_stock_done: "{{ _sv_stock_items is not none and (_sv_stock_items | length) < 250 }}"
+                _sv_stock_pg: "{{ _sv_stock_pg + 1 }}"
+        - variables:
+            _sv_products: >-
+              {%- set ns = namespace(o=[]) -%}
+              {%- for b in ['overdue', 'expiring', 'due_soon'] -%}
+                {%- for pid, g in _sv_rows | selectattr('b', 'eq', b) | sort(attribute='bbd') | groupby('pid') -%}
+                  {%- set e = g | sort(attribute='bbd') | list -%}
+                  {%- set es = namespace(o=[]) -%}
+                  {%- for r in e -%}
+                    {%- set es.o = es.o + [{'entry_id': r.entry_id, 'amount': r.amount, 'best_before_date': r.bbd, 'location_id': r.lid, 'location': _sv_lnames.get(r.lid | string), 'date_kind': r.kind}] -%}
+                  {%- endfor -%}
+                  {%- set ns.o = ns.o + [{'bucket': b, 'name': e[0].name, 'product_id': pid, 'amount': e | sum(attribute='amount'), 'best_before_date': e[0].bbd,
+                                          'review_required': e | rejectattr('kind', 'in', ['recorded', 'verified']) | list | count > 0, 'entries': es.o}] -%}
+                {%- endfor -%}
+              {%- endfor -%}
+              {{ ns.o }}
+        - variables:
+            _sv_slice: "{{ _sv_products[(_sv_page | int - 1) * (_sv_size | int) : (_sv_page | int) * (_sv_size | int)] }}"
+            _sv_more: "{{ (_sv_page | int) * (_sv_size | int) < (_sv_products | count) }}"
+            _sv_complete: "{{ _sv_err == '' and _sv_products_done and _sv_stock_done }}"
+        - variables:
+            _sv_body: >-
+              {{ {'overdue_count': _sv_products | selectattr('bucket', 'eq', 'overdue') | list | count,
+                  'due_soon_count': _sv_products | selectattr('bucket', 'eq', 'due_soon') | list | count,
+                  'expiring_count': _sv_products | selectattr('bucket', 'eq', 'expiring') | list | count,
+                  'entry_count': _sv_rows | count,
+                  'counts_are': 'distinct products; amount is only what the listed entries hold',
+                  'complete': _sv_complete | bool,
+                  'reason': '' if _sv_complete else (_sv_err or 'the scan stopped at its page limit'),
+                  'overdue': _sv_slice | selectattr('bucket', 'eq', 'overdue') | list,
+                  'due_soon': _sv_slice | selectattr('bucket', 'eq', 'due_soon') | list,
+                  'expiring': _sv_slice | selectattr('bucket', 'eq', 'expiring') | list,
+                  'page': _sv_page | int, 'per_page': _sv_size | int, 'has_more': _sv_more | bool,
+                  'next_page': (_sv_page | int + 1) if _sv_more else none} }}
+        - if: "{{ _sv_scope == 'area' }}"
+          then:
+          - variables:
+              final_response: >-
+                {{ dict(_sv_body, **{'status': 'success' if _sv_complete else 'partial', 'mode': 'stock_area_volatile', 'area_id': _sv_area_id,
+                                     'location_ids': _sv_area_ids, 'tool': tool_name, 'version': tool_version}) }}
+          else:
+          - variables:
+              final_response: >-
+                {{ {'status': 'success' if _sv_complete else 'partial', 'tool': 'Zen DojoTools Inventory', 'version': tool_version,
+                    'case': 'stock_list_volatile', 'result': _sv_body} }}
+        - stop: Volatile Stock
+          response_variable: final_response
+
+    - alias: stock_audit_perishable — perishable stock with no date in perishable locations
       choose:
       - conditions:
         - condition: template
           value_template: "{{ mode_norm == 'stock_audit_perishable' }}"
         sequence:
         - variables:
-            _sap_all_locs: []
-            _sap_locs_page: 1
-            _sap_locs_done: false
-        - repeat:
-            while: "{{ not _sap_locs_done and _sap_locs_page <= 20 }}"
-            sequence:
-            - action: script.zen_sutra_grocy
-              response_variable: _sap_locs_raw
-              continue_on_error: true
-              data:
-                action_type: read
-                endpoint: "objects/locations?limit=500&offset={{ (_sap_locs_page - 1) * 500 }}&query%5B%5D=active=1"
-            - variables:
-                _sap_locs_page_items: "{{ (_sap_locs_raw.get('result', {}).get('content') or []) if _sap_locs_raw is mapping else [] }}"
-                _sap_all_locs: "{{ _sap_all_locs + _sap_locs_page_items }}"
-                _sap_locs_page: "{{ _sap_locs_page + 1 }}"
-                _sap_locs_done: "{{ _sap_locs_page_items | length < 500 }}"
+            _sv_err: ''
+            _sap_products: {}
+            _sap_violations: []
+        - action: script.zen_sutra_grocy
+          response_variable: _sap_locs_raw
+          continue_on_error: true
+          data:
+            action_type: read
+            endpoint: /objects/locations
+            read_all: true
         - variables:
-            _sap_all_stock: []
-            _sap_stock_page: 1
-            _sap_stock_done: false
-        - repeat:
-            while: "{{ not _sap_stock_done and _sap_stock_page <= 20 }}"
-            sequence:
-            - action: script.zen_sutra_grocy
-              response_variable: _sap_stock_raw
-              continue_on_error: true
-              data:
-                action_type: read
-                endpoint: "objects/stock?limit=500&offset={{ (_sap_stock_page - 1) * 500 }}"
-            - variables:
-                _sap_stock_page_items: "{{ (_sap_stock_raw.get('result', {}).get('content') or []) if _sap_stock_raw is mapping else [] }}"
-                _sap_all_stock: "{{ _sap_all_stock + _sap_stock_page_items }}"
-                _sap_stock_page: "{{ _sap_stock_page + 1 }}"
-                _sap_stock_done: "{{ _sap_stock_page_items | length < 500 }}"
+            _sap_locs: >-
+              {%- set c = _sap_locs_raw['result']['content'] if _sap_locs_raw is mapping and _sap_locs_raw['result'] is mapping else none -%}
+              {{ c if (c is sequence and c is not string and c is not mapping) else none }}
         - variables:
-            _sap_never_products: []
-            _sap_never_page: 1
-            _sap_never_done: false
-        - repeat:
-            while: "{{ not _sap_never_done and _sap_never_page <= 20 }}"
-            sequence:
-            - action: script.zen_sutra_grocy
-              response_variable: _sap_never_raw
-              continue_on_error: true
-              data:
-                action_type: read
-                endpoint: "objects/products?limit=500&offset={{ (_sap_never_page - 1) * 500 }}&query%5B%5D=default_best_before_days=-1"
-            - variables:
-                _sap_never_page_items: "{{ (_sap_never_raw.get('result', {}).get('content') or []) if _sap_never_raw is mapping else [] }}"
-                _sap_never_products: "{{ _sap_never_products + _sap_never_page_items }}"
-                _sap_never_page: "{{ _sap_never_page + 1 }}"
-                _sap_never_done: "{{ _sap_never_page_items | length < 500 }}"
+            _sv_err: "{{ 'the locations read failed' if _sap_locs is none else '' }}"
+            _sap_all_locs: "{{ _sap_locs or [] }}"
         - variables:
             _sap_perishable_ids: >-
               {%- set ns = namespace(ids=[]) -%}
@@ -9896,48 +10073,105 @@ script:
                 {%- endif -%}
               {%- endfor -%}
               {{ ns.ids | unique | list }}
-            _sap_never_ids: >-
-              {{ _sap_never_products | map(attribute='id') | map('int') | list }}
         - variables:
-            _sap_violations: >-
-              {%- set ns = namespace(items=[]) -%}
-              {%- for entry in _sap_all_stock -%}
-                {%- set lid = entry.get('location_id') | int(0) -%}
-                {%- set pid = entry.get('product_id') | int(0) -%}
-                {%- if lid in _sap_perishable_ids and pid in _sap_never_ids -%}
-                  {%- set prod = _sap_never_products | selectattr('id', 'equalto', pid) | list | first | default(none) -%}
-                  {%- set prod2 = _sap_never_products | selectattr('id', 'equalto', pid | string) | list | first | default(prod) -%}
-                  {%- set loc = _sap_all_locs | selectattr('id', 'equalto', lid) | list | first | default(none) -%}
-                  {%- set loc2 = _sap_all_locs | selectattr('id', 'equalto', lid | string) | list | first | default(loc) -%}
-                  {%- set _prod = prod2 if prod2 is mapping else (prod if prod is mapping else {}) -%}
-                  {%- set _loc = loc2 if loc2 is mapping else (loc if loc is mapping else {}) -%}
-                  {%- set ns.items = ns.items + [{
-                    'product_id': pid,
-                    'product_name': _prod.get('name', 'Unknown'),
-                    'location_id': lid,
-                    'location_name': _loc.get('name', 'Unknown'),
-                    'amount': entry.get('amount'),
-                    'best_before_date': entry.get('best_before_date'),
-                    'fix': "update_product_meta item='" ~ _prod.get('name', 'Unknown') ~ "' best_before_days=N"
-                  }] -%}
-                {%- endif -%}
+            _sv_products_pg: 1
+            _sv_products_done: false
+        - repeat:
+            while: "{{ not _sv_products_done and _sv_err == '' and _sv_products_pg <= 80 }}"
+            sequence:
+            - action: script.zen_sutra_grocy
+              response_variable: _sv_products_raw
+              continue_on_error: true
+              data:
+                action_type: read
+                endpoint: /objects/products
+                read_page: "{{ _sv_products_pg }}"
+                read_per_page: 500
+                keep: ['id', 'name', 'default_best_before_days']
+            - variables:
+                _sv_products_items: >-
+                  {%- set c = _sv_products_raw['result']['content'] if _sv_products_raw is mapping and _sv_products_raw['result'] is mapping else none -%}
+                  {{ c if (c is sequence and c is not string and c is not mapping) else none }}
+            - variables:
+                _sv_err: "{{ ('the products read failed at page ' ~ _sv_products_pg) if _sv_products_items is none else '' }}"
+                # A never-expires product (-1) is non-perishable and is not audited.
+                _sap_products: >-
+                  {%- set ns = namespace(m=_sap_products) -%}
+                  {%- for q in (_sv_products_items or []) if q is mapping and (q.get('default_best_before_days', 0) | int(0)) != -1 -%}
+                    {%- set ns.m = dict(ns.m, **{(q.get('id') | string): q.get('name')}) -%}
+                  {%- endfor -%}
+                  {{ ns.m }}
+                _sv_products_done: "{{ _sv_products_items is not none and (_sv_products_items | length) < 500 }}"
+                _sv_products_pg: "{{ _sv_products_pg + 1 }}"
+        - variables:
+            _sv_stock_pg: 1
+            _sv_stock_done: false
+        - repeat:
+            while: "{{ not _sv_stock_done and _sv_err == '' and _sv_stock_pg <= 80 }}"
+            sequence:
+            - action: script.zen_sutra_grocy
+              response_variable: _sv_stock_raw
+              continue_on_error: true
+              data:
+                action_type: read
+                endpoint: /objects/stock
+                read_page: "{{ _sv_stock_pg }}"
+                read_per_page: 500
+                keep: ['id', 'product_id', 'amount', 'best_before_date', 'location_id']
+            - variables:
+                _sv_stock_items: >-
+                  {%- set c = _sv_stock_raw['result']['content'] if _sv_stock_raw is mapping and _sv_stock_raw['result'] is mapping else none -%}
+                  {{ c if (c is sequence and c is not string and c is not mapping) else none }}
+            - variables:
+                _sv_err: "{{ ('the stock read failed at page ' ~ _sv_stock_pg) if _sv_stock_items is none else '' }}"
+                _sap_violations: >-
+                  {%- set ns = namespace(o=_sap_violations) -%}
+                  {%- for e in (_sv_stock_items or []) if e is mapping -%}
+                    {%- if (e.get('location_id') | int(0)) in _sap_perishable_ids and (e.get('product_id') | string) in _sap_products and (e.get('amount', 0) | float(0)) > 0
+                           and ((e.get('best_before_date') or '') | string)[:10] in ['', '2999-12-31'] -%}
+                      {%- set ns.o = ns.o + [{'entry_id': e.get('id') | int(0), 'product_id': e.get('product_id') | int(0), 'location_id': e.get('location_id') | int(0),
+                                              'amount': e.get('amount'), 'best_before_date': e.get('best_before_date')}] -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                  {{ ns.o }}
+                _sv_stock_done: "{{ _sv_stock_items is not none and (_sv_stock_items | length) < 500 }}"
+                _sv_stock_pg: "{{ _sv_stock_pg + 1 }}"
+        - variables:
+            _sap_page: "{{ [page | default(1, true) | int(1), 1] | max }}"
+            _sap_size: "{{ [[per_page | default(50, true) | int(50), 1] | max, 250] | min }}"
+            _sap_complete: "{{ _sv_err == '' and _sv_products_done and _sv_stock_done }}"
+        - variables:
+            _sap_more: "{{ (_sap_page | int) * (_sap_size | int) < (_sap_violations | count) }}"
+            _sap_items: >-
+              {%- set ns = namespace(o=[]) -%}
+              {%- for v in _sap_violations[(_sap_page | int - 1) * (_sap_size | int) : (_sap_page | int) * (_sap_size | int)] -%}
+                {%- set name = _sap_products.get(v.product_id | string, 'Unknown') -%}
+                {%- set loc = _sap_all_locs | selectattr('id', 'eq', v.location_id) | list -%}
+                {%- set ns.o = ns.o + [dict(v, **{'product_name': name, 'location_name': loc[0].name if loc else 'Unknown',
+                                                  'fix': "stock_entry_update entry_id=" ~ v.entry_id ~ " best_before_date=YYYY-MM-DD (or, if it does not perish: update_product_meta item='" ~ name ~ "' best_before_days=-1)"})] -%}
               {%- endfor -%}
-              {{ ns.items }}
+              {{ ns.o }}
         - variables:
             final_response:
-              status: ok
+              status: "{{ 'ok' if _sap_complete else 'partial' }}"
               tool: '{{ tool_name }}'
               version: '{{ tool_version }}'
               mode: stock_audit_perishable
+              complete: '{{ _sap_complete }}'
+              reason: "{{ '' if _sap_complete else (_sv_err or 'the scan stopped at its page limit') }}"
               perishable_location_ids: '{{ _sap_perishable_ids }}'
-              never_expires_product_count: '{{ _sap_never_ids | length }}'
+              perishable_product_count: '{{ _sap_products | length }}'
               violations:
                 count: '{{ _sap_violations | length }}'
-                items: '{{ _sap_violations }}'
+                items: '{{ _sap_items }}'
                 summary: >-
-                  {{ 'No violations — all products in perishable locations have expiry tracking.'
+                  {{ ('No violations: all perishable stock in perishable locations has a date.' if _sap_complete else 'The scan is partial: no conclusion.')
                      if _sap_violations | length == 0 else
-                     (_sap_violations | length | string) ~ ' product(s) marked never-expires (-1) stocked at a perishable location. Use fix command to add expiry tracking.' }}
+                     (_sap_violations | length | string) ~ ' stock entries of perishable products in perishable locations have no date. Use the fix command.' }}
+              page: '{{ _sap_page }}'
+              per_page: '{{ _sap_size }}'
+              has_more: '{{ _sap_more }}'
+              next_page: "{{ (_sap_page | int + 1) if _sap_more else none }}"
         - stop: stock_audit_perishable done
           response_variable: final_response
 
@@ -9986,7 +10220,7 @@ script:
       choose:
       - conditions:
         - condition: template
-          value_template: '{{ mode_norm not in [''catalog_find_product'', ''catalog_search'', ''catalog_add_product'', ''catalog_delete_product'', ''locations_reparent_bulk'', ''locations_delete_safe'', ''stock_list_by_location'', ''locations_hierarchy_rebuild'', ''stock_register_asset'', ''stock_area_summary'', ''stock_area_volatile'', ''stock_area_inventory'', ''chores_by_area'', ''room_brief'', ''managed_snapshot'', ''chores_add'', ''chores_tag'', ''products_tag'', ''catalog_find_by_tag'', ''object_lens'', ''chores_delete'', ''chores_edit'', ''tasks_add'', ''tasks_tag'', ''update_product_meta'', ''provision_bom'', ''product_refs_get'', ''product_ref_add'', ''product_ref_remove'', ''catalog_find_by_barcode'', ''by_anchor'', ''batteries_due'', ''battery_status'', ''battery_overdue'', ''battery_replace'', ''stock_audit_perishable'', ''stock_bbd_audit'', ''shelf_profile_list'', ''shelf_profile_get'', ''shelf_profile_set'', ''shelf_audit'', ''shelf_classify'', ''shelf_apply'', ''bulk_product_meta_update'', ''shelf_profile_seed'', ''bulk_stock_entry_update'', ''product_unit_repair'', ''product_unit_audit'', ''stock_waste_expired'', ''receipt_intake''] }}'
+          value_template: '{{ mode_norm not in [''catalog_find_product'', ''catalog_search'', ''catalog_add_product'', ''catalog_delete_product'', ''locations_reparent_bulk'', ''locations_delete_safe'', ''stock_list_by_location'', ''locations_hierarchy_rebuild'', ''stock_register_asset'', ''stock_area_summary'', ''stock_area_volatile'', ''stock_area_inventory'', ''chores_by_area'', ''room_brief'', ''managed_snapshot'', ''chores_add'', ''chores_tag'', ''products_tag'', ''catalog_find_by_tag'', ''object_lens'', ''chores_delete'', ''chores_edit'', ''tasks_add'', ''tasks_tag'', ''update_product_meta'', ''provision_bom'', ''product_refs_get'', ''product_ref_add'', ''product_ref_remove'', ''catalog_find_by_barcode'', ''by_anchor'', ''batteries_due'', ''battery_status'', ''battery_overdue'', ''battery_replace'', ''stock_list_volatile'', ''stock_audit_perishable'', ''stock_bbd_audit'', ''shelf_profile_list'', ''shelf_profile_get'', ''shelf_profile_set'', ''shelf_audit'', ''shelf_classify'', ''shelf_apply'', ''bulk_product_meta_update'', ''shelf_profile_seed'', ''bulk_stock_entry_update'', ''product_unit_repair'', ''product_unit_audit'', ''stock_waste_expired'', ''receipt_intake''] }}'
           alias: Not 'catalog_find_product'
         sequence:
         - action: script.zen_sutra_grocy
@@ -11350,80 +11584,6 @@ script:
               tool: "{{ tool_name }}"
               version: "{{ tool_version }}"
         - stop: Area Inventory Summary
-          response_variable: final_response
-    - alias: 'stock_area_volatile — volatile items (overdue/due_soon/expiring) filtered to a HA area'
-      choose:
-      - conditions:
-        - condition: template
-          value_template: "{{ mode_norm == 'stock_area_volatile' }}"
-        sequence:
-        - variables:
-            _sav_area_id: "{{ area_id_norm }}"
-            _sav_page: "{{ [page | default(1, true) | int(1), 1] | max }}"
-            _sav_size: "{{ [[per_page | default(100, true) | int(100), 1] | max, 250] | min }}"
-        - action: script.zen_sutra_grocy
-          response_variable: _sav_locs_raw
-          data:
-            action_type: read
-            endpoint: /objects/locations
-            read_all: true
-        - variables:
-            _sav_area_loc_ids: >-
-              {%- set _all = _sav_locs_raw['result']['content'] | default([], true) -%}
-              {{ _all
-                 | selectattr('userfields.homeassistant_area', 'defined')
-                 | selectattr('userfields.homeassistant_area', 'search', '(?i)^' ~ _sav_area_id ~ '$')
-                 | map(attribute='id') | map('int') | list }}
-        - action: script.zen_sutra_grocy
-          response_variable: _sav_vol_raw
-          data:
-            action_type: read
-            endpoint: stock/volatile
-        - variables:
-            _sav_vol_content: >-
-              {{ _sav_vol_raw['result']['content'] | default({}, true) }}
-        - variables:
-            final_response: >-
-              {%- set _ov_all = _sav_vol_content.overdue_products | default([], true) -%}
-              {%- set _ds_all = _sav_vol_content.due_dates | default([], true) -%}
-              {%- set _ex_all = _sav_vol_content.expiring_products | default([], true) -%}
-              {%- set ns = namespace(ov=[], ds=[], ex=[]) -%}
-              {%- for i in _ov_all -%}
-                {%- if i.location_id | default(none, true) | int(0) in _sav_area_loc_ids -%}
-                  {%- set ns.ov = ns.ov + [i] -%}
-                {%- endif -%}
-              {%- endfor -%}
-              {%- for i in _ds_all -%}
-                {%- if i.location_id | default(none, true) | int(0) in _sav_area_loc_ids -%}
-                  {%- set ns.ds = ns.ds + [i] -%}
-                {%- endif -%}
-              {%- endfor -%}
-              {%- for i in _ex_all -%}
-                {%- if i.location_id | default(none, true) | int(0) in _sav_area_loc_ids -%}
-                  {%- set ns.ex = ns.ex + [i] -%}
-                {%- endif -%}
-              {%- endfor -%}
-              {{ {
-                'status': 'success',
-                'mode': 'stock_area_volatile',
-                'area_id': _sav_area_id,
-                'location_ids': _sav_area_loc_ids,
-                'overdue': ns.ov[[(_sav_page | int - 1) * (_sav_size | int) - (0), 0] | max : [(_sav_page | int - 1) * (_sav_size | int) - (0) + (_sav_size | int), 0] | max],
-                'due_soon': ns.ds[[(_sav_page | int - 1) * (_sav_size | int) - (ns.ov | length), 0] | max : [(_sav_page | int - 1) * (_sav_size | int) - (ns.ov | length) + (_sav_size | int), 0] | max],
-                'expiring': ns.ex[[(_sav_page | int - 1) * (_sav_size | int) - ((ns.ov | length) + (ns.ds | length)), 0] | max : [(_sav_page | int - 1) * (_sav_size | int) - ((ns.ov | length) + (ns.ds | length)) + (_sav_size | int), 0] | max],
-                'page': _sav_page | int,
-                'per_page': _sav_size | int,
-                'has_more': (_sav_page | int) * (_sav_size | int) < ((ns.ov | length) + (ns.ds | length) + (ns.ex | length)),
-                'next_page': (_sav_page | int) + 1 if (_sav_page | int) * (_sav_size | int) < ((ns.ov | length) + (ns.ds | length) + (ns.ex | length)) else none,
-                'counts': {
-                  'overdue': ns.ov | length,
-                  'due_soon': ns.ds | length,
-                  'expiring': ns.ex | length
-                },
-                'tool': tool_name,
-                'version': tool_version
-              } }}
-        - stop: Area Volatile Stock
           response_variable: final_response
     - alias: 'chores_by_area — maintenance chores for products stocked in a HA area'
       choose:
@@ -13101,7 +13261,7 @@ script:
                          'shopping_location_id': _bsai_store_res.id if _bsai_store_res.id | int(0) > 0 else none, 'store': _bsai_store_res.name,
                          'best_before_date': _bsai_bbd if _bsai_bbd != '' else none, 'best_before_source': _bsai_bbd_how,
                          'location_id': _bsai_lid if _bsai_lid > 0 else none,
-                         'note': _bsai_note if _bsai_note != '' else none,
+                         'note': ([_bsai_note, 'Date from product default (estimate).' if _bsai_bbd_how.startswith('purchase_date_plus_') else ''] | select | join(' ')) or none,
                          'unit': _bsai_unit if _bsai_unit != '' else none,
                          'line_ref': _bsai.get('line_ref'),
                          'errors': _bsai_errors, 'warnings': _bsai_warnings}] }}
@@ -16444,28 +16604,6 @@ script:
           has_unit_name %}\n  {{ content | selectattr('name','equalto', unit_norm) |
           list }}
 {% elif mode_norm == 'product_groups_find' and has_item_name %}\n  {{ content | selectattr('name','search','(?i)' ~ item_norm) | list }}
-{% elif mode_norm == 'stock_list_volatile' %}
-  {%- set _ov_raw = (content.overdue_products  | default([]))[:limit | int(25)] -%}
-  {%- set _ds_raw = (content.due_dates          | default([]))[:limit | int(25)] -%}
-  {%- set _ex_raw = (content.expiring_products  | default([]))[:limit | int(25)] -%}
-  {%- set ns = namespace(ov=[], ds=[], ex=[]) -%}
-  {%- for i in _ov_raw -%}
-    {%- set ns.ov = ns.ov + [{'name': i.product.name | default('', true) if i.product is defined else i.name | default(''), 'product_id': i.product_id | default(''), 'amount': i.amount | default(''), 'best_before_date': i.best_before_date | default(''), 'location_id': i.product.location_id | default(none, true) if i.product is defined else none}] -%}
-  {%- endfor -%}
-  {%- for i in _ds_raw -%}
-    {%- set ns.ds = ns.ds + [{'name': i.product.name | default('', true) if i.product is defined else i.name | default(''), 'product_id': i.product_id | default(''), 'amount': i.amount | default(''), 'best_before_date': i.best_before_date | default(''), 'location_id': i.product.location_id | default(none, true) if i.product is defined else none}] -%}
-  {%- endfor -%}
-  {%- for i in _ex_raw -%}
-    {%- set ns.ex = ns.ex + [{'name': i.product.name | default('', true) if i.product is defined else i.name | default(''), 'product_id': i.product_id | default(''), 'amount': i.amount | default(''), 'best_before_date': i.best_before_date | default(''), 'location_id': i.product.location_id | default(none, true) if i.product is defined else none}] -%}
-  {%- endfor -%}
-  {{ {
-    'overdue_count':  content.overdue_products  | default([]) | length,
-    'due_soon_count': content.due_dates          | default([]) | length,
-    'expiring_count': content.expiring_products  | default([]) | length,
-    'overdue':  ns.ov,
-    'due_soon': ns.ds,
-    'expiring': ns.ex
-  } }}
 {% elif mode_norm == 'stock_overview' %}
   {{ content[:limit | int(25)] }}
 {% elif mode_norm == 'locations_audit' %}

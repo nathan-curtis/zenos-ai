@@ -1,4 +1,7 @@
-# Zen DojoTools History — v5.8.0
+# Zen DojoTools History — v5.14.2
+
+> **2027.1.0 (5.9.0 to 5.14.2):** with no entities named, `timeline` answers a compact view (`view=events` for every change), reads the component hints marked default, shows where consenting people moved, and skips entities labeled `timeline_ignore`. A light group stands in for its members.
+
 
 > **2027.1.0 (5.8.0):** `timeline` brings the source sensors a derived sensor declares, groups them with it, and gives each reported entity its state at the start of the window.
 

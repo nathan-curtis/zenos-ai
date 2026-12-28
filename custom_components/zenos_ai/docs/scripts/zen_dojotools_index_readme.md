@@ -1,4 +1,7 @@
-# Zen DojoTools Index — 5.8.6
+# Zen DojoTools Index — 5.9.0
+
+> **2027.1.0 (5.9.0):** a result holding a few ZenOS tools says whether each is exposed and set up, and the next step (`result.tools`).
+
 
 > **2027.1.0 (5.8.4 to 5.8.6):** Inspect `output_fields` `+timeline` adds the last 15 minutes of recorded changes. Large sets: Index can answer ids only and pages a full answer at 750 at most. The `index_command` handler now reads `entity_ids` and no longer cuts a set at 50.
 

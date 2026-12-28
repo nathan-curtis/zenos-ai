@@ -164,17 +164,25 @@ ZenOS-AI uses a custom prompt template to build its context. You need to paste t
 
 You can test the template output in **Developer Tools → Templates** before pasting.
 
+4. Add the label `zenos_conversation_agent` to the conversation agent entity (Settings → Devices & services → Entities → the agent → gear → Labels)
+
+Flynn cannot read an agent's instructions, so this label is how you tell him. Until it is there he keeps a **"Flynn: Your AI needs its instructions"** notice up, and clears it within 5 minutes of the label appearing. Put it on exactly one agent, the one set in `input_text.zenos_conversation_agent`; on several, the notice stays.
+
 ---
 
-## Step 4.5 — Expose the Tools, and Nothing Else
+## Step 4.5 — Tools, and Nothing Else
 
-Your conversation agent must be allowed to call the ZenOS tools. If they are not exposed, OOBE may start but it will not be able to write rooms, labels, profiles, alerts, or cabinet-backed setup state.
+Your conversation agent must be allowed to call the ZenOS tools.
+
+On a new install, Flynn exposes the first tools for you, once: the core tools (Index, Inspect, Help, SystemTools, Labels, FileCabinet, Identity, History, Todo, Persona Editor), onboarding (`zen_flynn_oobe`), Room Manager and the Profile Editor. Everything else stays off until you turn it on. An existing install is never changed.
+
+Turn more on by asking your AI, or with `zen_dojotools_systemtools mode=tool_setup`: `value=list` shows the batches, `value=on:home` previews one, and repeating with `confirm_action: true` applies it. Turning tools on needs the `zenos.registry.lifecycle_control` level 2 certification, which you approve.
 
 As of 2026.10.0 the recommendation is to expose **only the tools, and zero entities**. The tools reach your lights, locks, sensors, and helpers on the agent's behalf, through labels. See [What to Expose](entity_exposure.md) for the full reasoning.
 
 First, in Settings → Voice assistants → Expose, turn off "expose new entities by default". No ZenOS package can enforce this, and if it is left on, every new entity becomes visible to your agent ([details](entity_exposure.md#step-0-turn-off-the-global-default)).
 
-Then:
+To check, or to set up by hand, the full set is:
 
 | Expose | Why |
 |---|---|
@@ -219,7 +227,7 @@ Rule of thumb: **expose the tools, label the house.**
 
 ## Step 5 — Point Flynn at Your Conversation Agent
 
-One input_text needs to be set for Flynn to bootstrap correctly. Do this **before** restarting so Flynn sees it on the first boot pass and completes all gates in one shot.
+Flynn needs to know your conversation agent. If you have exactly one besides Home Assistant's built-in one, he picks it himself and you can skip this step. With two or more, set it **before** restarting so Flynn sees it on the first boot pass and completes all gates in one shot.
 
 Preferred after the ZenOS package has loaded:
 
@@ -248,7 +256,7 @@ conversation.claude
 > - `input_boolean.zen_ninja_summarizer_enabled`
 > - `input_boolean.zen_supersummarizer_enabled`
 >
-> Once enabled, ZenOS-AI runs two AI agents in the background on a continuous schedule: the Ninja Summarizer (fires multiple times per hour) and the SuperSummary (minimum 4 times per hour). The entity set in `input_text.zenos_ai_task_entity` — which Flynn auto-configures from your conversation agent — is what drives these background jobs. If your house has more than one `ai_task` entity, Flynn does not choose between them: set `input_text.zenos_ai_task_entity` to the one you want (Settings → Devices & services → Helpers) before you enable the summarizers.
+> Once enabled, ZenOS-AI runs two AI agents in the background on a continuous schedule: the Ninja Summarizer (fires multiple times per hour) and the SuperSummary (minimum 4 times per hour). The entity set in `input_text.zenos_ai_task_entity` — which Flynn auto-configures from your conversation agent — is what drives these background jobs. Flynn only counts `ai_task` entities that can generate data (a decision-only one does not count). With one, he picks it. With several, he picks the one from your conversation agent's own integration, if that integration has exactly one. Otherwise set `input_text.zenos_ai_task_entity` to the one you want (Settings → Devices & services → Helpers).
 >
 > **Do NOT point your AI task entity at a paid inference API** (OpenAI, Anthropic, Google, etc.) unless you have explicitly budgeted for continuous automated inference. The token volume will generate a significant bill.
 >
@@ -276,12 +284,20 @@ If you leave these blank, OOBE will collect them conversationally. Once personas
 
 A full restart is required for packages and templates to load. A configuration reload is not sufficient.
 
-After restart, watch the **Notifications** panel. Within a minute you should see one of:
+**What to expect on a new install.** Setup now runs on its own clock, so give it time:
 
-- **"ZenOS-AI: Ready — let's name your agent"**: system initialized, OOBE pending (this is normal on first install)
-- **"ZenOS-AI: Your agent is waiting for approval"**: setup is done but the agent has not been approved yet; ask it to run `zen_flynn_oobe mode=run` again
-- **"ZenOS-AI: All green — your agent is ready"** (or **"Agent is ready (settling)"** while the Monastery catches up): all gates passed
-- **"ZenOS-AI: Almost there — restart needed"**: Flynn just created the labels; restart once more
+1. After the restart, Flynn waits out warmup, then builds ZenOS's memory (the cabinets). He waits 90 seconds before writing anything.
+2. A few minutes later he turns on the first tools. No entities need exposing by hand.
+3. When he posts **"Ready when you are. Come say hello"**, open Assist and say hello to start onboarding. Before that card, the tools are not there yet.
+
+Don't restart or reload while the step cards are showing unless a card asks you to. It won't break anything, but the clock starts over.
+
+After restart, watch the **Notifications** panel. Within a minute Flynn starts posting notices. A new install shows **"Flynn: Setting up, step 1 of 3"** and updates through step 3, about 10 to 15 minutes in all. Then you should see one of:
+
+- **"Flynn: Ready when you are. Come say hello"**: system initialized, OOBE pending (this is normal on first install)
+- **"Flynn: Just waiting on your OK"**: setup is done but the agent has not been approved yet; ask it to run `zen_flynn_oobe mode=run` again
+- **"Flynn: All green, man"** (or **"Flynn: Good to go, still settling in"** while the Monastery catches up): all gates passed
+- **"Flynn: One restart and we're rolling"**: Flynn just created the labels; restart once more
 - Nothing visible yet — check `sensor.zen_agent_health` and `sensor.zen_cabinet_health` in Developer Tools → States
 
 If you see errors in the HA logs related to missing labels or cabinets, wait for Flynn to finish — it runs automatically and is self-correcting.

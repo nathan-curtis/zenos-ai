@@ -1,5 +1,12 @@
 ###############################################################################
-# FLYNN: UNIFIED ENGINE (v5.8.0)
+# FLYNN: UNIFIED ENGINE (v5.10.0)
+# v5.10.0 (#101244): cabinet setup waits 90 seconds before it touches anything, so a restart that is on its way
+#   (reset_all) lands first and never cuts a cabinet stamp in half. The manual-init notice gives hammer_ok.
+#   Every notice is rewritten in plain words, in Flynn's voice, with what to do and how long; a new install gets
+#   a step card (flynn_setup).
+#   A cabinet holding only the startup ledgers (cert_expiry_notices, zen_trigger_registry) counts as blank.
+# v5.9.0 (#101242): a new install gets its first tools exposed once (zenos_health new_install_tools). Existing
+#   installs are never touched.
 # v5.8.0 (GitHub #137): a cabinet that reads unknown with no contents raises one notice naming it and how to
 #   initialize it by hand. The init step refuses to stamp an unknown or unavailable cabinet (the vault's first
 #   write excepted).
@@ -531,6 +538,48 @@ automation:
         id: resolver_refresh
     conditions: []
     actions:
+      # The agent's instructions can't be read from here, so the operator says so:
+      # the label on the conversation agent clears this reminder (checked every pass).
+      # It belongs on exactly one agent, the one Flynn talks through; on several it
+      # says nothing, so that counts as wrong.
+      - variables:
+          _pr_agent: "{{ states('input_text.zenos_conversation_agent') | trim }}"
+      - if: "{{ _pr_agent.startswith('conversation.') and states[_pr_agent] is not none }}"
+        then:
+          - if: "{{ label_name('zenos_conversation_agent') is none }}"
+            then:
+              - action: homeassistant.create_label
+                continue_on_error: true
+                data:
+                  name: zenos_conversation_agent
+          - if: "{{ label_entities('zenos_conversation_agent') | list == [_pr_agent] }}"
+            then:
+              - action: persistent_notification.dismiss
+                data:
+                  notification_id: flynn_prompt_needed
+            else:
+              - action: persistent_notification.create
+                continue_on_error: true
+                data:
+                  notification_id: flynn_prompt_needed
+                  title: "Flynn: Your AI needs its instructions"
+                  message: |-
+                    {% set _on = label_entities('zenos_conversation_agent') | list %}
+                    {% if _on | count > 1 %}
+                    **The label is on {{ _on | count }} agents:** {{ _on | join(', ') }}. It belongs on `{{ _pr_agent }}` only. Take it off the others.
+
+                    {% elif _on | count == 1 and _on[0] != _pr_agent %}
+                    **The label is on `{{ _on[0] }}`, but I'm set to talk through `{{ _pr_agent }}`.** Move the label, or change **ZenOS: Conversation Agent** in Helpers.
+
+                    {% endif %}
+                    Your AI has its tools, but I can't tell whether it has its instructions. Without them it gets confused, man.
+
+                    **What you do** (about 5 minutes):
+                    1. Open `custom_templates/zenos_ai/conversation_agent_prompt_template.yaml` and copy everything between the marked lines.
+                    2. Settings, then Devices & services, open your AI integration, then `{{ _pr_agent }}`'s settings. Paste it into **Instructions** and save.
+                    3. Settings, then Devices & services, then Entities. Open `{{ _pr_agent }}`, tap the gear and add the label **zenos_conversation_agent**.
+
+                    Already done steps 1 and 2? Just add the label. This note clears within 5 minutes.
       # #101026: certificate expiry warnings, once a day, catching up after an
       # outage because the last run date is remembered, not the clock time.
       - if:
@@ -665,16 +714,23 @@ automation:
                 continue_on_error: true
                 data:
                   notification_id: flynn_cab_unknown
-                  title: "Flynn: Cabinets waiting for manual init"
+                  title: "Flynn: I left something alone, man"
                   message: |-
-                    These cabinets have never reported any contents, so Flynn will not touch them:
+                    Some of ZenOS's storage spaces haven't reported anything, so I'm not laying a finger on them. An empty one and a lost one look the same from here, and I don't gamble with your stuff.
 
                     {{ _unk_cabs }}
 
-                    **If one held data before, do not initialize it. Restore from a backup.**
+                    **Used ZenOS before?** Don't set these up. Restore your Home Assistant backup, or you could lose what was in them.
 
-                    For a new, empty cabinet: Developer Tools → Actions →
-                    `script.zen_admintools_cabinetadmin` → mode: `init`, target_cabinet and cab_type as listed, confirm_action: `true`
+                    **Brand new install?** Restart Home Assistant and give me 10 minutes. If this note is still here, go to Developer Tools, then Actions, switch to YAML mode, and run this once for each one listed (put its name and type in):
+                    ```
+                    action: script.zen_admintools_cabinetadmin
+                    data:
+                      mode: init
+                      target_cabinet: NAME_FROM_THE_LIST
+                      cab_type: TYPE_FROM_THE_LIST
+                      confirm_action: true
+                    ```
             else:
               - action: persistent_notification.dismiss
                 continue_on_error: true
@@ -891,30 +947,31 @@ automation:
                 {{ (now() - as_datetime(_warmup_last_boot)).total_seconds()
                    if _warmup_last_boot not in ['unknown', 'unavailable', ''] else 0 }}
               _warmup_remaining_s: "{{ [(_warmup_minutes * 60) - (_warmup_elapsed_s | int), 0] | max }}"
+              _warmup_first_time: "{{ states('sensor.zenos_system_cabinet') == 'init' }}"
               _warmup_conv_agent_missing: >-
-                {{ states('input_text.zenos_conversation_agent') in ['', 'unknown', 'unavailable'] }}
+                {{ states('input_text.zenos_conversation_agent') in ['', 'unknown', 'unavailable']
+                   and label_entities('zenos_conversation_agent') | list | count != 1
+                   and (label_entities('zenos_conversation_agent') | list | count > 1
+                        or states.conversation | rejectattr('entity_id', 'eq', 'conversation.home_assistant') | list | count != 1) }}
               _warmup_persona_missing: >-
                 {{ states('input_text.zenos_persona_name') in ['', 'unknown', 'unavailable'] }}
           - action: persistent_notification.create
             data:
-              title: "ZenOS-AI: Warming up"
-              message: >
-                Flynn here. HA just restarted — checking gates now.
-                {{ "I'm bringing the monastery online." if _warmup_monastery_on
-                   else "Monastery's intentionally off — skipping that." }}
-                {{ "Summarizer pipeline is running." if _warmup_pipeline_on
-                   else "Summarizer pipeline is intentionally disabled — not starting it." }}
-                ETA to fully ready: ~{{ (_warmup_remaining_s // 60) | int }} min
-                {{ (_warmup_remaining_s % 60) | int }} sec.
-                {% if _warmup_conv_agent_missing or _warmup_persona_missing %}
-                Heads up, once I'm ready I'll still need you for:
-                {{ "no conversation agent pointed yet" if _warmup_conv_agent_missing else "" }}
-                {{ "; " if (_warmup_conv_agent_missing and _warmup_persona_missing) else "" }}
-                {{ "no persona name set yet" if _warmup_persona_missing else "" }}.
-                {% endif %}
-                This notification dismisses automatically when I'm fully ready.
-                Nothing is broken.
               notification_id: flynn_warmup
+              title: "{{ 'Flynn: Setting up, step 1 of 3' if _warmup_first_time else 'Flynn: Warming up' }}"
+              message: |-
+                {% if _warmup_first_time %}
+                Greetings, kiddo. Flynn here. First time on this Grid, so I'm going to build it right. **All told, about 10 to 15 minutes.** I'll check in at every step.
+
+                **What you do:** nothing. Pull up a cushion and breathe. I've got this part.
+                {% else %}
+                Easy. Home Assistant just restarted and I'm walking the Grid, checking on everybody. About {{ ((_warmup_remaining_s // 60) | int) + 1 }} more minutes.
+
+                **What you do:** nothing. This note clears itself when I'm satisfied.
+                {% endif %}
+                {% if _warmup_conv_agent_missing or _warmup_persona_missing %}
+                Later on I'll still need {{ 'a conversation agent' if _warmup_conv_agent_missing else '' }}{{ ' and ' if (_warmup_conv_agent_missing and _warmup_persona_missing) else '' }}{{ 'a name for your AI' if _warmup_persona_missing else '' }}. I'll ask when it's time.
+                {% endif %}
       - variables:
           label_health: "{{ states('sensor.zen_label_health') }}"
           cabinet_health: "{{ states('sensor.zen_cabinet_health') }}"
@@ -958,12 +1015,14 @@ automation:
                         name: "{{ repeat.item }}"
               - action: persistent_notification.create
                 data:
-                  title: "ZenOS-AI: Almost there — restart needed"
-                  message: >
-                    Hey, it's Flynn. I just laid the groundwork — labels are in place.
-                    I need you to restart Home Assistant before I can finish wiring things up.
-                    After the restart, open a conversation with me and we'll pick up right where we left off.
                   notification_id: flynn_labels_created
+                  title: "Flynn: One restart and we're rolling"
+                  message: |-
+                    All right. The first pieces are down (some Home Assistant labels). Now I need **one restart** from you before I go on.
+
+                    **What you do:** Settings, then System, then the power button at the top right, then Restart.
+
+                    After that, leave the rest to me. About 10 minutes, and I'll keep you posted.
               # See flynn_onboarding.jinja's active_notification() for why this
               # mirrors into a cabinet drawer instead of relying on the
               # notification's own (unreadable-via-Jinja) state.
@@ -1023,6 +1082,81 @@ automation:
       - action: script.flynn_assign_labels
         continue_on_error: true
         data: {}
+
+      # A new install gets its first tools once (#101242). Only the fresh install
+      # block notes them as due, so an existing install's exposure is never touched.
+      # An onboarded agent is left alone too. Waits until every tool has loaded.
+      - variables:
+          _nit_cab: "{{ states('sensor.zen_system_cabinet_resolved') }}"
+      - variables:
+          _nit_due: >-
+            {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+            {%- set d = CABS.cabinet_drawer_value(_nit_cab, 'new_install_tools', {}) | from_json({}) -%}
+            {{ (d.get('due', false) if d is mapping else false) | bool }}
+      - if: "{{ _nit_due | bool }}"
+        then:
+          - variables:
+              _nit_onboarded: >-
+                {%- set v = state_attr('sensor.zenos_default_ai_user_cabinet', 'variables') -%}
+                {{ v is mapping and ('_oobe_complete' in v or 'oobe_complete' in v) }}
+              _nit_tools: >-
+                {%- import 'zenos_ai/zenos_health.jinja' as HEALTH -%}
+                {{- HEALTH.new_install_tools() | from_json -}}
+          - if: "{{ _nit_onboarded | bool or _nit_tools | reject('is_state', ['on', 'off']) | list | count == 0 }}"
+            then:
+              - if: "{{ not (_nit_onboarded | bool) }}"
+                then:
+                  - if: "{{ 'zen_exposed' not in labels() }}"
+                    then:
+                      - action: homeassistant.create_label
+                        continue_on_error: true
+                        data:
+                          name: zen_exposed
+                  - action: homeassistant.expose_entity
+                    data:
+                      entity_id: "{{ _nit_tools }}"
+                      assistants: [conversation]
+                  - action: homeassistant.add_label_to_entity
+                    continue_on_error: true
+                    data:
+                      label_id: zen_exposed
+                      entity_id: "{{ _nit_tools }}"
+                  - action: system_log.write
+                    continue_on_error: true
+                    data:
+                      level: warning
+                      logger: flynn
+                      message: "Flynn: new install, exposed the first tools to Assist: {{ _nit_tools | join(', ') }}."
+              - action: script.zen_admintools_cabinet_writer
+                continue_on_error: true
+                data:
+                  mode: set
+                  volume_entity: "{{ _nit_cab }}"
+                  key: new_install_tools
+                  value:
+                    due: false
+                    done: "{{ now().isoformat() }}"
+                    skipped: "{{ _nit_onboarded | bool }}"
+                  caller: flynn
+                  reason: "flynn new install tools handled"
+              - action: persistent_notification.dismiss
+                data:
+                  notification_id: flynn_setup
+              - if: "{{ not (_nit_onboarded | bool) }}"
+                then:
+                  - action: persistent_notification.create
+                    continue_on_error: true
+                    data:
+                      notification_id: flynn_oobe_pending
+                      title: "Flynn: Ready when you are. Come say hello"
+                      message: |-
+                        The Grid's up, clean and quiet, man, and your AI's first tools are on. That's where you come in.
+
+                        {% if states('input_text.zenos_conversation_agent') | trim != (label_entities('zenos_conversation_agent') | list | join(',')) %}
+                        **First**, give your AI its instructions (see my note "Your AI needs its instructions").
+
+                        {% endif %}
+                        **What you do:** open Assist (the chat bubble at the top right of your dashboard) and say hello. We'll name your AI, set up the household and decide together who gets the keys. Takes about 10 minutes, and you'll get a request on your phone to approve.
 
       #####################################################################
       # GATE 2: Cabinets not ok
@@ -1105,16 +1239,16 @@ automation:
               - alias: "Flynn: Notify operator — cabinet check needed"
                 action: persistent_notification.create
                 data:
-                  title: "ZenOS-AI: Cabinet Check Needed"
-                  message: >
-                    Flynn detected a cabinet health issue ({{ cabinet_health }}).
-                    Missing required slots: {{ state_attr('sensor.zen_cabinet_health', 'missing_cabinets') }}.
-                    Before touching anything — make sure you have a current HA backup.
-                    Then open a conversation with me and say "initialize my cabinets" to proceed.
-                    Note: sensor.zenos_system_cabinet (prompt substrate) is managed by
-                    zen_admintools_prompt_loader and zen_admintools_cabinetadmin_factory —
-                    not writeable via FileCabinet or by me. Use those admin tools for syscab repair.
                   notification_id: flynn_cabinets_need_attention
+                  title: "Flynn: Hold up, I need you to look"
+                  message: |-
+                    Some of ZenOS's storage isn't healthy ({{ cabinet_health }}), and I won't go poking at it on my own. Slow down with me.
+                    Missing: {{ state_attr('sensor.zen_cabinet_health', 'missing_cabinets') }}
+
+                    **What you do:**
+                    1. Make sure you have a current Home Assistant backup.
+                    2. Restart Home Assistant and give me 10 minutes.
+                    3. Still here? Ask for help and include this note. Don't erase anything first.
               - action: system_log.write
                 data:
                   level: warning
@@ -1365,6 +1499,10 @@ automation:
             {%- set _probe = health.essence_probe(_g35_ai_cab) | from_json -%}
             {{ (_probe.get('name', '') | trim) if _probe is mapping else '' }}
           _g35_input_name: "{{ states('input_text.zenos_persona_name') | trim }}"
+          _g35_tools_due: >-
+            {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+            {%- set d = CABS.cabinet_drawer_value(states('sensor.zen_system_cabinet_resolved'), 'new_install_tools', {}) | from_json({}) -%}
+            {{ (d.get('due', false) if d is mapping else false) | bool }}
           # Onboarded is not approved (#10648): the badge is what a human granted.
           _g35_badge: >-
             {%- import 'zenos_ai/zen_identity.jinja' as ID -%}
@@ -1387,9 +1525,6 @@ automation:
                   mode: persona_write
                   persona_name: "{{ _g35_input_name }}"
                   target: "{{ _g35_ai_cab }}"
-              - action: persistent_notification.dismiss
-                data:
-                  notification_id: flynn_oobe_pending
               - action: script.zen_sutra_filecabinet
                 continue_on_error: true
                 data:
@@ -1408,13 +1543,19 @@ automation:
             sequence:
               - action: persistent_notification.create
                 data:
-                  title: "ZenOS-AI: Ready — let's name your agent"
-                  message: >
-                    Hey, I'm Flynn. Grid's up, clean, holding steady — but nobody's moved in yet.
-                    Open a conversation with me when you're ready and we'll get it sorted:
-                    name your AI, wire up the household, set who's got the keys. I'll be here
-                    till it's done, then I'll get out of the way.
                   notification_id: flynn_oobe_pending
+                  title: "Flynn: Ready when you are. Come say hello"
+                  message: |-
+                    The Grid's up, clean and quiet, man. Nobody's moved in yet. That's where you come in.
+
+                    {% if states('input_text.zenos_conversation_agent') | trim != (label_entities('zenos_conversation_agent') | list | join(',')) %}
+                    **First**, give your AI its instructions (see my note "Your AI needs its instructions").
+
+                    {% endif %}
+                    **What you do:** open Assist (the chat bubble at the top right of your dashboard) and say hello. We'll name your AI, set up the household and decide together who gets the keys. Takes about 10 minutes, and you'll get a request on your phone to approve.
+                    {% if _g35_tools_due %}
+                    **Hang on a sec:** I'm still turning on the first tools. Give me up to 10 more minutes before you say hello.
+                    {% endif %}
               - action: script.zen_sutra_filecabinet
                 continue_on_error: true
                 data:
@@ -1442,12 +1583,12 @@ automation:
                 then:
                   - action: persistent_notification.create
                     data:
-                      title: "ZenOS-AI: Your agent is waiting for approval"
-                      message: >
-                        Setup's done, but {{ _g35_name if _g35_name not in ['', 'your AI', 'unknown'] else 'your agent' }}
-                        hasn't been approved yet, so its tools stay locked. Ask it to request approval
-                        again (zen_flynn_oobe mode=run); the request comes to your phone.
                       notification_id: flynn_admission_pending
+                      title: "Flynn: Just waiting on your OK"
+                      message: |-
+                        Setup's done, but {{ _g35_name if _g35_name not in ['', 'your AI', 'unknown'] else 'your AI' }} can't use its tools until you say so. Nothing's broken. I just don't hand out keys without you.
+
+                        **What you do:** open Assist and say "request approval again". The request shows up on your phone. Takes a minute.
                   - action: script.zen_sutra_filecabinet
                     continue_on_error: true
                     data:
@@ -1462,11 +1603,14 @@ automation:
                         context: admission
                         title: "ZenOS-AI: Your agent is waiting for approval"
                         next_step: "zen_flynn_oobe mode=run asks the household admin to approve the agent"
-        # Default: named and approved (or still onboarding with a name) → dismiss
+        # Default: named and approved (or still onboarding with a name). The hello
+        # card stays until onboarding is finished (#101244).
         default:
-          - action: persistent_notification.dismiss
-            data:
-              notification_id: flynn_oobe_pending
+          - if: "{{ _g35_complete }}"
+            then:
+              - action: persistent_notification.dismiss
+                data:
+                  notification_id: flynn_oobe_pending
           - action: persistent_notification.dismiss
             data:
               notification_id: flynn_admission_pending
@@ -1507,20 +1651,18 @@ automation:
                     {{ _g4_monk == 'ok' and _g4_agent in ['ok', 'restricted'] }}
               - action: persistent_notification.create
                 data:
-                  title: >-
-                    {{ 'ZenOS-AI: All green — your agent is ready'
-                       if _g4_truly_green else
-                       'ZenOS-AI: Agent is ready (settling)' }}
-                  message: >-
-                    {% if _g4_truly_green %}
-                    Everything's copacetic. All gates green, identity model wired, system is fully operational.
-                    Your household is set, your principal slots are filled, and delegation is live.
-                    Open a conversation and say hi — I'll hand you off to the real talent.
-                    {% else %}
-                    Your agent is up and the gates are clear. The monastery is still settling —
-                    summary pipeline will be live shortly. Open a conversation any time.
-                    {% endif %}
                   notification_id: flynn_system_ready
+                  title: "{{ 'Flynn: All green, man' if _g4_truly_green else 'Flynn: Good to go, still settling in' }}"
+                  message: |-
+                    {% if _g4_truly_green %}
+                    Look at that, kiddo. The Grid's green, your household's set up and your AI is ready. You did good.
+
+                    **What you do:** nothing. Open Assist and say hi whenever you like. I'll be around, keeping an eye on things.
+                    {% else %}
+                    Your AI is ready to talk. The background summaries are still catching up, usually within 15 minutes. Let them breathe.
+
+                    **What you do:** nothing. Say hi whenever you like.
+                    {% endif %}
               - action: script.zen_sutra_filecabinet
                 continue_on_error: true
                 data:
@@ -1775,6 +1917,23 @@ script:
     alias: "Flynn: Initialize Required Cabinets"
     mode: single
     sequence:
+      # Let a restart that is on its way (reset_all wipes, then restarts) land
+      # before anything is written; it ends this run with nothing half done.
+      - if: "{{ states('sensor.zenos_system_cabinet') == 'init' }}"
+        then:
+          - action: persistent_notification.create
+            continue_on_error: true
+            data:
+              notification_id: flynn_setup
+              title: "Flynn: Setting up, step 2 of 3"
+              message: |-
+                Building ZenOS's memory now, the place your household's info lives. **About 5 to 10 minutes left.**
+
+                **What you do:** nothing. Patience, man. You don't rush this kind of thing.
+          - action: persistent_notification.dismiss
+            data:
+              notification_id: flynn_warmup
+      - delay: "00:01:30"
       - variables:
           raw_missing: "{{ state_attr('sensor.zen_cabinet_health', 'missing_cabinets') }}"
           missing_list: >-
@@ -1874,7 +2033,9 @@ script:
                 # else. Residue is never stamped; it raises the manual-init notice.
                 - variables:
                     _non_sys: >-
-                      {%- set sys = ['AI_Cabinet_VolumeInfo', '_label_index', '_context', '_restored_marker', '_hammered'] -%}
+                      {#- The last two are machine ledgers that startup jobs once wrote into a blank system cabinet (#101244). -#}
+                      {%- set sys = ['AI_Cabinet_VolumeInfo', '_label_index', '_context', '_restored_marker', '_hammered',
+                                     'cert_expiry_notices', 'zen_trigger_registry'] -%}
                       {{- ((_cab_vars.keys() | list) if _cab_vars is mapping else []) | reject('in', sys) | list -}}
                     _is_virgin: >-
                       {{- not _has_volumeinfo and (_cab_vars is not mapping
@@ -1918,23 +2079,24 @@ script:
                     - action: persistent_notification.create
                       data:
                         notification_id: "flynn_cab_init_blocked_{{ entity_id | replace('.', '_') }}"
-                        title: "Flynn: Cabinet needs manual init"
-                        message: >-
-                          Cabinet **{{ entity_id }}** (slot: {{ slot }}) has residue data
-                          and cannot be auto-initialized. Human action required.
+                        title: "Flynn: Hold up, I didn't touch this one"
+                        message: |-
+                          One of ZenOS's storage spaces, **{{ entity_id }}**, already has something in it that I don't recognize, so I left it alone. Nothing of yours gets erased on my watch.
 
-                          **Think first: do you need what's in there?**
-                          Check the contents via AdminTools → inspect before you do anything.
+                          **Used ZenOS before?** Stop here and restore your Home Assistant backup, or ask for help and include this note.
 
-                          **Option A — Repair (stamp a fresh header, preserve residue):**
-                          Developer Tools → Actions →
-                          `script.zen_admintools_cabinetadmin` → mode: `repair_volumeinfo`, target_cabinet: `{{ entity_id }}`, cab_type: `{{ cabinet_type }}`, confirm_action: `true`
+                          **Brand new install?** There's nothing to lose. Go to Developer Tools, then Actions, switch to YAML mode, paste this and press Perform action:
+                          ```
+                          action: script.zen_admintools_cabinetadmin
+                          data:
+                            mode: hammer
+                            target_cabinet: {{ entity_id }}
+                            hammer_ok: true
+                            confirm_action: true
+                          ```
+                          I'll pick it up from there within about 10 minutes.
 
-                          **Option B — Hammer (cab is busted, contents not needed):**
-                          Developer Tools → Actions →
-                          `script.zen_admintools_cabinetadmin` → mode: `hammer`, target_cabinet: `{{ entity_id }}`, confirm_action: `true`
-
-                          Flynn will complete mount and wiring automatically after either succeeds.
+                          **Want to keep what's in it instead?** Use `mode: repair_volumeinfo` with `cab_type: {{ cabinet_type }}` and `confirm_action: true`.
                 # A fresh install arms the FileCabinet lock. The system cabinet
                 # is only ever initialized here, on a fresh install (or a smashed
                 # cabset), never on an existing one. Armed reads as audit; the
@@ -1967,6 +2129,27 @@ script:
                             level: warning
                             logger: flynn
                             message: "Flynn: fresh install, FileCabinet lock armed (enforce once ACL v2 is applied)."
+                    # The same moment notes that the first tools are due (#101242).
+                    - action: script.zen_admintools_cabinet_writer
+                      continue_on_error: true
+                      data:
+                        mode: set
+                        volume_entity: "{{ entity_id }}"
+                        key: new_install_tools
+                        value:
+                          due: true
+                          armed: "{{ now().isoformat() }}"
+                        caller: flynn
+                        reason: "flynn fresh install: expose the first tools once"
+                    - action: persistent_notification.create
+                      continue_on_error: true
+                      data:
+                        notification_id: flynn_setup
+                        title: "Flynn: Setting up, step 3 of 3"
+                        message: |-
+                          Memory's built. Now I'm turning on the first tools for your AI. **Usually under 10 minutes.**
+
+                          **What you do:** nothing. Stay close. I'll tell you when it's time to say hello.
 
       # Post-init: mount per-construct history cabinets and wire history mount in parent.
       # Runs for all 4 slots unconditionally — skips already-mounted cabs, handles
@@ -2120,21 +2303,45 @@ script:
           text:
     sequence:
       - variables:
-          agent: "{{ conversation_agent_entity | default('') }}"
+          _agent_given: "{{ conversation_agent_entity | default('') | trim }}"
+          _agent_others: >-
+            {{ states.conversation | map(attribute='entity_id')
+               | reject('eq', 'conversation.home_assistant') | list }}
+      - variables:
+          _agent_tagged: "{{ label_entities('zenos_conversation_agent') | select('match', '^conversation[.]') | list }}"
+          # A setting wins. Else the one tagged agent; tags on several are wrong
+          # and nothing is picked. Else the only agent besides the built-in one.
+          agent: >-
+            {%- if _agent_given not in ['', 'unknown', 'unavailable'] -%}{{ _agent_given }}
+            {%- elif _agent_tagged | count > 0 -%}{{ _agent_tagged | first if _agent_tagged | count == 1 else '' }}
+            {%- else -%}{{ _agent_others | first if _agent_others | count == 1 else '' }}{%- endif -%}
+      - if: "{{ _agent_given in ['', 'unknown', 'unavailable'] and agent != '' }}"
+        then:
+          - action: input_text.set_value
+            target:
+              entity_id: input_text.zenos_conversation_agent
+            data:
+              value: "{{ agent }}"
 
       # VALIDATE CONVERSATION AGENT FIRST
+      # A conversation entity reads 'unknown' until someone has talked to it, so
+      # only a missing or unavailable one is refused.
       - choose:
-          - conditions: "{{ agent == '' or states(agent) in ['unavailable', 'unknown'] or states[agent] is none }}"
+          - conditions: "{{ agent == '' or states[agent] is none or states(agent) == 'unavailable' }}"
             sequence:
               - action: persistent_notification.create
                 data:
-                  title: "ZenOS-AI: One thing needed before I can continue"
-                  message: >
-                    Hey, Flynn here. I need a conversation agent to finish setup.
-                    Go to Settings > Helpers and set 'ZenOS: Conversation Agent' to your agent entity ID.
-                    Fill in the other three ZenOS helpers too (Household Name, Primary User, Persona Name), then restart HA.
-                    After that, open a conversation with me and we'll pick up from here.
                   notification_id: flynn_agent_required
+                  title: "Flynn: Who do I talk through, man?"
+                  message: |-
+                    Before I finish, tell me who I talk through, man: which voice assistant agent is mine.
+
+                    **What you do:** Settings, then Devices & services, then Helpers. Fill in:
+                    - **ZenOS: Conversation Agent** (its ID starts with `conversation.`)
+
+                    That's the only one I need. Your home's name, your name and your AI's name can wait until we talk.
+
+                    Then restart Home Assistant. I'll take it from there, about 10 minutes.
               - action: script.zen_sutra_filecabinet
                 continue_on_error: true
                 data:
@@ -2171,49 +2378,30 @@ script:
               title: flynn_active_notification
               value: {}
 
-      # Resolve reasoning task entity — auto-select if unset
-      # Uses validated agent as fallback; requires explicit config if multiple agents found
-      - variables:
-          _rt_current: "{{ states('input_text.zenos_reasoning_task') | trim }}"
-          _rt_all: "{{ states.conversation | map(attribute='entity_id') | list }}"
-          _rt_auto: "{{ _rt_all | first if _rt_all | count == 1 else '' }}"
-          _rt_resolved: >-
-            {{ _rt_current if _rt_current not in ['','unknown','unavailable']
-               else (_rt_auto if _rt_auto != '' else agent) }}
-
-      - if: "{{ _rt_current in ['','unknown','unavailable'] }}"
-        then:
-          - if: "{{ _rt_resolved == '' }}"
-            then:
-              - action: persistent_notification.create
-                data:
-                  title: "ZenOS-AI: Reasoning Task Required"
-                  message: >
-                    Flynn here. Multiple conversation agents found and none is
-                    configured as the reasoning task. Go to Settings > Helpers
-                    and set 'ZenOS: Reasoning Task' to your preferred
-                    conversation agent entity ID, then restart HA.
-                  notification_id: flynn_reasoning_task_required
-              - stop: "Gate 3: Reasoning task unresolvable — multiple agents"
-                error: true
-            else:
-              - action: input_text.set_value
-                target:
-                  entity_id: input_text.zenos_reasoning_task
-                data:
-                  value: "{{ _rt_resolved }}"
-              - action: persistent_notification.dismiss
-                data:
-                  notification_id: flynn_reasoning_task_required
-
       # Resolve AI task entity — auto-select if unset
+      # Only entities that generate data count (AITaskEntityFeature bit 1): a
+      # decision-only ai_task cannot write summaries. Several: the one from the
+      # conversation agent's own integration, if it has exactly one.
       # 0 found: warn (non-fatal — summarizer will fail gracefully)
       # 1 found: auto-write
       # multiple found: require explicit config, stop
       - variables:
           _at_current: "{{ states('input_text.zenos_ai_task_entity') | trim }}"
-          _at_all: "{{ states.ai_task | map(attribute='entity_id') | list }}"
-          _at_auto: "{{ _at_all | first if _at_all | count == 1 else '' }}"
+          _at_all: >-
+            {%- set ns = namespace(l=[]) -%}
+            {%- for t in states.ai_task -%}
+              {%- if t.attributes.get('supported_features', 0) | int(0) | bitwise_and(1) -%}
+                {%- set ns.l = ns.l + [t.entity_id] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns.l }}
+          _at_auto: >-
+            {%- set entry = config_entry_id(agent) -%}
+            {%- set ns = namespace(same=[]) -%}
+            {%- for e in _at_all -%}
+              {%- if entry and config_entry_id(e) == entry -%}{%- set ns.same = ns.same + [e] -%}{%- endif -%}
+            {%- endfor -%}
+            {{ _at_all | first if _at_all | count == 1 else (ns.same | first if ns.same | count == 1 else '') }}
 
       - if: "{{ _at_current in ['','unknown','unavailable'] }}"
         then:
@@ -2221,25 +2409,23 @@ script:
             then:
               - action: persistent_notification.create
                 data:
-                  title: "ZenOS-AI: AI Task Entity Not Found"
-                  message: >
-                    Flynn here. No ai_task entities found on this system.
-                    The AI summarizer requires one. Install an AI provider
-                    integration (e.g. OpenAI, Google AI) that exposes an
-                    ai_task entity, then restart HA.
                   notification_id: flynn_ai_task_missing
+                  title: "Flynn: I'm missing an AI provider"
+                  message: |-
+                    ZenOS needs something that offers an **AI Task** to write its background summaries, and I don't see one out there yet.
+
+                    **What you do:** Settings, then Devices & services, then Add integration. Add an AI provider that supports AI Task (OpenAI or Google, for example), then restart Home Assistant.
             else:
               - if: "{{ _at_auto == '' }}"
                 then:
                   - action: persistent_notification.create
                     data:
-                      title: "ZenOS-AI: AI Task Entity Required"
-                      message: >
-                        Flynn here. Multiple ai_task entities found and none is
-                        configured. Go to Settings > Helpers and set
-                        'ZenOS: AI Task Entity' to your preferred ai_task
-                        entity ID, then restart HA.
                       notification_id: flynn_ai_task_required
+                      title: "Flynn: Which AI Task, man?"
+                      message: |-
+                        You've got more than one AI Task provider. Your house, your call.
+
+                        **What you do:** Settings, then Devices & services, then Helpers. Put your choice in **ZenOS: AI Task Entity** (its ID starts with `ai_task.`), then restart Home Assistant.
                   - stop: "Gate 3: AI task entity ambiguous — multiple found"
                     error: true
                 else:
@@ -2261,6 +2447,62 @@ script:
           - action: persistent_notification.dismiss
             data:
               notification_id: flynn_ai_task_missing
+
+      # Reasoning task: a data ai_task, the same one as above, never the decision
+      # one. Filled only when empty; a conversation entity there is Flynn's own
+      # older auto-write (#101244), so it is replaced.
+      - variables:
+          _rt_current: "{{ states('input_text.zenos_reasoning_task') | trim }}"
+          _rt_ai_task: "{{ states('input_text.zenos_ai_task_entity') | trim }}"
+      - if: >-
+          {{ (_rt_current in ['', 'unknown', 'unavailable'] or _rt_current.startswith('conversation.'))
+             and _rt_ai_task.startswith('ai_task.') }}
+        then:
+          - action: input_text.set_value
+            target:
+              entity_id: input_text.zenos_reasoning_task
+            data:
+              value: "{{ _rt_ai_task }}"
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: flynn_reasoning_task_required
+
+      # Decision evaluator: pin the only ai_task that can evaluate
+      # (AITaskEntityFeature bit 8). Nothing is touched when the operator has
+      # chosen (the label, or an evaluate_entity_id key, even an empty one).
+      # This picks an evaluator only; decision mode stays as the operator set it.
+      - variables:
+          _de_all: >-
+            {%- set ns = namespace(l=[]) -%}
+            {%- for t in states.ai_task -%}
+              {%- if t.attributes.get('supported_features', 0) | int(0) | bitwise_and(8) -%}
+                {%- set ns.l = ns.l + [t.entity_id] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns.l }}
+          _de_cfg: >-
+            {%- set _hh = states('sensor.zen_default_household_cabinet_resolved') -%}
+            {%- set _vars = (state_attr(_hh, 'variables') or {}) if _hh.startswith('sensor.') else {} -%}
+            {%- set _raw = _vars.get('zen_decision_config', {}) -%}
+            {%- set _v = _raw.get('value', _raw) if _raw is mapping else _raw -%}
+            {%- set _v = (_v | from_json('unreadable')) if _v is string else _v -%}
+            {{ _v if _v is mapping else {'_unreadable': true} }}
+      - if: >-
+          {{ _de_all | count == 1
+             and label_name('zen_decision_evaluator') is none
+             and '_unreadable' not in _de_cfg
+             and 'evaluate_entity_id' not in _de_cfg }}
+        then:
+          - action: script.zen_sutra_filecabinet
+            continue_on_error: true
+            data:
+              mode: upsert
+              write_mode: replace
+              set_timestamp: true
+              volume_entity_id: "{{ states('sensor.zen_default_household_cabinet_resolved') }}"
+              path: zen_decision_config
+              title: zen_decision_config
+              value: "{{ dict(_de_cfg, evaluate_entity_id=_de_all | first) }}"
 
       # Stamp config values into cabinets via FileCabinet
       # BUG FIX (2026-08-01): _household_name is an underscore-prefixed

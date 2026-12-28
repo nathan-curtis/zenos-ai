@@ -94,6 +94,12 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 
 ## Added
 
+### Setup
+
+- **Turn tools on in batches.** `zen_dojotools_systemtools mode=tool_setup` lists, exposes and unexposes ZenOS tools. Exposing needs `zenos.registry.lifecycle_control` level 2. Index says whether a tool is exposed and set up.
+- **Friendlier setup.** Flynn keeps you up to date at every step, with time estimates. His notices say in plain words what is happening and what you need to do, and a new install gets a step card. A new install also starts with only its first tools turned on; more come in batches. See [What to Expose](../getting_started/entity_exposure.md).
+- **A reminder about your AI's instructions.** Flynn asks you to paste the ZenOS prompt into your conversation agent and label it `zenos_conversation_agent`; the label clears the notice. Existing installs see it once too, until the label is added.
+
 ### Spa
 
 - **The spa says when it last sampled.** Status and chemistry show the last chemistry sample and the next expected one, history adds a 24 hour timeline beside salt output, boost, jets and cover, and after a treatment it says whether a sample has landed since. The timeline shows what the spa was doing beside each sample, and after three days at one salt output says whether chlorine is holding, rising or falling. Needs Home Assistant 2026.12. See [SpaMaster](../components/spamaster.md).
@@ -109,6 +115,7 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 ### History
 
 - **A timeline of what changed**, across a selection or for what another tool declares (`subject=`). Inspect and Room Manager can attach it with `+timeline`; both are off unless asked. See [History](../scripts/zen_dojotools_history_readme.md).
+- **A default timeline.** With nothing named, `timeline` gives a compact view: motion as one row per room, a busy entity as one row per burst, and where consenting people moved. `view=events` gives every change. Label an entity `timeline_ignore` to leave it out.
 
 ### Asking what a tool can do
 
@@ -144,6 +151,8 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 ### Inventory (Grocy plugin)
 
 - **Shelf-life profiles** (schema 1.6.0). See [Inventory](../plugins/grocy.md).
+- **Stock dates say where they came from** (verified, recorded, estimated, default or unknown). A waste run throws out an unverified date only when you also list it in `verified_ids`.
+- **Due-soon and expired stock is counted by entry**, with locations. The old lists were likely always empty.
 
 ### Ectoplasm and Infra
 
@@ -196,11 +205,13 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 - **Media Manager asks which player listens.** A listen request that lands on an announce-only player is refused `listen_not_commissioned`; label the player that should play music `listen`. `discover` and `resolve_debug` now share one read of the room. See [Media Manager](../components/media_manager.md#role-diagnostics).
 - **The Universal Media Player spec is 1.3.0, with a build-and-verify guide.** It adds the rules learned commissioning four rooms: configure a `source_list` attribute (not only the command), list only entities that can do the action in `turn_on` and `turn_off`, keep the fallback child reachable, and a ten-step build, a troubleshooting table and the known gaps. An audio-only room defines no power commands. See the [spec](../components/zen_mm_universal_spec.md#build-and-verify-a-ump-step-by-step).
 - **Service Desk answers are stricter.** `ticket_search` `total_count` is the real total or null, not the page size. `triage_set` writes `radar_release_2027_1_0` for `release_train=2027.1`, reports `partial` or `error` when a write is not verified, and refuses a legacy value on a ticket that holds the typed field.
+- **Summary components are off until you turn them on.** A newly added component starts disabled; turn it on with Scribe (`mode=enable`). Components you already have keep their on or off setting. One that has nothing set up answers `not_configured` and no model is called.
 
 ---
 
 ## Fixed
 
+- **A new install no longer stops at "needs manual init".** Startup jobs wrote into the blank system cabinet before Flynn had set it up, and he then left it alone. They now wait, and an install already stuck this way recovers on upgrade. `reset_all` no longer races Flynn either.
 - **A slow or busy summary pipeline is no longer reset.** The watchdog times the model call that is running, not the queue behind it.
 - **The household summary is sent less.** Bookkeeping fields and empty values are left out of what the model reads.
 - **A cabinet that reads `unknown` with no contents is named in a notice** and is never initialized automatically. If it held data before, restore from a backup.
@@ -227,6 +238,7 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 - **Summary run records** no longer take up space in the Kata cabinet.
 - **A sleeping room stays asleep.** The night-to-wake window used to end sleep while a sleep sensor still read on, and motion could cancel the asleep timer with the bed occupied. Now only a sleep sensor reading off ends sleep, and motion goes to the nightlight.
 - **The TV sleep timer no longer aborts** when one of its power-off targets cannot turn off. It logs that one and carries on. Its length is the room's `tv_sleep_minutes`, else the timer's own length, else 20 minutes.
+- **A new install no longer logs errors for integrations it has not set up**, such as Twenty, and the cert index is no longer refused at startup.
 - **A room timer's countdown is right.** Timers in `get +timers` and `home_overview` read `finishes_at`; Home Assistant leaves `remaining` at the full length while a timer runs.
 - **A child room releasing no longer holds a dispatcher slot for 9 seconds.**
 - **A camera `look` with no usable model answer says so** instead of failing, and leaves the last description alone. See [Camera](../scripts/zen_dojotools_camera_readme.md).
@@ -236,6 +248,8 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 
 ## Read this before upgrading
 
+- **Create the labels `timeline_ignore` and `zen_exposed`**, then run one full `cert_audit` so the default timeline hints are saved.
+- **Restart once.** Supervisor calls moved to `shell_command`, which only loads at startup, so a full Home Assistant restart is needed; reloads alone are not enough. That clears the "Deprecated use of the Supervisor API token" warning.
 - **The documentation folder moved** from `zenos_ai/` to `custom_components/zenos_ai/`. Delete the old `/config/zenos_ai`. `packages/` and `custom_templates/` stay where they are. It is not an integration yet, so there is nothing to add in Home Assistant.
 - **Breaking: the spa monitoring sensor keys are renamed.** `monitor_sensor` answers `remaining_hours`, `remaining_days` and `warn_remaining_hours` in place of `hours`, `days` and `warn_hours`, the raw reading is `monitor_remaining_hours`, and the household fact is `iq_monitor_sensor_remaining_hours`. Update any automation of yours that reads the old names.
 - **Close old hot tub chores.** Chores made under a title that carried a reading stay open until you close them.

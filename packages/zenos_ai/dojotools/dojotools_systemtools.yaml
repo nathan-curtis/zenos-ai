@@ -1,7 +1,12 @@
 ###############################################################################
 # ZenOS-AI DojoTools: SystemTools Package
 # 2027.1.0: cabinet cap 196,608 and soft warning 163,840, defined once in zenos_cabinets.jinja (#101170).
-# Version: 5.11.1
+# Version: 5.15.0
+# v5.15.0: Supervisor calls go over its socket, not the deprecated token route.
+# v5.14.0 (#101242): background batch. An install's own tools are in no batch; other_installed lists only loaded ones.
+# v5.13.0 (#101242): the batches are shared with Flynn (zenos_health.jinja); persona_editor is core; setup batch.
+# v5.12.0 (#101242): mode=tool_setup lists, exposes and unexposes ZenOS tools in batches.
+# v5.11.2: the queue_backlog flag says how many summaries run and wait, against the real queue size.
 # v5.11.1 (#101228): pipeline_tuning describes run_timeout_seconds as the watchdog limit it now is.
 # v5.11.0 (#101228): mode=pipeline_tuning lists, previews and sets the summary pipeline settings in the
 #   household zen_ninja_config and zen_scheduler_config drawers. Writes need confirm_action=true and
@@ -271,48 +276,15 @@ shell_command:
   zen_ha_cli_probe: >
     sh -c "which ha 2>/dev/null || echo not_found"
 
-  # SUPERVISOR TOKEN — reads $SUPERVISOR_TOKEN (a real container env var,
-  # confirmed present even though the 'ha' CLI binary itself is not) and
-  # formats it as a ready-to-use Authorization header value. Deliberately
-  # NEVER persisted to any entity/sensor state (which would expose it in
-  # history/logbook) — captured fresh into a script-local variable at
-  # call time only, then discarded. This is what makes calling the
-  # Supervisor REST API (http://supervisor/...) possible from a script —
-  # !env_var in secrets.yaml can't be concatenated with a "Bearer "
-  # prefix (confirmed via docs: the tag must be the entire scalar value),
-  # so building the header this way is the actual working path.
-  zen_supervisor_token: >
-    sh -c "echo -n \"Bearer $SUPERVISOR_TOKEN\""
+  # SUPERVISOR API. One call: path, method (GET or POST) and the body
+  # as base64. It goes over the Supervisor's Unix socket, which needs no token.
+  # An install without $SUPERVISOR_SOCKET falls back to the token over the
+  # network, which Home Assistant stops accepting in 2027.6. stdout is the body,
+  # then a last line "<http status> <socket|token>". Callers pass fixed paths.
+  zen_supervisor_call: >
+    sh -c "if [ -S \"$SUPERVISOR_SOCKET\" ]; then r=socket; set -- --unix-socket $SUPERVISOR_SOCKET http://localhost/{{ path }}; else r=token; set -- -H \"Authorization: Bearer $SUPERVISOR_TOKEN\" http://supervisor/{{ path }}; fi; echo {{ payload | default('{}') | base64_encode }} | base64 -d | curl -s -m 55 -X {{ method }} -H Content-Type:application/json {{ '--data-binary @-' if method == 'POST' else '' }} -w \"\n%{http_code} $r\" \"$@\""
 
 rest_command:
-
-  # SUPERVISOR API — generic authenticated call to
-  # http://supervisor/<path>, e.g. path=core/info (read-only, safe),
-  # path=core/options (POST, sets duplicate_log_file — the fix for T's
-  # journal-mode log-access gap), path=core/rebuild / core/restart
-  # (POST, disruptive — same class as ha_restart, must be config-check-
-  # gated + human-confirmed, never self-confirmed). token is supplied
-  # per-call from shell_command.zen_supervisor_token's output, not stored.
-  # SPLIT get/post (2026-08-08, matches ha_api_get/ha_api_post below) —
-  # method: does not appear to support templating in rest_command
-  # (every working entry in this file hardcodes a literal GET/POST); a
-  # single templated-method entry silently failed to register at all.
-  zen_supervisor_get:
-    url: "http://supervisor/{{ path }}"
-    method: GET
-    headers:
-      authorization: "{{ token }}"
-      content-type: "application/json"
-    timeout: 60
-
-  zen_supervisor_post:
-    url: "http://supervisor/{{ path }}"
-    method: POST
-    headers:
-      authorization: "{{ token }}"
-      content-type: "application/json"
-    payload: "{{ payload | default('{}') }}"
-    timeout: 60
 
   ha_api_get:
     url: "http://127.0.0.1:8123/api/{{ path }}"
@@ -859,7 +831,7 @@ script:
                 summary='Health, reloads, notifications, repairs, home settings',
                 display_name='SystemTools - ZenOS Platform Kernel',
                 tier='dojotools',
-                version='5.6.4',
+                version='5.14.0',
                 dependencies=[
                     {'tool': 'zen_sutra_ha_api', 'required': true,
                      'uses': 'check_config and service calls go through the HA API sutra; without it config check, reload and restart do nothing.'},
@@ -1109,35 +1081,28 @@ script:
           condition: template
           value_template: '{{ tool == ''zen_supervisor_probe'' }}'
         sequence:
-        # READ-ONLY — confirms the SUPERVISOR_TOKEN + Supervisor
-        # REST API auth path actually works, via GET core/info (a harmless
-        # read). Deliberately does NOT touch core/options, core/rebuild, or
-        # core/restart — this mode exists purely to validate the mechanism
-        # before any mutating command gets built on top of it.
-        - action: shell_command.zen_supervisor_token
-          response_variable: sup_token_raw
+        # READ-ONLY: confirms the Supervisor API answers, via GET core/info.
+        - action: shell_command.zen_supervisor_call
+          data:
+            method: GET
+            path: core/info
+          response_variable: sup_probe_raw
+          continue_on_error: true
         - variables:
-            _sup_bearer: "{{ sup_token_raw.stdout | default('') | trim }}"
-        - if: "{{ _sup_bearer == '' or _sup_bearer == 'Bearer' }}"
-          then:
-            - variables:
-                response:
-                  tool: "{{ tool }}"
-                  result: error
-                  message: "SUPERVISOR_TOKEN env var is empty or unset — Supervisor API not reachable this way."
-          else:
-            - action: rest_command.zen_supervisor_get
-              data:
-                path: core/info
-                token: "{{ _sup_bearer }}"
-              response_variable: sup_probe
-              continue_on_error: true
-            - variables:
-                response:
-                  tool: "{{ tool }}"
-                  result: "{{ 'ok' if (sup_probe.status | default(0)) == 200 else 'error' }}"
-                  status: "{{ sup_probe.status | default(none) }}"
-                  content: "{{ sup_probe.content | default(none) }}"
+            sup_probe: >-
+              {%- set out = (sup_probe_raw | default({})).get('stdout', '') -%}
+              {%- set body, tail = out.rsplit('\n', 1) if '\n' in out else ('', out) -%}
+              {%- set body = body | from_json({}) -%}
+              {{ {'status': (tail.split() | first | default(0)) | int(0),
+                  'via': tail.split()[1] if tail.split() | count > 1 else '',
+                  'content': body if body is mapping else {}} }}
+        - variables:
+            response:
+              tool: "{{ tool }}"
+              result: "{{ 'ok' if sup_probe.status == 200 else 'error' }}"
+              status: "{{ sup_probe.status }}"
+              via: "{{ sup_probe.via }}"
+              content: "{{ sup_probe.content }}"
       - conditions:
         - alias: Zen Log Enable
           condition: template
@@ -1169,86 +1134,98 @@ script:
                   message: "ha_config_check is NOT clean — refusing to rebuild core on top of broken config. Fix the config error first (see errors below), then retry."
                   config_check_errors: "{{ log_enable_check.errors | default(none) }}"
           else:
-            - action: shell_command.zen_supervisor_token
-              response_variable: log_enable_token_raw
+            # DISK GUARD — a persistent log can exhaust disk on a large
+            # install with many errors (low but real risk). Refuses under
+            # 10% free, same threshold zen_health_report
+            # flags as LOW DISK. Not a perfect guarantee (a runaway error loop
+            # can still fill disk fast at any starting %), but stops the
+            # obviously-bad case of turning this on when there's already
+            # barely any room.
+            - action: shell_command.zen_supervisor_call
+              data:
+                method: GET
+                path: host/info
+              response_variable: log_enable_disk_check_raw
+              continue_on_error: true
             - variables:
-                _le_bearer: "{{ log_enable_token_raw.stdout | default('') | trim }}"
-            - if: "{{ _le_bearer == '' or _le_bearer == 'Bearer' }}"
+                log_enable_disk_check: >-
+                  {%- set out = (log_enable_disk_check_raw | default({})).get('stdout', '') -%}
+                  {%- set body, tail = out.rsplit('\n', 1) if '\n' in out else ('', out) -%}
+                  {%- set body = body | from_json({}) -%}
+                  {{ {'status': (tail.split() | first | default(0)) | int(0),
+                      'via': tail.split()[1] if tail.split() | count > 1 else '',
+                      'content': body if body is mapping else {}} }}
+            - variables:
+                _le_disk_total: "{{ (log_enable_disk_check.content | default({})).get('data', {}).get('disk_total', none) if (log_enable_disk_check.status | default(0)) == 200 else none }}"
+                _le_disk_free: "{{ (log_enable_disk_check.content | default({})).get('data', {}).get('disk_free', none) if (log_enable_disk_check.status | default(0)) == 200 else none }}"
+                _le_disk_free_pct: >-
+                  {%- if _le_disk_total not in [none, 0] and _le_disk_free is not none -%}
+                    {{ ((_le_disk_free / _le_disk_total) * 100) | round(1) }}
+                  {%- else -%}
+                    {{ none }}
+                  {%- endif -%}
+            - if: "{{ _le_disk_free_pct is not none and _le_disk_free_pct < 10 }}"
               then:
                 - variables:
                     response:
                       tool: "{{ tool }}"
                       result: error
-                      message: "SUPERVISOR_TOKEN env var is empty or unset — cannot reach Supervisor API to enable logging."
+                      message: "LOW DISK ({{ _le_disk_free_pct }}% free) — refusing to enable persistent logging. Free up space first, then retry."
+                      disk_free_gb: "{{ _le_disk_free }}"
+                      disk_total_gb: "{{ _le_disk_total }}"
               else:
-                # DISK GUARD — a persistent log can exhaust disk on a large
-                # install with many errors (low but real risk). Refuses under
-                # 10% free, same threshold zen_health_report
-                # flags as LOW DISK. Not a perfect guarantee (a runaway error loop
-                # can still fill disk fast at any starting %), but stops the
-                # obviously-bad case of turning this on when there's already
-                # barely any room.
-                - action: rest_command.zen_supervisor_get
+                - action: shell_command.zen_supervisor_call
                   data:
-                    path: host/info
-                    token: "{{ _le_bearer }}"
-                  response_variable: log_enable_disk_check
+                    method: POST
+                    path: core/options
+                    payload: '{"duplicate_log_file": true}'
+                  response_variable: log_enable_options_result_raw
                   continue_on_error: true
                 - variables:
-                    _le_disk_total: "{{ (log_enable_disk_check.content | default({})).get('data', {}).get('disk_total', none) if (log_enable_disk_check.status | default(0)) == 200 else none }}"
-                    _le_disk_free: "{{ (log_enable_disk_check.content | default({})).get('data', {}).get('disk_free', none) if (log_enable_disk_check.status | default(0)) == 200 else none }}"
-                    _le_disk_free_pct: >-
-                      {%- if _le_disk_total not in [none, 0] and _le_disk_free is not none -%}
-                        {{ ((_le_disk_free / _le_disk_total) * 100) | round(1) }}
-                      {%- else -%}
-                        {{ none }}
-                      {%- endif -%}
-                - if: "{{ _le_disk_free_pct is not none and _le_disk_free_pct < 10 }}"
+                    log_enable_options_result: >-
+                      {%- set out = (log_enable_options_result_raw | default({})).get('stdout', '') -%}
+                      {%- set body, tail = out.rsplit('\n', 1) if '\n' in out else ('', out) -%}
+                      {%- set body = body | from_json({}) -%}
+                      {{ {'status': (tail.split() | first | default(0)) | int(0),
+                          'via': tail.split()[1] if tail.split() | count > 1 else '',
+                          'content': body if body is mapping else {}} }}
+                - if: "{{ (log_enable_options_result.status | default(0)) != 200 }}"
                   then:
                     - variables:
                         response:
                           tool: "{{ tool }}"
                           result: error
-                          message: "LOW DISK ({{ _le_disk_free_pct }}% free) — refusing to enable persistent logging. Free up space first, then retry."
-                          disk_free_gb: "{{ _le_disk_free }}"
-                          disk_total_gb: "{{ _le_disk_total }}"
+                          message: "core/options call failed — duplicate_log_file was NOT set. Rebuild/restart not attempted."
+                          status: "{{ log_enable_options_result.status | default(none) }}"
+                          content: "{{ log_enable_options_result.content | default(none) }}"
                   else:
-                    - action: rest_command.zen_supervisor_post
+                    - action: shell_command.zen_supervisor_call
                       data:
-                        path: core/options
-                        token: "{{ _le_bearer }}"
-                        payload: '{"duplicate_log_file": true}'
-                      response_variable: log_enable_options_result
+                        method: POST
+                        path: core/rebuild
+                        payload: '{}'
+                      response_variable: log_enable_rebuild_result_raw
                       continue_on_error: true
-                    - if: "{{ (log_enable_options_result.status | default(0)) != 200 }}"
-                      then:
-                        - variables:
-                            response:
-                              tool: "{{ tool }}"
-                              result: error
-                              message: "core/options call failed — duplicate_log_file was NOT set. Rebuild/restart not attempted."
-                              status: "{{ log_enable_options_result.status | default(none) }}"
-                              content: "{{ log_enable_options_result.content | default(none) }}"
-                      else:
-                        - action: rest_command.zen_supervisor_post
-                          data:
-                            path: core/rebuild
-                            token: "{{ _le_bearer }}"
-                            payload: "{}"
-                          response_variable: log_enable_rebuild_result
-                          continue_on_error: true
-                        - variables:
-                            response:
-                              tool: "{{ tool }}"
-                              result: "{{ 'success' if (log_enable_rebuild_result.status | default(0)) == 200 else 'error' }}"
-                              message: >-
-                                {%- if (log_enable_rebuild_result.status | default(0)) == 200 -%}
-                                  duplicate_log_file set to true and core rebuild queued. HA is non-viable until this completes — same as ha_restart/ha_reload_all, POLL for recovery rather than calling other tools immediately. Once back up, home-assistant.log will exist and zen_log_check's journal_mode fallback will stop triggering.
-                                {%- else -%}
-                                  core/options succeeded but core/rebuild call failed — duplicate_log_file IS set, but the rebuild that makes it take effect did not fire. Retry mode=zen_log_enable, or trigger a rebuild manually.
-                                {%- endif -%}
-                              options_status: "{{ log_enable_options_result.status | default(none) }}"
-                              rebuild_status: "{{ log_enable_rebuild_result.status | default(none) }}"
+                    - variables:
+                        log_enable_rebuild_result: >-
+                          {%- set out = (log_enable_rebuild_result_raw | default({})).get('stdout', '') -%}
+                          {%- set body, tail = out.rsplit('\n', 1) if '\n' in out else ('', out) -%}
+                          {%- set body = body | from_json({}) -%}
+                          {{ {'status': (tail.split() | first | default(0)) | int(0),
+                              'via': tail.split()[1] if tail.split() | count > 1 else '',
+                              'content': body if body is mapping else {}} }}
+                    - variables:
+                        response:
+                          tool: "{{ tool }}"
+                          result: "{{ 'success' if (log_enable_rebuild_result.status | default(0)) == 200 else 'error' }}"
+                          message: >-
+                            {%- if (log_enable_rebuild_result.status | default(0)) == 200 -%}
+                              duplicate_log_file set to true and core rebuild queued. HA is non-viable until this completes — same as ha_restart/ha_reload_all, POLL for recovery rather than calling other tools immediately. Once back up, home-assistant.log will exist and zen_log_check's journal_mode fallback will stop triggering.
+                            {%- else -%}
+                              core/options succeeded but core/rebuild call failed — duplicate_log_file IS set, but the rebuild that makes it take effect did not fire. Retry mode=zen_log_enable, or trigger a rebuild manually.
+                            {%- endif -%}
+                          options_status: "{{ log_enable_options_result.status | default(none) }}"
+                          rebuild_status: "{{ log_enable_rebuild_result.status | default(none) }}"
       - conditions:
         - alias: Config Check
           condition: template
@@ -1635,7 +1612,7 @@ script:
                   'ha_update_skip': 'Skip a pending update. Requires confirm=true + entity_id.',
                   'ha_update_clear_skipped': 'Un-skip a skipped update. Requires confirm=true + entity_id.',
                   'zen_log_enable': 'Enables persistent home-assistant.log (HA 2026.1+ ships journal-mode-only by default — no log file until this runs). Requires confirm=true. Also hard-requires a clean ha_config_check first (refuses on nogo) and refuses if disk is under 10% free — no override on either gate. DISRUPTIVE: triggers a real Supervisor core rebuild + restart, same class as ha_restart/ha_reload_all but with no cooldown-based undo. Confirmed live 2026-08-08 (T) — works end-to-end, log file exists and zen_log_check stops returning journal_mode after this runs.',
-                  'zen_supervisor_probe': 'Read-only. Confirms the Supervisor REST API auth path (SUPERVISOR_TOKEN via shell_command, not the ha CLI — that binary is NOT reachable from Core''s container, confirmed via zen_ha_cli_probe) is working, via GET core/info. Use to diagnose zen_log_enable failures before assuming the real command is broken.',
+                  'zen_supervisor_probe': 'Read-only. Confirms the Supervisor API answers, and by which route (via: socket or token); not the ha CLI — that binary is NOT reachable from Core''s container, confirmed via zen_ha_cli_probe) is working, via GET core/info. Use to diagnose zen_log_enable failures before assuming the real command is broken.',
                   'zen_ha_cli_probe': 'Read-only. Checks whether the Supervisor ''ha'' CLI binary is reachable from Core''s container (it is not, on every install checked so far — this is WHY zen_log_enable goes through the Supervisor REST API instead of shell_command).'
                 },
                 'when_in_doubt': 'Run zen_health_report first. If issues found, run ha_config_check then ha_reload_all. If reloads do not fix it, use ha_restart.',
@@ -1799,19 +1776,20 @@ script:
         # incident. continue_on_error — degrades to 'unknown' rather than
         # failing the whole health report if the Supervisor API is
         # unreachable for any reason.
-        - action: shell_command.zen_supervisor_token
+        - action: shell_command.zen_supervisor_call
+          data:
+            method: GET
+            path: core/info
+          response_variable: _hr_sup_info_raw
           continue_on_error: true
-          response_variable: _hr_sup_token_raw
         - variables:
-            _hr_sup_bearer: "{{ (_hr_sup_token_raw.stdout | default('')) | trim if _hr_sup_token_raw is mapping else '' }}"
-        - if: "{{ _hr_sup_bearer not in ['', 'Bearer'] }}"
-          then:
-            - action: rest_command.zen_supervisor_get
-              continue_on_error: true
-              data:
-                path: core/info
-                token: "{{ _hr_sup_bearer }}"
-              response_variable: _hr_sup_info
+            _hr_sup_info: >-
+              {%- set out = (_hr_sup_info_raw | default({})).get('stdout', '') -%}
+              {%- set body, tail = out.rsplit('\n', 1) if '\n' in out else ('', out) -%}
+              {%- set body = body | from_json({}) -%}
+              {{ {'status': (tail.split() | first | default(0)) | int(0),
+                  'via': tail.split()[1] if tail.split() | count > 1 else '',
+                  'content': body if body is mapping else {}} }}
         - variables:
             _persistent_log_enabled: >-
               {%- if _hr_sup_info is defined and _hr_sup_info is mapping and (_hr_sup_info.status | default(0)) == 200 -%}
@@ -1826,14 +1804,20 @@ script:
         # the two read together: "logging is on/off" next to "here's how
         # much room you'd be filling if it's on." Same graceful-degrade
         # pattern — reuses the token already fetched above, one extra call.
-        - if: "{{ _hr_sup_bearer not in ['', 'Bearer'] }}"
-          then:
-            - action: rest_command.zen_supervisor_get
-              continue_on_error: true
-              data:
-                path: host/info
-                token: "{{ _hr_sup_bearer }}"
-              response_variable: _hr_sup_host_info
+        - action: shell_command.zen_supervisor_call
+          data:
+            method: GET
+            path: host/info
+          response_variable: _hr_sup_host_info_raw
+          continue_on_error: true
+        - variables:
+            _hr_sup_host_info: >-
+              {%- set out = (_hr_sup_host_info_raw | default({})).get('stdout', '') -%}
+              {%- set body, tail = out.rsplit('\n', 1) if '\n' in out else ('', out) -%}
+              {%- set body = body | from_json({}) -%}
+              {{ {'status': (tail.split() | first | default(0)) | int(0),
+                  'via': tail.split()[1] if tail.split() | count > 1 else '',
+                  'content': body if body is mapping else {}} }}
         - variables:
             _disk_total_gb: >-
               {%- if _hr_sup_host_info is defined and _hr_sup_host_info is mapping and (_hr_sup_host_info.status | default(0)) == 200 -%}
@@ -2897,7 +2881,8 @@ script:
             _flags: >-
               {%- set _ns = namespace(f=[]) -%}
               {%- if _ninja_attr | int >= 2 -%}
-                {%- set _ns.f = _ns.f + [{'flag': 'queue_backlog', 'severity': 'warn', 'detail': 'Ninja queue at capacity (' ~ _ninja_attr ~ '/2). New invocations are queuing.'}] -%}
+                {%- set _room = (state_attr('script.zen_sutra_ninja_summarizer', 'max') | default(10, true)) | int -%}
+                {%- set _ns.f = _ns.f + [{'flag': 'queue_backlog', 'severity': 'warn', 'detail': 'Ninja runs one summary at a time: 1 running, ' ~ (_ninja_attr | int - 1) ~ ' waiting. It holds ' ~ _room ~ ' in total; past that, new runs are dropped.'}] -%}
               {%- endif -%}
               {{ _ns.f }}
             _known_issues: []
@@ -4085,6 +4070,127 @@ script:
                 entertaining: "{{ is_state('input_boolean.zen_entertaining', 'on') }}"
                 action: "{{ 'set' if value | default('') | trim != '' else 'get' }}"
 
+      # --- tool_setup (#101242): which ZenOS tools are in the agent's tool list, in batches. ---
+      # Exposing goes through Ectoplasm, so its cert check, its admin plane refusal and its
+      # event apply to every tool. zen_exposed records what was exposed this way (HA does not
+      # report exposure to templates).
+      - conditions:
+        - condition: template
+          value_template: "{{ response is not defined and tool == 'tool_setup' }}"
+        sequence:
+        - variables:
+            _ts_batches: >-
+              {%- import 'zenos_ai/zenos_health.jinja' as HEALTH -%}
+              {{- HEALTH.tool_batches() | from_json -}}
+            _ts_value: "{{ value | default('') | string | trim | lower }}"
+        - variables:
+            _ts_verb: "{{ _ts_value.split(':')[0] if ':' in _ts_value else '' }}"
+            _ts_names: "{{ _ts_value.split(':', 1)[1].split(',') | map('trim') | reject('eq', '') | list if ':' in _ts_value else [] }}"
+        - variables:
+            _ts_installed: >-
+              {%- import 'zenos_ai/zenos_health.jinja' as HEALTH -%}
+              {%- set ns = namespace(d={}) -%}
+              {%- for b, names in _ts_batches.items() -%}
+                {%- set ids = HEALTH.tool_entity_ids(names) | from_json -%}
+                {%- set ns.d = dict(ns.d, **{b: ids | select('is_state', ['on', 'off']) | list}) -%}
+              {%- endfor -%}
+              {{ ns.d }}
+        - variables:
+            _ts_unknown: "{{ _ts_names | reject('in', _ts_installed.keys() | list) | list }}"
+        - choose:
+          - conditions: "{{ _ts_value in ['', 'list'] }}"
+            sequence:
+            - variables:
+                response:
+                  tool: tool_setup
+                  result: ok
+                  recorded_exposed: "{{ label_entities('zen_exposed') | select('match', '^script[.]') | list | count }}"
+                  batches: >-
+                    {%- set on = label_entities('zen_exposed') | list -%}
+                    {%- set ns = namespace(d={}) -%}
+                    {%- for b, l in _ts_installed.items() if l | count > 0 -%}
+                      {%- set ns.d = dict(ns.d, **{b: {
+                            'exposed': l | select('in', on) | map('replace', 'script.zen_dojotools_', '') | map('replace', 'script.zen_', '') | list,
+                            'not_exposed': l | reject('in', on) | map('replace', 'script.zen_dojotools_', '') | map('replace', 'script.zen_', '') | list}}) -%}
+                    {%- endfor -%}
+                    {{ ns.d }}
+                  other_installed: >-
+                    {%- set known = _ts_installed.values() | sum(start=[]) -%}
+                    {{ states.script | map(attribute='entity_id') | select('match', '^script[.]zen_dojotools_')
+                       | select('is_state', ['on', 'off']) | reject('in', known)
+                       | map('replace', 'script.zen_dojotools_', '') | sort | list }}
+                  how: >-
+                    value=on:<batch> or off:<batch> (comma list allowed) with confirm_action=true. One tool:
+                    zen_dojotools_ectoplasm mode=entity_expose or entity_unexpose. A tool that needs setup
+                    can be set up after it is exposed.
+                  note: >-
+                    Exposed means recorded with the label zen_exposed. A change made by hand in HA's
+                    Expose screen is not seen here.
+          - conditions: "{{ _ts_verb not in ['on', 'off'] or _ts_names | count == 0 or _ts_unknown | count > 0 }}"
+            sequence:
+            - variables:
+                response:
+                  tool: tool_setup
+                  result: error
+                  message: "guarded: value is list, on:<batch> or off:<batch>. Batches: {{ _ts_installed.keys() | list | join(', ') }}."
+          - conditions: "{{ _ts_verb == 'off' and 'core' in _ts_names }}"
+            sequence:
+            - variables:
+                response:
+                  tool: tool_setup
+                  result: error
+                  message: "guarded: the core batch is not turned off here. Use zen_dojotools_ectoplasm for one core tool."
+          default:
+          - variables:
+              _ts_targets: >-
+                {%- set ns = namespace(l=[]) -%}
+                {%- for b in _ts_names -%}{%- set ns.l = ns.l + _ts_installed.get(b, []) -%}{%- endfor -%}
+                {{ ns.l | unique | list }}
+              _ts_done: []
+              _ts_failed: []
+          - if: "{{ not (confirm | bool(false)) }}"
+            then:
+            - variables:
+                response:
+                  tool: tool_setup
+                  result: ok
+                  status: preview
+                  would: "{{ 'expose' if _ts_verb == 'on' else 'unexpose' }}"
+                  tools: "{{ _ts_targets | map('replace', 'script.zen_dojotools_', '') | map('replace', 'script.zen_', '') | list }}"
+                  message: "Nothing changed. Ask the user, then repeat with confirm_action=true."
+            else:
+            - repeat:
+                for_each: "{{ _ts_targets }}"
+                sequence:
+                - variables:
+                    _ts_out: {}
+                - action: script.zen_dojotools_ectoplasm
+                  continue_on_error: true
+                  response_variable: _ts_out
+                  data:
+                    mode: "{{ 'entity_expose' if _ts_verb == 'on' else 'entity_unexpose' }}"
+                    entity_id: "{{ repeat.item }}"
+                    confirm_action: true
+                    caller_token: "{{ caller_token | default('') }}"
+                - variables:
+                    _ts_r: >-
+                      {%- set o = _ts_out if (_ts_out is defined and _ts_out is mapping) else {} -%}
+                      {{ o.get('result') if o.get('result') is mapping else o }}
+                - variables:
+                    _ts_done: "{{ _ts_done + ([repeat.item | replace('script.zen_dojotools_', '') | replace('script.zen_', '')] if _ts_r.get('status') == 'success' else []) }}"
+                    _ts_failed: >-
+                      {{ _ts_failed + ([] if _ts_r.get('status') == 'success' else
+                         [{'tool': repeat.item | replace('script.zen_dojotools_', '') | replace('script.zen_', ''),
+                           'why': _ts_r.get('message') or _ts_r.get('reason') or 'no answer'}]) }}
+            - variables:
+                response:
+                  tool: tool_setup
+                  result: "{{ 'ok' if _ts_done | count > 0 or _ts_failed | count == 0 else 'error' }}"
+                  action: "{{ 'exposed' if _ts_verb == 'on' else 'unexposed' }}"
+                  tools: "{{ _ts_done }}"
+                  failed: "{{ _ts_failed }}"
+                  message: "The agent's tool list may need a new conversation to change."
+
       default:
       - if: "{{ response is not defined }}"
         then:
@@ -4117,7 +4223,7 @@ script:
     - stop: return
       response_variable: _envelope
     alias: Zen DojoTools SystemTools
-    description: 'Platform health and control. repairs_list and notice_dashboard: what is wrong (start here). zen_health_report: system health. pipeline: summarizers. render_* and prompt_health: inspect the prompt. ha_update_*: HA updates. ha_reload_* and ha_config_check: YAML reload. ha_restart and ha_reload_all need confirm_action=true, never self-confirm. pnotif_*: notifications. home_mode, quiet_hours, work_hours, guest_mode, entertaining: household settings. CALL mode=help FIRST: reload decision guide and gotchas.'
+    description: 'Platform health and control. repairs_list and notice_dashboard: what is wrong (start here). zen_health_report: system health. pipeline: summarizers. render_* and prompt_health: inspect the prompt. ha_update_*: HA updates. ha_reload_* and ha_config_check: YAML reload. ha_restart and ha_reload_all need confirm_action=true, never self-confirm. pnotif_*: notifications. home_mode, quiet_hours, work_hours, guest_mode, entertaining: household settings. CALL tool_setup: list, expose or unexpose ZenOS tools in batches. CALL mode=help FIRST: reload decision guide and gotchas.'
     fields:
       mode:
         selector:
@@ -4162,6 +4268,7 @@ script:
             - zen_supervisor_probe
             - zen_log_enable
             - envelope_check
+            - tool_setup
       tool:
         selector:
           text:
@@ -4235,7 +4342,7 @@ script:
       value:
         selector:
           text:
-        description: 'home settings: quiet_hours, work_hours HH:MM/HH:MM; anchors HH:MM; home_mode name; guest_mode, entertaining on/off; pipeline_tuning a JSON dict or defaults.'
+        description: 'home settings: quiet_hours, work_hours HH:MM/HH:MM; anchors HH:MM; home_mode name; guest_mode, entertaining on/off; pipeline_tuning a JSON dict or defaults; tool_setup list, on:<batch> or off:<batch>.'
       anchor:
         selector:
           text:

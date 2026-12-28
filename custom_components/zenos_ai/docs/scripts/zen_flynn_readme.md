@@ -229,9 +229,9 @@ If `zen_monastery_health` is `critical` **or** `disabled`, **or `flynn_bootstrap
 
 **Bootstrap does the following:**
 
-1. **Validates conversation agent** — if missing or unavailable, stops with notification. Nothing else proceeds without an agent.
-2. **Auto-resolves reasoning task** — reads `input_text.zenos_reasoning_task`. If unset and exactly one conversation entity exists, auto-writes it. Multiple found with none configured → stops with notification.
-3. **Auto-resolves AI task entity** — reads `input_text.zenos_ai_task_entity`. Same auto-resolve logic. Zero found = non-fatal (summarizer degrades gracefully).
+1. **Picks and validates the conversation agent**: with the helper empty, Flynn writes the one agent labelled `zenos_conversation_agent` (on several he picks none); with no label, the only conversation entity besides `conversation.home_assistant`. A missing or unavailable agent stops with a notification (`unknown` only means nobody has talked to it yet, and is fine). Nothing else proceeds without an agent.
+2. **Auto-resolves AI task entity** — reads `input_text.zenos_ai_task_entity`. Only entities that can generate data count. One: picked. Several: the one from the conversation agent's own integration, if it has exactly one. Zero found = non-fatal (summarizer degrades gracefully). When no decision evaluator is chosen yet (no `zen_decision_evaluator` label, no `evaluate_entity_id` key) and exactly one `ai_task` can evaluate, Flynn pins it in `zen_decision_config`. Decision mode itself is not switched on.
+3. **Fills the reasoning task**: with `input_text.zenos_reasoning_task` empty, Flynn writes the same data `ai_task` (never the decision one). A conversation entity left there by an older Flynn is replaced.
 4. **Seeds household name** — write to `_household_name` drawer with `force_action: true`. This is a reserved (underscore-prefixed) FileCabinet key — those require `force_action: true` unconditionally; `force_action: false` doesn't mean "only write if empty," it means the write is rejected outright, every time. (This drawer had never once persisted on any install until this was corrected — `input_text.zenos_household_name` is the single source of truth, so writing it here on every gate cycle is idempotent sync, not an overwrite risk.)
 5. **Seeds AI persona essence** — writes default legacy-schema essence with `identity.name = 'your AI'` as placeholder (non-destructive — skips if drawer already exists). Three-layer cabinets already have a real name stamped at mint; this step is a no-op for them.
 6. **Seeds schema templates** — calls `reset_template` if either template drawer is missing.
@@ -261,14 +261,14 @@ Three cases:
 | Situation | What Flynn Does |
 |---|---|
 | Input helper has a name + cabinet has placeholder | Writes persona name to essence. Dismisses notification. |
-| Input helper is empty + cabinet has placeholder | Creates "ZenOS-AI: Ready — let's name your agent" notification. Directs to conversation or Agent Builder. |
+| Input helper is empty + cabinet has placeholder | Creates "Flynn: Ready when you are. Come say hello" notification. Directs to conversation or Agent Builder. |
 | Cabinet already has a real name OR `_oobe_complete` flag | Dismisses any pending OOBE notification. Nothing to do. |
 
 The fastest path through OOBE: set `input_text.zenos_persona_name` in Settings → Helpers, then restart or let Flynn re-run. Flynn will write the name and clear the gate.
 
 The conversational path: start chatting with your AI agent — Flynn's Agent Builder (mode: oobe) walks through the Q&A setup interactively.
 
-**Onboarded is not approved.** An agent that finished onboarding but doesn't hold `zenos.agent.basic` (its backstage pass) gets one "waiting for approval" notification. It is recorded in `flynn_active_notification`, so a 5-minute pass doesn't raise it again, and it clears once the pass is granted. Flynn never asks for the approval itself: the agent keeps answering as itself, and its gated tools point it at `zen_flynn_oobe mode=run`, which asks you.
+**Onboarded is not approved.** An agent that finished onboarding but doesn't hold `zenos.agent.basic` (its backstage pass) gets one "Flynn: Just waiting on your OK" notification. It is recorded in `flynn_active_notification`, so a 5-minute pass doesn't raise it again, and it clears once the pass is granted. Flynn never asks for the approval itself: the agent keeps answering as itself, and its gated tools point it at `zen_flynn_oobe mode=run`, which asks you.
 
 **One notice per gate.** `flynn_active_notification` is cleared only by the gate whose notice it holds. The labels gate and the content bootstrap used to wipe it every pass, so Gate 3.5 raised its notice again every pass and Gate 4's note lasted one pass.
 
@@ -369,7 +369,7 @@ Options resolve dynamically at render time. The persona select only shows person
 
 ---
 
-### Stuck at Gate 2 — Cabinet Check Needed
+### Stuck at Gate 2: "Flynn: Hold up, I need you to look"
 
 `zen_cabinet_health: error or critical` — one or more cabinets uninitialized or unavailable.
 
@@ -397,11 +397,11 @@ Flynn stopped in `bootstrap_content` because `input_text.zenos_conversation_agen
 
 ---
 
-### Stuck at Gate 3 — "Reasoning Task / AI Task Entity Required"
+### Stuck at Gate 3: "Flynn: Which AI Task, man?"
 
-Multiple conversation or ai_task entities found and neither helper is configured.
+Several data `ai_task` entities that Flynn cannot choose between, and the helper is not set.
 
-**Fix:** Settings → Helpers → set `zenos_reasoning_task` or `zenos_ai_task_entity` to the correct entity ID explicitly.
+**Fix:** Settings → Helpers → set `zenos_ai_task_entity` to the correct entity ID explicitly.
 
 ---
 

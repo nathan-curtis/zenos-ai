@@ -2,7 +2,7 @@
 
 > **2027.1.0:** `batteries_due`, `battery_overdue`, `product_unit_audit` and `stock_area_volatile` are paged (100 by default, 250 at most), and `catalog_find_by_tag` always answers a page and takes `name_contains`. `products_merge` refuses a source that still holds stock. Intake skips stock already at the intake location. Chores derive "due" from the next estimated run again. Plant's managed machines claim chores by explicit link: run `userfields_deploy` once for the chore `ha_labels` field.
 
-**Version:** 5.19.2  
+**Version:** 5.30.2  
 
 > **2027.1.0 (5.19.0 to 5.19.1):** shelf-life profiles. A product points at one named rule for how long its kind keeps, and the effective best-before values are written into the product's own defaults, so every purchase path gets them. Eight profiles ship and the tool sets them (and the schema) up itself. New modes `shelf_profile_list`, `shelf_profile_get`, `shelf_profile_set`, `shelf_profile_seed`, `shelf_audit`, `shelf_classify`, `shelf_apply`, `bulk_product_meta_update` and `bulk_stock_entry_update`. See [Shelf-life profiles](../../../../packages/zenos_ai/plugins/grocy/dojotools_inventory_readme.md#shelf-life-profiles-5190).
 >
@@ -32,6 +32,8 @@
 > - New reads: `userobjects_list` pages by entity (it used to drop rows past 200), `userentities_list` takes `userentity_name`, `locations_find` takes `location_id`, and `stock_log_list` reads one product's stock log. Library, Finance COGS, Plant, Room Manager and AutoVac read Grocy through these instead of the Grocy Sutra.
 
 ## Overview
+
+**5.30.0 to 5.30.2:** stock entries are labelled `verified`, `recorded`, `estimated`, `default_derived` or `unknown`. `stock_waste_expired` wastes anything but `recorded` or `verified` only when its id is also in `verified_ids`. `stock_list_volatile` and `stock_area_volatile` scan stock entries, page, and treat 5 days as due soon; buckets carry `entries[]` and `review_required`. `stock_audit_perishable` lists undated perishable stock in perishable locations.
 
 Inventory 5.14.4 aligns the help, tool manifest, and response version. If the MCP description still shows an older version after a script reload, refresh the connector schema.
 

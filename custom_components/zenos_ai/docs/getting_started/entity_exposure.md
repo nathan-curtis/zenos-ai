@@ -123,9 +123,13 @@ If an entity is neither labeled nor exposed, your AI cannot see it. That is the 
 
 In Settings → Voice assistants → Expose, turn off "expose new entities by default". This is a Home Assistant setting that no ZenOS package can enforce. If it is left on, every new entity and helper you create becomes visible to your agent, whatever you curate afterward.
 
-### Step 1: Expose the tools, unexpose everything else
+### Step 1: Expose the tools you use, unexpose everything else
 
-In the Expose list:
+On a new install, Flynn exposes the first tools for you, once: the core tools (Index, Inspect, Help, SystemTools, Labels, FileCabinet, Identity, History, Todo, Persona Editor), onboarding (`zen_flynn_oobe`), Room Manager and the Profile Editor. Everything else stays off until you turn it on. An existing install is never changed.
+
+Turn more on by asking your AI, or with `zen_dojotools_systemtools mode=tool_setup`: `value=list` shows the batches, `value=on:home` previews one, and repeating with `confirm_action: true` applies it. Turning tools on needs the `zenos.registry.lifecycle_control` level 2 certification, which you approve.
+
+On an existing install, or to adjust by hand, in the Expose list:
 
 * Expose `script.zen_dojotools_*`, apart from the two internal ones above and any domain tools you do not use.
 * Expose `script.zen_flynn_oobe`, so your agent can run onboarding. It is not a `zen_dojotools_*` script.
