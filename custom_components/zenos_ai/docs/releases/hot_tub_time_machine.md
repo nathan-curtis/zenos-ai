@@ -129,13 +129,13 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 ### Activities and planning
 
 - **The spa says when it last sampled.** Status and chemistry show the last chemistry sample and the next expected one, history adds a 24 hour timeline beside salt output, boost, jets and cover, and after a treatment it says whether a sample has landed since. The timeline shows what the spa was doing beside each sample, and after three days at one salt output says whether chlorine is holding, rising or falling. Needs Home Assistant 2026.12. See [SpaMaster](../components/spamaster.md).
-- **Cooking probes and sessions.** Read a probe, set its target, follow a cook against a recipe's stages, and get spoken alerts with satellite timers. A session can carry a serve time and timed dishes, and keeps history only if you ask. Combustion probes are proven; MEATER is untested on real hardware. Alerts need Home Assistant 2026.12. Each dish is timed back from the serve time on its own steps; dishes are not fitted around an oven or burners. A session's temperature history can still be read after the probe disconnects, and can include an appliance you name; sessions started on an earlier build list the probe under `no_sensor`. Not tried live with a real probe.
+- **Cooking probes and sessions.** Read a probe, set its target, follow a cook against a recipe's stages, and get spoken alerts with satellite timers. A session can carry a serve time and timed dishes, and keeps history only if you ask. Combustion probes are proven; MEATER is untested on real hardware. Alerts need Home Assistant 2026.12. Each dish is timed back from the serve time on its own steps; dishes are not fitted around an oven or burners. A session's temperature history can still be read after the probe disconnects, and can include an appliance you name; sessions started on an earlier build list the probe under `no_sensor`. Per-dish timing and history after a probe disconnects have not been tried live with a real probe.
 - **Timers:** dismiss a ringing satellite timer, copy or move one between lists, and set a preferred household list.
 - **A bedroom can wake you with its own light.** The room is armed by an alarm on a device in it; a phone alarm counts only if a wake light setting is turned on. No live wake has run yet. See [Room Manager](../components/room_manager.md).
 
 ### Service Desk (Radar)
 
-- **A work model.** Typed ticket fields, a validator (`work_check`), a single writer for the lifecycle (`work_move`) and an audit (`work_audit`), with the fields deployed by `radar_setup action=schema`. Bulk tagging, paged article reads, honest search totals, one canonical release tag and custom field management come with it. The new certs `zenos.service.work_review`, `work_accept` and `work_approve` are declared and in no bundle. See [Service Desk](../plugins/zammad.md).
+- **A work model.** Typed ticket fields, a validator (`work_check`), a single writer for the lifecycle (`work_move`) and an audit (`work_audit`), with the fields deployed by `radar_setup action=schema`. Bulk tagging, paged article reads, honest search totals, one canonical release tag and custom field management come with it. The new certs `zenos.service.work_review`, `work_accept` and `work_approve` are declared and in no bundle. Missing sign-off does not block a close: missing acceptance, evidence, resolution, reason or implementer, and the same agent implementing and accepting, are recorded as notes. See [Service Desk](../plugins/zammad.md).
 
 ### Communications and media
 
@@ -167,7 +167,10 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 
 ### Security and privacy
 
-- **CabinetAdmin has no certificate or approval gates.** It is the repair tool; do not expose it to an agent. Its own flags (`hammer_ok`, `confirm`, `confirm_action`) stay. `mode: reset` with no `target_cabinet` wipes every Ring-0 cabinet.
+- **CabinetAdmin has no certificate or approval gates.** It is the repair tool; do not expose it to an agent. Its own flags (`hammer_ok`, `confirm`, `confirm_action`) stay.
+
+  > ⚠️ **Destructive:** `mode: reset` with no `target_cabinet` wipes **every Ring-0 cabinet**. Take a backup first, and name the target unless you mean all of them.
+
 - **Guest mode keeps household notices out of replies and the prompt.** Critical alerts still show. Calendar, mail, contacts and tasks are not hidden yet, so this is not full guest privacy.
 - **Where a person is takes consent.** A pathfind from or to a person needs them at home and sharing their location. A person with a presence sensor is placed by it; anyone else by positioning that has reported in the last 2 minutes. See [Room Manager](../components/room_manager.md).
 - **Disarm has its own cert.** `zenos.actuation.security_control` no longer disarms. See [Security Manager](../components/security_manager.md).
@@ -250,7 +253,6 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 
 ### Service Desk
 
-- **Service Desk never refuses a close.** Missing acceptance or evidence is noted.
 - **Service Desk tickets with very long note threads open again.**
 - **An outdated legacy tag can be removed** from a Service Desk ticket when it disagrees with the typed field.
 
