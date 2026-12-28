@@ -147,7 +147,7 @@ That wording matters for first-time users. A camera is not "watching you" in the
 
 Opt-in activation of available KFC components. The AI presents only the components that make sense given your integrations.
 
-For each option you pick, the AI offers two things: the tool batch, and the standing summary. Both stay off unless you say yes. If you enable any summary it then asks you to turn on **Zen Summarizers (Master)**, **Zen Ninja Summarizer** and **Zen SuperSummarizer** in Helpers; only you can. See [Your First Components](first_run.md#your-first-components).
+For each option you pick, the AI offers two things: the tool batch, and the standing summary. Both stay off unless you say yes. If you enable any summary it then asks you to turn on, yourself ([on purpose](first_run.md#the-three-switches-are-yours)), **Zen Summarizers (Master)**, **Zen Ninja Summarizer** and **Zen SuperSummarizer** in Helpers; only you can. See [Your First Components](first_run.md#your-first-components).
 
 Options offered (if applicable):
 

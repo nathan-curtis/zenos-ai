@@ -61,11 +61,27 @@ This is the whole of a new install, and what you do at each point.
 | "Who do I talk through", "I'm missing an AI provider" or "Which AI Task" | He cannot choose for you | Do what the note says. You see these only when there is something to choose or add |
 | "Your AI needs its instructions" | Your agent has no ZenOS prompt yet | Paste the prompt template into the agent and label it `zenos_conversation_agent` |
 | "Ready when you are. Come say hello" | The first tools are on | Open Assist and say hello |
-| A request on your phone | Your agent is asking for its pass | Approve it |
+| A request on your phone | Your agent is asking for its pass | Approve it. No push? See [If no push can reach you](install.md#if-no-push-can-reach-you) |
 | The conversation | Household, rooms, people, your AI's name, labels, then components | Answer, skip what you like |
 | Component offers, and more phone requests | For each thing you pick, your AI offers its tools and its summary | Say yes to what you want. Everything you decline stays off |
-| "Turn on three switches" | Summaries need them, and your AI cannot touch them | In Settings, then Devices & services, then Helpers: **Zen Summarizers (Master)**, **Zen Ninja Summarizer**, **Zen SuperSummarizer** |
+| "Turn on three switches" | On purpose, [only you can](#the-three-switches-are-yours) | In Settings, then Devices & services, then Helpers: **Zen Summarizers (Master)**, **Zen Ninja Summarizer**, **Zen SuperSummarizer** |
 | "All green, man" | Close out asks for the read access your summaries need | Approve, then start a fresh conversation as your AI |
+
+---
+
+### The three switches are yours
+
+**This step is manual on purpose. Your AI will never be able to turn these on.** Summaries make model calls around the clock. On a paid API that is real money, so the decision to start spending it is yours.
+
+They are in **Settings → Devices & services → Helpers**:
+
+| Helper | Entity |
+|---|---|
+| Zen Summarizers (Master) | `input_boolean.zen_summarizers_enabled` |
+| Zen Ninja Summarizer | `input_boolean.zen_ninja_summarizer_enabled` |
+| Zen SuperSummarizer | `input_boolean.zen_supersummarizer_enabled` |
+
+Your AI can tell you exactly where they are; ask it. Before you flip them, check which model `input_text.zenos_ai_task_entity` points at, and see [the cost warning](install.md#step-5--point-flynn-at-your-conversation-agent).
 
 ---
 

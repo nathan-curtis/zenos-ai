@@ -148,7 +148,9 @@ No phone, no Companion App, or `notify.admin_devices` won't resolve? Then the ap
 3. Check `zen_flynn_oobe` `mode: status` shows `badge_held: true`.
 4. **Switch it off** right away: same action, `action_type: disable`.
 
-While it is on, every live approval answers yes by itself, door locks and the alarm included. It's for getting unstuck, not for running on. The full story is in the [Security & Certification manual, Section 4](security_certification_manual.md#4-granting-a-certification--and-the-mobile-requirement).
+While it is on, every live approval answers yes by itself, door locks and the alarm included. It's for getting unstuck, not for running on.
+
+> **Do not run a real agent this way.** With the bypass on, your AI can grant itself any certification it asks for, and the minute it works that out, nothing you gated is gated. Turn it off as soon as the grant you needed has gone through. If you can never receive a push, run it only as a test system, and fix the push before your AI controls anything you care about. The full story is in the [Security & Certification manual, Section 4](security_certification_manual.md#4-granting-a-certification--and-the-mobile-requirement).
 
 > **Companion App already installed from an earlier HA setup?** Skip straight to step 3 to confirm the notify service name.
 
@@ -249,6 +251,7 @@ conversation.claude
 > **Note:** Flynn confirms the entity exists and is reachable but does not perform a live inference test at boot. If your model is misconfigured or offline it will pass this gate — the failure surfaces at runtime when the summarizer first calls it.
 
 > **⚠️ WARNING — Background Summarization Costs:**
+> **The summarizer switches are manual on purpose, and your AI cannot turn them on.** Continuous summaries can cost real money.
 > ZenOS-AI ships with the background summarizers **disabled by default** (`input_boolean.zen_summarizers_enabled` = `off`). This is intentional — you should configure your AI task entity and verify your setup before enabling them.
 >
 > When you are ready to enable background summarization, turn on the master switch and the individual switches in **Settings → Helpers**:
