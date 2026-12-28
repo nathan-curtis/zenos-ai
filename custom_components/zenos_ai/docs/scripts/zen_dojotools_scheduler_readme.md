@@ -1,4 +1,4 @@
-# Zen DojoTools Scheduler — v5.9.7
+# Zen DojoTools Scheduler — v5.11.0
 
 > **2027.1.0:** (5.9.4) [Housekeeping](#housekeeping) also deletes camera snapshots older than 7 days at midnight.
 
@@ -197,7 +197,7 @@ The deferred script reload and `reload_all` also rebuild the cert catalog cache 
 
 ## Stuck-Run Guard
 
-If a model backend stops answering mid-call, the summarizer script waits forever and the line behind it sticks. Each summarizer records when its model call starts and ends (`zen_ninja_call`, `zen_super_call` in the scratchpad). A call still running at twice `run_timeout_seconds` (household `zen_ninja_config`, default 120, 60 to 1800, so 240 seconds by default; set it with [`pipeline_tuning`](../components/systemtools.md#pipeline_tuning)) is hung: the script is turned off, which also drops its waiting runs. A slow run or a long queue is left alone. The launcher enforces this on the runs it starts; the scheduler's next tick catches the rest. The queue-depth gate sheds frequent ticks when the queue backs up; the daily anchors always dispatch, since they fire once with no retry.
+If a model backend stops answering mid-call, the summarizer script waits forever and the line behind it sticks. Each summarizer records when its model call starts and ends (`zen_ninja_call`, `zen_super_call` in the scratchpad). A call still running at twice `run_timeout_seconds` (household `zen_ninja_config`, default 120, 60 to 1800, so 240 seconds by default; set it with [`pipeline_tuning`](../components/systemtools.md#pipeline_tuning)) is hung: the script is turned off, which also drops its waiting runs. A slow run or a long queue is left alone. SuperSummary can have its own limit, `super_run_timeout_seconds` (60 to 3600). The launcher enforces this on the runs it starts; the scheduler's next tick catches the rest. The queue-depth gate sheds frequent ticks when the queue backs up; the daily anchors always dispatch, since they fire once with no retry.
 
 ---
 

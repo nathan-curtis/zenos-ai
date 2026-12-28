@@ -94,6 +94,10 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 
 ## Added
 
+### Summaries
+
+- **A separate time limit for SuperSummary.** SystemTools `mode: pipeline_tuning` takes `super_run_timeout_seconds` (60 to 3600) for the whole-home rollup, which reads far more than a single summary. Left unset it follows `run_timeout_seconds`, and that defaults to 120.
+
 ### Setup
 
 - **Turn tools on in batches.** `zen_dojotools_systemtools mode=tool_setup` lists, exposes and unexposes ZenOS tools. Exposing needs `zenos.registry.lifecycle_control` level 2. Index says whether a tool is exposed and set up.
@@ -123,7 +127,7 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 
 ### Summary settings
 
-- **The summary pipeline can be tuned by name.** `zen_dojotools_systemtools tool=pipeline_tuning` lists eight settings, previews a change and applies it with `confirm_action=true`. It includes `run_timeout_seconds`, whose double is how long one model call may run before it is treated as hung (default 120, so 240 seconds; 60 to 1800). See [SystemTools](../components/systemtools.md#pipeline_tuning).
+- **The summary pipeline can be tuned by name.** `zen_dojotools_systemtools tool=pipeline_tuning` lists nine settings, previews a change and applies it with `confirm_action=true`. It includes `run_timeout_seconds`, whose double is how long one model call may run before it is treated as hung (default 120, so 240 seconds; 60 to 1800). See [SystemTools](../components/systemtools.md#pipeline_tuning).
 
 ### Wake lights
 

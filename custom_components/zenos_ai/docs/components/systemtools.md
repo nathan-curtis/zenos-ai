@@ -1,6 +1,6 @@
 # ZenOS-AI SystemTools
 
-**Version:** 5.15.0 (see the [SystemTools readme](../scripts/zen_dojotools_systemtools_readme.md) for the version history)
+**Version:** 5.16.0 (see the [SystemTools readme](../scripts/zen_dojotools_systemtools_readme.md) for the version history)
 
 > **2026.12.0 (5.6.2 to 5.9.0):** `ha_log_viewer` answers what it found: `match_state` (`matched`, `no_matches`, `source_error`, `ok`), `returned_count`, `match_count` (null when the output was cut or hit the 200k cap, which also sets `truncated`), `match_range`, and for `search` a `coverage` block with the oldest and newest timestamped lines of the current log file and a note that rotated logs aren't searched, so no matches isn't proof. A grep error is `status: error`. A log line with no timezone offset is read. `zen_health_report` carries `log_findings`: advisory findings for known recurring log noise (cabinet attributes over the recorder limit, an unconfigured Grocy or Twenty plugin polling a placeholder, oversize service-call events), each with a count, first and last time, a plain explanation and the fix text, from one bounded scan. It never changes the verdict and is absent from the limited pre-onboarding report. An unknown-icon repair is cosmetic, not a missing dependency. The event emitter reserves the kind `room_state_changed`, which only the room-state blueprint may fire. `ha_log_viewer` `mode=search` honors `lines=N` and sends the first N matching lines in file order; `match_count` counts the whole buffer, `returned_count` and `line_count` count the rows sent, and `truncated` is true when more matched than were sent.
 
@@ -122,6 +122,7 @@ zen_dojotools_systemtools:
 | Setting | Default | Range | What it does |
 |---|---|---|---|
 | `run_timeout_seconds` | 120 | 60 to 1800 | One model call still running at twice this is treated as hung and reset |
+| `super_run_timeout_seconds` | follows `run_timeout_seconds` | 60 to 3600 | The same limit for SuperSummary alone (5.16.0) |
 | `burnout_seconds` | 300 | 0 to 3600 | Gap before the same component summarizes again |
 | `super_burnout_seconds` | 300 | 0 to 3600 | Gap between rollup summaries |
 | `max_context_tokens` | 28000 | 4000 to 200000 | Context budget of one summary |
