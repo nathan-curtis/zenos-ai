@@ -6,7 +6,7 @@ ZenOS-AI blends structure, personality, and unapologetic over-engineering into a
 
 Welcome to the **Home Monastery**.
 
-**Current Stable: 2026.12.0 'Home Alone'** (`feat/2026.12.0`; see [release notes](zenos_ai/docs/releases/home_alone.md)) | Previous: 2026.11.2 'This Is Spinal Tap' (patch on 2026.11.0, `feat/2026.11.2`) | Legacy line: 2026.9.1 'Steel Magnolia' (patch on 2026.9.0) and 2026.8.1 (patch on 2026.8.0 'Chef'). See [release notes](zenos_ai/docs/releases/spinal_tap.md).
+**Current Stable: 2026.12.0 'Home Alone'** (`feat/2026.12.0`; see [release notes](custom_components/zenos_ai/docs/releases/home_alone.md)) | Previous: 2026.11.2 'This Is Spinal Tap' (patch on 2026.11.0, `feat/2026.11.2`) | Legacy line: 2026.9.1 'Steel Magnolia' (patch on 2026.9.0) and 2026.8.1 (patch on 2026.8.0 'Chef'). See [release notes](custom_components/zenos_ai/docs/releases/spinal_tap.md).
 
 > **ZenOS Spook advisory (Home Assistant 2026.11):** update Spook to **[5.12.0](https://github.com/frenck/spook/releases/tag/v5.12.0)**, tested with ZenOS on Home Assistant 2026.11. Skip 5.6.0 to 5.11.1: 5.6.0 to 5.10.0 fail to load on 2026.11 (`cannot import name 'CONF_STOP_ACTIONS'`), and 5.11.0 and 5.11.1 freeze a ZenOS install for 30 to 40 seconds at a time ([frenck/spook#2005](https://github.com/frenck/spook/issues/2005)). If you parked on 5.5.1, update now: the Ectoplasm actions that need Spook 5.7.0 or later (repair and ghost lists, categories, entity icons and aliases, and helper create and delete) work again. In HACS open **Spook**, update to **5.12.0**, and restart Home Assistant. **2026.12.0 'Home Alone' (beta)** runs with every Spook feature on 5.12.0, including temporary overrides, vacuum sync and Autovac schedule editing.
 
@@ -20,12 +20,12 @@ Welcome to the **Home Monastery**.
 
 | | |
 |---|---|
-| New install | **[Install Guide](zenos_ai/docs/getting_started/install.md)** |
-| First boot | **[First Run & OOBE](zenos_ai/docs/getting_started/first_run.md)** |
-| First component | **[AutoVac Quick Start](zenos_ai/docs/getting_started/autovac_quick_start.md)**: touches every part of the system in one visible loop |
-| Adding a component | **[Understanding KF6](zenos_ai/docs/kung_fu/understanding_kf6.md)** · **[Building a KFC](zenos_ai/docs/kung_fu/building_a_kfc.md)** |
-| How it's built, and why | **[The Book of Friday, Volume 2](zenos_ai/docs/architecture/00_preface.md)** |
-| Full documentation | **[Documentation Hub](zenos_ai/docs/readme.md)** |
+| New install | **[Install Guide](custom_components/zenos_ai/docs/getting_started/install.md)** |
+| First boot | **[First Run & OOBE](custom_components/zenos_ai/docs/getting_started/first_run.md)** |
+| First component | **[AutoVac Quick Start](custom_components/zenos_ai/docs/getting_started/autovac_quick_start.md)**: touches every part of the system in one visible loop |
+| Adding a component | **[Understanding KF6](custom_components/zenos_ai/docs/kung_fu/understanding_kf6.md)** · **[Building a KFC](custom_components/zenos_ai/docs/kung_fu/building_a_kfc.md)** |
+| How it's built, and why | **[The Book of Friday, Volume 2](custom_components/zenos_ai/docs/architecture/00_preface.md)** |
+| Full documentation | **[Documentation Hub](custom_components/zenos_ai/docs/readme.md)** |
 
 ---
 
@@ -39,7 +39,7 @@ ZenOS-AI turns Home Assistant into a home your AI agent can understand and act i
 - **Identity and certs.** Every agent is admitted, every risky action needs a cert a person approved on a real device, and every cabinet has access rules.
 - **Flynn guards the grid.** Flynn sets up a fresh install, checks the system at every boot, and tells you in plain words when something needs you.
 
-The full design record is [The Book of Friday, Volume 2](zenos_ai/docs/architecture/00_preface.md).
+The full design record is [The Book of Friday, Volume 2](custom_components/zenos_ai/docs/architecture/00_preface.md).
 
 ---
 
@@ -47,16 +47,16 @@ The full design record is [The Book of Friday, Volume 2](zenos_ai/docs/architect
 
 *The house looks after itself.* Spinal Tap put locks on the cabinets and a pass in every agent's hand. Home Alone is where that pays off: the house does useful things while nobody's home, every one of them on grants you approved, through gates you can read.
 
-- **The house looks after itself.** Security Manager tells you whether the house is ready to arm and what's in the way, locks the doors before it arms, keeps a record of what it did on its own, and, once you turn them on, lights the house at dusk, watches the garage doors and steps the alarm aside for the vacuum. [More](zenos_ai/docs/releases/home_alone.md#summary)
-- **A home has to be quick.** Room Manager does less work and does it sooner: faster room summaries, occupancy answered from your sensors, and lights the moment a door opens. [More](zenos_ai/docs/releases/home_alone.md#summary)
-- **The gates get a lifecycle.** Certificates expire and are renewed on purpose, with your approval. Location is shared only with its owner's consent. [More](zenos_ai/docs/releases/home_alone.md#summary)
-- **The tools come up to a baseline.** Each tool gets a scored summary, a read cert of its own and a background summary the agent can rely on. [More](zenos_ai/docs/releases/home_alone.md#summary)
-- **Oracle lets the house think before it spends,** and judgment is not action: acting on a decision is a separate step behind a kill switch, a cert and your approval. [More](zenos_ai/docs/releases/home_alone.md#summary)
-- **The Twelve Days of Home Alone.** Harry and Marv are back, and Friday has presents. [More](zenos_ai/docs/releases/home_alone.md#the-twelve-days-of-home-alone)
+- **The house looks after itself.** Security Manager tells you whether the house is ready to arm and what's in the way, locks the doors before it arms, keeps a record of what it did on its own, and, once you turn them on, lights the house at dusk, watches the garage doors and steps the alarm aside for the vacuum. [More](custom_components/zenos_ai/docs/releases/home_alone.md#summary)
+- **A home has to be quick.** Room Manager does less work and does it sooner: faster room summaries, occupancy answered from your sensors, and lights the moment a door opens. [More](custom_components/zenos_ai/docs/releases/home_alone.md#summary)
+- **The gates get a lifecycle.** Certificates expire and are renewed on purpose, with your approval. Location is shared only with its owner's consent. [More](custom_components/zenos_ai/docs/releases/home_alone.md#summary)
+- **The tools come up to a baseline.** Each tool gets a scored summary, a read cert of its own and a background summary the agent can rely on. [More](custom_components/zenos_ai/docs/releases/home_alone.md#summary)
+- **Oracle lets the house think before it spends,** and judgment is not action: acting on a decision is a separate step behind a kill switch, a cert and your approval. [More](custom_components/zenos_ai/docs/releases/home_alone.md#summary)
+- **The Twelve Days of Home Alone.** Harry and Marv are back, and Friday has presents. [More](custom_components/zenos_ai/docs/releases/home_alone.md#the-twelve-days-of-home-alone)
 
-**Upgrading?** Read [Read this before upgrading](zenos_ai/docs/releases/home_alone.md#read-this-before-upgrading) first.
+**Upgrading?** Read [Read this before upgrading](custom_components/zenos_ai/docs/releases/home_alone.md#read-this-before-upgrading) first.
 
-→ [Release Notes: Home Alone](zenos_ai/docs/releases/home_alone.md)
+→ [Release Notes: Home Alone](custom_components/zenos_ai/docs/releases/home_alone.md)
 
 ---
 
@@ -66,25 +66,25 @@ The year started with cabinets and a scheduler. It ends with a house that knows 
 
 | Release | What it delivered |
 |---|---|
-| [Meridian](zenos_ai/docs/releases/meridian.md) (March) | Hardening and governance: a caller token on every AI-facing tool, and label updates that can't lose data. |
-| [2026.3 'Ready Player Two'](zenos_ai/docs/releases/ready_player_two.md) | Identity and lifecycle: cabinet provisioning, expansion slots, and the household and family identity model. |
-| [2026.4 'Ectoplasm'](zenos_ai/docs/releases/ectoplasm.md) | Ectoplasm, the tool for Home Assistant's repairs, areas, floors and entity lifecycle. Its patches ([4.1](zenos_ai/docs/releases/action_jackson.md), [4.2](zenos_ai/docs/releases/action_jackson_2.md), [4.3](zenos_ai/docs/releases/lights_camera_action.md)) made the pipeline hold up under real load and finished Camera's delivery path. |
-| [2026.5 "Fry's Grandpa"](zenos_ai/docs/releases/frys_grandpa.md) | Closed loops: alerts reach the agent's prompt, and one call provisions a new household member. |
-| [2026.6 'Clue'](zenos_ai/docs/releases/clue.md) | Room awareness: Room Manager's topology, and the Plant, Media and Security managers. |
-| [2026.7 'Neo'](zenos_ai/docs/releases/neo.md) | The cabinet is a graph: nested drawers, mounts and live drawers, and tools that describe themselves. |
-| [2026.8 'Chef'](zenos_ai/docs/releases/chef.md) | Taskmaster as a real expediter, the kitchen's costing layer, and the first identity gate. 2026.8.1 is the last line without identity gates. |
-| [2026.9 'Steel Magnolia'](zenos_ai/docs/releases/steel_magnolia.md) | Room Manager v3 and REFLEX, the hospitality lifecycle, and cert-gated locks, covers, alarm and climate with a live yes on a real device. |
-| [2026.10 'Tron'](zenos_ai/docs/releases/tron.md) | Admission to the Grid, the administrative plane, a platform-wide bypass audit, one exit and one envelope for every tool, tools-not-entities exposure, and The Book of Friday, Volume 2. |
-| [2026.11 'This Is Spinal Tap'](zenos_ai/docs/releases/spinal_tap.md) | The backstage pass, locks on the cabinets, readable certs, and consent for background work. |
-| [2026.12 'Home Alone'](zenos_ai/docs/releases/home_alone.md) | The house left home alone: Security Manager becomes the house's security, the envelope and the weather, and every tool comes up to caps. Each new behavior is off until you turn it on. |
+| [Meridian](custom_components/zenos_ai/docs/releases/meridian.md) (March) | Hardening and governance: a caller token on every AI-facing tool, and label updates that can't lose data. |
+| [2026.3 'Ready Player Two'](custom_components/zenos_ai/docs/releases/ready_player_two.md) | Identity and lifecycle: cabinet provisioning, expansion slots, and the household and family identity model. |
+| [2026.4 'Ectoplasm'](custom_components/zenos_ai/docs/releases/ectoplasm.md) | Ectoplasm, the tool for Home Assistant's repairs, areas, floors and entity lifecycle. Its patches ([4.1](custom_components/zenos_ai/docs/releases/action_jackson.md), [4.2](custom_components/zenos_ai/docs/releases/action_jackson_2.md), [4.3](custom_components/zenos_ai/docs/releases/lights_camera_action.md)) made the pipeline hold up under real load and finished Camera's delivery path. |
+| [2026.5 "Fry's Grandpa"](custom_components/zenos_ai/docs/releases/frys_grandpa.md) | Closed loops: alerts reach the agent's prompt, and one call provisions a new household member. |
+| [2026.6 'Clue'](custom_components/zenos_ai/docs/releases/clue.md) | Room awareness: Room Manager's topology, and the Plant, Media and Security managers. |
+| [2026.7 'Neo'](custom_components/zenos_ai/docs/releases/neo.md) | The cabinet is a graph: nested drawers, mounts and live drawers, and tools that describe themselves. |
+| [2026.8 'Chef'](custom_components/zenos_ai/docs/releases/chef.md) | Taskmaster as a real expediter, the kitchen's costing layer, and the first identity gate. 2026.8.1 is the last line without identity gates. |
+| [2026.9 'Steel Magnolia'](custom_components/zenos_ai/docs/releases/steel_magnolia.md) | Room Manager v3 and REFLEX, the hospitality lifecycle, and cert-gated locks, covers, alarm and climate with a live yes on a real device. |
+| [2026.10 'Tron'](custom_components/zenos_ai/docs/releases/tron.md) | Admission to the Grid, the administrative plane, a platform-wide bypass audit, one exit and one envelope for every tool, tools-not-entities exposure, and The Book of Friday, Volume 2. |
+| [2026.11 'This Is Spinal Tap'](custom_components/zenos_ai/docs/releases/spinal_tap.md) | The backstage pass, locks on the cabinets, readable certs, and consent for background work. |
+| [2026.12 'Home Alone'](custom_components/zenos_ai/docs/releases/home_alone.md) | The house left home alone: Security Manager becomes the house's security, the envelope and the weather, and every tool comes up to caps. Each new behavior is off until you turn it on. |
 
-**2026.12.0 'Home Alone'** is the first release that lets the house act on its own, under rules you turn on: readiness to arm, the vacuum and the alarm working together, dusk and arrival lighting, garage doors, the HVAC and an open window, and a new Weather tool. Also in 12: an operator permission report, and the decision service, which lets you author decisions and plans of your own. See the [release notes](zenos_ai/docs/releases/home_alone.md).
+**2026.12.0 'Home Alone'** is the first release that lets the house act on its own, under rules you turn on: readiness to arm, the vacuum and the alarm working together, dusk and arrival lighting, garage doors, the HVAC and an open window, and a new Weather tool. Also in 12: an operator permission report, and the decision service, which lets you author decisions and plans of your own. See the [release notes](custom_components/zenos_ai/docs/releases/home_alone.md).
 
-**Staying on an older line?** 2026.8.1 is the last release without Steel Magnolia's identity gates; see [why that line exists](zenos_ai/docs/releases/chef.md#202681--the-last-release-before-identity-gates).
+**Staying on an older line?** 2026.8.1 is the last release without Steel Magnolia's identity gates; see [why that line exists](custom_components/zenos_ai/docs/releases/chef.md#202681--the-last-release-before-identity-gates).
 
 ---
 
-**In development: 2027.1.0 'Hot Tub Time Machine'.** So far it adds a House Phone tool, gives disarm its own cert, holds and verifies unattended garage and gate closes, tracks cooking probes, puts reading mail and lock state behind their own certs, warns before certificates expire, adds a history timeline and wake lights, lets the summarizer check its own forecasts, shortens tool descriptions, and raises the cabinet size cap. Not released yet; see the [draft release notes](zenos_ai/docs/releases/hot_tub_time_machine.md).
+**In development: 2027.1.0 'Hot Tub Time Machine'.** So far it adds a House Phone tool, gives disarm its own cert, holds and verifies unattended garage and gate closes, tracks cooking probes, puts reading mail and lock state behind their own certs, warns before certificates expire, adds a history timeline and wake lights, lets the summarizer check its own forecasts, shortens tool descriptions, and raises the cabinet size cap. Not released yet; see the [draft release notes](custom_components/zenos_ai/docs/releases/hot_tub_time_machine.md).
 
 ---
 
@@ -106,11 +106,11 @@ The year started with cabinets and a scheduler. It ends with a house that knows 
 - **Spook** (from HACS). On Home Assistant 2026.11, use Spook 5.12.0; see the advisory above.
 - **The Home Assistant Companion App** on a phone that can receive a push. Every cert, including your agent's backstage pass, is approved there.
 
-Install: follow the **[Install Guide](zenos_ai/docs/getting_started/install.md)**. Plugins under `packages/zenos_ai/plugins/` are optional.
+Install: follow the **[Install Guide](custom_components/zenos_ai/docs/getting_started/install.md)**. Plugins under `packages/zenos_ai/plugins/` are optional.
 
-**Expose the tools, expose zero entities.** The agent reaches your devices through the tools, by label. Never expose AdminTools, cabinet or health sensors, or anything holding credentials. See [What to Expose](zenos_ai/docs/getting_started/entity_exposure.md).
+**Expose the tools, expose zero entities.** The agent reaches your devices through the tools, by label. Never expose AdminTools, cabinet or health sensors, or anything holding credentials. See [What to Expose](custom_components/zenos_ai/docs/getting_started/entity_exposure.md).
 
-> ⚠️ **Inference cost.** The summarizers run in the background several times an hour on the model set as your AI task entity (`input_text.zenos_ai_task_entity`). **Do not point it at a paid API**; use a local model. Your conversation agent runs only when you talk to it. See the [Install Guide](zenos_ai/docs/getting_started/install.md).
+> ⚠️ **Inference cost.** The summarizers run in the background several times an hour on the model set as your AI task entity (`input_text.zenos_ai_task_entity`). **Do not point it at a paid API**; use a local model. Your conversation agent runs only when you talk to it. See the [Install Guide](custom_components/zenos_ai/docs/getting_started/install.md).
 
 ---
 
@@ -153,8 +153,8 @@ Over-engineering is just engineering that has not yet been vindicated.
 
 Pull requests, issues, and tasteful memes welcome. Before you build a component or send a pull request, read:
 
-* [Developer Standards](zenos_ai/docs/developer_standards.md): component classes, Stripes, exposure, the tool contract (manifest, envelope, help, certification), packaging, and the review checklist.
-* [The Book of Friday, Chapter 24](zenos_ai/docs/architecture/24_developer_standards.md): the same rules in short form, with why they exist.
+* [Developer Standards](custom_components/zenos_ai/docs/developer_standards.md): component classes, Stripes, exposure, the tool contract (manifest, envelope, help, certification), packaging, and the review checklist.
+* [The Book of Friday, Chapter 24](custom_components/zenos_ai/docs/architecture/24_developer_standards.md): the same rules in short form, with why they exist.
 * [HALMark](https://github.com/nathan-curtis/HALMark): the standard for Home Assistant code written with an LLM.
 
 If ZenOS-AI saved you time or made you laugh: [https://buymeacoffee.com/ncurtis](https://buymeacoffee.com/ncurtis)
