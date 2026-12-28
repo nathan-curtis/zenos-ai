@@ -1,4 +1,4 @@
-# Zen DojoTools SystemTools — v5.9.1
+# Zen DojoTools SystemTools — v5.9.2
 
 > **2026.12.1 (5.9.1):** `tool=pipeline_tuning` lists, previews and sets the summary pipeline settings. See [the settings](../components/systemtools.md#pipeline_tuning).
 

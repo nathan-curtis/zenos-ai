@@ -725,7 +725,8 @@ Keep the change, ya filthy animals.
 ### Added
 
 - **The summary run limit is a setting.** `run_timeout_seconds` in the household `zen_ninja_config` drawer (default 120, 60 to 1800). Raise it for a slow model.
-- **`zen_dojotools_systemtools tool=pipeline_tuning`** lists eight summary pipeline settings, previews a change and applies it with `confirm_action=true`. See [SystemTools](../components/systemtools.md#pipeline_tuning).
+- **A separate limit for the household rollup.** `super_run_timeout_seconds` (60 to 3600) applies to SuperSummary alone; unset, it follows `run_timeout_seconds`. If rollups are being stopped on a small GPU, try 900.
+- **`zen_dojotools_systemtools tool=pipeline_tuning`** lists nine summary pipeline settings, previews a change and applies it with `confirm_action=true`. See [SystemTools](../components/systemtools.md#pipeline_tuning).
 
 ### Changed
 
