@@ -116,8 +116,8 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 
 ### Summaries
 
-- **A separate time limit for SuperSummary.** SystemTools `mode: pipeline_tuning` takes `super_run_timeout_seconds` (60 to 3600) for the whole-home rollup, which reads far more than a single summary. Left unset it follows `run_timeout_seconds`, and that defaults to 120.
-- **The summary pipeline can be tuned by name.** `zen_dojotools_systemtools mode=pipeline_tuning` lists nine settings, previews a change and applies it with `confirm_action=true`. It includes `run_timeout_seconds`, whose double is how long one model call may run before it is treated as hung (default 120, so 240 seconds; 60 to 1800). See [SystemTools](../components/systemtools.md#pipeline_tuning).
+- **A separate time limit for SuperSummary.** SystemTools `mode: pipeline_tuning` takes `super_run_timeout_seconds` (60 to 3600) for the whole-home rollup, which reads far more than a single summary. Left unset it follows `run_timeout_seconds`. It is doubled the same way.
+- **The summary pipeline can be tuned by name.** `zen_dojotools_systemtools mode=pipeline_tuning` lists nine settings, previews a change and applies it with `confirm_action=true`. It includes `run_timeout_seconds` (60 to 1800, default 120). A model call still running after **twice** that is treated as hung, so by default after 240 seconds. See [SystemTools](../components/systemtools.md#pipeline_tuning).
 - **The summarizer can check its own forecasts.** Off by default. A listed component makes a short forecast and is scored once the window closes. No History-backed score has been seen live yet. See [Summarizers](../scripts/zen_dojotools_summarizers_readme.md).
 
 ### History and run receipts
