@@ -10,7 +10,7 @@
 
 Great Scott. Wrong franchise. Right problem.
 
-Spinal Tap asked what an agent is permitted to do. Home Alone asked what it should do on its own. Hot Tub Time Machine asks the next question: what am I doing, why am I doing it, and where does this thing go from here?
+Spinal Tap established the boundaries of an agent's authority. Home Alone explored what it could responsibly do on its own. Hot Tub Time Machine asks whether the house can understand where it is in an ongoing activity, remember how it got there, and anticipate what comes next.
 
 Apparently, building an intelligent house eventually requires messing with the space-time continuum.
 
@@ -46,6 +46,8 @@ Time works in the other direction, too.
 
 Dinner can be planned backward from when it needs to reach the table. A bedroom can prepare for a future wake-up. Forecasts can be evaluated against what eventually happens, and expiring certificates can prompt warnings while there is still time to do something about them.
 
+The house is also beginning to keep score. Through Meditation, a summarizer can make a short forecast and be scored once the window closes. The future eventually becomes history, giving the house a chance to see how well it understood the present.
+
 Some of these journeys into the future are still awaiting their first live validation. Temporal mechanics is a notoriously unforgiving branch of quality assurance.
 
 ### Mind the butterfly effect.
@@ -76,15 +78,23 @@ An ongoing piece of work should have an identity, a reason for existing, a histo
 
 A spa treatment continues after you put the chemicals away. A cooking session has a life beyond the thermometer. A Service Desk ticket carries the context of the problem through to its resolution.
 
+The Service Desk is getting a formal understanding of work itself. Tickets carry typed context, follow an auditable lifecycle and have a place for the evidence of how a problem was resolved. Work can outlive the conversation that started it.
+
 The house is learning to recognize these as persistent activities unfolding over time.
 
 That is the real Time Machine.
 
+### Traveling light.
+
+Time machines apparently have a luggage allowance, so our tool descriptions went on a rather aggressive diet.
+
+Shared conventions live in Cortex, detailed instructions are there when asked for, long lists are read in pages, and the household overview is about a seventh of its old size. The house can spend more of its attention on the work at hand, with the detail still there when it needs it.
+
 ### Meanwhile, back at the lodge...
 
-We also picked up a House Phone, gained Z-Wave mesh repair, added lighting snapshots and put our tool descriptions on a rather aggressive diet.
+We also picked up a House Phone, gained Z-Wave mesh repair and added lighting snapshots.
 
-Because apparently nobody packed light for this trip.
+Apparently nobody packed light for this trip.
 
 Hot Tub Time Machine remains a work in progress. Some capabilities described here are implemented but awaiting live operational validation. Items appear below as they are built.
 
@@ -94,11 +104,7 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 
 ## Added
 
-### Summaries
-
-- **A separate time limit for SuperSummary.** SystemTools `mode: pipeline_tuning` takes `super_run_timeout_seconds` (60 to 3600) for the whole-home rollup, which reads far more than a single summary. Left unset it follows `run_timeout_seconds`, and that defaults to 120.
-
-### Setup
+### Setup and tools
 
 - **Turn tools on in batches.** `zen_dojotools_systemtools mode=tool_setup` lists, exposes and unexposes ZenOS tools. Exposing needs `zenos.registry.lifecycle_control` level 2. Index says whether a tool is exposed and set up.
 - **Friendlier setup.** Flynn keeps you up to date at every step, with time estimates. His notices say in plain words what is happening and what you need to do, and a new install gets a step card. A new install also starts with only its first tools turned on; more come in batches. See [What to Expose](../getting_started/entity_exposure.md).
@@ -106,175 +112,193 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 - **The summarizer switches are yours.** The assistant cannot turn them, the decision switch or automatic Cortex upgrades on or off without `zenos.system.pipeline_switch` at level 4, which no bundle grants.
 - **Setup offers your summaries.** For each thing you opt in to, your AI offers the tools and the summary together. Every summary except system health starts off.
 - **A reminder about your AI's instructions.** Flynn asks you to paste the ZenOS prompt into your conversation agent and label it `zenos_conversation_agent`; the label clears the notice. Existing installs see it once too, until the label is added.
+- **`resolve` says whether a tool can be used, and why not**, including which of its certs you hold. ToolMap is now a lens with filters and paging. See [Manifest](../scripts/zen_dojotools_manifest_readme.md).
 
-### Spa
+### Summaries
 
-- **The spa says when it last sampled.** Status and chemistry show the last chemistry sample and the next expected one, history adds a 24 hour timeline beside salt output, boost, jets and cover, and after a treatment it says whether a sample has landed since. The timeline shows what the spa was doing beside each sample, and after three days at one salt output says whether chlorine is holding, rising or falling. Needs Home Assistant 2026.12. See [SpaMaster](../components/spamaster.md).
+- **A separate time limit for SuperSummary.** SystemTools `mode: pipeline_tuning` takes `super_run_timeout_seconds` (60 to 3600) for the whole-home rollup, which reads far more than a single summary. Left unset it follows `run_timeout_seconds`, and that defaults to 120.
+- **The summary pipeline can be tuned by name.** `zen_dojotools_systemtools mode=pipeline_tuning` lists nine settings, previews a change and applies it with `confirm_action=true`. It includes `run_timeout_seconds`, whose double is how long one model call may run before it is treated as hung (default 120, so 240 seconds; 60 to 1800). See [SystemTools](../components/systemtools.md#pipeline_tuning).
+- **The summarizer can check its own forecasts.** Off by default. A listed component makes a short forecast and is scored once the window closes. No History-backed score has been seen live yet. See [Summarizers](../scripts/zen_dojotools_summarizers_readme.md).
 
-### Run receipts
-
-- **AutoVac and Oracle runs can be looked up by run ID.** MCP clients need a reconnect to see the field. See [AutoVac](../components/autovac.md) and [Oracle](../scripts/zen_dojotools_oracle_readme.md).
-
-### Kitchen
-
-- **Cooking probes and sessions.** Read a probe, set its target, follow a cook against a recipe's stages, and get spoken alerts with satellite timers. A session can carry a serve time and timed dishes, and keeps history only if you ask. Combustion probes are proven; MEATER is untested on real hardware. Alerts need Home Assistant 2026.12. Each dish is timed back from the serve time on its own steps; dishes are not fitted around an oven or burners. A session's temperature history can still be read after the probe disconnects, and can include an appliance you name; sessions started on an earlier build list the probe under `no_sensor`. Not tried live with a real probe.
-
-### History
+### History and run receipts
 
 - **A timeline of what changed**, across a selection or for what another tool declares (`subject=`). Inspect and Room Manager can attach it with `+timeline`; both are off unless asked. See [History](../scripts/zen_dojotools_history_readme.md).
 - **A default timeline.** With nothing named, `timeline` gives a compact view: motion as one row per room, a busy entity as one row per burst, and where consenting people moved. `view=events` gives every change. Label an entity `timeline_ignore` to leave it out.
+- **AutoVac and Oracle runs can be looked up by run ID.** MCP clients need a reconnect to see the field. See [AutoVac](../components/autovac.md) and [Oracle](../scripts/zen_dojotools_oracle_readme.md).
 
-### Asking what a tool can do
+### Activities and planning
 
-- **`resolve` says whether a tool can be used, and why not**, including which of its certs you hold. ToolMap is now a lens with filters and paging. See [Manifest](../scripts/zen_dojotools_manifest_readme.md).
-
-### Summary settings
-
-- **The summary pipeline can be tuned by name.** `zen_dojotools_systemtools tool=pipeline_tuning` lists nine settings, previews a change and applies it with `confirm_action=true`. It includes `run_timeout_seconds`, whose double is how long one model call may run before it is treated as hung (default 120, so 240 seconds; 60 to 1800). See [SystemTools](../components/systemtools.md#pipeline_tuning).
-
-### Wake lights
-
-- **A bedroom can wake you with its own light.** The room is armed by an alarm on a device in it; a phone alarm counts only if a wake light setting is turned on. No live wake has run yet. See [Room Manager](../components/room_manager.md).
-
-### Meditation
-
-- **The summarizer can check its own forecasts.** Off by default. A listed component makes a short forecast and is scored once the window closes. No History-backed score has been seen live yet. See [Summarizers](../scripts/zen_dojotools_summarizers_readme.md).
-
-### Timers, inventory, finance and more
-
+- **The spa says when it last sampled.** Status and chemistry show the last chemistry sample and the next expected one, history adds a 24 hour timeline beside salt output, boost, jets and cover, and after a treatment it says whether a sample has landed since. The timeline shows what the spa was doing beside each sample, and after three days at one salt output says whether chlorine is holding, rising or falling. Needs Home Assistant 2026.12. See [SpaMaster](../components/spamaster.md).
+- **Cooking probes and sessions.** Read a probe, set its target, follow a cook against a recipe's stages, and get spoken alerts with satellite timers. A session can carry a serve time and timed dishes, and keeps history only if you ask. Combustion probes are proven; MEATER is untested on real hardware. Alerts need Home Assistant 2026.12. Each dish is timed back from the serve time on its own steps; dishes are not fitted around an oven or burners. A session's temperature history can still be read after the probe disconnects, and can include an appliance you name; sessions started on an earlier build list the probe under `no_sensor`. Not tried live with a real probe.
 - **Timers:** dismiss a ringing satellite timer, copy or move one between lists, and set a preferred household list.
-- **Inventory:** mark an asset in or out of service, link vendors, and set up a durable asset in one call.
-- **Inventory:** correct a stock entry's amount and location, with a preview and a stale-data guard.
-- **To Do:** move an item up or down within its list. Needs Spook. See [ToDo](../scripts/zen_dojotools_todo_readme.md).
-- **A person's room:** Media Manager takes `room=person.<name>`. A person with a presence sensor is placed by it. See [Media Manager](../components/media_manager.md).
-- **Finance:** a guarded transaction delete.
-- **Media Manager** `ump_check` checks a room's Universal Media Player.
-- **Print Shop** says whether filament tracking is ready.
-
-### House Phone
-
-- **A new tool.** It finds the house phone, reports its state, calls approved people, answers, speaks and can hold a voice conversation. It does nothing until you set up a line, and inbound is off by default. Needs the SIP integration. A desk extension call is proven; outside-line calls and answering are not yet. See [House Phone](../scripts/zen_dojotools_telephony_readme.md).
-
-### Inventory (Grocy plugin)
-
-- **Shelf-life profiles** (schema 1.6.0). See [Inventory](../plugins/grocy.md).
-- **Stock dates say where they came from** (verified, recorded, estimated, default or unknown). A waste run throws out an unverified date only when you also list it in `verified_ids`.
-- **Due-soon and expired stock is counted by entry**, with locations. The old lists were likely always empty.
-
-### Ectoplasm and Infra
-
-- **Z-Wave mesh management.** Rebuild a device's routes, ask it to be interviewed again, or rebuild a whole network. Needs Spook 6.0.0 or later. A device is level 2 of `zenos.infra.zwave_control`, a whole network level 3. Infra offers the same by device name. See [Ectoplasm](../scripts/zen_dojotools_ectoplasm_readme.md#z-wave-mesh-management-v690-requires-spook-600) and [Infra](../components/infra.md#mesh-management-modes).
-- **Lighting snapshots.** The house can record how lights look and put them back, under the new cert `zenos.lighting.scene_snapshot_control`. Needs Spook 6.0.0 or later. See [Ectoplasm](../scripts/zen_dojotools_ectoplasm_readme.md#lighting-snapshots-v6100-requires-spook-600).
-
-### ZenLux and Room Manager
-
-- **A nightlight ends cleanly.** When the nightlight timer ends, ZenLux turns off the lights the nightlight set, even a light in another room. A room can use a lighting snapshot as its nightlight instead of a hand-saved scene. See [ZenLux](../components/zenlux.md) and [the nightlight](../components/room_manager_v3_reflex.md#wiring-reflex-scenes).
-- **Room Manager sets up a room's timers on request.** `timer_commission` reports what a room lacks and creates the one timer you name. See [Timer commissioning](../components/room_manager.md#timer-commissioning).
+- **A bedroom can wake you with its own light.** The room is armed by an alarm on a device in it; a phone alarm counts only if a wake light setting is turned on. No live wake has run yet. See [Room Manager](../components/room_manager.md).
 
 ### Service Desk (Radar)
 
 - **A work model.** Typed ticket fields, a validator (`work_check`), a single writer for the lifecycle (`work_move`) and an audit (`work_audit`), with the fields deployed by `radar_setup action=schema`. Bulk tagging, paged article reads, honest search totals, one canonical release tag and custom field management come with it. The new certs `zenos.service.work_review`, `work_accept` and `work_approve` are declared and in no bundle. See [Service Desk](../plugins/zammad.md).
 
+### Communications and media
+
+- **A new tool.** It finds the house phone, reports its state, calls approved people, answers, speaks and can hold a voice conversation. It does nothing until you set up a line, and inbound is off by default. Needs the SIP integration. A desk extension call is proven; outside-line calls and answering are not yet. See [House Phone](../scripts/zen_dojotools_telephony_readme.md).
+- **A person's room:** Media Manager takes `room=person.<name>`. A person with a presence sensor is placed by it. See [Media Manager](../components/media_manager.md).
+- **Media Manager** `ump_check` checks a room's Universal Media Player.
+
+### Rooms, lighting and infrastructure
+
+- **Z-Wave mesh management.** Rebuild a device's routes, ask it to be interviewed again, or rebuild a whole network. Needs Spook 6.0.0 or later. A device is level 2 of `zenos.infra.zwave_control`, a whole network level 3. Infra offers the same by device name. See [Ectoplasm](../scripts/zen_dojotools_ectoplasm_readme.md#z-wave-mesh-management-v690-requires-spook-600) and [Infra](../components/infra.md#mesh-management-modes).
+- **Lighting snapshots.** The house can record how lights look and put them back, under the new cert `zenos.lighting.scene_snapshot_control`. Needs Spook 6.0.0 or later. See [Ectoplasm](../scripts/zen_dojotools_ectoplasm_readme.md#lighting-snapshots-v6100-requires-spook-600).
+- **A nightlight ends cleanly.** When the nightlight timer ends, ZenLux turns off the lights the nightlight set, even a light in another room. A room can use a lighting snapshot as its nightlight instead of a hand-saved scene. See [ZenLux](../components/zenlux.md) and [the nightlight](../components/room_manager_v3_reflex.md#wiring-reflex-scenes).
+- **Room Manager sets up a room's timers on request.** `timer_commission` reports what a room lacks and creates the one timer you name. See [Timer commissioning](../components/room_manager.md#timer-commissioning).
+
+### Household
+
+- **Inventory:** mark an asset in or out of service, link vendors, and set up a durable asset in one call.
+- **Inventory:** correct a stock entry's amount and location, with a preview and a stale-data guard.
+- **To Do:** move an item up or down within its list. Needs Spook. See [ToDo](../scripts/zen_dojotools_todo_readme.md).
+- **Finance:** a guarded transaction delete.
+- **Print Shop** says whether filament tracking is ready.
+- **Shelf-life profiles** (schema 1.6.0). See [Inventory](../plugins/grocy.md).
+- **Stock dates say where they came from** (verified, recorded, estimated, default or unknown). A waste run throws out an unverified date only when you also list it in `verified_ids`.
+- **Due-soon and expired stock is counted by entry**, with locations. The old lists were likely always empty.
+
 ---
 
 ## Changed
 
-- **Tool and field descriptions are much shorter.** Tools are at most 512 characters and carry no version numbers, fields at most 150; the detail is in `mode=help`. Agent tool choice with the shorter text has had little use so far.
-- **Cortex 51** is Cortex 50 plus shared tool conventions.
-- **Where a person is takes consent.** A pathfind from or to a person needs them at home and sharing their location. A person with a presence sensor is placed by it; anyone else by positioning that has reported in the last 2 minutes. See [Room Manager](../components/room_manager.md).
-- **A labeled room sensor works without wiring.** An entity with a room label and a sensing label (motion, occupied, hold and so on) updates the room on every change, including when it clears.
-- **Cert stage `e` can also be written `a`, `act` or `emit`.** Grants and declarations are still stored as `e`.
-- **A new room timer goes on the room's timer list.** The assistant is told not to create a timer entity for it.
-- **Z-Wave tickets** are filed for dead nodes only, by an hourly automation that is off unless you turn it on. See [Infra](../components/infra.md).
-- **Reading mail and Teams chats needs its own cert**, `zenos.comms.mail_read` or `zenos.comms.teams_read`.
-- **Lock reads need `zenos.security.read`.** Without it you get lock names only.
-- **A cert grant must hold the interactive stage** to authorize a person-started call.
-- **Certificates warn before they expire**, at 30, 7 and 1 days, and an expired grant no longer shows as held. Nothing renews itself. No real warning has been raised yet.
-- **Cert lists answer a page of 20.** A script that needs them all passes `full: true`.
-- **A summary asked while another runs answers `queued`** to an agent, and tool help no longer waits behind summaries.
-- **AdminTools is one file per script.** The combined `dojotools_admintools.yaml` is gone; scripts, entity ids and modes are unchanged.
-- **The spa distrusts a quiet controller** and gives no dose estimate from its readings.
+### Security and privacy
 
+- **CabinetAdmin has no certificate or approval gates.** It is the repair tool; do not expose it to an agent. Its own flags (`hammer_ok`, `confirm`, `confirm_action`) stay. `mode: reset` with no `target_cabinet` wipes every Ring-0 cabinet.
+- **Guest mode keeps household notices out of replies and the prompt.** Critical alerts still show. Calendar, mail, contacts and tasks are not hidden yet, so this is not full guest privacy.
+- **Where a person is takes consent.** A pathfind from or to a person needs them at home and sharing their location. A person with a presence sensor is placed by it; anyone else by positioning that has reported in the last 2 minutes. See [Room Manager](../components/room_manager.md).
 - **Disarm has its own cert.** `zenos.actuation.security_control` no longer disarms. See [Security Manager](../components/security_manager.md).
 - **Unattended garage and gate closes are held** when someone just got home, the room by the door is in use or not reporting, who is home is unknown, or the last close failed. Every close is read back.
 - **Reading the Home Assistant log needs `zenos.system.log_read`.**
-- **CabinetAdmin has no certificate or approval gates.** It is the repair tool; do not expose it to an agent. Its own flags (`hammer_ok`, `confirm`, `confirm_action`) stay. `mode: reset` with no `target_cabinet` wipes every Ring-0 cabinet.
-- **Guest mode keeps household notices out of replies and the prompt.** Critical alerts still show. Calendar, mail, contacts and tasks are not hidden yet, so this is not full guest privacy.
+- **Reading mail and Teams chats needs its own cert**, `zenos.comms.mail_read` or `zenos.comms.teams_read`.
+- **Lock reads need `zenos.security.read`.** Without it you get lock names only.
+- **A cert grant must hold the interactive stage** to authorize a person-started call.
+- **Cert stage `e` can also be written `a`, `act` or `emit`.** Grants and declarations are still stored as `e`.
+- **Certificates warn before they expire**, at 30, 7 and 1 days, and an expired grant no longer shows as held. Nothing renews itself. No real warning has been raised yet.
+- **Cert lists answer a page of 20.** A script that needs them all passes `full: true`.
+
+### Agent runtime and tools
+
+- **Tool and field descriptions are much shorter.** Tools are at most 512 characters and carry no version numbers, fields at most 150; the detail is in `mode=help`. Agent tool choice with the shorter text has had little use so far.
+- **Cortex 51** is Cortex 50 plus shared tool conventions.
+- **A summary asked while another runs answers `queued`** to an agent, and tool help no longer waits behind summaries.
+- **Summary components are off until you turn them on.** A newly added component starts disabled; turn it on with Scribe (`mode=enable`). Components you already have keep their on or off setting. One that has nothing set up answers `not_configured` and no model is called.
 - **Cabinets hold more.** The cap is 196,608 bytes, with a soft warning at 163,840.
 - **Long lists are paged.** Library browse, find and search answer 100 at a time, and so do the battery, unit audit and area volatile reads (250 at most). A caller that relied on getting everything must page.
+- **AdminTools is one file per script.** The combined `dojotools_admintools.yaml` is gone; scripts, entity ids and modes are unchanged.
+
+### Rooms, lighting and media
+
+- **A labeled room sensor works without wiring.** An entity with a room label and a sensing label (motion, occupied, hold and so on) updates the room on every change, including when it clears.
+- **A new room timer goes on the room's timer list.** The assistant is told not to create a timer entity for it.
+- **Rooms pick their scene once, with one rule.** The dispatch, ZenLux and Room Manager's `reflex_wire` all use it, so the scene that fires is the scene the readout shows. The nightlight is one scene per room, and its timer runs as long as the room's occupied timer. One setting now moves the occupied, engaged and nightlight timers together. See [the REFLEX doc](../components/room_manager_v3_reflex.md#wiring-reflex-scenes).
+- **`home_overview` is compact by default.** About a seventh of the size. Pass `extended=true` for the full answer. `summary` is unchanged. See [Room Manager](../components/room_manager.md).
+- **`now_playing` with no room** lists what is playing across the whole home.
+- **Media Manager asks which player listens.** A listen request that lands on an announce-only player is refused `listen_not_commissioned`; label the player that should play music `listen`. `discover` and `resolve_debug` now share one read of the room. See [Media Manager](../components/media_manager.md#role-diagnostics).
+- **The Universal Media Player spec is 1.3.0, with a build-and-verify guide.** It adds the rules learned commissioning four rooms: configure a `source_list` attribute (not only the command), list only entities that can do the action in `turn_on` and `turn_off`, keep the fallback child reachable, and a ten-step build, a troubleshooting table and the known gaps. An audio-only room defines no power commands. See the [spec](../components/zen_mm_universal_spec.md#build-and-verify-a-ump-step-by-step).
+
+### Service Desk
+
+- **Service Desk answers are stricter.** `ticket_search` `total_count` is the real total or null, not the page size. `triage_set` writes `radar_release_2027_1_0` for `release_train=2027.1`, reports `partial` or `error` when a write is not verified, and refuses a legacy value on a ticket that holds the typed field.
+
+### Household, spa and infrastructure
+
+- **The spa distrusts a quiet controller** and gives no dose estimate from its readings.
+- **Z-Wave tickets** are filed for dead nodes only, by an hourly automation that is off unless you turn it on. See [Infra](../components/infra.md).
 - **Plant converts electrical values from each sensor's stated unit** and ranks breaker circuits only. Label circuits and meters as the [Emporia](../plugins/emporia_vue_codex.md) and [SPAN](../plugins/span_panel_codex.md) guides say.
 - **Plant's managed chores are claimed by explicit link.** Run `userfields_deploy` once for the chore `ha_labels` field.
 - **Camera snapshots older than 7 days are deleted** at midnight.
-- **`now_playing` with no room** lists what is playing across the whole home.
-- **Rooms pick their scene once, with one rule.** The dispatch, ZenLux and Room Manager's `reflex_wire` all use it, so the scene that fires is the scene the readout shows. The nightlight is one scene per room, and its timer runs as long as the room's occupied timer. One setting now moves the occupied, engaged and nightlight timers together. See [the REFLEX doc](../components/room_manager_v3_reflex.md#wiring-reflex-scenes).
-- **`home_overview` is compact by default.** About a seventh of the size. Pass `extended=true` for the full answer. `summary` is unchanged. See [Room Manager](../components/room_manager.md).
 - **Print Shop checks the printer you name.** A `printer_entity` that is not a usable printer is refused with a reason, never swapped for the default printer. See [Print Shop](../scripts/zen_dojotools_print_readme.md#target-guard).
-- **Media Manager asks which player listens.** A listen request that lands on an announce-only player is refused `listen_not_commissioned`; label the player that should play music `listen`. `discover` and `resolve_debug` now share one read of the room. See [Media Manager](../components/media_manager.md#role-diagnostics).
-- **The Universal Media Player spec is 1.3.0, with a build-and-verify guide.** It adds the rules learned commissioning four rooms: configure a `source_list` attribute (not only the command), list only entities that can do the action in `turn_on` and `turn_off`, keep the fallback child reachable, and a ten-step build, a troubleshooting table and the known gaps. An audio-only room defines no power commands. See the [spec](../components/zen_mm_universal_spec.md#build-and-verify-a-ump-step-by-step).
-- **Service Desk answers are stricter.** `ticket_search` `total_count` is the real total or null, not the page size. `triage_set` writes `radar_release_2027_1_0` for `release_train=2027.1`, reports `partial` or `error` when a write is not verified, and refuses a legacy value on a ticket that holds the typed field.
-- **Summary components are off until you turn them on.** A newly added component starts disabled; turn it on with Scribe (`mode=enable`). Components you already have keep their on or off setting. One that has nothing set up answers `not_configured` and no model is called.
 
 ---
 
 ## Fixed
 
+### Setup, cabinets and certificates
+
 - **A new install no longer stops at "needs manual init".** Startup jobs wrote into the blank system cabinet before Flynn had set it up, and he then left it alone. They now wait, and an install already stuck this way recovers on upgrade. `reset_all` no longer races Flynn either.
-- **The Library reads every catalog item**, not only the first 500.
-- **An unchanged forecast no longer makes the weather summary refresh.**
-- **The summary backlog warning** says how many summaries are running and waiting.
-- **Clearing the music queue from here works.** It never ran, and answered that it had. It now reports what is left in the queue.
-- **`lights` toggle takes only lights and switches.** It used to switch any entity it was given.
-- **A slow or busy summary pipeline is no longer reset.** The watchdog times the model call that is running, not the queue behind it.
-- **The household summary is sent less.** Bookkeeping fields and empty values are left out of what the model reads.
 - **A cabinet that reads `unknown` with no contents is named in a notice** and is never initialized automatically. If it held data before, restore from a backup.
 - **A dispatched CabinetAdmin call now reaches the cabinet it names.**
-- **SpaMaster consumables** no longer reorders a maintenance action, or a stock it cannot read or compare.
-- **Tool help no longer shows examples that a small model could repeat as real data.**
-- **Service Desk tickets with very long note threads open again.**
 - **A cabinet that grants depend on can be set up again** without a grant.
 - **A certificate index that fails to save now says so**, in the `cert_audit` answer and in the log.
-- **Z-Wave tickets can close on recovery**, and expired Display sessions are reported cleared only when the write worked.
-- **Tool directory summaries are no longer cut off.**
-- **Hot tub chores no longer repeat** when a reading moves, and sensor pH and chlorine are rounded to two places.
-- **Product merges work.** Grocy was refusing the empty request.
-- **An outdated legacy tag can be removed** from a Service Desk ticket when it disagrees with the typed field.
-- **A missing or disabled optional tool is skipped or refused cleanly**, instead of ending the run.
-- **Service Desk never refuses a close.** Missing acceptance or evidence is noted.
+- **A new install no longer logs errors for integrations it has not set up**, such as Twenty, and the cert index is no longer refused at startup.
+- **The FileCabinet tool icon** was not a Material Design icon and raised an unknown-icon repair.
 
+### Summaries and agent runtime
+
+- **A slow or busy summary pipeline is no longer reset.** The watchdog times the model call that is running, not the queue behind it.
+- **The household summary is sent less.** Bookkeeping fields and empty values are left out of what the model reads.
+- **An unchanged forecast no longer makes the weather summary refresh.**
+- **The summary backlog warning** says how many summaries are running and waiting.
+- **Tool help no longer shows examples that a small model could repeat as real data.**
+- **Tool directory summaries are no longer cut off.**
+- **A missing or disabled optional tool is skipped or refused cleanly**, instead of ending the run.
+- **Summary run records** no longer take up space in the Kata cabinet.
+- **A camera `look` with no usable model answer says so** instead of failing, and leaves the last description alone. See [Camera](../scripts/zen_dojotools_camera_readme.md).
+
+### Rooms, lighting and media
+
+- **A sleeping room stays asleep.** The night-to-wake window used to end sleep while a sleep sensor still read on, and motion could cancel the asleep timer with the bed occupied. Now only a sleep sensor reading off ends sleep, and motion goes to the nightlight.
+- **The TV sleep timer no longer aborts** when one of its power-off targets cannot turn off. It logs that one and carries on. Its length is the room's `tv_sleep_minutes`, else the timer's own length, else 20 minutes.
+- **A room timer's countdown is right.** Timers in `get +timers` and `home_overview` read `finishes_at`; Home Assistant leaves `remaining` at the full length while a timer runs.
+- **A child room releasing no longer holds a dispatcher slot for 9 seconds.**
+- **Clearing the upcoming tracks from the music queue works.** It never ran, and answered that it had. It now reports what is left in the queue.
+- **`lights` toggle takes only lights and switches.** It used to switch any entity it was given.
+
+### Service Desk
+
+- **Service Desk never refuses a close.** Missing acceptance or evidence is noted.
+- **Service Desk tickets with very long note threads open again.**
+- **An outdated legacy tag can be removed** from a Service Desk ticket when it disagrees with the typed field.
+
+### Household, spa and infrastructure
+
+- **The Library reads every catalog item**, not only the first 500.
 - **Alert Manager checks every labeled entity**, not only the first 25. It may report alerts it was missing.
 - **Rolodex saves phone numbers again.**
 - **Chores report due again.**
 - **Product merge refuses a source that still holds stock.**
 - **Intake skips stock already at the intake location.**
 - **CRM tasks** are completed and listed on the right list.
-- **Summary run records** no longer take up space in the Kata cabinet.
-- **A sleeping room stays asleep.** The night-to-wake window used to end sleep while a sleep sensor still read on, and motion could cancel the asleep timer with the bed occupied. Now only a sleep sensor reading off ends sleep, and motion goes to the nightlight.
-- **The TV sleep timer no longer aborts** when one of its power-off targets cannot turn off. It logs that one and carries on. Its length is the room's `tv_sleep_minutes`, else the timer's own length, else 20 minutes.
-- **A new install no longer logs errors for integrations it has not set up**, such as Twenty, and the cert index is no longer refused at startup.
-- **A room timer's countdown is right.** Timers in `get +timers` and `home_overview` read `finishes_at`; Home Assistant leaves `remaining` at the full length while a timer runs.
-- **A child room releasing no longer holds a dispatcher slot for 9 seconds.**
-- **A camera `look` with no usable model answer says so** instead of failing, and leaves the last description alone. See [Camera](../scripts/zen_dojotools_camera_readme.md).
-- **The FileCabinet tool icon** was not a Material Design icon and raised an unknown-icon repair.
+- **Product merges work.** Grocy was refusing the empty request.
+- **Hot tub chores no longer repeat** when a reading moves, and sensor pH and chlorine are rounded to two places.
+- **SpaMaster consumables** no longer reorders a maintenance action, or a stock it cannot read or compare.
+- **Z-Wave tickets can close on recovery**, and expired Display sessions are reported cleared only when the write worked.
 
 ---
 
 ## Read this before upgrading
 
-- **Create the labels `timeline_ignore` and `zen_exposed`**, then run one full `cert_audit` so the default timeline hints are saved.
-- **Restart once.** Supervisor calls moved to `shell_command`, which only loads at startup, so a full Home Assistant restart is needed; reloads alone are not enough. That clears the "Deprecated use of the Supervisor API token" warning.
-- **The documentation folder moved** from `zenos_ai/` to `custom_components/zenos_ai/`. Delete the old `/config/zenos_ai`. `packages/` and `custom_templates/` stay where they are. It is not an integration yet, so there is nothing to add in Home Assistant.
-- **Breaking: the spa monitoring sensor keys are renamed.** `monitor_sensor` answers `remaining_hours`, `remaining_days` and `warn_remaining_hours` in place of `hours`, `days` and `warn_hours`, the raw reading is `monitor_remaining_hours`, and the household fact is `iq_monitor_sensor_remaining_hours`. Update any automation of yours that reads the old names.
-- **Close old hot tub chores.** Chores made under a title that carried a reading stay open until you close them.
-- **Cortex loads itself** on a reload if `input_boolean.zen_cortex_auto_upgrade` is on. Otherwise run the Prompt Loader with `mode=load`.
-- **Remove `packages/zenos_ai/dojotools/dojotools_admintools.yaml`.** Six `dojotools_admintools_<tool>.yaml` files replace it. Leaving it beside them defines every script twice. Check that your way of updating actually deletes it.
-- **Grant what you use:** `zenos.comms.mail_read`, `zenos.comms.teams_read`, `zenos.security.read` for lock reads. None of this happens by itself.
-- **Run Manifest `mode=cert_audit` once**, or `component_certs` has no list to read.
+### Breaking and behavior changes
 
-- **Reload order:** templates, template entities, automations, then scripts. The shared scene and timer rules, the Media Manager read and the Radar rules are Jinja macro files, so templates come first. Reloading template entities re-renders every room-state sensor in the house.
-- **Spook 6.0.0 or later** is needed for Z-Wave mesh management and lighting snapshots. On older Spook each answers `spook_version_required`. Without it, make the nightlight scene in the Home Assistant UI and tag it `scene_nightlight` plus the room.
 - **`child_rooms` takes full entity ids** (`sensor.powder_room_state`). A bare name now fails the template config at load and disables that one room sensor, and `ha_config_check` still passes. Read the log after a template reload; `home_overview` lists bad entries under `roomstate_wiring.child_rooms_invalid`.
-- **Grant what moved.** Disarm needs `zenos.actuation.security_disarm`, and log reads need `zenos.system.log_read`. Neither is in a bundle.
+- **Breaking: the spa monitoring sensor keys are renamed.** `monitor_sensor` answers `remaining_hours`, `remaining_days` and `warn_remaining_hours` in place of `hours`, `days` and `warn_hours`, the raw reading is `monitor_remaining_hours`, and the household fact is `iq_monitor_sensor_remaining_hours`. Update any automation of yours that reads the old names.
+- **Long lists are paged.** A caller that relied on getting everything must page.
+- **Grant what moved, and what you use.** Disarm needs `zenos.actuation.security_disarm`, and log reads need `zenos.system.log_read`; neither is in a bundle. Add `zenos.comms.mail_read`, `zenos.comms.teams_read` and `zenos.security.read` for lock reads if you want them. None of this happens by itself.
 - **Night close is now opt-in.** With `cover_night_close_enabled` off, turning to Night closes nothing.
-- **Restart Home Assistant once** for the snapshot cleanup, the new cabinet cap, the new summarizer script and `input_boolean.zen_meditate`. Do not reload the scheduler without the new script.
+
+### Files and configuration
+
+- **Remove `packages/zenos_ai/dojotools/dojotools_admintools.yaml`.** Six `dojotools_admintools_<tool>.yaml` files replace it. Leaving it beside them defines every script twice. Check that your way of updating actually deletes it.
+- **The documentation folder moved** from `zenos_ai/` to `custom_components/zenos_ai/`. Delete the old `/config/zenos_ai`. `packages/` and `custom_templates/` stay where they are. It is not an integration yet, so there is nothing to add in Home Assistant.
+
+### Restart and initialize
+
+In this order:
+
+1. **Restart Home Assistant once.** Reloads are not enough: Supervisor calls moved to `shell_command`, which only loads at startup, and the snapshot cleanup, the new cabinet cap, the new summarizer script and `input_boolean.zen_meditate` need it too. This clears the "Deprecated use of the Supervisor API token" warning. Do not reload the scheduler without the new script.
+2. **Create the labels `timeline_ignore` and `zen_exposed`.**
+3. **Run Manifest `mode=cert_audit` once.** It saves the default timeline hints and builds the list `component_certs` reads.
+4. **Load Cortex.** It loads itself on a reload if `input_boolean.zen_cortex_auto_upgrade` is on. Otherwise run the Prompt Loader with `mode=load`.
+
+For any later reload, go templates, template entities, automations, then scripts. The shared scene and timer rules, the Media Manager read and the Radar rules are Jinja macro files, so templates come first. Reloading template entities re-renders every room-state sensor in the house.
+
+### If you use these
+
+- **Spook 6.0.0 or later** is needed for Z-Wave mesh management and lighting snapshots. On older Spook each answers `spook_version_required`. Without it, make the nightlight scene in the Home Assistant UI and tag it `scene_nightlight` plus the room.
 - **Certs:** `zenos.infra.zwave_control` is now max level 3, and `zenos.lighting.scene_snapshot_control` is new (max level 2). See the [certification manual](../getting_started/security_certification_manual.md).
 - **Service Desk:** run `radar_setup action=schema dry_run=true`, then without `dry_run`, on a new install to deploy the typed fields. A saved view or automation in Zammad that filters on a legacy release tag is not readable from the API; check them there.
+- **Close old hot tub chores.** Chores made under a title that carried a reading stay open until you close them.
