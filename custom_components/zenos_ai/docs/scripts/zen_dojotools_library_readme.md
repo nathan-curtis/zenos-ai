@@ -1,6 +1,6 @@
-# Zen DojoTools Library — v6.20.0
+# Zen DojoTools Library — v6.21.0
 
-> **2027.1.0:** (6.18.5 to 6.20.0) a search or read whose connector cannot run answers `dependency_unavailable` or `dependency_disabled` instead of an empty success. `stacks_configure stack=opensearch` sets up [OpenSearch](../plugins/opensearch.md).
+> **2027.1.0:** (6.18.5 to 6.21.0) a search or read whose connector cannot run answers `dependency_unavailable` or `dependency_disabled` instead of an empty success. `stacks_configure stack=opensearch` sets up [OpenSearch](../plugins/opensearch.md), and `sync_now` starts a full upload.
 
 > **2027.1.0:** (6.18.1) `browse`, `find` and `search` answer 100 works at a time, so a caller that relied on getting everything must page. Every catalog item is read; before, items past the first 500 were dropped.
 

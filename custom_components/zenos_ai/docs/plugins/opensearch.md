@@ -120,3 +120,18 @@ as a newer generation, checks that cleanup removes exactly the third, removes th
 counts zero. It also writes a made-up record owned by a person without location consent (only that
 entity id is sent) and checks that the search leaves it out. `lifecycle_test` in the answer shows
 each result.
+
+## Live sync
+
+Adding the writer line to `secrets.yaml` (`opensearch_sync_authorization`) is what turns upload on:
+with an address stored and that line present, the full registry graph is sent at midnight, or now with
+`stacks_configure` `{"action":"sync_now"}`. Entity, device, area, floor and label names and ids are
+sent; no states or locations. People and device trackers without `gps_zone` consent are left out.
+Without the writer line nothing is uploaded.
+
+The writer needs a second account. Create the index and the `zenos-hyperindex-read` and
+`zenos-hyperindex-write` aliases from [the graph contract](opensearch_graph_contract.md), and give
+that account, on the write alias: index and bulk writes, `indices:data/write/delete/byquery`,
+`indices:data/read/search` and `indices:data/read/scroll`. Put it in `secrets.yaml` as
+`opensearch_sync_authorization`, then run `sync_test` before anything else.
+

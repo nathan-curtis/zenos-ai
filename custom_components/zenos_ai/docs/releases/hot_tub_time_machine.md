@@ -166,7 +166,7 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 
 ### Search
 
-- **Optional OpenSearch provider**, first stage. An agent can set up the connection and Index accepts optional text. Loading your house into it is refused in code for now, so do not expect search results yet. See [OpenSearch](../plugins/opensearch.md).
+- **Optional OpenSearch provider.** Index accepts optional `text` and adds matching records. Upload is off until you add the writer secret `opensearch_sync_authorization`; then it runs at midnight, or on `sync_now`. It sends entity, device, area, floor and label names and ids, never states or locations, and leaves out people and trackers without location consent. See [OpenSearch](../plugins/opensearch.md#live-sync).
 
 ### Household
 

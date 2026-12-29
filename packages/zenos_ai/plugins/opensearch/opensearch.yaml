@@ -1,5 +1,5 @@
 #####################################################################
-# OpenSearch provider for Index (#101235, epic #101234)  v0.4.2
+# OpenSearch provider for Index (#101235, epic #101234)  v0.5.2
 #
 # zen_root_opensearch          transport: probe and keyword search
 # zen_root_opensearch_sync     graph records: preview, synthetic test, and (not yet) live load
@@ -18,8 +18,8 @@
 #
 # Sync (#101236): mode preview builds every record and sends nothing; mode test sends made-up
 # records under their own install_id, proves a stale one is removed by a second generation,
-# then removes its own records and counts zero. mode full (the live registries) is refused
-# until #101240 is validated.
+# then removes its own records and counts zero. mode full loads the live registries, leaving out
+# people and trackers without location consent; Housekeeping starts it at midnight.
 #
 # Retrieval (#101240): zen_codex_index_opensearch mode recall. Consent is applied inside the
 # query, before anything is searched; the answer carries only ids, which the codex looks up
@@ -65,9 +65,11 @@ script:
             {%- set ic = ic | from_json({}) if ic is string else ic -%}
             {%- set c = ic.get('opensearch', {}) if ic is mapping else {} -%}
             {{ c.get('url', '') if c is mapping else '' }}
-          # A live load stays off until the backend certificate check and #101240 are validated.
-          _live_enabled: false
-          _size: 60
+          # Live load: on since 0.5.0. It needs a stored address and the writer secret, so an
+          # install that has not been set up for it sends nothing.
+          _live_enabled: true
+          # 40 records keep a batch under the 128 KB limit on one command argument.
+          _size: 40
       - variables:
           _install: >-
             {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
@@ -83,6 +85,7 @@ script:
           _test: {}
           _consent: {}
           _people_n: 0
+          _why: ''
       - if: "{{ _mode not in ['preview', 'test', 'full'] }}"
         then:
           - variables:
@@ -99,7 +102,7 @@ script:
                 tool: zen_root_opensearch_sync
           - stop: refused
             response_variable: r
-      - if: "{{ _mode == 'test' and _url == '' }}"
+      - if: "{{ _mode != 'preview' and _url == '' }}"
         then:
           - variables:
               r: {status: not_configured, reason: no_url, tool: zen_root_opensearch_sync}
@@ -159,6 +162,9 @@ script:
                       {%- set cid = config_entry_id(x) -%}
                       {%- set f = {'entity_id': x, 'device_id': device_id(x), 'area_id': area, 'floor_id': floor_id(area) if area else none, 'label_ids': labels(x), 'domain': d, 'device_class': state_attr(x, 'device_class'), 'integration': config_entry_attr(cid, 'domain') if cid else none} -%}
                       {%- if d in ['person', 'device_tracker'] -%}
+                        {#- A person or tracker without location consent is not sent at all (#101240). -#}
+                        {%- import 'zenos_ai/zen_target_resolve.jinja' as TARGET -%}
+                        {%- set skip = skip or not (TARGET.location_consent(x) | from_json({'zone': false})).get('zone', false) -%}
                         {%- set who = namespace(l=[x] if d == 'person' else []) -%}
                         {%- if d == 'device_tracker' -%}
                           {%- for person in states.person if x in (person.attributes.get('device_trackers') or []) -%}{%- set who.l = who.l + [person.entity_id] -%}{%- endfor -%}
@@ -168,7 +174,10 @@ script:
                     {%- endif -%}
                     {%- if not skip -%}
                       {%- set r = {'schema_version': 1, 'record_id': _install ~ ':' ~ kind ~ ':' ~ x, 'kind': kind, 'install_id': _install, 'source': 'ha_registry', 'source_ref': x, 'name': name | string, 'classification': 'household', 'consent_scope': 'none', 'subject_ids': []} -%}
-                      {%- for key2, v in f.items() if v is not none and v != '' and v != [] -%}{%- set r = dict(r, **{key2: v}) -%}{%- endfor -%}
+                      {#- A plain set inside a for loop is lost on leaving it, so the fields are gathered in a namespace. #}
+                      {%- set more = namespace(d={}) -%}
+                      {%- for key2, v in f.items() if v is not none and v != '' and v != [] -%}{%- set more.d = dict(more.d, **{key2: v}) -%}{%- endfor -%}
+                      {%- set r = dict(r, **more.d) -%}
                       {%- set r = dict(r, text=([name, r.get('area_id', ''), r.get('device_class', '')] + (r.get('label_ids', []) | list)) | select | join(' ') | replace('_', ' ')) -%}
                       {%- set r = dict(r, content_hash=r | to_json(sort_keys=true) | md5) -%}
                       {%- set r = dict(r, generation=_generation | int, observed_at=_observed) -%}
@@ -201,10 +210,13 @@ script:
                         {%- elif code != 200 -%}{%- set stop = 'bad_response' -%}
                         {%- elif body.get('errors') is not sameas false or good != _batch.n -%}{%- set stop = 'items_refused' -%}
                         {%- else -%}{%- set stop = '' -%}{%- endif -%}
-                        {{ {'stop': stop, 'http': code, 'good': good} }}
+                        {%- set bad = items | map(attribute='index') | selectattr('error', 'defined') | list -%}
+                        {%- set why = ((bad | first).error.type ~ ': ' ~ (bad | first).error.reason) if bad else (head[:300] if stop else '') -%}
+                        {{ {'stop': stop, 'http': code, 'good': good, 'why': why[:300]} }}
                       {%- endif -%}
                 - variables:
                     _stop: "{{ _check.stop }}"
+                    _why: "{{ _check.get('why', '') }}"
                     _http: "{{ _check.http }}"
                     _sent: "{{ _sent | int + (_check.get('good', 0) | int) }}"
                     _batches_sent: "{{ _batches_sent | int + 1 }}"
@@ -263,12 +275,17 @@ script:
             continue_on_error: true
             data: {action_type: search, query: ZenOS sync test, size: 10, test_records: true}
             response_variable: _found
+          - action: script.zen_root_opensearch
+            continue_on_error: true
+            data: {action_type: search, area_id: sync-test, size: 10, test_records: true}
+            response_variable: _by_area
           - variables:
               _consent: >-
                 {%- set ok = _found is defined and _found is mapping and _found.get('status') == 'ok' -%}
                 {%- set refs = (_found.get('hits', []) | map(attribute='source_ref') | list) if ok else [] -%}
                 {{ {'search_ok': ok,
                     'household_records_found': refs | select('equalto', 'sync-test') | list | count,
+                    'found_by_area': (_by_area.get('hits', []) | count) if (_by_area is defined and _by_area is mapping) else -1,
                     'person_without_consent': 'none_to_test' if not _people.blocked else ('LEAKED' if _people.blocked in refs else ('left_out' if ok else 'not_checked')),
                     'person_with_consent': 'none_to_test' if not _people.allowed else ('found' if _people.allowed in refs else 'missing')} }}
       # The test proves the lifecycle: a second generation without the label must remove
@@ -325,7 +342,20 @@ script:
               _stop: >-
                 {{ '' if (_test.second_write_ok and _test.stale_removed == 1 + _people_n | int and _test.own_records_removed == 2 and _test.remaining == 0
                       and _consent.get('search_ok') and _consent.get('household_records_found') == 3
+                      and _consent.get('found_by_area') == 1
                       and _consent.get('person_without_consent') != 'LEAKED' and _consent.get('person_with_consent') != 'missing') else 'test_postcondition_failed' }}
+      # A full load is started without anyone waiting, so a stop has to leave a trace.
+      - if: "{{ _mode == 'full' }}"
+        then:
+          - action: system_log.write
+            continue_on_error: true
+            data:
+              level: "{{ 'info' if _stop == '' else 'warning' }}"
+              logger: zen_opensearch_sync
+              message: >-
+                OpenSearch full sync {{ 'complete' if _stop == '' else 'stopped: ' ~ _stop }};
+                accepted {{ _sent }} of about {{ _total }}, batches {{ _batches_sent }}, http {{ _http }},
+                removed {{ _deleted }}. {{ _why }}
       - variables:
           r: >-
             {%- set base = {'tool': 'zen_root_opensearch_sync', 'mode': _mode, 'install_id': _install} -%}
@@ -563,7 +593,7 @@ script:
               r:
                 status: ok
                 tool: zen_codex_index_opensearch
-                version: 0.4.2
+                version: 0.5.2
                 modes: {probe: Is the provider configured and reachable, recall: "text and/or entity_ids, area_id, label_id; returns live ids and names", help: This}
                 configure: "secret opensearch_authorization, then script.zen_root_opensearch action_type=configure url= aliases="
                 not_yet: [use by Index, semantic and hybrid recall]
