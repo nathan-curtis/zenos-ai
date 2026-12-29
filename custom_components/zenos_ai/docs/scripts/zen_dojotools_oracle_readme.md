@@ -311,6 +311,11 @@ Every host's rules come first: a case the rules can settle (no prior summary, no
 | `servicedesk` | Service Desk 0.10.0 (Zammad) | `triage_needed`, `stalled_resurface`, `ready_to_close`, `human_decision`, `duplicate_check` | [Decisions](../plugins/zammad.md#decisions-kf65) |
 | `taskmaster` | Taskmaster 1.2.1 | `overdue_relevance`, `interrupt_now` (choice), `task_grouping`, `reminder_moment`, `schedule_conflict` | [Decisions](../kung_fu/taskmaster.md#decisions-kf65) |
 | `autovac` | Autovac 5.27.0 | `autovac_summary_refresh`, `room_candidate`, `route_disruption`, `window_fit` | [Decisions](../components/autovac.md#decisions) |
+| `climate` | Climate 2.6.0 | `comfort_attention` | [Decisions](zen_dojotools_climate_readme.md#decisions-kf65) |
+| `camera_manager` | Camera 5.8.0 | `cache_refresh_review`, `cached_scene_attention` | [Decisions](zen_dojotools_camera_readme.md#decisions-kf65) |
+| `security_manager` | Security Manager 5.38.0 | `coverage_review`, `activity_digest_priority`, `summary_refresh` | [Decisions](../components/security_manager.md#decisions-kf65) |
+| `print_shop` | Print Shop 1.4.0 | `job_attention`, `visual_refresh_review`, `filament_reconciliation_review` | [Decisions](zen_dojotools_print_readme.md#decisions-kf65) |
+| `zen_system` | SystemTools 5.17.0 | `health_change_review`, `repair_review_priority` | [Decisions](../components/systemtools.md#decisions-kf65) |
 | `water`, `electrical` | Plant 5.17.0 | `water_summary_refresh`, `water_attention`, `electrical_summary_refresh`, `load_attention` | [Decisions](../components/plant_manager.md#decisions-kf65) |
 
 ---

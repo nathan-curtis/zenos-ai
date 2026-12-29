@@ -1,6 +1,8 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Print Shop
-# Version: 1.3.2
+# Version: 1.5.0
+# v1.5.0 (#101018): the eufyMake E1 UV printer, read only, in printers, status, brief, readiness and summary.
+# v1.4.0 (#10974): three KF6.5 decisions (job_attention, visual_refresh_review, filament_reconciliation_review).
 # v1.3.2 (#101254): its summary component is off until the user turns it on, and the seed read of its summary answers not_configured when there is nothing set up.
 # v1.3.1 (GitHub #137): help output examples are described in words, so a small model has nothing to copy.
 # v1.3.0 (#1124): epson_workforce sensors join an IPP printer only when its hardware address, or its
@@ -191,6 +193,20 @@ script:
               - help
               - tool_manifest
               - kfc_manifest
+              - decision
+              - decision_bind
+      decision_template:
+        name: Decision Template
+        description: "decision_bind only: the template id (Oracle binds it; mode=decision lists them)."
+        required: false
+        selector:
+          text:
+      subject:
+        name: Subject
+        description: "decision_bind only: the 3D printer's print status sensor. Needed when there is more than one."
+        required: false
+        selector:
+          text:
       component:
         name: Component
         description: "mode=kfc_manifest only: the kata_key to return (print_shop). Omit for the full list."
@@ -286,7 +302,7 @@ script:
     - if:
         - condition: template
           value_template: >-
-            {{ (mode | default('', true) | string | lower | trim) == 'summary' and (label_entities('printer') + integration_entities('bambu_lab') + integration_entities('octoprint') + integration_entities('epson_workforce') + integration_entities('ipp')) | count == 0 }}
+            {{ (mode | default('', true) | string | lower | trim) == 'summary' and (label_entities('printer') + integration_entities('bambu_lab') + integration_entities('eufymake_e1') + integration_entities('octoprint') + integration_entities('epson_workforce') + integration_entities('ipp')) | count == 0 }}
       then:
         - variables:
             _nc_result:
@@ -306,7 +322,7 @@ script:
             status: ok
             tool: zen_dojotools_print_shop
             display_name: Print Shop
-            version: 1.3.2
+            version: 1.5.0
             tier: dojotools
             required_labels: ['dojotools']
             optional_labels: ['printer']
@@ -319,12 +335,25 @@ script:
               on household printers via IPP. PDF/binary not supported.
             kfc_manifest: true
             kfc_components: ['print_shop']
+            decision: true
             seed_modes: ['summary@zenos.media.print_status:1']
             preferred_state:
               required_labels: ['dojotools']
               optional_labels: ['printer']
               setup_steps: ['mode=configure with epson_ip + epson_entity to seed print_shop cabinet']
             certs_required:
+              - cert: zenos.decision.component.print_shop
+                display_name: Print Shop Decisions
+                description: Use Print Shop's decision templates through Oracle
+                detail: >-
+                  Lets the agent ask Oracle Print Shop's questions: does this print need
+                  a look, is a fresh camera look worth it, and does filament stock need
+                  checking. Advice only; also needs zenos.media.print_status.
+                max_level: 1
+                st_ok: i
+                bundle: ['zenos_agent_background']
+                gates: ['zen_dojotools_oracle mode=decide host=print_shop (interactive, stage i)']
+                grant_via: "persona_editor mode=cert_req_grant cert_component=zenos.decision.component.print_shop"
               - cert: zenos.media.print_status
                 display_name: Print Status
                 description: Read printer and 3D print status
@@ -351,6 +380,75 @@ script:
                 gates: ['mode=configure/test_page/print_text/print_image/clean/nozzle_check (cert only)']
                 grant_via: "persona_editor mode=cert_req_grant cert_component=zenos.media.print_control (or zen_dojotools_identity mode=cert_list to see current status)"
             caller_token: "{{ caller_token | default('') }}"
+
+    # ── KF6.5 decision declaration (#10974). The host owns its templates: read by
+    # kfc_manifest (Oracle finds it there), mode=decision and mode=decision_bind.
+    # Advice only; nothing here prints, cleans, looks or writes stock.
+    - variables:
+        _ps_decision:
+          requires: {cert: zenos.decision.component.print_shop, level: 1}
+          scheduled: false
+          templates:
+            - id: job_attention
+              version: 1
+              purpose: >-
+                Is that print behaving normally? An alarm, a pause or a finished job is
+                attention and an idle printer is routine, without a model; only a running
+                print is judged.
+              scope: [house]
+              fields: {required: [], optional: [subject]}
+              summary_target: ""
+              outcomes: [attention, routine, insufficient_evidence]
+              questions:
+                needs_a_look:
+                  type: noul
+                  instructions: >-
+                    The state holds one running 3D print: progress, minutes left, alarms,
+                    whether the door is closed and, when recent, what the camera last saw.
+                    Would the owner want to go and look at it now? Yes: the camera note
+                    describes a failure or something wrong, the door is open during the
+                    print, or the figures contradict each other. No: it is printing and
+                    nothing says otherwise. A missing camera note is not a problem.
+              policy: {question: needs_a_look, yes_outcome: attention, no_outcome: routine, yes_at: 0.6, no_below: 0.35}
+            - id: visual_refresh_review
+              version: 1
+              purpose: >-
+                Is a fresh camera look worth it? A look under 10 minutes old is keep and a
+                running print with no look is refresh, without a model. Nothing is looked
+                at by this decision.
+              scope: [house]
+              fields: {required: [], optional: [subject]}
+              summary_target: ""
+              outcomes: [refresh, keep, insufficient_evidence]
+              questions:
+                stale_view:
+                  type: noul
+                  instructions: >-
+                    The state holds a 3D print's progress and the last thing its camera saw,
+                    with that look's age in minutes. Is a new look worth its cost? Yes: the
+                    print has moved on a lot since, or the last look showed a doubt. No: the
+                    last look still describes the printer well enough.
+              policy: {question: stale_view, yes_outcome: refresh, no_outcome: keep, yes_at: 0.6, no_below: 0.35}
+            - id: filament_reconciliation_review
+              version: 1
+              purpose: >-
+                Does filament stock need checking after this job? Needs a finished job and
+                tracked stock (Spoolman or Grocy). Stock is never changed.
+              scope: [house]
+              fields: {required: [], optional: [subject]}
+              summary_target: ""
+              outcomes: [review, consistent, insufficient_evidence]
+              questions:
+                check_stock:
+                  type: noul
+                  instructions: >-
+                    The state holds a finished 3D print's estimated filament use, the AMS
+                    trays with what they report as remaining, and where stock is tracked. The
+                    amount used is the printer's estimate, not a weighed figure. Should a
+                    person check the filament stock now? Yes: a large job, a tray running
+                    low, or tracked stock that cannot cover it. No: a small job with plenty
+                    left.
+              policy: {question: check_stock, yes_outcome: review, no_outcome: consistent, yes_at: 0.6, no_below: 0.35}
 
     - variables:
         _mode: "{{ mode | default('help') | lower }}"
@@ -624,6 +722,61 @@ script:
             {%- endfor -%}
           {%- endif -%}
           {{ ns.out }}
+    # UV printers (#101018): eufyMake E1, read only, built from the integration's own
+    # sensors by their eufymake_key. No control, no image send, no maintenance.
+    - variables:
+        _uv_json: >-
+          {%- if _mode not in ['status', 'brief', 'readiness', 'summary', 'printers'] -%}
+            []
+          {%- else -%}
+            {%- set ns = namespace(out=[]) -%}
+            {%- for a in integration_entities('eufymake_e1') if state_attr(a, 'eufymake_key') == 'printer_status' -%}
+              {%- set dev = device_id(a) -%}
+              {%- set m = namespace(v={}) -%}
+              {%- for e in (device_entities(dev) if dev else []) -%}
+                {%- set k = state_attr(e, 'eufymake_key') -%}
+                {%- if k and states(e) not in ['unknown', 'unavailable'] -%}
+                  {%- set m.v = m.v | combine({k: states(e)}) -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {%- set ink = namespace(d={}, low=[], old=[]) -%}
+              {%- for c in ['cyan', 'magenta', 'yellow', 'black', 'white', 'gloss'] -%}
+                {%- set pct = m.v.get(c ~ '_ink_remaining') | float(none) -%}
+                {%- set days = m.v.get(c ~ '_ink_expiration') | float(none) -%}
+                {%- set ink.d = ink.d | combine({c: {'remaining_pct': pct, 'expires_in_days': days}}) -%}
+                {%- if pct is not none and pct <= 10 -%}{%- set ink.low = ink.low + [c ~ ' ' ~ (pct | round(0) | int) ~ '%'] -%}{%- endif -%}
+                {%- if days is not none and days <= 14 -%}{%- set ink.old = ink.old + [c] -%}{%- endif -%}
+              {%- endfor -%}
+              {%- set waste = m.v.get('waste_tank_remaining') | float(none) -%}
+              {%- set status = m.v.get('printer_status', '') -%}
+              {%- set online = states(a) not in ['unknown', 'unavailable'] and (m.v.get('connection_status', 'Connected') | lower) == 'connected' -%}
+              {%- set prog = m.v.get('print_progress') | float(none) -%}
+              {%- set left = m.v.get('time_remaining') | float(none) -%}
+              {%- set parts = [] -%}
+              {%- set q = namespace(p=[]) -%}
+              {%- if waste is not none and waste <= 20 -%}{%- set q.p = q.p + ['waste tank ' ~ (100 - waste) | round(0) | int ~ '% full'] -%}{%- endif -%}
+              {%- if ink.low -%}{%- set q.p = q.p + ['low ink: ' ~ (ink.low | join(', '))] -%}{%- endif -%}
+              {%- if ink.old -%}{%- set q.p = q.p + ['ink expiring within 14 days: ' ~ (ink.old | join(', '))] -%}{%- endif -%}
+              {%- if status | lower is search('maintenance|error|fail') -%}{%- set q.p = q.p + [status] -%}{%- endif -%}
+              {%- set level = 'offline' if not online else ('attention' if q.p else ('running' if prog is not none and prog < 100 else 'ok')) -%}
+              {%- set name = (device_attr(dev, 'name_by_user') or device_attr(dev, 'name') or a) if dev else a -%}
+              {%- set ns.out = ns.out + [{
+                'name': name, 'kind': 'uv_eufymake', 'printer_entity': a, 'area': area_name(a) or '',
+                'state': status if online else 'offline', 'connected': online, 'level': level,
+                'urgency': (4 if waste is not none and waste <= 10 else 3) if level == 'attention' else (1 if level == 'running' else 0),
+                'headline': (name ~ ' is offline.') if not online else
+                            ((name ~ ' needs attention: ' ~ (q.p | join('; ')) ~ '.') if level == 'attention' else
+                             ((name ~ ' is printing: ' ~ (prog | round(0) | int) ~ '% done.') if level == 'running' else (name ~ ': ' ~ status ~ '.'))),
+                'ink': ink.d,
+                'waste_tank': {'remaining_pct': waste, 'expires_in_days': m.v.get('waste_tank_expiration') | float(none)},
+                'job': {'progress_pct': prog, 'remaining_minutes': (left / 60) | round(0) | int if left is not none else none},
+                'maintenance_operation': m.v.get('maintenance_operation'), 'printer_step': m.v.get('printer_step')
+              }] -%}
+            {%- endfor -%}
+            {{ ns.out | tojson }}
+          {%- endif -%}
+    - variables:
+        _uv: "{{ _uv_json | from_json([]) }}"
     # The paper printers for mode=summary: one compact entry each (state, paper,
     # low ink), built from the IPP sensors only.
     - variables:
@@ -664,7 +817,8 @@ script:
             {{ ns.out | tojson }}
           {%- endif -%}
     - variables:
-        _sm_epson: "{{ _sm_epson_json | from_json([]) }}"
+        # UV printers ride the same summary list.
+        _sm_epson: "{{ (_sm_epson_json | from_json([])) + (_uv if _mode == 'summary' else []) }}"
     - variables:
         _img_w: "{{ 800 if _final_orient in ['portrait', 'reverse-portrait'] else 1200 }}"
         _img_h: "{{ 1200 if _final_orient in ['portrait', 'reverse-portrait'] else 800 }}"
@@ -700,10 +854,10 @@ script:
     # zenos.media.print_status: held for stage i when called by an agent, and
     # for stage s when the Ninja seeds it (seed_modes in tool_manifest).
     - variables:
-        _ps_req_cert: "{{ 'zenos.media.print_status' if _mode == 'summary' else 'zenos.media.print_control' }}"
+        _ps_req_cert: "{{ 'zenos.media.print_status' if _mode in ['summary', 'decision_bind'] else 'zenos.media.print_control' }}"
     - if: >-
         {{ final_response is not defined and _mode in
-           ['configure', 'test_page', 'print_text', 'print_image', 'clean', 'nozzle_check', 'summary'] }}
+           ['configure', 'test_page', 'print_text', 'print_image', 'clean', 'nozzle_check', 'summary', 'decision_bind'] }}
       then:
       - action: script.zen_dojotools_identity
         response_variable: _ps_id_raw
@@ -764,6 +918,8 @@ script:
               {%- elif t in integration_entities('bambu_lab') -%}
                 {%- set r.prov = 'bambu' if (((entity_name(t) if entity_name is defined else '') or '') | lower | trim) == 'print status' else 'bambu_other' -%}
               {%- elif t in integration_entities('octoprint') -%}{%- set r.prov = 'octoprint' -%}
+              {%- elif t in integration_entities('eufymake_e1') -%}
+                {%- set r.prov = 'eufymake' if state_attr(t, 'eufymake_key') == 'printer_status' else 'eufymake_other' -%}
               {%- elif t in integration_entities('epson_workforce') -%}{%- set r.prov = 'epson_workforce' -%}
               {%- endif -%}
             {%- endif -%}
@@ -773,6 +929,10 @@ script:
               {%- set r.refuse = true -%}{%- set r.code = 'unavailable' -%}{%- set r.why = t ~ ' is unavailable right now, so it was not used.' -%}
             {%- elif r.prov == 'none' -%}
               {%- set r.refuse = true -%}{%- set r.code = 'unsupported_device' -%}{%- set r.why = t ~ ' is not a printer this tool can use (it is not an IPP, Bambu Lab, OctoPrint or Epson printer entity).' -%}
+            {%- elif r.prov == 'eufymake_other' -%}
+              {%- set r.refuse = true -%}{%- set r.code = 'not_a_printer_anchor' -%}{%- set r.why = t ~ ' belongs to a eufyMake printer but is not its Printer Status sensor. Pass that sensor from mode=printers.' -%}
+            {%- elif r.prov == 'eufymake' and _mode == 'filament' -%}
+              {%- set r.refuse = true -%}{%- set r.code = 'provider_not_supported' -%}{%- set r.why = 'filament is for 3D printers; ' ~ t ~ ' is a UV ink printer. Use mode=status.' -%}
             {%- elif r.prov == 'bambu_other' -%}
               {%- set r.refuse = true -%}{%- set r.code = 'not_a_printer_anchor' -%}{%- set r.why = t ~ ' belongs to a Bambu Lab printer but is not its Print Status sensor. Pass the Print Status sensor from mode=printers.' -%}
             {%- elif _mode in ippm and r.prov != 'ipp' -%}
@@ -936,6 +1096,17 @@ script:
         # Pass printer_entity = the printer's 'Print status' sensor, as listed by
         # mode=printers. Everything is read from the printer's own entities.
         # Control is reported (control.available / reason), never used here.
+        - conditions:
+            - condition: template
+              value_template: "{{ _tg.provider | default('') == 'eufymake' and _mode in ['status', 'brief', 'readiness'] }}"
+          sequence:
+            - variables:
+                _uv_one: "{{ (_uv | selectattr('printer_entity', 'eq', _tg.target) | list | first) | default({}) }}"
+            - variables:
+                final_response: >-
+                  {{ dict(_uv_one, status='ok', mode=_mode, note='Read only. Nothing here starts, stops or maintains the printer, and it does not judge whether a print is safe to start.')
+                     if _uv_one | length > 0 else {'status': 'error', 'mode': _mode, 'message': 'No reading for that printer.'} }}
+
         - conditions:
             - condition: template
               value_template: "{{ _mode == 'status' and _kind == 'fdm_bambu' }}"
@@ -1129,7 +1300,7 @@ script:
                 - variables:
                     _sm_all: "{{ [_sm_3d] + _sm_epson }}"
                 - variables:
-                    _sm_attn: "{{ _sm_all | rejectattr('level', 'in', ['ok', 'idle', 'running']) | list }}"
+                    _sm_attn: "{{ _sm_all | rejectattr('level', 'in', ['ok', 'idle', 'running', 'offline']) | list }}"
                     _sm_overall: "{{ 'alert' if (_sm_all | selectattr('level', 'equalto', 'alert') | list | length > 0) else ('attention' if (_sm_all | rejectattr('level', 'in', ['ok', 'idle', 'running', 'alert']) | list | length > 0) else 'ok') }}"
                 - variables:
                     final_response:
@@ -1148,7 +1319,7 @@ script:
               value_template: "{{ _mode == 'summary' and _kind != 'fdm_bambu' }}"
           sequence:
             - variables:
-                _sm_attn2: "{{ _sm_epson | rejectattr('level', 'equalto', 'ok') | list }}"
+                _sm_attn2: "{{ _sm_epson | rejectattr('level', 'in', ['ok', 'idle', 'running', 'offline']) | list }}"
             - variables:
                 final_response:
                   status: ok
@@ -1175,6 +1346,7 @@ script:
                   - kata_key: print_shop
                     friendly_name: Print Shop
                     label: print_shop
+                    decision: "{{ _ps_decision }}"
                     component_summary: >-
                       Printers: the 3D printer's state and finished jobs with
                       what its camera last saw, and paper and ink for the paper printers.
@@ -1192,6 +1364,8 @@ script:
                         done: name the finished job, estimated filament in grams, what
                         the camera saw.
                         attention: paused job, out of paper, low ink (color and percent).
+                        UV printer (kind uv_eufymake): a full waste tank, low or expiring ink
+                        and maintenance it asks for are attention. offline is not a problem.
                         running: progress and time left.
                         Use camera_last_seen only when cache_age_minutes is under 60;
                         otherwise say the view is old.
@@ -1612,6 +1786,11 @@ script:
                       }] -%}
                     {%- endif -%}
                   {%- endfor -%}
+                  {%- for u in _uv -%}
+                    {%- set ns.out = ns.out + [{'printer_entity': u.printer_entity, 'name': u.name, 'model': 'eufyMake E1', 'area': u.area,
+                                                'state': u.state, 'selected': false, 'labels': labels(u.printer_entity), 'kind': u.kind,
+                                                'control_available': false}] -%}
+                  {%- endfor -%}
                   {{ ns.out | tojson }}
             - variables:
                 _printers_parsed: "{{ _printer_list | from_json([]) }}"
@@ -1740,6 +1919,8 @@ script:
                   status: "Printer state, paper, ink (with low colors), maintenance level and page counters, merged from the IPP and epson_workforce sensors. Reads HA entity states, no IPP call. Field: printer_entity for a specific printer."
                   printers: "List every printer: paper (IPP) and 3D (Bambu Lab, OctoPrint) with its kind, area, labels, and for 3D whether control is available. Read-only."
                   readiness: "3D printer only, read-only. Device checks (online, idle, alarms, door, SD card, filament, camera) plus the human checks a sensor cannot make. Field: printer_entity from mode=printers."
+                  decision: "KF6.5: Print Shop's decision templates (job_attention, visual_refresh_review, filament_reconciliation_review). Zero inference. Decide with zen_dojotools_oracle mode=decide host=print_shop."
+                  decision_bind: "KF6.5, called by Oracle: bind a template's evidence (read-only; needs zenos.media.print_status). subject= the print status sensor when there is more than one 3D printer."
                   filament: "3D printer only, read-only. The printer's estimate of what the last or current job used (grams, meters), the AMS spool context, what Grocy has for filament, and a proposed consumption entry for a person to confirm. Never changes stock. Field: printer_entity from mode=printers."
                   brief: "3D printer only, read-only. A one-line headline with a level (alert, attention, done, running, idle), plus a ready postman payload (notify only says the level deserves attention; dispatch only when send is true, which also needs notify_on_job_end on, and Postman still authorizes the target) and a ready camera payload (look instructions and the printer entities as context). Nothing is sent from here. Field: printer_entity from mode=printers."
                   summary: "Read-only. Every printer in one compact answer: the 3D printer (headline, level, alarms, control, the camera's last description) and each paper printer (paper, low ink). This is the seed of the print_shop Kung Fu component. Needs zenos.media.print_status."
@@ -1760,7 +1941,7 @@ script:
                   status: help
                   message: "{{ _ps_help_message }}"
                   mode: help
-                  version: "1.3.2"
+                  version: "1.5.0"
                   modes: "{{ _ps_modes }}"
                   modes_full:
                     configure: "Seed print_shop cabinet. Fields: epson_ip, epson_entity, and the 3D job-end steps, each off by default: job_end_camera_look (one vision call), job_end_summary (one summarizer call), notify_on_job_end (a Postman push)."
@@ -1770,6 +1951,8 @@ script:
                     status: "Printer state, paper, ink (with low colors), maintenance level and page counters, merged from the IPP and epson_workforce sensors. Reads HA entity states, no IPP call. Field: printer_entity for a specific printer."
                     printers: "List every printer: paper (IPP) and 3D (Bambu Lab, OctoPrint) with its kind, area, labels, and for 3D whether control is available. Read-only."
                     readiness: "3D printer only, read-only. Device checks (online, idle, alarms, door, SD card, filament, camera) plus the human checks a sensor cannot make. Field: printer_entity from mode=printers."
+                    decision: "KF6.5: Print Shop's decision templates (job_attention, visual_refresh_review, filament_reconciliation_review). Zero inference. Decide with zen_dojotools_oracle mode=decide host=print_shop."
+                    decision_bind: "KF6.5, called by Oracle: bind a template's evidence (read-only; needs zenos.media.print_status). subject= the print status sensor when there is more than one 3D printer."
                     filament: "3D printer only, read-only. The printer's estimate of what the last or current job used (grams, meters), the AMS spool context, what Grocy has for filament, and a proposed consumption entry for a person to confirm. Never changes stock. Field: printer_entity from mode=printers."
                     brief: "3D printer only, read-only. A one-line headline with a level (alert, attention, done, running, idle), plus a ready postman payload (notify only says the level deserves attention; dispatch only when send is true, which also needs notify_on_job_end on, and Postman still authorizes the target) and a ready camera payload (look instructions and the printer entities as context). Nothing is sent from here. Field: printer_entity from mode=printers."
                     summary: "Read-only. Every printer in one compact answer: the 3D printer (headline, level, alarms, control, the camera's last description) and each paper printer (paper, low ink). This is the seed of the print_shop Kung Fu component. Needs zenos.media.print_status."
@@ -1799,6 +1982,126 @@ script:
                     - "mode=print_image slot=canvas"
                     - "mode=list_jobs job_filter=all"
                     - "mode=clean"
+
+        # ── KF6.5 decision discovery and bind (#10974) ───────────────────────────
+        - conditions:
+            - condition: template
+              value_template: "{{ _mode == 'decision' }}"
+          sequence:
+            - variables:
+                final_response:
+                  status: ok
+                  mode: decision
+                  host: print_shop
+                  requires: "{{ _ps_decision.requires }}"
+                  templates: "{{ _ps_decision.templates }}"
+                  decide_via: "zen_dojotools_oracle mode=decide host=print_shop decision_template=<id>"
+
+        - conditions:
+            - condition: template
+              value_template: "{{ _mode == 'decision_bind' }}"
+          sequence:
+            - variables:
+                _db_tpl: "{{ decision_template | default('', true) | string | lower | trim }}"
+                _db_subject: "{{ subject | default('', true) | string | trim }}"
+                _db_printers: >-
+                  {%- set ns = namespace(p=[]) -%}
+                  {%- for e in integration_entities('bambu_lab') -%}
+                    {%- if e.startswith('sensor.') and ((entity_name(e) if entity_name is defined else '') | lower | trim) == 'print status' -%}
+                      {%- set ns.p = ns.p + [e] -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                  {{ ns.p }}
+            - variables:
+                # Never the first of several: the caller says which one.
+                _db_pe: >-
+                  {{ _db_subject if _db_subject in _db_printers
+                     else (_db_printers[0] if _db_subject == '' and _db_printers | count == 1 else '') }}
+                _db_known: "{{ _db_tpl in (_ps_decision.templates | map(attribute='id') | list) }}"
+            - if: "{{ not _db_known }}"
+              then:
+                - variables:
+                    final_response: {status: error, mode: decision_bind, outcome: unknown_template, message: "Print Shop declares no template '{{ _db_tpl }}'. mode=decision lists them."}
+              else:
+                - if: "{{ _db_pe == '' }}"
+                  then:
+                    - variables:
+                        final_response:
+                          status: error
+                          mode: decision_bind
+                          outcome: unsupported_scope
+                          message: >-
+                            {{ 'No 3D printer with a print status sensor was found.' if _db_printers | count == 0
+                               else ('Give subject= one of these print status sensors: ' ~ (_db_printers | join(', ')) ~ '.') }}
+                  else:
+                    - action: script.zen_dojotools_print_shop
+                      continue_on_error: true
+                      response_variable: _db_raw
+                      data:
+                        mode: "{{ 'filament' if _db_tpl == 'filament_reconciliation_review' else 'summary' }}"
+                        printer_entity: "{{ _db_pe }}"
+                        caller_token: "{{ caller_token | default('', true) }}"
+                    - variables:
+                        _db_r: >-
+                          {%- set r = _db_raw if _db_raw is defined and _db_raw is mapping else {} -%}
+                          {{ r.get('result') if r.get('result') is mapping else r }}
+                    - if: "{{ _db_r.get('status') != 'ok' }}"
+                      then:
+                        - variables:
+                            final_response: {status: error, mode: decision_bind, outcome: bind_failed, message: "The printer read did not answer. Nothing was decided."}
+                      else:
+                        - variables:
+                            _db_one: >-
+                              {{ (_db_r.get('printers', []) | selectattr('printer_entity', 'defined') | selectattr('printer_entity', 'eq', _db_pe) | list | first) | default({}) }}
+                            _db_down: "{{ states(_db_pe) in ['unknown', 'unavailable'] }}"
+                        - variables:
+                            _db_cam: >-
+                              {{ _db_one.get('camera_last_seen') if _db_one.get('camera_last_seen') is mapping else {} }}
+                        - variables:
+                            _db_det: >-
+                              {%- set lv = _db_one.get('level', '') -%}
+                              {%- set age = _db_cam.get('cache_age_minutes') -%}
+                              {%- set job = _db_r.get('job') if _db_r.get('job') is mapping else {} -%}
+                              {%- set trk = _db_r.get('tracking') if _db_r.get('tracking') is mapping else {} -%}
+                              {%- if _db_down -%}insufficient_evidence
+                              {%- elif _db_tpl == 'filament_reconciliation_review' -%}
+                                {{- 'insufficient_evidence' if job.get('state') != 'finish' or not trk.get('ready') else '' -}}
+                              {%- elif _db_one | length == 0 -%}insufficient_evidence
+                              {%- elif _db_tpl == 'job_attention' -%}
+                                {{- 'attention' if lv in ['alert', 'attention', 'done'] else ('' if lv == 'running' else 'routine') -}}
+                              {%- elif not _db_one.get('camera_entity') -%}insufficient_evidence
+                              {%- elif _db_cam.get('found') and age is number and age < 10 -%}keep
+                              {%- elif not _db_cam.get('found') -%}{{- 'refresh' if lv == 'running' else 'keep' -}}
+                              {%- elif lv not in ['running', 'attention', 'alert', 'done'] -%}keep
+                              {%- endif -%}
+                        - variables:
+                            _db_det: "{{ _db_det | trim }}"
+                        - variables:
+                            _db_why: >-
+                              {%- if _db_det == '' -%}
+                              {%- elif _db_down -%}The printer is unavailable.
+                              {%- elif _db_tpl == 'filament_reconciliation_review' -%}Needs a finished job and tracked filament stock.
+                              {%- elif _db_det == 'insufficient_evidence' -%}{{ 'The printer has no camera.' if _db_one | length > 0 else 'The printer read had no entry for it.' }}
+                              {%- else -%}{{ _db_one.get('headline', '') }}
+                              {%- endif -%}
+                            _db_evidence: >-
+                              {%- if _db_tpl == 'filament_reconciliation_review' -%}
+                                {{ {'job': _db_r.get('job'), 'consumption': _db_r.get('consumption'), 'filament': _db_r.get('filament'), 'tracking': _db_r.get('tracking')} }}
+                              {%- else -%}
+                                {{ _db_one }}
+                              {%- endif -%}
+                        - variables:
+                            final_response:
+                              status: ok
+                              mode: decision_bind
+                              host: print_shop
+                              template: "{{ _db_tpl }}"
+                              scope: house
+                              deterministic: "{{ _db_det }}"
+                              reason: "{{ _db_why | trim }}"
+                              evidence_revision: "{{ 'p:' ~ ((_db_tpl ~ _db_pe ~ _db_evidence | string) | md5) }}"
+                              as_of: "{{ now().isoformat() }}"
+                              evidence: "{{ _db_evidence }}"
 
         # ── unknown mode ─────────────────────────────────────────────────────────
         default:

@@ -1,6 +1,6 @@
-# Zen DojoTools Weather — v1.8.0
+# Zen DojoTools Weather — v1.9.0
 
-> **2027.1.0:** (1.6.0 to 1.8.0) forecasts can carry a [dry window](#dry-window), and two [automations](#weather-watches) watch the forecast and official alerts.
+> **2027.1.0:** (1.6.0 to 1.9.0) forecasts can carry a [dry window](#dry-window), and two [automations](#weather-watches) watch the forecast and official alerts.
 
 > **2027.1.0:** (1.5.0, 1.5.1) the `forecast_changed` decision also sees how conditions actually changed since the last summary, read through History (6 hours at most).
 
@@ -68,7 +68,7 @@ Errors: `no_weather_source`, `source_unavailable`, `period_unsupported` (with `s
 
 ### Dry window
 
-With Spook 6.2 or later, `forecast` for `part=now`, `today`, `tonight` or `tomorrow` also returns `dry_window`: the first stretch that stays dry, as `{dry_for_hours, start, end}`. `dry_hours` sets how long it has to last (default 3, 1 to 24). It is advice only. On older Spook, or when no stretch is found, the field is left out.
+With Spook 6.2 or later, `forecast` for `part=now`, `today`, `tonight` or `tomorrow` also returns `dry_window`: the first stretch that stays dry, as `{dry_for_hours, start, end}`. `dry_hours` sets how long it has to last (default 3, 1 to 24). `dry_temp_min`, `dry_temp_max` and `dry_wind_max` add limits, in the weather entity's units, and the answer names the limits, its source and the weather entity. It is advice only. On older Spook, or when no stretch is found, the field is left out.
 
 ### `summary`
 
@@ -118,15 +118,15 @@ On older Spook, Home Assistant disables this one automation and logs `Invalid tr
 
 ### Severe Alert Watch
 
-Needs Spook. Label an official alert entity `zen_severe_weather`: either a sensor that counts alerts or a binary sensor. Create the label yourself; it is not in any Labels install set. A new alert name, a higher count or the sensor turning on raises an alert, and it clears when the entity does. It works whether or not the weather summary is on.
+Needs Spook. Label an official alert entity `zen_severe_weather`: either a sensor that counts alerts or a binary sensor. Flynn creates the label. A new alert name, a higher count or the sensor turning on raises an alert, and it clears when the entity does. It works whether or not the weather summary is on.
 
 | Alert name contains (English) | What happens |
 |---|---|
-| Tornado warning or tornado emergency | Breaks through quiet hours and is announced |
-| Severe thunderstorm warning or tornado watch | A step below; announced outside quiet hours |
+| Tornado warning, tornado emergency or fire warning | Breaks through quiet hours and is announced |
+| Severe thunderstorm warning, tornado watch, flash flood warning or red flag warning | A step below; announced outside quiet hours |
 | Anything else, or no names on the entity | A normal warning |
 
-The two higher tiers, the announcement and the push to a phone have not been tested. Do not make this your only tornado warning.
+Nothing above the normal tier has fired for real, and the announcement and phone push have not been tested. Do not make this your only tornado warning.
 
 ---
 

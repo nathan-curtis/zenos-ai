@@ -1,4 +1,6 @@
-# Zen DojoTools History — v5.15.1
+# Zen DojoTools History — v5.16.1
+
+> **2027.1.0:** (5.15.2 to 5.16.1) `timeline` can [name what it read and left out](#what-it-read-and-left-out), and an entity with no recorder rows is now "not known" in a summary.
 
 > **2027.1.0 (5.15.0, 5.15.1):** with Spook 6.2 or later, `history` and `read` also carry a `summary`. See [Summaries from Spook](#summaries-from-spook).
 
@@ -127,7 +129,7 @@ Avoid `5minute` and `hour` periods for long time ranges — the result set will 
 
 ## Summaries from Spook
 
-With Spook 6.2 or later, two actions add a `summary` per entity, with a `summary_note` saying where it came from. Only a window that ends now gets one. Without Spook 6.2 the response is unchanged.
+With Spook 6.2 or later, two actions add a `summary` per entity, with a `summary_note` saying where it came from. Only a window that ends now, or exactly yesterday, gets one. An entity with no recorder rows is "not known", never zero. Without Spook 6.2 the response is unchanged.
 
 | Action | What `summary` holds |
 |---|---|
@@ -158,5 +160,15 @@ What changed across the house over a window, oldest first. Reads only; needs Hom
 - **Consent:** a person, tracker or location-derived entity without its owner's consent is left out and only counted.
 - **Coverage:** `status` is `partial` when anything was left out: entities over `max_entities` (default and most 300), truncated series, consent, or more events than `max_events` (then `next_start_time` says where to continue). No rows or no change is not proof nothing happened.
 
-Not built yet: hints published by components, and following a derived sensor back to its sources.
+### What it read and left out
+
+`list_coverage=true` adds the entity ids that were read and the ones left out, by reason: over `max_entities`, labeled `timeline_ignore`, or covered by a light group. Entities left out for consent are only counted. The list is long on a big house, so it is off unless asked. `coverage.hint_errors` counts component hints that could not be read.
+
+### Limits
+
+- At most 24 hours a call, and only as far back as the recorder keeps data.
+- It reports recorded state changes, not who did something or why. Attribute-only changes and service calls are not here.
+- A room move comes from the room sensor Room Manager uses and needs that person's zone consent. A room the sensor never settles on does not appear.
+- `timeline_ignore` leaves an entity out of the default read. It is not a privacy control.
+- In the compact view, a value lost and back within 2 seconds is dropped. `view=events` shows everything.
 

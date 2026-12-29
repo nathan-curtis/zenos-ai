@@ -1,4 +1,6 @@
-# Zen DojoTools Camera — v5.7.1
+# Zen DojoTools Camera — v5.8.0
+
+> **2027.1.0:** (5.8.0) two [decisions](#decisions-kf65) on the saved view. Neither takes a snapshot.
 
 > **2027.1.0:** (5.7.0) camera snapshots older than 7 days are deleted from the two snapshot folders. The Housekeeping automation runs it at midnight. Restart Home Assistant once to load the new shell command.
 
@@ -429,3 +431,16 @@ The camera tool hosts two Kung Fu Components through its own `mode=kfc_manifest`
 - action: script.zen_dojotools_camera
   data: { tool: scan, label: security_camera }
 ```
+
+---
+
+## Decisions (KF6.5)
+
+A host for [Oracle](zen_dojotools_oracle_readme.md), the decision service (preview, off until you turn decision mode on). Every answer is advice: nothing is changed by a decision. Anything the rules cannot settle and the model cannot answer is `insufficient_evidence`.
+
+| Template | Asks | Outcomes |
+|---|---|---|
+| `cache_refresh_review` | Is the last saved view recent enough, or worth looking again? | `refresh` / `keep` |
+| `cached_scene_attention` | Is the last saved view worth a person's attention? | `attention` / `routine` |
+
+Decide with `zen_dojotools_oracle mode=decide host=camera_manager decision_template=<id>`. Needs `zenos.decision.use` and `zenos.decision.component.camera_manager`. Give `subject=` a camera entity.

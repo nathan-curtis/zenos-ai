@@ -1,4 +1,6 @@
-# Zen DojoTools Print Shop — v1.3.0
+# Zen DojoTools Print Shop — v1.5.0
+
+> **2027.1.0:** (1.4.0, 1.5.0) three [decisions](#decisions-kf65), and the eufyMake E1 UV printer is read in `printers`, `status`, `brief`, `readiness` and `summary` through the `eufymake_e1` integration. Read only, no control.
 
 > **2027.1.0:** (1.2.0, 1.3.0) `status` and `filament` say whether filament tracking is ready (Spoolman spools first, else Grocy). `epson_workforce` sensors join an IPP printer only on a matching hardware address, or the same IP address and model.
 
@@ -192,3 +194,17 @@ zen_dojotools_print_shop:
 | 0.3.0-experimental | `status` merges IPP and `epson_workforce` for the same printer (matched by device model): `paper_empty`, `ink_low`, `maintenance`, `sources`. No entity names are hardcoded, so a second printer works the same way. `printer_ip` from the printer's IPP address. Default printer must have an IPP address. New read-only `printers` mode. |
 | 0.1.1-experimental | Printer falls back to the `printer`-labeled sensor when `epson_entity` isn't configured, instead of a fixed entity ID. |
 | 0.1.0-experimental | Initial release. Text + image printing via IPP/Rudd-O, WF-7840-specific maintenance triggers. |
+
+---
+
+## Decisions (KF6.5)
+
+A host for [Oracle](zen_dojotools_oracle_readme.md), the decision service (preview, off until you turn decision mode on). Every answer is advice: nothing is changed by a decision. Anything the rules cannot settle and the model cannot answer is `insufficient_evidence`.
+
+| Template | Asks | Outcomes |
+|---|---|---|
+| `job_attention` | Is that print behaving normally? | `attention` / `routine` |
+| `visual_refresh_review` | Is a fresh camera look worth it? | `refresh` / `keep` |
+| `filament_reconciliation_review` | Does filament stock need checking after this job? Stock is never changed. | `review` / `consistent` |
+
+Decide with `zen_dojotools_oracle mode=decide host=print_shop decision_template=<id>`. Needs `zenos.decision.use` and `zenos.decision.component.print_shop`. With more than one 3D printer, give `subject=` the print status sensor. No decision has been asked against a printer yet.

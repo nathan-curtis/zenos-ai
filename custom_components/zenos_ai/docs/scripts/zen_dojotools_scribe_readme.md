@@ -1,5 +1,7 @@
 # Zen DojoTools Scribe — v5.25.1
 
+> **2027.1.0:** `disable` can [pause a component](#pause-a-component) and have it turn itself back on.
+
 > **2027.1.0 (5.25.1):** preflight reads an act stage declared as `a` or `act` the same as `e`.
 
 > **2026.12.0 (5.23.0):** a decision template may be a [plan](#plan-templates-v5230) instead of questions.
@@ -72,6 +74,10 @@ in different states.
 | `repair` | Detect and flatten wrapper-accumulated drawer corruption. `dry_run: true` by default — set `false` to write. |
 
 **Default:** No input → `mode: help`.
+
+### Pause a component
+
+`mode=disable` with `until=<date or date-time>`, or `until_entity=` and `until_state=`, turns the component off for now. A check every ten minutes turns it back on. A pause that could never end is refused. Changing the component's decision drops the timed resume. While off or paused, its row in the prompt says so and carries no old urgency.
 
 ---
 

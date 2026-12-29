@@ -1,6 +1,10 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Library
-# Version: 6.18.4
+# Version: 6.20.0
+# v6.20.0 (#101236): stacks_configure stack=opensearch action preview and sync_test.
+# v6.19.0 (#101235): stacks_configure stack=opensearch, so an agent can check and set up OpenSearch.
+# v6.18.6 (#101180): a successful reply that carries an empty error field is no longer marked status=error; ok=false still is.
+# v6.18.5 (#101180): a stacks search or read whose connector cannot run answers dependency_unavailable or dependency_disabled instead of an empty success or an API failure.
 # v6.18.4 (#101254): its summary component is off until the user turns it on.
 # v6.18.3 (GitHub #137): help output examples are described in words, so a small model has nothing to copy.
 # v6.18.2 (#101062): a required tool that is disabled or absent refuses before anything is read or written.
@@ -180,6 +184,7 @@ script:
           select:
             options:
             - paperless
+            - opensearch
             - radar
             - wiki
       mode:
@@ -317,7 +322,7 @@ script:
             intent: Return Library/Stacks help.
             reads: none
           stacks_configure:
-            intent: Inspect Paperless config state. Gate 1 is read-only.
+            intent: "Inspect or set up Paperless; stack=opensearch does the same for OpenSearch (input_json action inspect; set with url and aliases; preview builds the graph records and sends nothing; sync_test writes and removes made-up ones)."
             reads: household cabinet integrations_config.paperless_ngx
           summary:
             intent: "One scored answer about the documents (read-only): urgency 0-5, action_required at 3, reasons (failed_imports 3, paperless_unreachable 2, inbox_backlog 2 at 25+, inbox_waiting 1), counts and failed file names, never content. The seed of the library KFC; asking needs no cert, the background summary needs zenos.library.read."
@@ -447,6 +452,31 @@ script:
       then:
       - variables:
           dep_response: "{{ dict(_dep_refusal, tool='zen_dojotools_library', mode=_dep_mode, caller_token=caller_token | default('')) }}"
+      - stop: required dependency unavailable
+        response_variable: dep_response
+
+    # #101180: the same refusal for a stacks search or read whose connector cannot
+    # run, so it never answers an empty success or reports a backend API failure.
+    - variables:
+        _dep_stack_refusal: >-
+          {%- import 'zenos_ai/zenos_manifest.jinja' as MF -%}
+          {%- set rows = [] -%}
+          {%- if section_norm == 'stacks' and _dep_mode not in ['stacks_list', 'stacks_configure'] -%}
+            {%- if stack_norm == 'radar' and _dep_mode == 'stacks_search' -%}
+              {%- set rows = [['zen_dojotools_servicedesk', 'No tickets were searched.']] -%}
+            {%- elif stack_norm == 'radar' and _dep_mode in ['get', 'find', 'list', 'by_anchor'] -%}
+              {%- set rows = [['zen_stack_radar', 'No tickets were read.']] -%}
+            {%- elif stack_norm == 'paperless' and _dep_mode in ['get', 'find', 'list', 'by_anchor'] -%}
+              {%- set rows = [['zen_stack_paperless', 'No documents were read.']] -%}
+            {%- elif _dep_mode.startswith('stacks_') -%}
+              {%- set rows = [['zen_sutra_paperless', 'No documents were read or written.']] -%}
+            {%- endif -%}
+          {%- endif -%}
+          {{- MF.required_dependency_refusal(rows) | from_json -}}
+    - if: "{{ _dep_stack_refusal is mapping }}"
+      then:
+      - variables:
+          dep_response: "{{ dict(_dep_stack_refusal, tool='zen_dojotools_library', mode=_dep_mode, caller_token=caller_token | default('')) }}"
       - stop: required dependency unavailable
         response_variable: dep_response
 
@@ -1029,6 +1059,64 @@ script:
                     call_via: "zen_dojotools_library section=stacks stack=radar mode=<verb>"
                     manifest: "{{ _sl_rm }}"
                 caller_token: "{{ caller_token_norm }}"
+
+        # OpenSearch setup (#101235), the same front door Paperless uses. The login is a
+        # secrets.yaml line a person adds; an address and aliases are all an agent gives.
+        - conditions:
+          - condition: template
+            value_template: '{{ section_norm == "stacks" and mode_norm == "stacks_configure" and stack_norm == "opensearch" }}'
+          sequence:
+          - variables:
+              _os_action: "{{ input_data.get('action', 'inspect') | string | trim | lower if input_data is mapping else 'inspect' }}"
+              _os_url: "{{ input_data.get('url', '') | string | trim if input_data is mapping else '' }}"
+              _os_aliases: >-
+                {%- set a = input_data.get('aliases', '') if input_data is mapping else '' -%}
+                {{ a if a is string else (a | join(',') if a is sequence else '') }}
+              _os_installed: "{{ states('script.zen_root_opensearch') not in ['unknown', 'unavailable'] }}"
+          - variables:
+              _os_call: "{{ _os_installed and _os_action == 'set' and _os_url.startswith('https://') }}"
+          - if: "{{ _os_call }}"
+            then:
+            - action: script.zen_root_opensearch
+              continue_on_error: true
+              data:
+                action_type: configure
+                url: "{{ _os_url }}"
+                aliases: "{{ _os_aliases }}"
+              response_variable: _os_res
+          - if: "{{ _os_installed and _os_action in ['inspect', 'get', 'read', ''] }}"
+            then:
+            - action: script.zen_root_opensearch
+              continue_on_error: true
+              data:
+                action_type: probe
+              response_variable: _os_res
+          - if: "{{ _os_action in ['preview', 'sync_test'] and states('script.zen_root_opensearch_sync') not in ['unknown', 'unavailable'] }}"
+            then:
+            - action: script.zen_root_opensearch_sync
+              continue_on_error: true
+              data:
+                mode: "{{ 'preview' if _os_action == 'preview' else 'test' }}"
+              response_variable: _os_res
+          - variables:
+              _os_r: "{{ _os_res if _os_res is defined and _os_res is mapping else {'status': 'error', 'reason': 'no_answer'} }}"
+              _os_steps: "1. A person adds opensearch_authorization (the reader login) to secrets.yaml and restarts Home Assistant. 2. stacks_configure stack=opensearch input_json {\"action\":\"set\",\"url\":\"https://host\",\"aliases\":\"zenos-hyperindex-read\"}. The address is stored only if it answers."
+          - variables:
+              result: >-
+                {%- set base = {'tool': 'Zen DojoTools Library', 'section': 'stacks', 'stack': 'opensearch', 'mode': 'stacks_configure', 'caller_token': caller_token_norm} -%}
+                {%- if not _os_installed -%}
+                  {{ dict(base, status='error', reason='dependency_unavailable', message='The OpenSearch plugin (script.zen_root_opensearch) is not installed or is disabled. Nothing was changed.') }}
+                {%- elif _os_action == 'set' and not _os_url.startswith('https://') -%}
+                  {{ dict(base, status='error', reason='https_required', message='url must start with https://. Nothing was sent or changed.') }}
+                {%- elif _os_action == 'set' -%}
+                  {{ dict(base, status='success' if _os_r.get('status') == 'ok' else 'error', message='OpenSearch setting stored.' if _os_r.get('status') == 'ok' else 'Not stored: the check did not pass.', check=_os_r) }}
+                {%- elif _os_action in ['inspect', 'get', 'read', ''] -%}
+                  {{ dict(base, status='info', check=_os_r, setup=_os_steps) }}
+                {%- elif _os_action in ['preview', 'sync_test'] -%}
+                  {{ dict(base, status='success' if _os_r.get('status') == 'ok' else 'error', sync=_os_r) }}
+                {%- else -%}
+                  {{ dict(base, status='error', reason='unknown_action', message='action is inspect, set, preview or sync_test.') }}
+                {%- endif -%}
 
         - conditions:
           - condition: template
@@ -5164,7 +5252,8 @@ script:
             status='error' if (result is mapping and (
               result.get('status') in ['error', 'denied'] or
               result.get('result') == 'error' or
-              'error' in result
+              result.get('ok') is sameas false or
+              result.get('error')
             )) else 'success',
             mode=mode_norm,
             result=result,

@@ -150,3 +150,16 @@ zen_dojotools_systemtools:
 ## Source Notes
 
 This page is derived from `packages/zenos_ai/dojotools/dojotools_systemtools.yaml`.
+
+---
+
+## Decisions (KF6.5)
+
+A host for [Oracle](../scripts/zen_dojotools_oracle_readme.md), the decision service (preview, off until you turn decision mode on). Every answer is advice: nothing is changed by a decision. Anything the rules cannot settle and the model cannot answer is `insufficient_evidence`.
+
+| Template | Asks | Outcomes |
+|---|---|---|
+| `health_change_review` | Is the ZenOS health picture worth investigating? | `review` / `routine` |
+| `repair_review_priority` | Is any open Home Assistant repair worth looking at first? Nothing is repaired. | `prioritize` / `defer` |
+
+Decide with `zen_dojotools_oracle mode=decide host=zen_system decision_template=<id>`. Needs `zenos.decision.use` and `zenos.decision.component.zen_system`.

@@ -1,0 +1,618 @@
+#####################################################################
+# OpenSearch provider for Index (#101235, epic #101234)  v0.4.2
+#
+# zen_root_opensearch          transport: probe and keyword search
+# zen_root_opensearch_sync     graph records: preview, synthetic test, and (not yet) live load
+# zen_codex_index_opensearch   what Index consumes
+#
+# All are internal: not exposed to agents. Installed like the other adapters: add the
+# secret, then run zen_root_opensearch action_type=configure, which tests the address and
+# stores it with the allowed aliases in household integrations_config.opensearch. Probe
+# and search take no URL, credential or query body from the caller.
+#
+# secrets.yaml (the whole Authorization header; HA will not load without the key):
+#   opensearch_authorization: "Basic <base64 of user:password>"
+#
+#   opensearch_sync_authorization: "Basic <base64 of writer user:password>"   (only for sync;
+#   read by opensearch_push.sh when it runs, so HA loads without it)
+#
+# Sync (#101236): mode preview builds every record and sends nothing; mode test sends made-up
+# records under their own install_id, proves a stale one is removed by a second generation,
+# then removes its own records and counts zero. mode full (the live registries) is refused
+# until #101240 is validated.
+#
+# Retrieval (#101240): zen_codex_index_opensearch mode recall. Consent is applied inside the
+# query, before anything is searched; the answer carries only ids, which the codex looks up
+# again in the live registries. Nothing stored in OpenSearch is returned, and no scores or
+# totals. Not wired into Index yet.
+#
+# Not yet: semantic and hybrid recall (needs the embedding endpoint).
+#####################################################################
+rest_command:
+  opensearch_post:
+    url: "{{ base_url }}/{{ path }}"
+    method: POST
+    headers:
+      Authorization: !secret opensearch_authorization
+    content_type: application/json
+    payload: "{{ payload }}"
+    verify_ssl: true
+    timeout: 30
+
+# shell_command, not rest_command: _bulk needs a final newline and HA trims templates.
+shell_command:
+  zen_opensearch_push: >-
+    sh /config/packages/zenos_ai/plugins/opensearch/opensearch_push.sh {{ op }} {{ url }} {{ first }} {{ second | default('') }}
+
+script:
+  zen_root_opensearch_sync:
+    alias: Zen DojoTools OpenSearch Sync (Internal)
+    description: Writes the HyperIndex graph to OpenSearch. preview, test (made-up records) or full (not enabled).
+    mode: single
+    icon: mdi:database-arrow-up-outline
+    fields:
+      mode:
+        selector:
+          select:
+            options: [preview, test, full]
+    sequence:
+      - variables:
+          _mode: "{{ mode | default('preview') | string | trim | lower }}"
+          _hh: "{{ states('sensor.zen_default_household_cabinet_resolved') }}"
+          _url: >-
+            {%- set ic = (state_attr(states('sensor.zen_default_household_cabinet_resolved'), 'variables') or {}).get('integrations_config', {}) -%}
+            {%- set ic = ic.get('value', ic) if ic is mapping else ic -%}
+            {%- set ic = ic | from_json({}) if ic is string else ic -%}
+            {%- set c = ic.get('opensearch', {}) if ic is mapping else {} -%}
+            {{ c.get('url', '') if c is mapping else '' }}
+          # A live load stays off until the backend certificate check and #101240 are validated.
+          _live_enabled: false
+          _size: 60
+      - variables:
+          _install: >-
+            {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+            {{ 'zenos-sync-test' if _mode == 'test' else (CABS.acl_guid_of(_hh) | trim) }}
+          _generation: "{{ (as_timestamp(now()) * 1000) | int }}"
+          _observed: "{{ now().isoformat() }}"
+          _stop: ''
+          _sent: 0
+          _batches_sent: 0
+          _max_bytes: 0
+          _deleted: 0
+          _http: 0
+          _test: {}
+          _consent: {}
+          _people_n: 0
+      - if: "{{ _mode not in ['preview', 'test', 'full'] }}"
+        then:
+          - variables:
+              r: {status: error, reason: unknown_mode, tool: zen_root_opensearch_sync}
+          - stop: refused
+            response_variable: r
+      - if: "{{ _mode == 'full' and not _live_enabled }}"
+        then:
+          - variables:
+              r:
+                status: error
+                reason: live_load_not_enabled
+                detail: "Live records wait for the server's backend certificate check and for retrieval authorization (#101240). Nothing was sent."
+                tool: zen_root_opensearch_sync
+          - stop: refused
+            response_variable: r
+      - if: "{{ _mode == 'test' and _url == '' }}"
+        then:
+          - variables:
+              r: {status: not_configured, reason: no_url, tool: zen_root_opensearch_sync}
+          - stop: refused
+            response_variable: r
+      # What there is to send, as short keys. The records themselves are built a batch at a time.
+      - variables:
+          _total: >-
+            {%- if _mode == 'test' -%}3
+            {%- else -%}
+              {%- set ids = states | map(attribute='entity_id') | list -%}
+              {{ floors() | count + areas() | count + labels() | count
+                 + ids | map('device_id') | reject('none') | unique | list | count + ids | count }}
+            {%- endif -%}
+      - repeat:
+          count: "{{ ((_total | int + _size - 1) // _size) | int }}"
+          sequence:
+            - variables:
+                _batch: >-
+                  {%- set from = (repeat.index - 1) * _size -%}
+                  {%- if _mode == 'test' -%}
+                    {%- set keys = ['f:sync-test', 'a:sync-test', 'l:sync-test'] -%}
+                  {%- else -%}
+                    {%- set ids = states | map(attribute='entity_id') | list | sort -%}
+                    {%- set ns = namespace(k=[]) -%}
+                    {%- for x in floors() -%}{%- set ns.k = ns.k + ['f:' ~ x] -%}{%- endfor -%}
+                    {%- for x in areas() -%}{%- set ns.k = ns.k + ['a:' ~ x] -%}{%- endfor -%}
+                    {%- for x in labels() -%}{%- set ns.k = ns.k + ['l:' ~ x] -%}{%- endfor -%}
+                    {%- set keys = ns.k + (ids | map('device_id') | reject('none') | unique | map('regex_replace', '^', 'd:') | list) + (ids | map('regex_replace', '^', 'e:') | list) -%}
+                  {%- endif -%}
+                  {%- set out = namespace(l=[], n=0) -%}
+                  {%- for key in keys[from : from + _size] -%}
+                    {%- set k = key[0] -%}
+                    {%- set x = key[2:] -%}
+                    {%- set kind = {'f': 'floor', 'a': 'area', 'l': 'label', 'd': 'device', 'e': 'entity'}[k] -%}
+                    {%- set f = {} -%}
+                    {%- set skip = false -%}
+                    {%- if _mode == 'test' -%}
+                      {%- set name = 'ZenOS sync test ' ~ kind -%}
+                      {%- set f = {kind ~ '_id': x} if kind != 'label' else {'label_ids': [x]} -%}
+                    {%- elif kind == 'floor' -%}
+                      {%- set name = floor_name(x) -%}{%- set f = {'floor_id': x} -%}
+                    {%- elif kind == 'area' -%}
+                      {%- set name = area_name(x) -%}{%- set f = {'area_id': x, 'floor_id': floor_id(x)} -%}
+                    {%- elif kind == 'label' -%}
+                      {%- set name = label_name(x) -%}{%- set f = {'label_ids': [x]} -%}
+                    {%- elif kind == 'device' -%}
+                      {%- set name = device_attr(x, 'name_by_user') or device_attr(x, 'name') or x -%}
+                      {%- set area = device_attr(x, 'area_id') -%}
+                      {%- set cid = config_entry_id(device_entities(x) | first) if device_entities(x) else none -%}
+                      {%- set f = {'device_id': x, 'area_id': area, 'floor_id': floor_id(area) if area else none, 'label_ids': labels(x), 'integration': config_entry_attr(cid, 'domain') if cid else none} -%}
+                    {%- else -%}
+                      {%- set skip = is_hidden_entity(x) -%}
+                      {%- set d = x.split('.')[0] -%}
+                      {%- set name = state_attr(x, 'friendly_name') or x -%}
+                      {%- set area = area_id(x) -%}
+                      {%- set cid = config_entry_id(x) -%}
+                      {%- set f = {'entity_id': x, 'device_id': device_id(x), 'area_id': area, 'floor_id': floor_id(area) if area else none, 'label_ids': labels(x), 'domain': d, 'device_class': state_attr(x, 'device_class'), 'integration': config_entry_attr(cid, 'domain') if cid else none} -%}
+                      {%- if d in ['person', 'device_tracker'] -%}
+                        {%- set who = namespace(l=[x] if d == 'person' else []) -%}
+                        {%- if d == 'device_tracker' -%}
+                          {%- for person in states.person if x in (person.attributes.get('device_trackers') or []) -%}{%- set who.l = who.l + [person.entity_id] -%}{%- endfor -%}
+                        {%- endif -%}
+                        {%- set f = dict(f, person_ids=who.l, subject_ids=who.l, classification='personal', consent_scope='zone') -%}
+                      {%- endif -%}
+                    {%- endif -%}
+                    {%- if not skip -%}
+                      {%- set r = {'schema_version': 1, 'record_id': _install ~ ':' ~ kind ~ ':' ~ x, 'kind': kind, 'install_id': _install, 'source': 'ha_registry', 'source_ref': x, 'name': name | string, 'classification': 'household', 'consent_scope': 'none', 'subject_ids': []} -%}
+                      {%- for key2, v in f.items() if v is not none and v != '' and v != [] -%}{%- set r = dict(r, **{key2: v}) -%}{%- endfor -%}
+                      {%- set r = dict(r, text=([name, r.get('area_id', ''), r.get('device_class', '')] + (r.get('label_ids', []) | list)) | select | join(' ') | replace('_', ' ')) -%}
+                      {%- set r = dict(r, content_hash=r | to_json(sort_keys=true) | md5) -%}
+                      {%- set r = dict(r, generation=_generation | int, observed_at=_observed) -%}
+                      {%- set out.l = out.l + [{'index': {'_index': 'zenos-hyperindex-write', '_id': r.record_id, 'version': _generation | int, 'version_type': 'external_gte'}} | to_json, r | to_json] -%}
+                      {%- set out.n = out.n + 1 -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                  {{ {'n': out.n, 'b': (out.l | join('\n')) | base64_encode} }}
+                _max_bytes: "{{ _max_bytes }}"
+            - variables:
+                _max_bytes: "{{ [_max_bytes | int, _batch.b | length] | max }}"
+            - if: "{{ _mode != 'preview' and _stop == '' and _batch.n > 0 }}"
+              then:
+                - action: shell_command.zen_opensearch_push
+                  continue_on_error: true
+                  data: {op: bulk, url: "{{ _url }}", first: "{{ _batch.b }}"}
+                  response_variable: _push
+                - variables:
+                    _check: >-
+                      {%- if _push is not defined or _push is not mapping -%}{{ {'stop': 'sender_failed', 'http': 0} }}
+                      {%- else -%}
+                        {%- set lines = (_push.get('stdout', '') | string).split('\n') -%}
+                        {%- set code = lines[-1] | trim | int(0) -%}
+                        {%- set head = lines[:-1] | join('\n') | trim -%}
+                        {%- set body = head | from_json({}) -%}
+                        {%- set items = body.get('items', []) if body is mapping else [] -%}
+                        {%- set good = items | map(attribute='index') | selectattr('status', 'in', [200, 201]) | list | count -%}
+                        {%- if code == 0 -%}{%- set stop = head if head in ['https_required', 'no_write_login', 'no_temp_file', 'bad_body'] else 'transport_unavailable_or_timeout' -%}
+                        {%- elif code in [401, 403] -%}{%- set stop = 'auth_refused' -%}
+                        {%- elif code != 200 -%}{%- set stop = 'bad_response' -%}
+                        {%- elif body.get('errors') is not sameas false or good != _batch.n -%}{%- set stop = 'items_refused' -%}
+                        {%- else -%}{%- set stop = '' -%}{%- endif -%}
+                        {{ {'stop': stop, 'http': code, 'good': good} }}
+                      {%- endif -%}
+                - variables:
+                    _stop: "{{ _check.stop }}"
+                    _http: "{{ _check.http }}"
+                    _sent: "{{ _sent | int + (_check.get('good', 0) | int) }}"
+                    _batches_sent: "{{ _batches_sent | int + 1 }}"
+            - if: "{{ _mode == 'preview' }}"
+              then:
+                - variables:
+                    _sent: "{{ _sent | int + _batch.n }}"
+      # Older generations are removed only after every item of every batch was accepted.
+      - if: "{{ _mode != 'preview' and _stop == '' and _sent | int > 0 }}"
+        then:
+          - action: shell_command.zen_opensearch_push
+            continue_on_error: true
+            data: {op: cleanup, url: "{{ _url }}", first: "{{ _install }}", second: "{{ _generation }}"}
+            response_variable: _clean
+          - variables:
+              _cleaned: >-
+                {%- set lines = ((_clean.get('stdout', '') if _clean is defined and _clean is mapping else '') | string).split('\n') -%}
+                {%- set code = lines[-1] | trim | int(0) -%}
+                {%- set body = lines[:-1] | join('\n') | from_json({}) -%}
+                {%- set ok = code == 200 and body is mapping and body.get('failures') == [] and body.get('timed_out') is sameas false and body.get('version_conflicts', 0) == 0 -%}
+                {{ {'ok': ok, 'http': code, 'deleted': body.get('deleted', 0) if body is mapping else 0} }}
+          - variables:
+              _stop: "{{ '' if _cleaned.ok else 'cleanup_failed' }}"
+              _deleted: "{{ _cleaned.deleted }}"
+              _http: "{{ _cleaned.http }}"
+      # Consent (#101240), proven on made-up records: one is owned by a real person without
+      # location consent (only the person's entity id is sent) and the search must leave it out.
+      - if: "{{ _mode == 'test' and _stop == '' }}"
+        then:
+          - variables:
+              _people: >-
+                {%- import 'zenos_ai/zen_target_resolve.jinja' as TARGET -%}
+                {%- set ns = namespace(no='', yes='') -%}
+                {%- for s in states.person -%}
+                  {%- if (TARGET.location_consent(s.entity_id) | from_json({'zone': false})).get('zone', false) -%}
+                    {%- if ns.yes == '' -%}{%- set ns.yes = s.entity_id -%}{%- endif -%}
+                  {%- elif ns.no == '' -%}{%- set ns.no = s.entity_id -%}{%- endif -%}
+                {%- endfor -%}
+                {{ {'blocked': ns.no, 'allowed': ns.yes} }}
+          - variables:
+              _people_n: "{{ _people.values() | select | list | count }}"
+              _person_records: >-
+                {%- set out = namespace(l=[]) -%}
+                {%- set gen = _generation | int -%}
+                {%- for role, pid in _people.items() if pid -%}
+                  {%- set rid = _install ~ ':entity:person-' ~ role -%}
+                  {%- set r = {'schema_version': 1, 'record_id': rid, 'kind': 'entity', 'install_id': _install, 'source': 'ha_registry', 'source_ref': pid, 'name': 'ZenOS sync test person', 'text': 'ZenOS sync test person', 'classification': 'personal', 'consent_scope': 'zone', 'subject_ids': [pid], 'person_ids': [pid], 'generation': gen, 'observed_at': _observed} -%}
+                  {%- set out.l = out.l + [{'index': {'_index': 'zenos-hyperindex-write', '_id': rid, 'version': gen, 'version_type': 'external_gte'}} | to_json, r | to_json] -%}
+                {%- endfor -%}
+                {{ (out.l | join('\n')) | base64_encode }}
+          - action: shell_command.zen_opensearch_push
+            continue_on_error: true
+            data: {op: bulk, url: "{{ _url }}", first: "{{ _person_records }}"}
+            response_variable: _p1
+          - action: script.zen_root_opensearch
+            continue_on_error: true
+            data: {action_type: search, query: ZenOS sync test, size: 10, test_records: true}
+            response_variable: _found
+          - variables:
+              _consent: >-
+                {%- set ok = _found is defined and _found is mapping and _found.get('status') == 'ok' -%}
+                {%- set refs = (_found.get('hits', []) | map(attribute='source_ref') | list) if ok else [] -%}
+                {{ {'search_ok': ok,
+                    'household_records_found': refs | select('equalto', 'sync-test') | list | count,
+                    'person_without_consent': 'none_to_test' if not _people.blocked else ('LEAKED' if _people.blocked in refs else ('left_out' if ok else 'not_checked')),
+                    'person_with_consent': 'none_to_test' if not _people.allowed else ('found' if _people.allowed in refs else 'missing')} }}
+      # The test proves the lifecycle: a second generation without the label must remove
+      # exactly that record, then the test removes its own records and counts none left.
+      - if: "{{ _mode == 'test' and _stop == '' }}"
+        then:
+          - variables:
+              _second: >-
+                {%- set out = namespace(l=[]) -%}
+                {%- set gen = _generation | int + 1 -%}
+                {%- for kind in ['floor', 'area'] -%}
+                  {%- set rid = _install ~ ':' ~ kind ~ ':sync-test' -%}
+                  {%- set r = {'schema_version': 1, 'record_id': rid, 'kind': kind, 'install_id': _install, 'source': 'ha_registry', 'source_ref': 'sync-test', 'name': 'ZenOS sync test ' ~ kind, 'text': 'ZenOS sync test ' ~ kind, 'classification': 'household', 'consent_scope': 'none', 'subject_ids': [], 'generation': gen, 'observed_at': _observed} -%}
+                  {%- set out.l = out.l + [{'index': {'_index': 'zenos-hyperindex-write', '_id': rid, 'version': gen, 'version_type': 'external_gte'}} | to_json, r | to_json] -%}
+                {%- endfor -%}
+                {{ (out.l | join('\n')) | base64_encode }}
+          - action: shell_command.zen_opensearch_push
+            continue_on_error: true
+            data: {op: bulk, url: "{{ _url }}", first: "{{ _second }}"}
+            response_variable: _p2
+          - delay: {seconds: 5}
+          - action: shell_command.zen_opensearch_push
+            continue_on_error: true
+            data: {op: cleanup, url: "{{ _url }}", first: "{{ _install }}", second: "{{ _generation | int + 1 }}"}
+            response_variable: _c1
+          - delay: {seconds: 5}
+          - action: shell_command.zen_opensearch_push
+            continue_on_error: true
+            data: {op: cleanup, url: "{{ _url }}", first: "{{ _install }}", second: "{{ _generation | int + 2 }}"}
+            response_variable: _c2
+          - delay: {seconds: 5}
+          - action: shell_command.zen_opensearch_push
+            continue_on_error: true
+            data: {op: count, url: "{{ _url }}", first: "{{ _install }}"}
+            response_variable: _n
+          - variables:
+              _test: >-
+                {%- macro read(res) -%}
+                  {%- set lines = ((res.get('stdout', '') if res is mapping else '') | string).split('\n') -%}
+                  {%- set body = lines[:-1] | join('\n') | from_json({}) -%}
+                  {{ {'http': lines[-1] | trim | int(0), 'body': body if body is mapping else {}} | to_json }}
+                {%- endmacro -%}
+                {%- set p2 = read(_p2 | default({})) | from_json -%}
+                {%- set c1 = read(_c1 | default({})) | from_json -%}
+                {%- set c2 = read(_c2 | default({})) | from_json -%}
+                {%- set n = read(_n | default({})) | from_json -%}
+                {{ {'second_write_ok': p2.http == 200 and p2.body.get('errors') is sameas false,
+                    'stale_removed': c1.body.get('deleted', -1) if c1.http == 200 else -1,
+                    'own_records_removed': c2.body.get('deleted', -1) if c2.http == 200 else -1,
+                    'remaining': n.body.get('count', -1) if n.http == 200 else -1,
+                    'removal_replies': [] if c1.http == 200 and c2.http == 200 else [(_c1 | default('none') | string)[:300], (_c2 | default('none') | string)[:300]],
+                    'consent': _consent} }}
+          - variables:
+              _stop: >-
+                {{ '' if (_test.second_write_ok and _test.stale_removed == 1 + _people_n | int and _test.own_records_removed == 2 and _test.remaining == 0
+                      and _consent.get('search_ok') and _consent.get('household_records_found') == 3
+                      and _consent.get('person_without_consent') != 'LEAKED' and _consent.get('person_with_consent') != 'missing') else 'test_postcondition_failed' }}
+      - variables:
+          r: >-
+            {%- set base = {'tool': 'zen_root_opensearch_sync', 'mode': _mode, 'install_id': _install} -%}
+            {%- if _mode == 'preview' -%}
+              {{ dict(base, status='ok', records=_sent | int, batch_size=_size, largest_batch_base64_bytes=_max_bytes | int, sent_nothing=true) }}
+            {%- else -%}
+              {%- set out = dict(base, status='ok' if _stop == '' else 'error', reason=_stop or none, records_accepted=_sent | int, batches=_batches_sent | int,
+                                 older_records_deleted=_deleted | int, cleanup='done' if _stop == '' else 'not_done', http_status=_http | int) -%}
+              {{ dict(out, lifecycle_test=_test) if _mode == 'test' and _test else out }}
+            {%- endif -%}
+      - stop: done
+        response_variable: r
+
+  zen_root_opensearch:
+    alias: Zen DojoTools OpenSearch Root (Internal)
+    description: Internal OpenSearch transport. probe, consent-filtered search, or configure.
+    mode: parallel
+    max: 5
+    icon: mdi:database-search
+    fields:
+      action_type:
+        selector:
+          select:
+            options: [probe, search, configure]
+      url:
+        description: 'configure only: https://host:9200'
+        selector:
+          text:
+      aliases:
+        description: 'configure only: comma list of the aliases ZenOS may search.'
+        selector:
+          text:
+      alias_name:
+        description: One of the configured aliases. Default is the first.
+        selector:
+          text:
+      query:
+        description: Plain search text, never a query body.
+        selector:
+          text:
+      entity_ids:
+        description: 'search only: limit to these entity ids (comma list).'
+        selector:
+          text:
+      area_id:
+        selector:
+          text:
+      label_id:
+        selector:
+          text:
+      size:
+        selector:
+          number: {min: 1, max: 25}
+      test_records:
+        description: 'search only: true searches the sync test records, never the household ones.'
+        selector:
+          boolean:
+    sequence:
+      - variables:
+          _action: "{{ action_type | default('probe') | string | trim | lower }}"
+          _cfg: >-
+            {%- set ic = (state_attr(states('sensor.zen_default_household_cabinet_resolved'), 'variables') or {}).get('integrations_config', {}) -%}
+            {%- set ic = ic.get('value', ic) if ic is mapping else ic -%}
+            {%- set ic = ic | from_json({}) if ic is string else ic -%}
+            {%- set c = ic.get('opensearch', {}) if ic is mapping else {} -%}
+            {{ c if c is mapping else {} }}
+      - variables:
+          _given_url: "{{ url | default('', true) | string | trim if _action == 'configure' else '' }}"
+          _given_aliases: "{{ (aliases | default('', true) | string).split(',') | map('trim') | reject('equalto', '') | list if _action == 'configure' else [] }}"
+      - variables:
+          _base: "{{ (_given_url or (_cfg.get('url', '') | string | trim)) | regex_replace('/$', '') }}"
+          _aliases: >-
+            {%- set a = _given_aliases or _cfg.get('aliases', []) -%}
+            {{ (a if a is sequence and a is not string else []) | select('match', '^[a-z0-9][a-z0-9_-]*$') | list }}
+      - variables:
+          _alias: "{{ alias_name | default('', true) | string | trim or (_aliases | first | default('')) }}"
+          _text: "{{ query | default('', true) | string | trim | truncate(500, true, '') }}"
+      - if: "{{ _base == '' or _aliases | count == 0 }}"
+        then:
+          - variables:
+              r: {status: not_configured, reason: no_url_or_aliases, tool: zen_root_opensearch}
+          - stop: not configured
+            response_variable: r
+      - if: "{{ not _base.startswith('https://') }}"
+        then:
+          - variables:
+              r: {status: error, reason: tls_required, tool: zen_root_opensearch}
+          - stop: tls required
+            response_variable: r
+      - variables:
+          _ids: "{{ (entity_ids | default('', true)) | string | regex_findall('[a-z_]+\\.[a-z0-9_]+') }}"
+          # area_id and label_id are also template functions: only a string was passed by the caller.
+          _area: "{{ (area_id if area_id is string else '') | trim }}"
+          _label: "{{ (label_id if label_id is string else '') | trim }}"
+      - if: "{{ _alias not in _aliases or (_action == 'search' and _text == '' and _ids | count == 0 and _area == '' and _label == '') }}"
+        then:
+          - variables:
+              r: {status: error, reason: alias_not_allowed_or_query_empty, tool: zen_root_opensearch}
+          - stop: refused
+            response_variable: r
+      # A call that fails outright leaves _http unset: transport_unavailable_or_timeout.
+      - if: "{{ _action == 'search' }}"
+        then:
+          # Consent before search (#101240): people and trackers without gps_zone consent
+          # are left out of the query itself, read from their profiles on every call.
+          - variables:
+              _install: >-
+                {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+                {{ 'zenos-sync-test' if test_records | default(false) | bool else (CABS.acl_guid_of(states('sensor.zen_default_household_cabinet_resolved')) | trim) }}
+              _blocked: >-
+                {%- import 'zenos_ai/zen_target_resolve.jinja' as TARGET -%}
+                {%- set ns = namespace(l=[]) -%}
+                {%- for s in (states.person | list) + (states.device_tracker | list) -%}
+                  {%- if not (TARGET.location_consent(s.entity_id) | from_json({'zone': false})).get('zone', false) -%}
+                    {%- set ns.l = ns.l + [s.entity_id] -%}
+                  {%- endif -%}
+                {%- endfor -%}
+                {{ ns.l }}
+          - if: "{{ _install in ['', 'None', 'none', 'unknown'] }}"
+            then:
+              - variables:
+                  r: {status: not_configured, reason: no_install_id, tool: zen_root_opensearch}
+              - stop: refused
+                response_variable: r
+          - action: rest_command.opensearch_post
+            continue_on_error: true
+            data:
+              base_url: "{{ _base }}"
+              path: "{{ _alias }}/_search"
+              # track_total_hits false also keeps HA from turning this JSON text into a dict.
+              payload: >-
+                {%- set filters = [{'term': {'install_id': _install}}, {'term': {'source': 'ha_registry'}}, {'terms': {'kind': ['floor', 'area', 'label', 'device', 'entity']}}] -%}
+                {%- if _ids | count > 0 -%}{%- set filters = filters + [{'terms': {'entity_id': _ids}}] -%}{%- endif -%}
+                {%- if _area != '' -%}{%- set filters = filters + [{'term': {'area_id': _area}}] -%}{%- endif -%}
+                {%- if _label != '' -%}{%- set filters = filters + [{'term': {'label_ids': _label}}] -%}{%- endif -%}
+                {%- set q = {'filter': filters, 'must_not': [{'terms': {'source_ref': _blocked}}, {'terms': {'subject_ids': _blocked}}]} -%}
+                {%- if _text != '' -%}{%- set q = dict(q, must=[{'simple_query_string': {'query': _text, 'fields': ['name', 'text'], 'default_operator': 'and'}}]) -%}{%- endif -%}
+                {{ {'size': [1, [size | default(5) | int(5), 25] | min] | max, 'track_total_hits': false,
+                    '_source': ['kind', 'source_ref'], 'query': {'bool': q}} | tojson }}
+            response_variable: _http
+        else:
+          # An empty search on the alias, so the reader login needs no cluster permission.
+          - action: rest_command.opensearch_post
+            continue_on_error: true
+            data:
+              base_url: "{{ _base }}"
+              path: "{{ _alias }}/_search"
+              payload: '{"size":0}'
+            response_variable: _http
+      - variables:
+          r: >-
+            {%- if _http is not defined or _http is not mapping -%}
+              {{ {'status': 'error', 'reason': 'transport_unavailable_or_timeout', 'tool': 'zen_root_opensearch'} }}
+            {%- else -%}
+              {%- set code = _http.get('status', 0) | int(0) -%}
+              {%- set body = _http.get('content', {}) -%}
+              {%- if code in [401, 403] -%}
+                {{ {'status': 'error', 'reason': 'auth_refused', 'http_status': code, 'tool': 'zen_root_opensearch'} }}
+              {%- elif code < 200 or code >= 300 or body is not mapping -%}
+                {{ {'status': 'error', 'reason': 'bad_response', 'http_status': code, 'tool': 'zen_root_opensearch'} }}
+              {%- elif _action == 'search' -%}
+                {%- set ns = namespace(h=[]) -%}
+                {%- for h in body.get('hits', {}).get('hits', []) -%}
+                  {%- set src = h.get('_source', {}) -%}
+                  {%- set ns.h = ns.h + [{'kind': src.get('kind', ''), 'source_ref': src.get('source_ref', '')}] -%}
+                {%- endfor -%}
+                {{ {'status': 'ok', 'alias': _alias, 'hits': ns.h, 'tool': 'zen_root_opensearch'} }}
+              {%- else -%}
+                {{ {'status': 'ok', 'alias': _alias, 'aliases': _aliases, 'tool': 'zen_root_opensearch'} }}
+              {%- endif -%}
+            {%- endif -%}
+      # configure stores only an address that answered.
+      - if: "{{ _action == 'configure' and r.status == 'ok' }}"
+        then:
+          - variables:
+              _hh: "{{ states('sensor.zen_default_household_cabinet_resolved') }}"
+          - variables:
+              _ic: >-
+                {%- set ic = (state_attr(_hh, 'variables') or {}).get('integrations_config', {}) -%}
+                {%- set ic = ic.get('value', ic) if ic is mapping else ic -%}
+                {%- set ic = ic | from_json({}) if ic is string else ic -%}
+                {{ ic if ic is mapping else {} }}
+          - action: script.zen_sutra_filecabinet
+            response_variable: _write
+            continue_on_error: true
+            data:
+              action_type: upsert
+              mode: replace
+              force_action: true
+              set_timestamp: true
+              volume_entity_id:
+                - "{{ _hh }}"
+              key: integrations_config
+              value: "{{ _ic | combine({'opensearch': {'url': _base, 'aliases': _aliases}}, recursive=true) | tojson }}"
+          - variables:
+              r: >-
+                {{ dict(r, **{'stored': _write is defined and _write is mapping and _write.get('status') in ['success', 'ok', 'warning']}) }}
+      - stop: done
+        response_variable: r
+
+  zen_codex_index_opensearch:
+    alias: Zen Codex Index OpenSearch (Internal)
+    description: Index's OpenSearch provider. probe, help, and consent-filtered recall.
+    mode: parallel
+    max: 5
+    icon: mdi:database-search-outline
+    fields:
+      mode:
+        selector:
+          select:
+            options: [probe, help, recall]
+      text:
+        description: 'recall: plain search text.'
+        selector:
+          text:
+      entity_ids:
+        description: 'recall: limit to these entity ids (comma list).'
+        selector:
+          text:
+      area_id:
+        selector:
+          text:
+      label_id:
+        selector:
+          text:
+      size:
+        selector:
+          number: {min: 1, max: 25}
+    sequence:
+      - variables:
+          _mode: "{{ mode | default('probe') | string | trim | lower }}"
+      - if: "{{ _mode == 'help' }}"
+        then:
+          - variables:
+              r:
+                status: ok
+                tool: zen_codex_index_opensearch
+                version: 0.4.2
+                modes: {probe: Is the provider configured and reachable, recall: "text and/or entity_ids, area_id, label_id; returns live ids and names", help: This}
+                configure: "secret opensearch_authorization, then script.zen_root_opensearch action_type=configure url= aliases="
+                not_yet: [use by Index, semantic and hybrid recall]
+          - stop: help
+            response_variable: r
+      - if: "{{ _mode != 'recall' }}"
+        then:
+          - action: script.zen_root_opensearch
+            data: {action_type: probe}
+            response_variable: r
+          - stop: done
+            response_variable: r
+      - action: script.zen_root_opensearch
+        data:
+          action_type: search
+          query: "{{ text | default('', true) }}"
+          entity_ids: "{{ entity_ids | default('', true) | string }}"
+          area_id: "{{ area_id if area_id is string else '' }}"
+          label_id: "{{ label_id if label_id is string else '' }}"
+          size: "{{ size | default(5) }}"
+        response_variable: _found
+      # Looked up again in the live registries: anything deleted, hidden or without consent
+      # since it was indexed is dropped, whatever the index still holds.
+      - variables:
+          r: >-
+            {%- import 'zenos_ai/zen_target_resolve.jinja' as TARGET -%}
+            {%- if _found.get('status') != 'ok' -%}
+              {{ _found }}
+            {%- else -%}
+              {%- set ns = namespace(l=[]) -%}
+              {%- for h in _found.get('hits', []) -%}
+                {%- set x = h.source_ref | string -%}
+                {%- set k = h.kind | string -%}
+                {%- set name = none -%}{%- set area = none -%}
+                {%- if k == 'entity' and states[x] is not none and not is_hidden_entity(x) -%}
+                  {%- set ok = true -%}
+                  {%- if x.split('.')[0] in ['person', 'device_tracker'] or (TARGET.location_derived(x) | trim) == 'true' -%}
+                    {%- set ok = (TARGET.location_consent(x) | from_json({'zone': false})).get('zone', false) -%}
+                  {%- endif -%}
+                  {%- if ok -%}{%- set name = state_attr(x, 'friendly_name') or x -%}{%- set area = area_name(x) -%}{%- endif -%}
+                {%- elif k == 'device' and device_attr(x, 'id') -%}
+                  {%- set name = device_attr(x, 'name_by_user') or device_attr(x, 'name') -%}{%- set area = area_name(x) -%}
+                {%- elif k == 'area' -%}{%- set name = area_name(x) -%}
+                {%- elif k == 'floor' -%}{%- set name = floor_name(x) -%}
+                {%- elif k == 'label' -%}{%- set name = label_name(x) -%}
+                {%- endif -%}
+                {%- if name -%}{%- set ns.l = ns.l + [{'kind': k, 'id': x, 'name': name, 'area': area}] -%}{%- endif -%}
+              {%- endfor -%}
+              {{ {'status': 'ok', 'tool': 'zen_codex_index_opensearch', 'results': ns.l} }}
+            {%- endif -%}
+      - stop: done
+        response_variable: r

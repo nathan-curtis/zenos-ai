@@ -1,4 +1,6 @@
-# Zen DojoTools Climate — v2.5.4
+# Zen DojoTools Climate — v2.6.0
+
+> **2027.1.0:** (2.6.0) a [decision](#decisions-kf65), `comfort_attention`.
 
 **Script:** `zen_dojotools_climate`
 **File:** `packages/zenos_ai/dojotools/dojotools_climate.yaml`
@@ -88,3 +90,15 @@ Reads every `climate` entity once and scores it in code, for the ambient tier (T
 Returns `enabled`, `envelope[]` (`entity_id`, `name`, `area`, `open`), `open_now[]`, `shut_off` (the saved units and modes while the HVAC is off for an opening, else `null`) and `how_to`.
 
 The trigger is the automation **Zen Climate Envelope Watcher**, in this package. It calls the internal `mode=envelope_check` (refused for any caller with a user, so an agent can't turn the HVAC off through it) and does nothing while the setting is off.
+
+---
+
+## Decisions (KF6.5)
+
+A host for [Oracle](zen_dojotools_oracle_readme.md), the decision service (preview, off until you turn decision mode on). Every answer is advice: nothing is changed by a decision. Anything the rules cannot settle and the model cannot answer is `insufficient_evidence`.
+
+| Template | Asks | Outcomes |
+|---|---|---|
+| `comfort_attention` | Is this room's comfort worth looking into? | `attention` / `routine` |
+
+Decide with `zen_dojotools_oracle mode=decide host=climate decision_template=<id>`. Needs `zenos.decision.use` and `zenos.decision.component.climate`. `subject=` names the thermostat when there is more than one.

@@ -412,3 +412,17 @@ Room Manager `mode=home_overview` includes a `plant{}` snapshot derived from the
 | `detail` | `"zen_dojotools_plant — electric | water | hvac | gas | circuits | validate"` |
 
 Entities tagged `zen_rm_ignore` are excluded from the home_overview plant snapshot.
+
+---
+
+## Machine watcher
+
+Flags a finished dishwasher, washer or dryer as waiting to be unloaded. Needs Spook.
+
+1. Label the "is running" entity `zen_machine_run`.
+2. Label the machine's flag, an `input_boolean`, `zen_machine_state`.
+3. Give both the same component label, one ending `_manager` (`alert_manager` does not count).
+
+Five unbroken minutes of running clears the flag. Five quiet minutes after it stops sets it. A person or the agent clears it once the load is out. Exactly one flag has to match, or a warning is logged and nothing happens. No real appliance cycle has been observed yet.
+
+While a `zen_machine_state` entity is not off or idle, the component's row in the prompt shows it, at any urgency. Create that label yourself.

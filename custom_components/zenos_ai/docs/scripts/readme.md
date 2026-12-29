@@ -59,7 +59,7 @@ Read this diagram left to right by zone: authoring fills Dojo, triggers start wo
 
 ---
 
-## 0. Zen DojoTools Scribe — v5.25.0
+## 0. Zen DojoTools Scribe — v5.25.1
 **File:** [`zen_dojotools_scribe_readme.md`](zen_dojotools_scribe_readme.md)
 
 Guided authoring and lifecycle management for KF6 artifacts. Full lifecycle: `new_thought` → `patch` → `formalize_scroll` → `publish_kfc`. MCP-exposed — Friday can run the full authoring loop without operator intervention. `zen_dojotools_kungfu_writer` is retired; Scribe is the replacement.
@@ -124,7 +124,7 @@ The KF6 action pipeline — Ninja Summarizer (per-component kata writer) and Sup
 
 ---
 
-## 8. Zen DojoTools Library — v6.18.2
+## 8. Zen DojoTools Library — v6.20.0
 **File:** [`zen_dojotools_library_readme.md`](zen_dojotools_library_readme.md)
 
 Knowledge broker and Lens Bus owner. `stack=` routing to registered providers (`paperless`, `radar`, `wiki`, `media`). Generic verbs: `get/find/list/configure/by_anchor`. `section=catalog item_type=book|game|…` unified works catalog backed by Grocy — browse/find/search/add/loan/return with library science (dedup, loan lifecycle, location tracking). Compounding capability tiers: Library alone (Lens Bus) → +Grocy (circulation desk) → +Media Manager (music evidence with playback_hint) → +Room Manager now_playing (room-context evidence). `hash_md5` and `slugify` utility tools. `command_interpreter.jinja` removed in 2026.7.0.
@@ -138,7 +138,7 @@ Eight-state home presence and time-of-day state machine. Presence-driven transit
 
 ---
 
-## 10. Zen DojoTools History — v5.15.1
+## 10. Zen DojoTools History — v5.16.1
 **File:** [`zen_dojotools_history_readme.md`](zen_dojotools_history_readme.md)
 
 Recorder statistics query engine. Time-bucketed historical data (5min/hour/day/week/month) for sensors with a valid state_class. Read-only — never modifies history.
@@ -152,14 +152,14 @@ General-purpose collection: `calculator`, `dice_roller`, `announce` (TTS by area
 
 ---
 
-## 11a. Zen DojoTools Climate — v2.5.1
+## 11a. Zen DojoTools Climate — v2.6.0
 **File:** [`zen_dojotools_climate_readme.md`](zen_dojotools_climate_readme.md)
 
 GET+SET for `climate` and `fan` entities with topology context (open doors and windows, area sensors, HVAC bleed portals, natural vent advisory); setters need `zenos.actuation.climate_control`. Moved out of the Utilities bundle into its own file in 2026.12.0.
 
 ---
 
-## 11b. Zen DojoTools Weather — v1.8.0
+## 11b. Zen DojoTools Weather — v1.9.0
 **File:** [`zen_dojotools_weather_readme.md`](zen_dojotools_weather_readme.md)
 
 Weather now and the forecast with a locked schema (`schema_version` 1.0): the source is the entity labeled `main_weather`, else the first `weather.*`; `current`, `forecast` (averaged summary, high and low, flags for rain, snow, freeze, heat, wind and storm, named day parts) and a scored `summary` for the ambient-tier weather KFC. Read only; `zenos.weather.read` gates only the background seed.
@@ -173,7 +173,7 @@ FileCabinet garbage collector. Enforces drawer hide/delete/recycle lifecycle. `g
 
 ---
 
-## 13. Zen DojoTools SystemTools — v5.10.4
+## 13. Zen DojoTools SystemTools — v5.17.0
 **File:** [`zen_dojotools_systemtools_readme.md`](zen_dojotools_systemtools_readme.md)
 
 HA lifecycle management: config check, safe restart, update install/skip. Log viewer (five modes). Structured `zen_event` emission. `render_dojo` and `render_system` template render tools. `prompt_health` prompt integrity checker. `pipeline` summarizer pipeline status. Internal HA API wrapper (do NOT expose). Requires long-lived HA token in `secrets.yaml`. v5.2.0: `kfc_manifest` (KF5 self-registration, `zen_system` rollup component); `home_status`/`home_mode`, `quiet_hours`/`work_hours`, `scheduler_anchors`, `guest_mode`/`entertaining` — see [components/systemtools.md](../components/systemtools.md).
@@ -208,7 +208,7 @@ System manifest broker. Entity namespace scanning (`zen_dojotools_*`, `zen_stack
 
 ---
 
-## 18. Zen DojoTools Index — v5.8.6
+## 18. Zen DojoTools Index — v5.9.0
 **File:** [`zen_dojotools_index_readme.md`](zen_dojotools_index_readme.md)
 
 Entity-and-label correlation engine. Full topology seed chain per operand (`entities > label > device > integration > area > floor`), four set operators, ZQ-1 post-filter, pagination, and Inspect expansion. A device operand includes its child devices' entities (HA 2026.9+). Index Command now accepts compound/recursive dict DSL (`{operator, index_1, index_2}`) with automatic timeout scaling for nested round-trips. Camera entities return `{analysis, cached_at, cache_age_minutes, snapshot_path, found}` inline and in `domain_context.camera`. Friday's graph engine.
@@ -229,7 +229,7 @@ Spook/HA extended surface wrapper. Repairs, areas, floors, entity/device lifecyc
 
 ---
 
-## 21. Zen DojoTools Camera — v5.7.1
+## 21. Zen DojoTools Camera — v5.8.0
 **File:** [`zen_dojotools_camera_readme.md`](zen_dojotools_camera_readme.md)
 
 Friday's visual surface. Wraps HA camera entities with LLM vision analysis, household-cabinet caching, and label-driven sweep. Modes: `look` (analyze + cache), `read` (cached result), `scan` (sweep all `security_camera`-labeled cameras), `info` (entity attributes + stored `_default_ctx` + cache status), `set_default_ctx` (store per-camera default context call), `help`. `camera_hint` resolves entity from free-text. `sendto` dispatches look results to `image.zen_image_<slot>` (dashboard snapshot) or `person.*` (postman with image).

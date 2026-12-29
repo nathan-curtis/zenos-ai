@@ -1,6 +1,11 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Security Manager
-# Version: 5.37.5
+# Version: 5.38.2
+# v5.38.2 (#10981): coverage also leaves out anything labeled valve, and a water heater's own shutoff.
+# v5.38.1 (#10981): coverage_review no longer reads an unused inside door as a gap; coverage leaves
+#   entities labeled interior out of its candidates.
+# v5.38.0 (#10981): KF6.5 decisions coverage_review, activity_digest_priority and summary_refresh; modes
+#   decision and decision_bind; cert zenos.decision.component.security_manager.
 # v5.37.5 (#101254): the perimeter, panel and camera summaries are off until turned on, like the main one.
 # v5.37.4 (#101254): its summary component is off until the user turns it on, and the seed read of its summary answers not_configured when there is nothing set up.
 # v5.37.3 (#101135): its timeline hint is part of the default timeline.
@@ -525,6 +530,15 @@ script:
               - tool_manifest
               - kfc_manifest
               - help
+              - decision
+              - decision_bind
+
+      decision_template:
+        name: Decision template
+        description: "decision_bind only: the template id (Oracle binds it; mode=decision lists them)."
+        required: false
+        selector:
+          text:
 
       caller_token:
         name: Caller Token
@@ -550,6 +564,78 @@ script:
 
       - variables:
           _tm_check: "{{ mode | default('') | lower }}"
+      # KF6.5 decision declaration (#10981). Read by kfc_manifest (Oracle finds it
+      # there), mode=decision and mode=decision_bind. Advice only: nothing here
+      # arms, disarms, overrides or holds back an alert.
+      - variables:
+          _sm_decision:
+            requires: {cert: zenos.decision.component.security_manager, level: 1}
+            scheduled: false
+            templates:
+              - id: coverage_review
+                version: 2
+                purpose: >-
+                  Which gaps in what security watches are worth looking at? No readable
+                  openings is insufficient_evidence and no gaps or candidates is routine,
+                  without a model.
+                scope: [house]
+                fields: {required: [], optional: []}
+                summary_target: ""
+                outcomes: [review, routine, insufficient_evidence]
+                questions:
+                  worth_review:
+                    type: noul
+                    instructions: >-
+                      The state lists what security watches, the gaps it found and, as candidates,
+                      door and window sensors it does not use. This home marks its outside openings,
+                      and counts shows how many are already watched, so an unlisted door is normally
+                      an inside door. Should a person review this coverage? Yes: a gap looks like an
+                      outside opening that is unwatched or unreadable, or a candidate's name or area
+                      plainly says it leads outside (front, patio, porch, garage entry). No: there
+                      are no such gaps and the candidates are doors inside the house, closets,
+                      pantries, bathrooms, cabinets, valves or duplicates.
+                policy: {question: worth_review, yes_outcome: review, no_outcome: routine, yes_at: 0.6, no_below: 0.35}
+              - id: activity_digest_priority
+                version: 1
+                purpose: >-
+                  Is there anything in what security did on its own that is worth raising
+                  now, or can it wait for a briefing? Nothing recorded is briefing,
+                  without a model.
+                scope: [house]
+                fields: {required: [], optional: []}
+                summary_target: ""
+                outcomes: [attention, briefing, insufficient_evidence]
+                questions:
+                  raise_now:
+                    type: noul
+                    instructions: >-
+                      The state lists what the security system did on its own or declined to
+                      do in the last day, newest first. Is any of it worth telling the
+                      household now? Yes: something failed, was refused, could not be
+                      confirmed or repeated unusually often. No: routine actions that worked.
+                policy: {question: raise_now, yes_outcome: attention, no_outcome: briefing, yes_at: 0.6, no_below: 0.35}
+              - id: summary_refresh
+                version: 1
+                reuse: true
+                reuse_minutes: 5
+                purpose: >-
+                  Has the security picture changed enough since the last security summary
+                  that a fresh one is warranted? No earlier summary is refresh, without a
+                  model.
+                scope: [house]
+                fields: {required: [], optional: []}
+                summary_target: security_manager
+                outcomes: [refresh, keep, insufficient_evidence]
+                questions:
+                  material_change:
+                    type: noul
+                    instructions: >-
+                      The state holds the last written security summary (prior) and the
+                      security picture now (current). Would a household member need a fresh
+                      one because of a material change? Material: a new reason or higher
+                      urgency, the panel or who is home changed, something newly open or
+                      unlocked, or the prior summary now being wrong.
+                policy: {question: material_change, yes_outcome: refresh, no_outcome: keep, yes_at: 0.6, no_below: 0.35}
       # Onboarding gate (zen_os_1 entry_gate): an agent without
       # zenos.agent.basic gets help, tool_manifest and kfc_manifest only. A
       # bare call is read_state. Calls no user started pass.
@@ -574,6 +660,112 @@ script:
               logger: zen_entry_gate
               message: "{{ _sm_gate.get('log') or 'onboarding gate refused a call (gate result unreadable)' }}"
       - choose:
+        - conditions: "{{ result is not defined and _tm_check == 'decision' }}"
+          sequence:
+          - variables:
+              result:
+                status: ok
+                tool: zen_dojotools_security_manager
+                mode: decision
+                host: security_manager
+                requires: "{{ _sm_decision.requires }}"
+                templates: "{{ _sm_decision.templates }}"
+                decide_via: "zen_dojotools_oracle mode=decide host=security_manager decision_template=<id>"
+                caller_token: "{{ caller_token | default('', true) }}"
+        - conditions: "{{ result is not defined and _tm_check == 'decision_bind' }}"
+          sequence:
+          - action: script.zen_dojotools_identity
+            response_variable: _db_id_raw
+            continue_on_error: true
+            data:
+              mode: resolve_caller_identity
+              required_cert: zenos.security.read
+              required_cert_level: 1
+              caller_token: "{{ caller_token | default('', true) }}"
+          - variables:
+              _db_id: >-
+                {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+                {%- set raw = OS.resolve_identity_fields(_db_id_raw) -%}
+                {{- (raw | from_json) if raw is string else raw -}}
+              _db_tpl: "{{ decision_template | default('', true) | string | lower | trim }}"
+          - if: "{{ not _db_id.authorized }}"
+            then:
+              - variables:
+                  result: {status: error, mode: decision_bind, outcome: cert_insufficient, message: "zenos.security.read is needed. Nothing was decided."}
+          - if: "{{ result is not defined and _db_tpl not in (_sm_decision.templates | map(attribute='id') | list) }}"
+            then:
+              - variables:
+                  result: {status: error, mode: decision_bind, outcome: unknown_template, message: "Security Manager declares no template '{{ _db_tpl }}'. mode=decision lists them."}
+          - if: "{{ result is not defined }}"
+            then:
+              - action: script.zen_dojotools_security_manager
+                continue_on_error: true
+                response_variable: _db_raw
+                data:
+                  action: "{{ {'coverage_review': 'coverage', 'activity_digest_priority': 'activity', 'summary_refresh': 'summary'}[_db_tpl] }}"
+                  caller_token: "{{ caller_token | default('', true) }}"
+              - variables:
+                  _db_r: >-
+                    {%- set r = _db_raw if _db_raw is defined and _db_raw is mapping else {} -%}
+                    {{ r.get('result') if r.get('result') is mapping else r }}
+              - if: "{{ _db_r.get('status') != 'ok' }}"
+                then:
+                  - variables:
+                      result: {status: error, mode: decision_bind, outcome: source_unavailable, message: "The security read did not answer. Nothing was decided."}
+          - if: "{{ result is not defined }}"
+            then:
+              - variables:
+                  _db_prior: >-
+                    {%- set kv = state_attr(states('sensor.zen_kata_cabinet_resolved'), 'variables') or {} -%}
+                    {%- set d = kv.get('security_manager') -%}
+                    {%- set v = d.get('value', d) if d is mapping else {} -%}
+                    {%- set v = (v | from_json({})) if v is string else v -%}
+                    {{ v if v is mapping else {} }}
+              - variables:
+                  _db_ev: >-
+                    {%- set r = _db_r -%}
+                    {%- if _db_tpl == 'coverage_review' -%}
+                      {%- set c = r.get('candidates', []) -%}
+                      {%- set c = c if c is sequence and c is not string else [] -%}
+                      {{ {'counts': r.get('counts', {}), 'gaps': (r.get('gaps', []) | list)[:15], 'candidate_count': c | count, 'candidates': (c | list)[:15]} }}
+                    {%- elif _db_tpl == 'activity_digest_priority' -%}
+                      {{ {'window_hours': r.get('window_hours'), 'count': r.get('count', 0), 'entries': (r.get('entries', []) | list)[:20]} }}
+                    {%- else -%}
+                      {{ {'prior': _db_prior,
+                          'current': {'urgency': r.get('urgency'), 'reasons': r.get('reasons', []), 'attention': (r.get('attention', []) | list)[:10],
+                                      'panel': r.get('panel', {}), 'people_home': r.get('people_home'), 'home_mode': r.get('home_mode'),
+                                      'covers_left_open': r.get('covers_left_open', []), 'overrides': r.get('overrides', [])}} }}
+                    {%- endif -%}
+              - variables:
+                  _db_det: >-
+                    {%- if _db_tpl == 'coverage_review' -%}
+                      {%- if _db_ev.counts | count == 0 -%}insufficient_evidence
+                      {%- elif _db_ev.gaps | count == 0 and _db_ev.candidate_count == 0 -%}routine
+                      {%- endif -%}
+                    {%- elif _db_tpl == 'activity_digest_priority' -%}
+                      {%- if _db_ev.count | int(0) == 0 -%}briefing{%- endif -%}
+                    {%- else -%}
+                      {%- if _db_prior | count == 0 -%}refresh{%- endif -%}
+                    {%- endif -%}
+              - variables:
+                  _db_det: "{{ _db_det | trim }}"
+              - variables:
+                  result:
+                    status: ok
+                    mode: decision_bind
+                    host: security_manager
+                    template: "{{ _db_tpl }}"
+                    scope: house
+                    deterministic: "{{ _db_det }}"
+                    reason: >-
+                      {%- if _db_det == 'insufficient_evidence' -%}No openings could be read.
+                      {%- elif _db_det == 'routine' -%}Coverage shows no gaps and no unused opening sensors.
+                      {%- elif _db_det == 'briefing' -%}Security recorded nothing on its own in the window.
+                      {%- elif _db_det == 'refresh' -%}There is no earlier security summary to compare with.
+                      {%- endif -%}
+                    evidence_revision: "{{ 's:' ~ ((_db_tpl ~ _db_ev | string) | md5) }}"
+                    as_of: "{{ now().isoformat() }}"
+                    evidence: "{{ _db_ev }}"
         - conditions: "{{ result is not defined and _tm_check == 'tool_manifest' }}"
           sequence:
           - variables:
@@ -585,7 +777,7 @@ script:
                     summary='Alarm panel, perimeter, and auto-arm',
                     display_name='Security Manager',
                     tier='dojotools',
-                    version='5.37.3',
+                    version='5.38.2',
                     health={'configured': true, 'status': 'ok', 'notes': []},
                     required_labels=['dojotools', 'zen_kfc_provider'],
                     optional_labels=['security_manager', 'alarm', 'secure_on_arm', 'exterior', 'cover_wind', 'appliance', 'appliance_sentry'],
@@ -636,14 +828,27 @@ script:
                       'override_sweep': 'internal: the Zen Security Sentry only',
                       'ledger_add': 'internal: the behavior that acted only',
                       'cover_verify': 'internal: the cover close handler only',
+                      'decision': "Security Manager's decision templates (coverage_review, activity_digest_priority, summary_refresh); decide with zen_dojotools_oracle mode=decide host=security_manager",
+                      'decision_bind': 'Called by Oracle: bind a template evidence (read-only; needs zenos.security.read)',
                       'help': 'this reference'
                     },
                     seed_modes=['summary@zenos.security.read:1'],
                     caller_token=caller_token | default('')
                 ) | from_json | combine({
                     'kfc_manifest': true,
+                    'decision': true,
                     'kfc_components': ['security_manager', 'security_perimeter', 'security_panel', 'security_cameras'],
                     'certs_required': [{
+                      'cert': 'zenos.decision.component.security_manager',
+                      'display_name': 'Security Decisions',
+                      'description': "Use Security Manager's decision templates through Oracle",
+                      'detail': 'Lets the agent ask Oracle whether security coverage, recent activity or a changed picture is worth raising. Advice only: it cannot arm, disarm, override or hold back an alert. Also needs zenos.security.read.',
+                      'max_level': 1,
+                      'st_ok': 'i',
+                      'bundle': ['zenos_agent_advanced'],
+                      'gates': ['zen_dojotools_oracle mode=decide host=security_manager (interactive, stage i)'],
+                      'grant_via': "persona_editor mode=cert_req_grant cert_component=zenos.decision.component.security_manager"
+                    }, {
                       'cert': 'zenos.actuation.security_control', 'level': 1, 'resolve_modes': ['arm', 'set_alert_policy'],
                       'bundle': ['zenos_agent_advanced'],
                       'display_name': 'Security Control',
@@ -682,6 +887,7 @@ script:
               - kata_key: security_manager
                 friendly_name: Security Manager
                 label: security_manager
+                decision: "{{ _sm_decision }}"
                 component_summary: >-
                   The house's security picture: the alarm panel, who is home and whether the
                   house is in a secure stance, what is open, jammed or unlocked, garage doors
@@ -1076,7 +1282,7 @@ script:
               result:
                 status: ok
                 tool: zen_dojotools_security_manager
-                version: "5.37.5"
+                version: "5.38.2"
                 mode: kfc_manifest
                 kfc: "{{ _kfc_out }}"
                 count: "{{ _kfc_out | length }}"
@@ -1379,12 +1585,16 @@ script:
                     _cv_known: "{{ _cv_openings | map(attribute='entity_id') | list }}"
                     _cv_candidates: >-
                       {%- set ns = namespace(l=[]) -%}
-                      {%- for s in states.binary_sensor | selectattr('attributes.device_class', 'in', ['door', 'window', 'garage_door', 'opening']) if s.entity_id not in _cv_known -%}
+                      {%- for s in states.binary_sensor | selectattr('attributes.device_class', 'in', ['door', 'window', 'garage_door', 'opening']) if s.entity_id not in _cv_known and 'interior' not in (labels(s.entity_id) | map('lower') | list)
+                                  and 'valve' not in (labels(s.entity_id) | map('lower') | list) -%}
+                        {#- An opening on a water heater is its own shutoff valve, not a way into the house. #}
+                        {%- set dev = device_id(s.entity_id) -%}
+                        {%- if s.attributes.get('device_class') == 'opening' and dev and (device_entities(dev) | select('match', 'water_heater\\.') | list | count) > 0 -%}{%- continue -%}{%- endif -%}
                         {%- if ns.l | count < 40 -%}
                           {%- set ns.l = ns.l + [{'entity_id': s.entity_id, 'name': s.name, 'device_class': s.attributes.get('device_class'), 'area': (area_name(s.entity_id) or ''), 'state': s.state, 'to_include': 'label it zen_door to put it in readiness and the perimeter summary'}] -%}
                         {%- endif -%}
                       {%- endfor -%}
-                      {%- for s in states.cover | selectattr('attributes.device_class', 'in', ['garage', 'gate', 'door']) if s.entity_id not in _cv_known -%}
+                      {%- for s in states.cover | selectattr('attributes.device_class', 'in', ['garage', 'gate', 'door']) if s.entity_id not in _cv_known and 'interior' not in (labels(s.entity_id) | map('lower') | list) -%}
                         {%- if ns.l | count < 40 -%}
                           {%- set ns.l = ns.l + [{'entity_id': s.entity_id, 'name': s.name, 'device_class': s.attributes.get('device_class'), 'area': (area_name(s.entity_id) or ''), 'state': s.state, 'to_include': 'label it exterior (or secure_on_arm) to put it under the cover watch and readiness'}] -%}
                         {%- endif -%}
@@ -1446,7 +1656,7 @@ script:
                         tagged: "{{ _cv_counts.tagged_contacts_zen_door }}"
                         create: "Labeling is yours to approve: nothing here creates or applies a label. To put a sensor in readiness, tag it zen_door (Home Assistant label); adding the label changes readiness and the perimeter summary on their next run and nothing else."
                       how_states_read: "Contacts: on is open, off is secure. Covers: closed is secure; open is open; opening and closing are moving (not secure); unavailable and unknown are unreadable and never count as secure. Locks: locked is secure; unlocked or open is open; jammed is jammed. Panel zones: a bypassed zone is listed as bypassed and readiness ignores it, with a note."
-                      candidates_note: "Candidates are every door, window and garage sensor nothing above covers, interior ones too (closets, pantries, bathrooms). Label only the ones that guard the outside."
+                      candidates_note: "Candidates are every door, window and garage sensor nothing above covers, except those labeled interior. Label the ones that guard the outside zen_door and the inside ones interior."
                       limits: "Duplicates are found by identical entity or by one device owning two listed entities. Two different devices that guard the same physical opening cannot be told apart from here; check area and name. A panel zone is read through the panel integration's own entity, so its door is not guessed from names."
                       readiness_checks: "panel zones, sensors and covers labeled zen_door, the covers the cover watch reads (secure_on_arm, or exterior with device class garage, gate or door), locks labeled ext_lock"
                       changes_nothing: true

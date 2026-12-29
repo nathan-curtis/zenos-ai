@@ -343,3 +343,19 @@ zen_dojotools_security_manager:
 | `security_cameras` | Sub-component — which cameras triggered, `detected_subjects`, `activity_type` |
 
 The three sub-components each declare `parent_component_key: security_manager` — the rollup component reads their cached katas (`panel_cache`, `perimeter_cache`, `camera_cache`) rather than re-querying each subsystem itself.
+
+---
+
+## Decisions (KF6.5)
+
+A host for [Oracle](../scripts/zen_dojotools_oracle_readme.md), the decision service (preview, off until you turn decision mode on). Every answer is advice: nothing is changed by a decision. Anything the rules cannot settle and the model cannot answer is `insufficient_evidence`.
+
+| Template | Asks | Outcomes |
+|---|---|---|
+| `coverage_review` | Which gaps in what security watches are worth looking at? | `review` / `routine` |
+| `activity_digest_priority` | Is anything security did on its own worth raising now? | `attention` / `briefing` |
+| `summary_refresh` | Has the picture changed enough for a fresh summary? | `refresh` / `keep` |
+
+Decide with `zen_dojotools_oracle mode=decide host=security_manager decision_template=<id>`. Needs `zenos.decision.use` and `zenos.decision.component.security_manager`.
+
+Coverage leaves out valves, a water heater's own shutoff, and anything labeled `interior`. Label inside doors `interior` so an unused one is not read as a gap; outside doors keep `zen_door` or `exterior`.

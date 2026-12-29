@@ -1,6 +1,8 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Camera
-# Version: 5.7.2
+# Version: 5.8.0
+# v5.8.0 (#10982): KF6.5 decisions cache_refresh_review and cached_scene_attention; modes decision and
+#   decision_bind; cert zenos.decision.component.camera_manager.
 # v5.7.2 (#101254): its summary component is off until the user turns it on.
 # v5.7.1 (#101062): a missing or disabled Postman skips the push instead of ending the run.
 # v5.7.0 (#101139): shell_command.zen_snapshot_prune deletes snapshots older than 7 days from the two snapshot folders; the Housekeeping automation runs it at midnight.
@@ -100,7 +102,67 @@ script:
 
       - variables:
           _tm_check: "{{ mode | default('') | lower }}"
+      # KF6.5 decision declaration (#10982). Read by kfc_manifest (Oracle finds it
+      # there), mode=decision and mode=decision_bind. Advice only: nothing here
+      # takes a snapshot, runs vision or notifies.
+      - variables:
+          _cm_decision:
+            requires: {cert: zenos.decision.component.camera_manager, level: 1}
+            scheduled: false
+            templates:
+              - id: cache_refresh_review
+                version: 1
+                purpose: >-
+                  Is what this camera last saw recent enough, or is it worth looking again?
+                  No saved view or one over a day old is refresh, under five minutes old is
+                  keep, and an unavailable camera is insufficient_evidence, without a model.
+                scope: [house]
+                fields: {required: [subject], optional: []}
+                summary_target: ""
+                outcomes: [refresh, keep, insufficient_evidence]
+                questions:
+                  look_again:
+                    type: noul
+                    instructions: >-
+                      The state holds a camera's saved scene description, its age in minutes
+                      and the motion sensors in the same area that changed after it was
+                      saved. Is it worth taking a new look? Yes: something has moved since,
+                      or the description shows something that would have changed by now. No:
+                      it was a quiet scene and nothing has moved. Never take an old
+                      description to mean that nobody is there now.
+                policy: {question: look_again, yes_outcome: refresh, no_outcome: keep, yes_at: 0.6, no_below: 0.35}
+              - id: cached_scene_attention
+                version: 1
+                purpose: >-
+                  Is the last saved view from this camera worth a person's attention? No
+                  saved view, or one over a day old, is insufficient_evidence, without a
+                  model.
+                scope: [house]
+                fields: {required: [subject], optional: []}
+                summary_target: ""
+                outcomes: [attention, routine, insufficient_evidence]
+                questions:
+                  worth_attention:
+                    type: noul
+                    instructions: >-
+                      The state holds a camera's saved scene description and its age. Is
+                      anything in it worth a person's attention? Yes: something unusual, out
+                      of place, damaged, left open or unexpected. No: an ordinary scene.
+                      Do not guess who anyone is or why they are there.
+                policy: {question: worth_attention, yes_outcome: attention, no_outcome: routine, yes_at: 0.6, no_below: 0.35}
       - choose:
+        - conditions: "{{ _response is not defined and _tm_check == 'decision' }}"
+          sequence:
+          - variables:
+              _response:
+                status: ok
+                tool: zen_dojotools_camera
+                mode: decision
+                host: camera_manager
+                requires: "{{ _cm_decision.requires }}"
+                templates: "{{ _cm_decision.templates }}"
+                decide_via: "zen_dojotools_oracle mode=decide host=camera_manager decision_template=<id> subject=camera.<id>"
+                caller_token: "{{ caller_token | default('', true) }}"
         - conditions: "{{ _response is not defined and _tm_check == 'tool_manifest' }}"
           sequence:
           - variables:
@@ -112,7 +174,7 @@ script:
                     summary='Analyze a camera or read its cached scene description',
                     display_name='Camera',
                     tier='dojotools',
-                    version='5.7.1',
+                    version='5.8.0',
                     dependencies=[
                         {'tool': 'zen_sutra_filecabinet', 'required': true,
                          'uses': 'Caches each camera description in the household cabinet (create); without it a look cannot be cached or read back.'},
@@ -149,6 +211,11 @@ script:
                      'detail': 'The camera act: a background summary (camera_heartbeat) asks for a scan of the cameras carrying a label. Granted with the Ninja emit stage (e), it lets the scheduled heartbeat run the scans unattended. Asking for a scan in conversation does not need it.',
                      'gates': ['act: scan label=exterior|interior (Ninja emit)'],
                      'grant_via': 'persona_editor mode=cert_req_grant cert_component=zenos.security.camera_scan cert_stages=ie'}
+                    , {'cert': 'zenos.decision.component.camera_manager', 'max_level': 1, 'st_ok': 'i', 'display_name': 'Camera Decisions', 'level': 1,
+                     'description': "Use Camera's decision templates through Oracle",
+                     'detail': 'Lets the agent ask Oracle whether a camera is worth another look or whether its saved view needs attention. Sends the saved scene description to the decision model. Advice only: no snapshot, scan or notice.',
+                     'gates': ['zen_dojotools_oracle mode=decide host=camera_manager'], 'live_ack_required_for': [],
+                     'grant_via': 'persona_editor mode=cert_req_grant cert_component=zenos.decision.component.camera_manager'}
                 ], 'act': {'mode': 'scan', 'args': {'label': {'enum': ['exterior', 'interior'], 'required': true}},
                            'description': 'Scan and analyze every camera carrying the label (exterior, or interior only when the house is away).'}}) }}
         - conditions: "{{ _response is not defined and _tm_check == 'kfc_manifest' }}"
@@ -159,6 +226,7 @@ script:
               - kata_key: camera_manager
                 friendly_name: Camera Manager
                 label: camera_manager
+                decision: "{{ _cm_decision }}"
                 component_summary: ""
                 component_instructions: >-
                   SCOPE: Camera perimeter monitoring. Entity scope resolved from label: security_camera.
@@ -738,6 +806,74 @@ script:
                     camera_entity: camera.hot_tub_camera_high_resolution_channel
 
       # ── 2b. Read — cached description, no LLM ────────────────────────────
+      # ── 2a. KF6.5 decision_bind — read-only, the saved view of one camera ──
+      - if: "{{ _response is not defined and _tool == 'decision_bind' }}"
+        then:
+          - variables:
+              _db_tpl: "{{ decision_template | default('', true) | string | lower | trim }}"
+              _db_cam: "{{ subject | default(camera_entity | default('', true), true) | string | trim }}"
+          - if: "{{ _db_tpl not in (_cm_decision.templates | map(attribute='id') | list) }}"
+            then:
+              - variables:
+                  _response: {status: error, mode: decision_bind, outcome: unknown_template, message: "Camera declares no template '{{ _db_tpl }}'. mode=decision lists them."}
+          - if: "{{ _response is not defined and (not _db_cam.startswith('camera.') or states[_db_cam] is none) }}"
+            then:
+              - variables:
+                  _response: {status: error, mode: decision_bind, outcome: unsupported_scope, message: "Give subject= an existing camera entity."}
+          - if: "{{ _response is not defined }}"
+            then:
+              - variables:
+                  _db_key: "{{ _db_cam | replace('.', '_') | replace('-', '_') }}"
+              - variables:
+                  _db_raw: >-
+                    {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}{%- set v1 = CABS.cabinet_drawer_value_mounted(_household_cab, _db_key) | from_json -%}
+                    {{ v1 if v1 is mapping else {} }}
+              - variables:
+                  _db_ev: >-
+                    {%- set at = _db_raw.get('cached_at', '') | string -%}
+                    {%- set ts = as_timestamp(at, 0) if at != '' else 0 -%}
+                    {%- set ns = namespace(m=[]) -%}
+                    {%- set ar = area_id(_db_cam) -%}
+                    {%- if ar and ts > 0 -%}
+                      {%- for e in area_entities(ar) if e.startswith('binary_sensor.') and state_attr(e, 'device_class') in ['motion', 'occupancy'] -%}
+                        {%- if states[e] is not none and as_timestamp(states[e].last_changed) > ts -%}{%- set ns.m = ns.m + [{'name': state_attr(e, 'friendly_name'), 'state': states(e)}] -%}{%- endif -%}
+                      {%- endfor -%}
+                    {%- endif -%}
+                    {{ {'camera': state_attr(_db_cam, 'friendly_name') or _db_cam, 'area': area_name(_db_cam) or '',
+                        'camera_state': states(_db_cam), 'found': ts > 0,
+                        'analysis': (_db_raw.get('analysis', _db_raw.get('value', '')) | string)[:1200],
+                        'cached_at': at, 'age_minutes': (((now().timestamp() - ts) / 60) | round(0) | int) if ts > 0 else none,
+                        'changed_since': ns.m[:8]} }}
+              - variables:
+                  _db_det: >-
+                    {%- set e = _db_ev -%}
+                    {%- if _db_tpl == 'cache_refresh_review' -%}
+                      {%- if e.camera_state in ['unavailable', 'unknown'] -%}insufficient_evidence
+                      {%- elif not e.found or e.age_minutes > 1440 -%}refresh
+                      {%- elif e.age_minutes < 5 -%}keep
+                      {%- endif -%}
+                    {%- elif not e.found or e.age_minutes > 1440 or e.analysis == '' -%}insufficient_evidence
+                    {%- endif -%}
+              - variables:
+                  _db_det: "{{ _db_det | trim }}"
+              - variables:
+                  _response:
+                    status: ok
+                    mode: decision_bind
+                    host: camera_manager
+                    template: "{{ _db_tpl }}"
+                    scope: house
+                    subject: "{{ _db_cam }}"
+                    deterministic: "{{ _db_det }}"
+                    reason: >-
+                      {%- if _db_det == 'keep' -%}The saved view is {{ _db_ev.age_minutes }} minutes old.
+                      {%- elif _db_det == 'refresh' -%}{{ 'There is no saved view.' if not _db_ev.found else 'The saved view is over a day old.' }}
+                      {%- elif _db_det == 'insufficient_evidence' -%}{{ 'The camera is unavailable.' if _db_tpl == 'cache_refresh_review' else 'There is no saved view from the last day.' }}
+                      {%- endif -%}
+                    evidence_revision: "{{ 'cm:' ~ ((_db_tpl ~ _db_cam ~ _db_ev.cached_at ~ _db_ev.analysis ~ _db_ev.changed_since | string) | md5) }}"
+                    as_of: "{{ now().isoformat() }}"
+                    evidence: "{{ _db_ev }}"
+
       - if: "{{ _response is not defined and _tool == 'read' }}"
         then:
           - variables:
@@ -1390,6 +1526,18 @@ script:
         response_variable: _response
 
     fields:
+      decision_template:
+        name: Decision template
+        description: "decision_bind only: the template id (Oracle binds it; mode=decision lists them)."
+        required: false
+        selector:
+          text:
+      subject:
+        name: Subject
+        description: "decision_bind only: the camera entity being judged."
+        required: false
+        selector:
+          text:
       mode:
         description: 'Alias for tool (wins over tool); also tool_manifest and kfc_manifest.'
         required: false
@@ -1405,6 +1553,8 @@ script:
               - set_default_ctx
               - set_alert_policy
               - help
+              - decision
+              - decision_bind
       tool:
         selector:
           select:

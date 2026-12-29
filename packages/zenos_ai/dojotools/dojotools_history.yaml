@@ -1,6 +1,10 @@
 ###############################################################################
 # ZenOS-AI DojoTools: History
-# Version: 5.15.1
+# Version: 5.16.1
+# v5.16.1 (#101135): a malformed timeline hint is left out and counted in coverage.hint_errors.
+# v5.16.0 (#101263): timeline list_coverage=true names the entity ids read and left out, by reason;
+#   ids left out for consent stay a count.
+# v5.15.2 (#101247): an entity with no recorder rows is unknown in the summary, not zero; yesterday gets a summary too.
 # v5.15.1 (#101248): a window of a day or less is compared with the same hours yesterday.
 # v5.15.0 (#101247, #101248): with Spook 6.2, history adds a summary per entity (was, time spent, how
 #   often, last time) and read adds high, low, average, usage and the change from the period before.
@@ -87,7 +91,7 @@ script:
               summary='Entity history and statistics from the recorder',
               display_name='History — Recorder Statistics',
               tier='dojotools',
-              version='5.15.1',
+              version='5.16.1',
               dependencies=[
                   {'tool': 'zen_sutra_ha_api', 'required': false,
                    'uses': 'Calls Home Assistant through the API sutra for some reads; without it those reads come back empty.'},
@@ -143,7 +147,7 @@ script:
             not raw event logs). mode=history entity_id=[X,...] start_time=ISO8601-with-offset
             [end_time=ISO8601-with-offset] [allow_truncation=true] -- the state intervals of up
             to 10 entities over up to 24 hours (needs Home Assistant 2026.12.0 or later, still in beta at the time of writing; recorder.get_history); mode=timeline [minutes=N | start_time end_time]
-            [profile=activity|none] [subject | index_query] [include_query] [exclude_query] [view=compact|events] [max_events] [max_entities] --
+            [profile=activity|none] [subject | index_query] [include_query] [exclude_query] [view=compact|events] [max_events] [max_entities] [list_coverage=true] --
             what changed across a selection over up to 24 hours, oldest first (needs the same Home
             Assistant; more events set next_start_time); mode=tool_manifest
             says whether it is available (capabilities.recorder_get_history: supported,
@@ -159,12 +163,13 @@ script:
             read_it_right:
               - State changes only, never attributes.
               - An entity with no recorded rows is unknown, not quiet. Read the coverage counts.
+              - To check whether one entity or room was looked at, add list_coverage=true and read coverage.entity_ids.
               - It shows what changed, not who did it or why. It is not call history and not the log.
               - Matching is always strict (there is no strict key); a selector that matches nothing returns nothing.
               - For durations use mode=history; for trends and totals mode=read.
           help: true
           action: read
-          version: 5.15.1
+          version: 5.16.1
           description: '`Zen DojoTools History` provides a structured interface for
             querying long-term statistics from Home Assistant''s Recorder database.
             It supports time-bucketed statistical queries, not raw event logs.
@@ -462,9 +467,20 @@ script:
                     {%- set d = (d | from_json({})) if d is string else d -%}
                     {{ d.get('timeline_hints', []) if d is mapping and _tl_iq | count == 0 and _tl_profile == 'activity' else [] }}
                   _tl_hint_ids: []
-                  _tl_hint_errors: 0
+              # A malformed hint is left out and counted, checked as a caller's own selector is.
+              - variables:
+                  _tl_hint_checked: >-
+                    {%- import 'zenos_ai/zen_query.jinja' as ZQ -%}
+                    {%- set ns = namespace(ok=[], bad=0) -%}
+                    {%- for q in _tl_hint_q -%}
+                      {%- if q is mapping and (ZQ.index_request_errors(q, 'timeline_hint') | from_json) | count == 0 -%}{%- set ns.ok = ns.ok + [q] -%}
+                      {%- else -%}{%- set ns.bad = ns.bad + 1 -%}{%- endif -%}
+                    {%- endfor -%}
+                    {{ {'ok': ns.ok, 'bad': ns.bad} }}
+              - variables:
+                  _tl_hint_errors: "{{ _tl_hint_checked.bad }}"
               - repeat:
-                  for_each: "{{ _tl_hint_q }}"
+                  for_each: "{{ _tl_hint_checked.ok }}"
                   sequence:
                   - action: script.zen_dojotools_index
                     response_variable: _tl_hint_res
@@ -824,9 +840,11 @@ script:
                       {{ {'status': 'ok' if whole else 'partial', 'mode': 'timeline', 'source': 'recorder.get_history',
                           'query': {'start_time': (_tl_start_ts | float) | timestamp_custom('%Y-%m-%dT%H:%M:%S%z'), 'end_time': (_tl_end_ts | float) | timestamp_custom('%Y-%m-%dT%H:%M:%S%z'),
                                     'profile': 'index_query' if _tl_iq | count > 0 else _tl_profile, 'view': _tl_view},
-                          'coverage': {'candidates': _tl_cand | count, 'read': _tl_ids | count, 'omitted_over_max_entities': over,
+                          'coverage': dict({'candidates': _tl_cand | count, 'read': _tl_ids | count, 'omitted_over_max_entities': over,
                                        'omitted_no_consent': _tl_denied | count, 'omitted_timeline_ignore': _tl_ignored | count, 'hint_errors': _tl_hint_errors | int, 'covered_by_light_group': _tl_grouped | count, 'no_recorded_rows': _tl_red.no_rows, 'no_change': _tl_red.unchanged,
-                                       'truncated_series': cut | count, 'events_total': _tl_red.total, 'events_returned': ev | count, 'events_skipped_same_second': _tl_red.skipped},
+                                       'truncated_series': cut | count, 'events_total': _tl_red.total, 'events_returned': ev | count, 'events_skipped_same_second': _tl_red.skipped}, **({'entity_ids': {
+                                       'read': _tl_ids, 'over_max_entities': _tl_allowed[_tl_ids | count:], 'timeline_ignore': _tl_ignored | reject('in', _tl_denied) | list,
+                                       'covered_by_light_group': _tl_grouped}} if list_coverage | default(false, true) | bool(false) else {})),
                           'next_start_time': _tl_red.next,
                           'entities': ns.ents, 'events': ns.out,
                           'note': 'Recorded changes only, oldest first. No rows or no change is not proof nothing happened. Derive no identity or activity as fact from this.' ~ (' A motion row or a row with changes stands for several events: view=events, or name the entity with index_query, for each one.' if _tl_view == 'compact' else ''),
@@ -1061,12 +1079,20 @@ script:
           - variables:
               history_result: '{{help_text}}'
     # Spook 6.2 answers some questions better than raw rows. When it is there, history and read
-    # carry its answer as well; without it the response is exactly what it was. Spook looks back
-    # from now, so a window that ended earlier is left alone.
+    # carry its answer as well; without it the response is exactly what it was. Spook answers a
+    # look back from now or a named calendar period, so of the windows that ended earlier only
+    # exactly yesterday (midnight to midnight) gets a summary (#101247).
+    - variables:
+        _sp_yesterday: >-
+          {%- set ok = action_type == 'history' and history_result is defined and history_result is mapping
+                       and history_result.get('status') == 'ok' -%}
+          {%- set m = today_at('00:00') -%}
+          {{ ok and as_timestamp(history_result.query.start_time, 0) == as_timestamp(m - timedelta(days=1))
+             and as_timestamp(history_result.query.end_time, 0) == as_timestamp(m) }}
     - if: >-
         {{ history_result is defined and history_result is mapping
            and ((action_type == 'history' and history_result.get('status') == 'ok'
-                 and history_result.query.end_defaulted_to_now | bool(false))
+                 and (history_result.query.end_defaulted_to_now | bool(false) or _sp_yesterday | bool(false)))
              or (action_type == 'read' and history_result.get('statistics') is mapping
                  and start_time | default('', true) | string | trim != '' and not end_time | default(none))) }}
       then:
@@ -1086,9 +1112,9 @@ script:
       - if: "{{ _sp_svc.get('found', false) is sameas true and _sp_from | float(0) > 0 }}"
         then:
         - variables:
-            _sp_window:
-              in_the_last:
-                minutes: "{{ [((as_timestamp(utcnow()) - (_sp_from | float)) / 60) | round(0, 'ceil') | int, 1] | max }}"
+            _sp_window: >-
+              {{ {'period': 'yesterday'} if _sp_yesterday | bool(false) else
+                 {'in_the_last': {'minutes': [((as_timestamp(utcnow()) - (_sp_from | float)) / 60) | round(0, 'ceil') | int, 1] | max}} }}
         - if: "{{ action_type == 'history' }}"
           then:
           # One state per kind of thing: what "active" means for it. Other kinds get no summary.
@@ -1123,8 +1149,11 @@ script:
                   _sp_summary: >-
                     {%- set ns = namespace(d=_sp_summary) -%}
                     {%- set got = _sp_raw.get('entities', {}) if _sp_raw is mapping else {} -%}
+                    {%- set norows = history_result.get('entities_without_rows', []) or [] -%}
                     {%- for e, a in got.items() -%}
-                      {%- set ns.d = dict(ns.d, **{e: dict({'state': repeat.item.state}, **a)}) -%}
+                      {#- Spook counts an entity it has nothing on as never in the state. No rows is unknown, not zero. -#}
+                      {%- set v = {'error': 'Not known: the recorder has no rows for this entity in the window. Check the entity id.'} if e in norows else a -%}
+                      {%- set ns.d = dict(ns.d, **{e: dict({'state': repeat.item.state}, **v)}) -%}
                     {%- endfor -%}
                     {{ ns.d }}
           - if: "{{ _sp_summary | count > 0 }}"
@@ -1249,6 +1278,12 @@ script:
         description: "mode=timeline: entities read (default and at most 300); the rest are counted in coverage"
         selector:
           number: {min: 1, max: 300}
+        required: false
+      list_coverage:
+        description: "mode=timeline: true names the entity ids read and left out, by reason, in coverage.entity_ids. Ids left out for consent are only counted."
+        default: false
+        selector:
+          boolean:
         required: false
       allow_truncation:
         description: 'history: return the earliest rows and list cut series instead of failing.'

@@ -125,6 +125,7 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 - **A timeline of what changed**, across a selection or for what another tool declares (`subject=`). Inspect and Room Manager can attach it with `+timeline`; both are off unless asked. See [History](../scripts/zen_dojotools_history_readme.md).
 - **A default timeline.** With nothing named, `timeline` gives a compact view: motion as one row per room, a busy entity as one row per burst, and where consenting people moved. `view=events` gives every change. Label an entity `timeline_ignore` to leave it out.
 - **History answers more of the question.** With Spook 6.2, `history` adds how long and how often, and `read` adds high, low, average, usage and the change from the same hours yesterday. See [History](../scripts/zen_dojotools_history_readme.md#summaries-from-spook).
+- **The timeline can name what it read and left out** (`list_coverage=true`).
 - **AutoVac and Oracle runs can be looked up by run ID.** MCP clients need a reconnect to see the field. See [AutoVac](../components/autovac.md) and [Oracle](../scripts/zen_dojotools_oracle_readme.md).
 
 ### Weather
@@ -133,8 +134,14 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 - **A forecast watch.** When rain, snow or thunder starts to be forecast, the weather summary is refreshed; snow or thunder also alerts. Needs Spook 6.2. No trigger has fired live yet.
 - **A forecast can find a dry window**, the first stretch that stays dry. Needs Spook 6.2.
 
+### Decisions
+
+- **More tools can answer a question before a model is asked to summarize.** Advice-only Oracle decisions for [Climate](../scripts/zen_dojotools_climate_readme.md#decisions-kf65), [Camera](../scripts/zen_dojotools_camera_readme.md#decisions-kf65), [Security Manager](../components/security_manager.md#decisions-kf65), [Print Shop](../scripts/zen_dojotools_print_readme.md#decisions-kf65) and [SystemTools](../components/systemtools.md#decisions-kf65). Each needs its own component cert. Live model judgments on the newest ones have not been run.
+
 ### Activities and planning
 
+- **Pause a component** until a date or until something changes; it turns itself back on. See [Scribe](../scripts/zen_dojotools_scribe_readme.md#pause-a-component).
+- **A finished machine waits to be unloaded.** Label a running signal and a flag, and the flag sets itself. No real cycle seen yet. See [Plant](../components/plant_manager.md#machine-watcher).
 - **The spa says when it last sampled.** Status and chemistry show the last chemistry sample and the next expected one, history adds a 24 hour timeline beside salt output, boost, jets and cover, and after a treatment it says whether a sample has landed since. The timeline shows what the spa was doing beside each sample, and after three days at one salt output says whether chlorine is holding, rising or falling. Needs Home Assistant 2026.12. See [SpaMaster](../components/spamaster.md).
 - **Cooking probes and sessions.** Read a probe, set its target, follow a cook against a recipe's stages, and get spoken alerts with satellite timers. A session can carry a serve time and timed dishes, and keeps history only if you ask. Combustion probes are proven; MEATER is untested on real hardware. Alerts need Home Assistant 2026.12. Each dish is timed back from the serve time on its own steps; dishes are not fitted around an oven or burners. A session's temperature history can still be read after the probe disconnects, and can include an appliance you name; sessions started on an earlier build list the probe under `no_sensor`. Per-dish timing and history after a probe disconnects have not been tried live with a real probe.
 - **Timers:** dismiss a ringing satellite timer, copy or move one between lists, and set a preferred household list.
@@ -157,13 +164,17 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 - **A nightlight ends cleanly.** When the nightlight timer ends, ZenLux turns off the lights the nightlight set, even a light in another room. A room can use a lighting snapshot as its nightlight instead of a hand-saved scene. See [ZenLux](../components/zenlux.md) and [the nightlight](../components/room_manager_v3_reflex.md#wiring-reflex-scenes).
 - **Room Manager sets up a room's timers on request.** `timer_commission` reports what a room lacks and creates the one timer you name. See [Timer commissioning](../components/room_manager.md#timer-commissioning).
 
+### Search
+
+- **Optional OpenSearch provider**, first stage. An agent can set up the connection and Index accepts optional text. Loading your house into it is refused in code for now, so do not expect search results yet. See [OpenSearch](../plugins/opensearch.md).
+
 ### Household
 
 - **Inventory:** mark an asset in or out of service, link vendors, and set up a durable asset in one call.
 - **Inventory:** correct a stock entry's amount and location, with a preview and a stale-data guard.
 - **To Do:** move an item up or down within its list. Needs Spook. See [ToDo](../scripts/zen_dojotools_todo_readme.md).
 - **Finance:** a guarded transaction delete.
-- **Print Shop** says whether filament tracking is ready.
+- **Print Shop** says whether filament tracking is ready, and reads the eufyMake E1 UV printer.
 - **Shelf-life profiles** (schema 1.6.0). See [Inventory](../plugins/grocy.md).
 - **Stock dates say where they came from** (verified, recorded, estimated, default or unknown). A waste run throws out an unverified date only when you also list it in `verified_ids`.
 - **Due-soon and expired stock is counted by entry**, with locations. The old lists were likely always empty.
@@ -265,6 +276,11 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 
 ### Household, spa and infrastructure
 
+- **A tool whose add-on is off says so.** Room Manager `get` no longer fails without Inventory, and consumables and Library searches name what is missing instead of failing or answering an empty success.
+- **Compound Index commands with a true or false filter work**, and an empty result stays empty.
+- **`ticket_search` applies states together with a query**, and long ticket lists page instead of failing.
+- **Taskmaster `catch_up` goes on past an item that will not move.** Recurring Microsoft 365 items still advance one day a run.
+- **Whole-house announcements lower playing speakers.**
 - **The Library reads every catalog item**, not only the first 500.
 - **Alert Manager checks every labeled entity**, not only the first 25. It may report alerts it was missing.
 - **Rolodex saves phone numbers again.**

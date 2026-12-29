@@ -10,8 +10,11 @@
 # v5.8.5 (#101208): the index_command handler reads entity_ids (documented, and ignored before), returns the whole set to the calling Index (it was cut at 50 with truncated false) and passes strict through (an empty filter result returned the unfiltered set). The ZQ-1 key list and a request check live in zen_query.jinja.
 # v5.8.4 (#101177): display_templates takes label_1 as the host when host= is not given.
 # v5.8.3 (#101070): mode=display_templates takes a limit (page size 1 to 50, default and maximum 50) and forwards it to the Manifest, which uses it for the page slice and next_offset; Index forwarded host and offset but not limit, so limit=1 returned the whole catalog. Omitting limit keeps the old page of 50. The candidate scan, visible rows, effective caller and grants are unchanged. The Index tool version moves 5.3.5 to 5.3.6.
+# v5.8.3 (#101262): compound index_command works with a filter holding true or false (it crashed, and then dropped the filter). The compound handler does its own set math and its filters are exact: an empty child or an empty result stays empty instead of returning the other side or seeding the whole domain, and the reply names the command's operator. The Index tool version moves 5.3.7 to 5.3.8.
 # v5.8.2 (#101059): the Index tool_manifest declares Query as required and says in its uses text that the resolution runs through the zen_indexer_request event handler (it declared Query optional because only the help read is a direct call); Inspect stays optional with the same wording. Index cannot answer without Query, and the graph should show it until event edges exist (#101063). Manifest report only; no mode, gate, read or write behavior changed. The Index tool version moves 5.3.4 to 5.3.5.
 # v5.8.1 (#101059): the Query, Inspect and Index tool_manifests declare their real direct tool calls as dependencies (none declared any, so the toolmap reported them self_contained). Inspect requires Identity (it refuses without it); everything else is optional. Index resolves sets and expansion through the zen_indexer_request event handler, which a direct-call extraction cannot see, so only its direct calls (help reads, display_templates, the compact index write) are declared. Manifest report only; no mode, gate, read or write behavior changed. The Index tool version moves 5.3.3 to 5.3.4, and the Query and Inspect stamps 5.8.0 to 5.8.1.
+# v5.9.0 (#101240): optional text adds result.records from the search provider, within the selected
+#   set only; no text, no change.
 # v5.8.0 (#101016): an entity listed in the location lineage registry (household cabinet drawer location_lineage, read through zen_target_resolve 1.3.0) is answered by the consent of ALL of its person or tracker sources: without consent its state reads consent_required and it keeps only its name, icon, unit and class (a distance, speed, direction or ETA copied from a person is no longer an ordinary sensor). Unlisted entities, people and trackers are unchanged; no registry, no change.
 # v5.7.5 (#10848 side item): a top-level domain in the strict Index DSL (the documented simple form {"label","operator","domain"}) is merged into filter_json instead of being dropped, so a domain DSL no longer answers 0/0; a domain already inside filter_json wins.
 # v5.7.4 (#10848): the Query script declares consent_enforced and the Index script forwards it on its Query call, so the flag set by the DSL handler reaches the state filter.
@@ -2671,7 +2674,8 @@ script:
                       or entities_1 | default([], true) or entities_2 | default([], true)
                       or index_command | default('', true) or area_1 | default('', true)
                       or device_1 | default('', true) or integration_1 | default('', true)
-                      or floor_1 | default('', true) or operator | default('', true)) }}
+                      or floor_1 | default('', true) or operator | default('', true)
+                      or text | default('', true)) }}
 
     # Onboarding gate: an agent without zenos.agent.basic gets help and
     # tool_manifest only (zen_os_1 entry_gate).
@@ -2708,7 +2712,7 @@ script:
                 summary='Find entities and list Display templates by KFC host',
                 display_name='Index — ZenOS Hypergraph Reasoner',
                 tier='dojotools',
-                version='5.3.8',
+                version='5.9.0',
                 health={'configured': true, 'status': 'ok', 'notes': []},
                 required_labels=['dojotools'],
                 optional_labels=[],
@@ -2788,7 +2792,7 @@ script:
             query_help: "{{- (zen_query_help.get('result', {}) if zen_query_help is mapping else {}) | default({}) | tojson -}}"
             inspect_contract: '{{- zen_inspect_help | default({}) -}}'
             _help_payload: "{{\n  {\n    \"tool\": \"Zen DojoTools Index\",\n    \"version\":
-              \"5.3.7\",\n    \"intent\": \"High-resolution reasoning. Convert
+              \"5.3.8\",\n    \"intent\": \"High-resolution reasoning. Convert
               arbitrary entity + label sets into a unified hypergraph suitable for fusion,
               summarization, planning, and contextual inference.\",\n    \"you_should_use_this_tool_when\":
               [\n      \"You need to combine labels, entities, or both into a logical
@@ -3075,7 +3079,13 @@ script:
                   value_template: "{{- wait.trigger is defined and wait.trigger is not none -}}"
                 sequence:
                 - variables:
-                    simple: "{{- wait.trigger.event.data.response.result.simple | default([]) -}}"
+                    cmd_operator: >-
+                      {%- set c = index_command if index_command is mapping else (index_command | from_json({})) -%}
+                      {{- (c.get('operator', '') if c is mapping else '') | upper -}}
+                    # .get: an error reply has no result, and reading it crashed the call.
+                    simple: >-
+                      {%- set r = wait.trigger.event.data.response -%}
+                      {{- r.get('result', {}).get('simple', []) if r is mapping else [] -}}
                     index_timeout: false
               - conditions: []
                 sequence:
@@ -3164,7 +3174,9 @@ script:
             metadata: {}
             data:
               mode: query
-              filter_json: "{{- filter_json | default({}) | tojson -}}"
+              # parsed_filter, not filter_json: a JSON string holding true or false
+              # stays a string, and encoding it again dropped the filter (#101262).
+              filter_json: "{{- parsed_filter | tojson -}}"
               target_entities: "{{- entities_base -}}"
               consent_enforced: "{{- (((context.user_id if context is defined else '') | default('', true) | string | trim) != '') or (consent_enforced | default(false) | bool) -}}"
               caller_token: "{{- caller_token -}}"
@@ -3191,6 +3203,8 @@ script:
                 {%- else -%}
                   {{- response_entities if response_entities else fallback_entities_base -}}
                 {%- endif -%}
+        - variables:
+            _recall_set: '{{ entities_base | default([]) | list }}'
         - variables:
             _offset: '{{ [offset | default(0) | int, 0] | max }}'
             _limit: >-
@@ -3463,7 +3477,7 @@ script:
                       "strict": strict | default(false),
                       "expand_entities": expand_entities | default(false)
                     },
-                    "operator": "*" if (op1_empty and op2_empty) else setop,
+                    "operator": cmd_operator if (cmd_operator | default('')) else ("*" if (op1_empty and op2_empty) else setop),
                     "error": timeout_error_msg | default(None),
                     "warning": _cap_warning | default(None),
                     "total_count": _total_before_page | default(entities_base | default([]) | count),
@@ -3479,6 +3493,44 @@ script:
                 result: "{{ _index_payload }}"
                 system_message: "{%- import 'zenos_ai/zen_os_1.jinja' as OS -%}{{ OS.priority_inject_message() }}"
                 caller_token: "{{ caller_token | default('') }}"
+          # text (#101240): ranked records from the optional search provider, beside the normal
+          # results and only within the set above. Without text nothing here runs.
+          - if: "{{ (text | default('', true) | string | trim) != '' }}"
+            then:
+            - variables:
+                _records: {status: not_installed, results: []}
+                # A seeded or filtered set that came out empty must not turn into an
+                # unfiltered search.
+                _recall_skip: >-
+                  {{ _recall_set | count == 0 and not (op1_empty and op2_empty and not (filter_json | default({}, true))) }}
+            - if: "{{ _recall_skip }}"
+              then:
+              - variables:
+                  _records: {status: ok, results: []}
+              else:
+              - if: "{{ states('script.zen_codex_index_opensearch') not in ['unknown', 'unavailable'] }}"
+                then:
+                - variables:
+                    _recall: {}
+                - action: script.zen_codex_index_opensearch
+                  continue_on_error: true
+                  data:
+                    mode: recall
+                    text: "{{ text | string | trim }}"
+                    entity_ids: "{{ _recall_set | join(',') }}"
+                    size: 5
+                  response_variable: _recall
+                - variables:
+                    _records: >-
+                      {%- set r = _recall if (_recall is defined and _recall is mapping) else {} -%}
+                      {%- if r.get('status') == 'ok' -%}
+                        {{ {'status': 'ok', 'results': r.get('results', [])} }}
+                      {%- else -%}
+                        {{ {'status': 'unavailable', 'reason': r.get('reason', 'no_answer'), 'results': []} }}
+                      {%- endif -%}
+            - variables:
+                final_response: >-
+                  {{ final_response | combine({'result': final_response.result | combine({'records': _records})}) }}
     # ── SINGLE EXIT — every mode above sets final_response and falls through ──
     - stop: index response
       response_variable: final_response
@@ -3497,6 +3549,13 @@ script:
             - tool_manifest
         default: normal
         description: 'normal (default), hypergraph, build_compact_index, display_templates, help.'
+      text:
+        description: >-
+          Optional search words. Adds result.records: ranked matches from the search provider
+          (OpenSearch, if set up), only within the set the other fields select.
+        required: false
+        selector:
+          text:
       host:
         description: "Display templates only. Exact KFC component key, as in Oracle templates."
         selector:
@@ -3731,7 +3790,9 @@ automation:
           {%- set raw = index_command | string | trim -%} 
           {%- set is_json = raw | trim | list | first == '{' -%}
           {%- if is_json -%}
-            {{- raw -}}
+            {#- from_json: printed as raw text, a command holding true, false or
+                null stayed a string and was refused (#101262). -#}
+            {{- raw | from_json -}}
           {%- elif raw == "" or raw == "*" -%}
             { 
               "label_1": "*", 
@@ -3845,16 +3906,36 @@ automation:
                       else none
                   })
                 -}}
+      # A combining node does its own set math (#101262). Handed to Index as two
+      # sets, an empty child dropped out (AND returned the other side) and a
+      # filter over an empty set seeded itself from the whole domain.
+      - variables:
+          _a: "{{- parsed_cmd.index_1 if (parsed_cmd.index_1 is defined and parsed_cmd.index_1 is list) else none -}}"
+          _b: "{{- parsed_cmd.index_2 if (parsed_cmd.index_2 is defined and parsed_cmd.index_2 is list) else none -}}"
+      - variables:
+          _combined: "{{- _a is not none or _b is not none -}}"
+          _merged: >-
+            {%- set op = parsed_cmd.operator | default('OR') | upper -%}
+            {%- if _a is none -%}{{- _b if _b is not none else [] -}}
+            {%- elif _b is none -%}{{- _a -}}
+            {%- elif op == 'AND' -%}{{- _a | intersect(_b) -}}
+            {%- elif op == 'NOT' -%}{{- _a | difference(_b) -}}
+            {%- elif op == 'XOR' -%}{{- _a | symmetric_difference(_b) -}}
+            {%- else -%}{{- (_a + _b) | unique | list -}}
+            {%- endif -%}
       - alias: Dispatch Zen Index Command
         data:
           mode: normal
           consent_enforced: "{{- _ix_enforced -}}"
-          strict: "{{- trigger.event.data.strict | default(false) | bool -}}"
+          # the compound DSL is exact: an empty filter result stays empty
+          strict: true
           # the whole set: the calling Index pages it, a page here would hide the rest
           limit: 10000
           ids_only: true
           entities_1: >-
-            {%- if parsed_cmd.index_1 is defined and parsed_cmd.index_1 is iterable and parsed_cmd.index_1 is not string -%}
+            {%- if _combined -%}
+              {{- _merged -}}
+            {%- elif parsed_cmd.index_1 is defined and parsed_cmd.index_1 is iterable and parsed_cmd.index_1 is not string -%}
               {{- parsed_cmd.index_1 | default([]) -}}
             {%- elif parsed_cmd.entity_ids is defined and parsed_cmd.entity_ids is iterable and parsed_cmd.entity_ids is not string -%}
               {{- parsed_cmd.entity_ids -}}
@@ -3864,11 +3945,13 @@ automation:
               {{- entities_1 if entities_1 is defined else [] -}}
             {%- endif -%}
           label_1: >-
-            {%- if not (parsed_cmd.index_1 is defined and parsed_cmd.index_1 is iterable and parsed_cmd.index_1 is not string) -%}
+            {%- if not _combined and not (parsed_cmd.index_1 is defined and parsed_cmd.index_1 is iterable and parsed_cmd.index_1 is not string) -%}
               {{- parsed_cmd.label_1 | default(parsed_cmd.label | default('')) -}}
             {%- else -%}{{- '' -}}{%- endif -%}
           entities_2: >-
-            {%- if parsed_cmd.index_2 is defined and parsed_cmd.index_2 is iterable and parsed_cmd.index_2 is not string -%}
+            {%- if _combined -%}
+              {{- [] -}}
+            {%- elif parsed_cmd.index_2 is defined and parsed_cmd.index_2 is iterable and parsed_cmd.index_2 is not string -%}
               {{- parsed_cmd.index_2 | default([]) -}}
             {%- elif parsed_cmd.entities_2 is defined and parsed_cmd.entities_2 is iterable -%}
               {{- parsed_cmd.entities_2 | default([]) -}}
@@ -3876,14 +3959,16 @@ automation:
               {{- entities_2 if entities_2 is defined else [] -}}
             {%- endif -%}
           label_2: >-
-            {%- if not (parsed_cmd.index_2 is defined and parsed_cmd.index_2 is iterable and parsed_cmd.index_2 is not string) -%}
+            {%- if not _combined and not (parsed_cmd.index_2 is defined and parsed_cmd.index_2 is iterable and parsed_cmd.index_2 is not string) -%}
               {{- parsed_cmd.label_2 | default(none) -}}
             {%- else -%}{{- none -}}{%- endif -%}
           operator: "{{- parsed_cmd.operator | default('OR') -}}"
           expand_entities: "{{- parsed_cmd.expand_entities | default(false) -}}"
           filter_json: >-
             {%- set _fj = parsed_cmd.filter_json if (parsed_cmd.filter_json is defined and parsed_cmd.filter_json is mapping) else {} -%}
-            {{- (_fj | combine({'domain': parsed_cmd.domain} if (parsed_cmd.domain is defined and parsed_cmd.domain and 'domain' not in _fj) else {})) | tojson -}}
+            {#- no filter on an empty combined set: nothing to narrow, and ZQ-1 would seed one -#}
+            {%- if _combined and not _merged -%}{%- set _fj = {} -%}{%- endif -%}
+            {{- (_fj | combine({'domain': parsed_cmd.domain} if (not (_combined and not _merged) and parsed_cmd.domain is defined and parsed_cmd.domain and 'domain' not in _fj) else {})) | tojson -}}
         response_variable: zen_index_response
         action: script.zen_dojotools_index
     - alias: Return Result

@@ -1,5 +1,7 @@
 # ZenOS-AI Zammad (Radar) Plugin
 
+> **2027.1.0:** (0.24.2 to 0.24.4) `ticket_search` applies `states` together with a query. `ticket_list` returns at most 100 rows a page, with `has_more` and `next_page`; `total_count` is the whole list and is null until the last page.
+
 > **2027.1.0 :** (0.24.0) a ticket with a very long note thread opens again: an unpaged read returns the newest articles that fit and counts the rest in `older_omitted`.
 
 > **2027.1.0:** (0.22.1) an operator waiver also accepts a ticket with no implementer on record.

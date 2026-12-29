@@ -1,7 +1,9 @@
 ###############################################################################
 # ZenOS-AI DojoTools: SystemTools Package
 # 2027.1.0: cabinet cap 196,608 and soft warning 163,840, defined once in zenos_cabinets.jinja (#101170).
-# Version: 5.16.0
+# Version: 5.17.0
+# v5.17.0 (#10983): KF6.5 decisions health_change_review and repair_review_priority; modes decision and
+#   decision_bind; cert zenos.decision.component.zen_system.
 # v5.16.0: pipeline_tuning sets super_run_timeout_seconds, the hung-call limit for SuperSummary alone.
 # v5.15.0: Supervisor calls go over its socket, not the deprecated token route.
 # v5.14.0 (#101242): background batch. An install's own tools are in no batch; other_installed lists only loaded ones.
@@ -812,6 +814,51 @@ script:
             level: warning
             logger: zen_entry_gate
             message: "{{ _st_gate.get('log') or 'onboarding gate refused a call (gate result unreadable)' }}"
+    # KF6.5 decision declaration (#10983). Read by kfc_manifest (Oracle finds it
+    # there), mode=decision and mode=decision_bind. Advice only: nothing here
+    # repairs, reloads, restarts or enables anything.
+    - variables:
+        _st_decision:
+          requires: {cert: zenos.decision.component.zen_system, level: 1}
+          scheduled: false
+          templates:
+            - id: health_change_review
+              version: 1
+              purpose: >-
+                Is the ZenOS health picture worth investigating? A summarizer switch
+                off or a sensor at error or critical is review, everything ok is
+                routine, without a model; only warnings are judged.
+              scope: [house]
+              fields: {required: [], optional: []}
+              summary_target: ""
+              outcomes: [review, routine, insufficient_evidence]
+              questions:
+                worth_investigating:
+                  type: noul
+                  instructions: >-
+                    The state holds the ZenOS health sensors, the pipeline switches and the
+                    last written system summary. Is the warning worth a person looking
+                    into? Yes: it is new, spreading, or stops summaries being written. No:
+                    it is momentary, already known and harmless, or a part the user has
+                    left off.
+              policy: {question: worth_investigating, yes_outcome: review, no_outcome: routine, yes_at: 0.6, no_below: 0.35}
+            - id: repair_review_priority
+              version: 1
+              purpose: >-
+                Is any open Home Assistant repair worth looking at first? No open repair
+                is defer and a critical one is prioritize, without a model.
+              scope: [house]
+              fields: {required: [], optional: []}
+              summary_target: ""
+              outcomes: [prioritize, defer, insufficient_evidence]
+              questions:
+                look_first:
+                  type: noul
+                  instructions: >-
+                    The state lists open Home Assistant repairs with their severity. Should
+                    any of them be looked at soon? Yes: something will stop working, has a
+                    deadline or affects safety or security. No: cosmetic or far-off notices.
+              policy: {question: look_first, yes_outcome: prioritize, no_outcome: defer, yes_at: 0.6, no_below: 0.35}
     # ── Single-exit architecture: every branch across
     # all 8 choose: clusters in this script sets `response` and falls
     # through; ONE stop at the true bottom (the existing "return" exit),
@@ -820,6 +867,77 @@ script:
     # every other mode returned unenveloped. local var name `result`
     # unified onto `response` throughout.
     - choose:
+      - conditions:
+        - condition: template
+          value_template: "{{- response is not defined and tool == 'decision' -}}"
+        sequence:
+        - variables:
+            response:
+              status: ok
+              tool: zen_dojotools_systemtools
+              mode: decision
+              host: zen_system
+              requires: "{{ _st_decision.requires }}"
+              templates: "{{ _st_decision.templates }}"
+              decide_via: "zen_dojotools_oracle mode=decide host=zen_system decision_template=<id>"
+      - conditions:
+        - condition: template
+          value_template: "{{- response is not defined and tool == 'decision_bind' -}}"
+        sequence:
+        - variables:
+            _db_tpl: "{{ decision_template | default('', true) | string | lower | trim }}"
+        - variables:
+            _db_ev: >-
+              {%- if _db_tpl == 'health_change_review' -%}
+                {%- set ns = namespace(h={}, off=[]) -%}
+                {%- for e in label_entities('zen_system') if e.startswith('sensor.') -%}
+                  {%- set ns.h = dict(ns.h, **{e.split('.')[1]: states(e)}) -%}
+                {%- endfor -%}
+                {%- for e in ['input_boolean.zen_summarizers_enabled', 'input_boolean.zen_supersummarizer_enabled', 'input_boolean.zen_ninja_summarizer_enabled'] if states(e) == 'off' -%}
+                  {%- set ns.off = ns.off + [state_attr(e, 'friendly_name') or e] -%}
+                {%- endfor -%}
+                {%- set kv = state_attr(states('sensor.zen_kata_cabinet_resolved'), 'variables') or {} -%}
+                {%- set d = kv.get('zen_system') -%}
+                {%- set v = d.get('value', d) if d is mapping else {} -%}
+                {%- set v = (v | from_json({})) if v is string else v -%}
+                {{ {'health': ns.h, 'switches_off': ns.off, 'prior': (v | string)[:1500] if v else ''} }}
+              {%- elif _db_tpl == 'repair_review_priority' -%}
+                {%- set ns = namespace(l=[]) -%}
+                {%- for eid in integration_entities('repairs') if state_attr(eid, 'issue_id') and not state_attr(eid, 'ignored') -%}
+                  {%- set ns.l = ns.l + [{'domain': state_attr(eid, 'domain'), 'issue': state_attr(eid, 'title') or state_attr(eid, 'issue_id'), 'severity': state_attr(eid, 'severity') or 'warning'}] -%}
+                {%- endfor -%}
+                {%- if ns.l | count == 0 -%}
+                  {%- for k, v in issues().items() if not v.get('dismissed_version') -%}
+                    {%- set ns.l = ns.l + [{'domain': v.get('domain', k[0]), 'issue': v.get('issue_id', k[1]), 'severity': v.get('severity', 'unknown')}] -%}
+                  {%- endfor -%}
+                {%- endif -%}
+                {{ {'count': ns.l | count, 'repairs': ns.l[:20]} }}
+              {%- else -%}{{ {} }}{%- endif -%}
+        - variables:
+            _db_det: >-
+              {%- if _db_tpl == 'health_change_review' -%}
+                {%- set st = _db_ev.health.values() | list -%}
+                {%- if _db_ev.switches_off | count > 0 or st | select('in', ['error', 'critical']) | list | count > 0 -%}review
+                {%- elif st | count == 0 or st | select('in', ['unavailable', 'unknown']) | list | count > 0 -%}insufficient_evidence
+                {%- elif st | reject('eq', 'ok') | list | count == 0 -%}routine
+                {%- endif -%}
+              {%- elif _db_tpl == 'repair_review_priority' -%}
+                {%- if _db_ev.count == 0 -%}defer
+                {%- elif _db_ev.repairs | selectattr('severity', 'eq', 'critical') | list | count > 0 -%}prioritize
+                {%- endif -%}
+              {%- endif -%}
+        - variables:
+            _db_det: "{{ _db_det | trim }}"
+        - variables:
+            response: >-
+              {%- if _db_tpl not in (_st_decision.templates | map(attribute='id') | list) -%}
+                {{ {'status': 'error', 'mode': 'decision_bind', 'outcome': 'unknown_template', 'message': "SystemTools declares no template '" ~ _db_tpl ~ "'. mode=decision lists them."} }}
+              {%- else -%}
+                {%- set why = {'review': 'A summarizer switch is off or a health sensor reports an error.', 'routine': 'Every health sensor is ok and the summarizers are on.',
+                               'insufficient_evidence': 'The health sensors cannot be read.', 'defer': 'No repair is open.', 'prioritize': 'A critical repair is open.'} -%}
+                {{ {'status': 'ok', 'mode': 'decision_bind', 'host': 'zen_system', 'template': _db_tpl, 'scope': 'house', 'deterministic': _db_det,
+                    'reason': why.get(_db_det, ''), 'evidence_revision': 'st:' ~ ((_db_tpl ~ _db_ev | string) | md5), 'as_of': now().isoformat(), 'evidence': _db_ev} }}
+              {%- endif -%}
       - conditions:
         - condition: template
           value_template: "{{- response is not defined and tool == 'tool_manifest' -}}"
@@ -832,7 +950,7 @@ script:
                 summary='Health, reloads, notifications, repairs, home settings',
                 display_name='SystemTools - ZenOS Platform Kernel',
                 tier='dojotools',
-                version='5.14.0',
+                version='5.17.0',
                 dependencies=[
                     {'tool': 'zen_sutra_ha_api', 'required': true,
                      'uses': 'check_config and service calls go through the HA API sutra; without it config check, reload and restart do nothing.'},
@@ -858,8 +976,14 @@ script:
                 caller_token=caller_token | default('')
               ) | from_json | combine({
                 'kfc_manifest': true,
+                'decision': true,
                 'kfc_components': ['zen_system'],
                 'certs_required': [
+                  {'cert': 'zenos.decision.component.zen_system', 'level': 1, 'max_level': 1, 'st_ok': 'i',
+                   'display_name': 'System Decisions', 'description': "Use SystemTools' decision templates through Oracle",
+                   'detail': 'Lets the agent ask Oracle whether a health warning or an open repair is worth looking at. Advice only: nothing is repaired, reloaded, restarted or enabled.',
+                   'gates': ['zen_dojotools_oracle mode=decide host=zen_system'],
+                   'grant_via': 'persona_editor mode=cert_req_grant cert_component=zenos.decision.component.zen_system'},
                   {'cert': 'zenos.system.reload_restart', 'level': 1, 'resolve_modes': ['ha_restart', 'ha_reload_all', 'ha_reload_scripts', 'ha_reload_automations', 'ha_reload_templates', 'ha_reload_template_entities'], 'display_name': 'Reload/Restart Control',
                    'description': "Restart or reload Home Assistant", 'detail': 'Supplementary to the existing confirm_action gate on ha_restart/ha_reload_all -- a standing cert layer so a compromised/confused agent cannot even attempt the call, not just get refused at the confirm step.',
                    'max_level': 1, 'gates': ['tool=ha_restart/ha_reload_all (cert only, in addition to confirm_action)', 'tool=ha_reload_scripts/ha_reload_automations/ha_reload_templates/ha_reload_template_entities (cert only)'],
@@ -912,6 +1036,7 @@ script:
             - kata_key: zen_system
               friendly_name: ZenOS System Health
               label: zen_system
+              decision: "{{ _st_decision }}"
               component_summary: >-
                 ZenOS pipeline health: cabinets, summarizer kill switches, summary freshness and monk status.
               component_instructions: >-
@@ -4235,6 +4360,12 @@ script:
     alias: Zen DojoTools SystemTools
     description: 'Platform health and control. repairs_list and notice_dashboard: what is wrong (start here). zen_health_report: system health. pipeline: summarizers. render_* and prompt_health: inspect the prompt. ha_update_*: HA updates. ha_reload_* and ha_config_check: YAML reload. ha_restart and ha_reload_all need confirm_action=true, never self-confirm. pnotif_*: notifications. home_mode, quiet_hours, work_hours, guest_mode, entertaining: household settings. CALL tool_setup: list, expose or unexpose ZenOS tools in batches. CALL mode=help FIRST: reload decision guide and gotchas.'
     fields:
+      decision_template:
+        name: Decision template
+        description: "decision_bind only: the template id (Oracle binds it; mode=decision lists them)."
+        required: false
+        selector:
+          text:
       mode:
         selector:
           select:
@@ -4242,6 +4373,8 @@ script:
             - zen_resolver_refresh
             - zen_health_report
             - help
+            - decision
+            - decision_bind
             - ha_reload_all
             - ha_reload_scripts
             - ha_reload_automations

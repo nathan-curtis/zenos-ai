@@ -1,7 +1,11 @@
 ###############################################################################
 # ZenOS-AI Plugin: Zammad — Fulfillment (Service Desk / Help Tickets)
 # Codename: Radar
-# Version: 0.24.1
+# Version: 0.24.3
+# v0.24.4: ticket_list caps a page at 100 rows; 200 overflowed the template. It says has_more and
+#   next_page, and total_count is the whole list (null until the last page), not the page.
+# v0.24.3: ticket_list past 25 rows returns lean rows, so a long list no longer overflows.
+# v0.24.2 (#101233): ticket_search applies states together with a query; they were dropped.
 # v0.24.1 (#101254): the service desk component is off until the user turns it on.
 # 0.24.0: a ticket with a long thread no longer overflows the template limit. The connector returns the page
 # asked for, and an unpaged read returns the newest articles that fit (older_omitted counts the rest).
@@ -311,7 +315,7 @@ script:
             intent: "KF6.5, called by Oracle: binds the evidence for a template (read only; needs zenos.service.read)."
           ticket_list:
             intent: List tickets. Optional state_filter (open/closed/all, default open).
-            optional: ["input_json.state_filter", "input_json.limit (default 25)", "input_json.page (default 1)"]
+            optional: ["input_json.state_filter", "input_json.limit (default 25)", "input_json.page (default 1)", "input_json.expand (full tickets; default true up to 25 rows, lean above)"]
           ticket_search:
             intent: Search tickets for Radar worklists using Zammad tickets/search.
             optional: ["input_json.query", "input_json.queue", "input_json.states (list/string)", "input_json.owner", "input_json.tags (list/string)", "input_json.priority", "input_json.sort_by (default updated_at)", "input_json.order_by (default desc)", "input_json.expand (default true)", "input_json.with_total_count (default true)", "input_json.per_page (default 25)", "input_json.page (default 1)", "input_json.timeout_seconds"]
@@ -2099,7 +2103,9 @@ script:
             sequence:
             - variables:
                 _state_filter: "{{ input_data.get('state_filter', 'open') | string | trim | lower if input_data is mapping else 'open' }}"
-                _limit: "{{ input_data.get('limit', 25) | int(25) if input_data is mapping else 25 }}"
+                # 100 a page at most: Zammad answers with full tickets, and more overflows
+                # the template before the rows are trimmed. Page for the rest.
+                _limit: "{{ [input_data.get('limit', 25) | int(25) if input_data is mapping else 25, 100] | min }}"
                 _page: "{{ input_data.get('page', 1) | int(1) if input_data is mapping else 1 }}"
             - variables:
                 _list_endpoint: >-
@@ -2136,6 +2142,23 @@ script:
                     {%- endfor -%}
                     {{ ns.ids | reject('equalto', none) | list }}
                   {%- endif -%}
+                # Full tickets overflow a long list, so past 25 rows they are lean; expand overrides either way.
+                _list_lean: >-
+                  {%- set e = input_data.get('expand') if input_data is mapping else none -%}
+                  {{ (e | string | lower) in ['false', '0', 'no', 'off'] if e is not none else _limit | int(25) > 25 }}
+                _list_rows: >-
+                  {%- if not _list_lean | bool(false) -%}{{ _list_tickets }}
+                  {%- else -%}
+                    {%- set ns = namespace(l=[]) -%}
+                    {%- for t in _list_tickets if t is mapping -%}
+                      {%- set row = namespace(d={}) -%}
+                      {%- for k in ['id', 'number', 'title', 'state_id', 'priority_id', 'group_id', 'owner_id', 'created_at', 'updated_at', 'close_at'] -%}
+                        {%- set row.d = dict(row.d, **{k: t.get(k)}) -%}
+                      {%- endfor -%}
+                      {%- set ns.l = ns.l + [row.d] -%}
+                    {%- endfor -%}
+                    {{ ns.l }}
+                  {%- endif -%}
                 _list_count: "{{ _list_content.get('tickets_count', _list_mapping_ticket_ids | length) if _list_content is mapping else _list_sequence_tickets | length }}"
                 _list_diagnostic: >-
                   {%- if _list_http_status | int(0) >= 200 and _list_http_status | int(0) < 300 -%}
@@ -2158,15 +2181,19 @@ script:
                   state_filter: "{{ _state_filter }}"
                   queues: []
                   ticket_ids: "{{ _list_ticket_ids }}"
-                  tickets: "{{ _list_tickets }}"
+                  tickets: "{{ _list_rows }}"
                   views: []
                   overviews: []
                   metadata:
                     page: "{{ _page }}"
                     per_page: "{{ _limit }}"
+                    rows: "{{ 'lean' if _list_lean | bool(false) else 'full' }}"
                     response_shape: "{{ 'mapping_assets' if _list_content is mapping else 'ticket_sequence' }}"
+                  # A full page means there may be more. The total is only known on the last one.
+                  has_more: "{{ _list_count | int(0) >= _limit | int(25) }}"
+                  next_page: "{{ (_page | int(1)) + 1 if _list_count | int(0) >= _limit | int(25) else none }}"
                   count: "{{ _list_count }}"
-                  total_count: "{{ _list_count }}"
+                  total_count: "{{ none if _list_count | int(0) >= _limit | int(25) else ((_page | int(1)) - 1) * (_limit | int(25)) + (_list_count | int(0)) }}"
                   diagnostic: "{{ _list_diagnostic }}"
                   error_detail: "{{ _list_content if _list_http_status | int(0) >= 400 else none }}"
                   trace:
@@ -2237,8 +2264,11 @@ script:
                 _ts_states_raw: "{{ input_data.get('states', ['new', 'open']) if input_data is mapping else ['new', 'open'] }}"
                 _ts_tags_raw: "{{ input_data.get('tags', []) if input_data is mapping else [] }}"
             - variables:
+                # A query with no states of the caller's own is not narrowed (#101233).
                 _ts_states: >-
-                  {%- if _ts_states_raw is sequence and _ts_states_raw is not string -%}
+                  {%- if _ts_query_raw != '' and not (input_data is mapping and 'states' in input_data) -%}
+                    {{ [] }}
+                  {%- elif _ts_states_raw is sequence and _ts_states_raw is not string -%}
                     {{ _ts_states_raw | list }}
                   {%- elif _ts_states_raw is string and _ts_states_raw | trim != '' -%}
                     {{ _ts_states_raw | trim | regex_findall('[^,]+') | map('trim') | reject('equalto', '') | list }}
@@ -2269,7 +2299,7 @@ script:
                 _ts_query: >-
                   {%- set ns = namespace(parts=[]) -%}
                   {%- if _ts_query_raw != '' -%}
-                    {%- set ns.parts = ns.parts + [_ts_query_raw] -%}
+                    {%- set ns.parts = ns.parts + ['(' ~ _ts_query_raw ~ ')'] -%}
                   {%- endif -%}
                   {%- if _ts_queue != '' -%}
                     {%- set ns.parts = ns.parts + ['group.name:"' ~ _ts_queue ~ '"'] -%}
@@ -2296,6 +2326,12 @@ script:
                   {%- elif _ts_states | length == 1 and _ts_query_raw == '' -%}
                     {{ (ns.parts + ['state.name:' ~ (_ts_states | first | string | trim)]) | join(' AND ') }}
                   {%- else -%}
+                    {#- A query and states together (#101233): both apply, unless the query names a state itself. -#}
+                    {%- if _ts_states | length > 0 and 'state' not in (_ts_query_raw | lower | regex_findall('(state)(?:\\.name)?\\s*:')) -%}
+                      {%- set st = namespace(l=[]) -%}
+                      {%- for x in _ts_states -%}{%- set st.l = st.l + ['state.name:"' ~ (x | string | trim) ~ '"'] -%}{%- endfor -%}
+                      {%- set ns.parts = ns.parts + ['(' ~ st.l | join(' OR ') ~ ')'] -%}
+                    {%- endif -%}
                     {{ ns.parts | join(' AND ') if ns.parts | length > 0 else '*' }}
                   {%- endif -%}
                 _ts_endpoint: >-

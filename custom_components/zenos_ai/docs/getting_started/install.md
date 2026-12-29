@@ -103,6 +103,7 @@ Generate a token at **Profile → Security → Long-Lived Access Tokens** in you
 > twenty_bearer: "Bearer <twenty-crm-api-token>"
 > firefly_iii_bearer: "Bearer <firefly-iii-personal-access-token>"
 > portainer_token: "<portainer-access-token>"
+> opensearch_authorization: "Basic <base64 of user:password>"
 >
 > # Kitchen retailer availability (Scavio package, optional)
 > scavio_auth: "Bearer <scavio-api-key>"
@@ -377,6 +378,7 @@ The rest have no URL helper. Their URL lives in the household cabinet's `integra
 | Twenty CRM (Rolodex) | `plugins/twenty/twenty.yaml` | `zen_dojotools_rolodex` `mode: configure`, `config_json: {"url": "https://your-twenty-host"}`. The older `input_text.twenty_url` helper still works as a fallback until you run configure. | `integrations_config.twenty.url` | `twenty_bearer` |
 | Paperless-NGX | `plugins/paperless_ngx/paperless_ngx.yaml` | `zen_dojotools_library` `section: stacks`, `mode: stacks_configure`, `input_json: {"action": "set", "url": "https://your-paperless-host"}` | `integrations_config.paperless_ngx.url` | `paperless_ngx_token` |
 | Wiki.js | `plugins/wiki_js/dojotools_wikijs.yaml` and `plugins/wiki_js/wiki_js_rest_commands.yaml` | `script.zen_root_wikijs` `action_type: configure`, `base_url: https://your-wiki-host` (internal, not MCP-exposed) | `integrations_config.wikijs.url` | `wikijs_token_bearer` |
+| OpenSearch (optional, Index search provider) | `plugins/opensearch/opensearch.yaml` | `script.zen_root_opensearch` `action_type: configure`, `url:`, `aliases:`. See [OpenSearch](../plugins/opensearch.md). | `integrations_config.opensearch` | `opensearch_authorization` |
 | Portainer | `plugins/portainer/portainer.yaml` | `script.zen_admintools_portainer_acl` `mode: config_set`, `url: https://your-portainer-host:9443`, `confirm: true` (admin, not MCP-exposed). Containers stay uncontrollable until you also set `controllable_containers`. | `integrations_config.portainer.url` | `portainer_token` |
 | Scavio (optional, Kitchen retailer availability) | `plugins/scavio/scavio.yaml` | Nothing to configure. Install it only with `scavio_auth` set; Kitchen authorizes the requests and owns the configured store. See [Mealie](../plugins/mealie.md). | — | `scavio_auth` |
 
