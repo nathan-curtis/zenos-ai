@@ -369,7 +369,6 @@ Each plugin gets its server URL one of two ways. A few read an `input_text` URL 
 | Kitchen Sync | `plugins/mealie/kitchen_sync.yaml` | Mealie + Grocy both installed | — |
 | Firefly III | `plugins/firefly_iii/firefly_iii.yaml` | Firefly III instance + `input_text.firefly_url` | `firefly_iii_bearer` |
 | Battery Notes | `plugins/battery_notes/battery_notes.yaml` | The HACS "Battery Notes" integration, installed and configured. See [Battery Notes](../plugins/battery_notes.md). | — |
-| OpenSearch (first stage: setup only) | `plugins/opensearch/opensearch.yaml` | An OpenSearch server over HTTPS. See [OpenSearch](../plugins/opensearch.md). | `opensearch_authorization` |
 
 The rest have no URL helper. Their URL lives in the household cabinet's `integrations_config` drawer, written by a configure call. Your AI can make the MCP-exposed calls for you. Run the internal ones yourself from **Developer Tools → Actions**. Either way, the dojotools configure calls work only once your agent has its backstage pass:
 
