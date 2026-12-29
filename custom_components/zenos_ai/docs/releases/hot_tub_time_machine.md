@@ -124,7 +124,14 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 
 - **A timeline of what changed**, across a selection or for what another tool declares (`subject=`). Inspect and Room Manager can attach it with `+timeline`; both are off unless asked. See [History](../scripts/zen_dojotools_history_readme.md).
 - **A default timeline.** With nothing named, `timeline` gives a compact view: motion as one row per room, a busy entity as one row per burst, and where consenting people moved. `view=events` gives every change. Label an entity `timeline_ignore` to leave it out.
+- **History answers more of the question.** With Spook 6.2, `history` adds how long and how often, and `read` adds high, low, average, usage and the change from the same hours yesterday. See [History](../scripts/zen_dojotools_history_readme.md#summaries-from-spook).
 - **AutoVac and Oracle runs can be looked up by run ID.** MCP clients need a reconnect to see the field. See [AutoVac](../components/autovac.md) and [Oracle](../scripts/zen_dojotools_oracle_readme.md).
+
+### Weather
+
+- **Severe weather alerts.** Label an official alert sensor `zen_severe_weather`. A tornado warning breaks through quiet hours and is announced. The higher tiers, the announcement and a phone push are not yet tested, so do not make it your only warning. See [Weather](../scripts/zen_dojotools_weather_readme.md#weather-watches).
+- **A forecast watch.** When rain, snow or thunder starts to be forecast, the weather summary is refreshed; snow or thunder also alerts. Needs Spook 6.2. No trigger has fired live yet.
+- **A forecast can find a dry window**, the first stretch that stays dry. Needs Spook 6.2.
 
 ### Activities and planning
 
@@ -300,6 +307,8 @@ For any later reload, go templates, template entities, automations, then scripts
 
 ### If you use these
 
+- **Spook 6.2** is needed for the forecast watch, dry windows and the History summaries. Without it, Home Assistant disables the Forecast Watch automation and logs `Invalid trigger 'spook.rain_expected'`; nothing else changes.
+- **For severe weather alerts**, create the label `zen_severe_weather` and put it on an official alert sensor.
 - **Spook 6.0.0 or later** is needed for Z-Wave mesh management and lighting snapshots. On older Spook each answers `spook_version_required`. Without it, make the nightlight scene in the Home Assistant UI and tag it `scene_nightlight` plus the room.
 - **Certs:** `zenos.infra.zwave_control` is now max level 3, and `zenos.lighting.scene_snapshot_control` is new (max level 2). See the [certification manual](../getting_started/security_certification_manual.md).
 - **Service Desk:** run `radar_setup action=schema dry_run=true`, then without `dry_run`, on a new install to deploy the typed fields. A saved view or automation in Zammad that filters on a legacy release tag is not readable from the API; check them there.

@@ -1,4 +1,6 @@
-# Zen DojoTools History — v5.14.2
+# Zen DojoTools History — v5.15.1
+
+> **2027.1.0 (5.15.0, 5.15.1):** with Spook 6.2 or later, `history` and `read` also carry a `summary`. See [Summaries from Spook](#summaries-from-spook).
 
 > **2027.1.0 (5.9.0 to 5.14.2):** with no entities named, `timeline` answers a compact view (`view=events` for every change), reads the component hints marked default, shows where consenting people moved, and skips entities labeled `timeline_ignore`. A light group stands in for its members.
 
@@ -120,6 +122,17 @@ Avoid `5minute` and `hour` periods for long time ranges — the result set will 
 - **Energy for the past week?** → `period: day`
 - **Temperature trend this month?** → `period: day` or `week`
 - **Peak power in the last hour?** → `period: 5minute` (short range only)
+
+---
+
+## Summaries from Spook
+
+With Spook 6.2 or later, two actions add a `summary` per entity, with a `summary_note` saying where it came from. Only a window that ends now gets one. Without Spook 6.2 the response is unchanged.
+
+| Action | What `summary` holds |
+|---|---|
+| `history` | Whether the entity was in its active state, `time_spent` in seconds, `how_often` it went into it and `last_time`. Active means on, open, unlocked or home, by kind of entity. Other kinds get none. An error means unknown, not no. |
+| `read` | For sensors: highest, lowest, average and usage from `start_time` to now, with the change from the same hours yesterday (for a window over a day, from the period before). |
 
 ---
 

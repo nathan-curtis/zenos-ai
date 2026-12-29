@@ -1,4 +1,6 @@
-# Zen DojoTools Weather — v1.5.1
+# Zen DojoTools Weather — v1.8.0
+
+> **2027.1.0:** (1.6.0 to 1.8.0) forecasts can carry a [dry window](#dry-window), and two [automations](#weather-watches) watch the forecast and official alerts.
 
 > **2027.1.0:** (1.5.0, 1.5.1) the `forecast_changed` decision also sees how conditions actually changed since the last summary, read through History (6 hours at most).
 
@@ -10,7 +12,7 @@
 
 **File:** `packages/zenos_ai/dojotools/dojotools_weather.yaml`
 **Script:** `zen_dojotools_weather`
-**Read only.** Nothing here changes a device, so there is no actuation cert.
+**The script is read only.** Nothing here changes a device, so there is no actuation cert. The [watches](#weather-watches) raise alerts and announcements.
 
 ---
 
@@ -64,6 +66,10 @@ Returns `period{type, start_of_period, end_of_period, items_used, truncated, cov
 
 Errors: `no_weather_source`, `source_unavailable`, `period_unsupported` (with `supported[]`), `start_in_past`, `forecast_unavailable`, `beyond_forecast` (the window starts after the provider's last forecast item; carries `forecast_ends`), `invalid_start` (`start_date` is not a real date), `missing_start` (`start_time` without `start_date`). When the window runs past the end of the forecast, `period.truncated` is true and `period.covered_until` says where the data stops. An hourly window that starts now begins at the provider's first item (this hour or the next), so a length of N reads N items.
 
+### Dry window
+
+With Spook 6.2 or later, `forecast` for `part=now`, `today`, `tonight` or `tomorrow` also returns `dry_window`: the first stretch that stays dry, as `{dry_for_hours, start, end}`. `dry_hours` sets how long it has to last (default 3, 1 to 24). It is advice only. On older Spook, or when no stretch is found, the field is left out.
+
 ### `summary`
 
 Scored in code for the background summary: `urgency` 0 to 5, `action_required` (3 or more), `reasons[]`, `hazards[]` (`reason`, `first_at`, `peak`, `unit`), `now`, `next_24h`, `watch_entities[]`. It reads the next 24 hours (hourly, else the next two days).
@@ -100,11 +106,36 @@ Every template's model question is one `noul` at 0.6 and 0.35 unless the table s
 `outdoor_window` is the first choice policy: the option the evaluator picks is the outcome when its probability is 0.5 or more. A part of the day that's already over means the same part tomorrow.
 
 ---
+## Weather watches
+
+Both raise alerts through the alert manager. Neither moves anything in the house.
+
+### Forecast Watch
+
+Needs Spook 6.2. When rain (50% or more), snow or thunder starts to be forecast within 12 hours, it asks for a fresh weather summary. Snow or thunder also raises a house alert and, 10 minutes later, asks for the household summary. It runs only while the weather summary component is on.
+
+On older Spook, Home Assistant disables this one automation and logs `Invalid trigger 'spook.rain_expected'`. The configuration check still passes and the rest of the package loads.
+
+### Severe Alert Watch
+
+Needs Spook. Label an official alert entity `zen_severe_weather`: either a sensor that counts alerts or a binary sensor. Create the label yourself; it is not in any Labels install set. A new alert name, a higher count or the sensor turning on raises an alert, and it clears when the entity does. It works whether or not the weather summary is on.
+
+| Alert name contains (English) | What happens |
+|---|---|
+| Tornado warning or tornado emergency | Breaks through quiet hours and is announced |
+| Severe thunderstorm warning or tornado watch | A step below; announced outside quiet hours |
+| Anything else, or no names on the entity | A normal warning |
+
+The two higher tiers, the announcement and the push to a phone have not been tested. Do not make this your only tornado warning.
+
+---
+
 ## Labels
 
 | Label | On | Meaning |
 |---|---|---|
 | `main_weather` | the weather entity | The source. The older `zen_weather` label is still read when `main_weather` is not set. Without either, the first `weather.*` entity is used. |
+| `zen_severe_weather` | an official alert sensor or binary sensor | Watched by the [Severe Alert Watch](#severe-alert-watch). |
 | `outdoor_temperature`, `outdoor_humidity`, `outdoor_wind_speed`, `rain_rate`, `uv_index` | a local station sensor | When present, its value replaces the provider's for that field in `current` (named in `source.station`). |
 
 ---

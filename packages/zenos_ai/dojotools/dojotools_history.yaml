@@ -1,6 +1,10 @@
 ###############################################################################
 # ZenOS-AI DojoTools: History
-# Version: 5.14.2
+# Version: 5.15.1
+# v5.15.1 (#101248): a window of a day or less is compared with the same hours yesterday.
+# v5.15.0 (#101247, #101248): with Spook 6.2, history adds a summary per entity (was, time spent, how
+#   often, last time) and read adds high, low, average, usage and the change from the period before.
+#   Only for windows that end now. Without it the responses are unchanged.
 # v5.14.2 (#101135): the compact view drops a value lost and back within 2 seconds.
 # v5.14.1 (#101135): the compact view shows a room sensor's room to room moves, not the unknown between.
 # v5.14.0 (#101135): the default timeline reads each person's room sensor, only with their zone consent.
@@ -83,7 +87,7 @@ script:
               summary='Entity history and statistics from the recorder',
               display_name='History — Recorder Statistics',
               tier='dojotools',
-              version='5.14.2',
+              version='5.15.1',
               dependencies=[
                   {'tool': 'zen_sutra_ha_api', 'required': false,
                    'uses': 'Calls Home Assistant through the API sutra for some reads; without it those reads come back empty.'},
@@ -160,7 +164,7 @@ script:
               - For durations use mode=history; for trends and totals mode=read.
           help: true
           action: read
-          version: 5.14.2
+          version: 5.15.1
           description: '`Zen DojoTools History` provides a structured interface for
             querying long-term statistics from Home Assistant''s Recorder database.
             It supports time-bucketed statistical queries, not raw event logs.
@@ -1056,6 +1060,104 @@ script:
           sequence:
           - variables:
               history_result: '{{help_text}}'
+    # Spook 6.2 answers some questions better than raw rows. When it is there, history and read
+    # carry its answer as well; without it the response is exactly what it was. Spook looks back
+    # from now, so a window that ended earlier is left alone.
+    - if: >-
+        {{ history_result is defined and history_result is mapping
+           and ((action_type == 'history' and history_result.get('status') == 'ok'
+                 and history_result.query.end_defaulted_to_now | bool(false))
+             or (action_type == 'read' and history_result.get('statistics') is mapping
+                 and start_time | default('', true) | string | trim != '' and not end_time | default(none))) }}
+      then:
+      - action: script.zen_sutra_ha_api
+        continue_on_error: true
+        response_variable: _sp_svc_raw
+        data:
+          mode: services
+          has_service: "{{ 'spook.history' if action_type == 'history' else 'spook.value_history' }}"
+      - variables:
+          _sp_svc: >-
+            {%- set r = _sp_svc_raw | default({}, true) -%}
+            {{ r.get('result') if r is mapping and r.get('result') is mapping else (r if r is mapping else {}) }}
+      - variables:
+          _sp_from: >-
+            {{ as_timestamp(history_result.query.start_time if action_type == 'history' else start_time, 0) }}
+      - if: "{{ _sp_svc.get('found', false) is sameas true and _sp_from | float(0) > 0 }}"
+        then:
+        - variables:
+            _sp_window:
+              in_the_last:
+                minutes: "{{ [((as_timestamp(utcnow()) - (_sp_from | float)) / 60) | round(0, 'ceil') | int, 1] | max }}"
+        - if: "{{ action_type == 'history' }}"
+          then:
+          # One state per kind of thing: what "active" means for it. Other kinds get no summary.
+          - variables:
+              _sp_groups: >-
+                {%- set active = {'binary_sensor': 'on', 'switch': 'on', 'light': 'on', 'input_boolean': 'on', 'fan': 'on',
+                                  'cover': 'open', 'valve': 'open', 'lock': 'unlocked', 'person': 'home', 'device_tracker': 'home'} -%}
+                {%- set ns = namespace(l=[]) -%}
+                {%- for state in ['on', 'open', 'unlocked', 'home'] -%}
+                  {%- set ids = [] -%}
+                  {%- set g = namespace(ids=[]) -%}
+                  {%- for e in history_result.query.entity_ids if active.get(e.split('.')[0]) == state -%}
+                    {%- set g.ids = g.ids + [e] -%}
+                  {%- endfor -%}
+                  {%- if g.ids | count > 0 -%}{%- set ns.l = ns.l + [{'state': state, 'ids': g.ids}] -%}{%- endif -%}
+                {%- endfor -%}
+                {{ ns.l }}
+              _sp_summary: {}
+          - repeat:
+              for_each: "{{ _sp_groups }}"
+              sequence:
+              - variables:
+                  _sp_raw: {}
+              - action: spook.history
+                continue_on_error: true
+                response_variable: _sp_raw
+                data:
+                  entity_id: "{{ repeat.item.ids }}"
+                  state: "{{ repeat.item.state }}"
+                  window: "{{ _sp_window }}"
+              - variables:
+                  _sp_summary: >-
+                    {%- set ns = namespace(d=_sp_summary) -%}
+                    {%- set got = _sp_raw.get('entities', {}) if _sp_raw is mapping else {} -%}
+                    {%- for e, a in got.items() -%}
+                      {%- set ns.d = dict(ns.d, **{e: dict({'state': repeat.item.state}, **a)}) -%}
+                    {%- endfor -%}
+                    {{ ns.d }}
+          - if: "{{ _sp_summary | count > 0 }}"
+            then:
+            - variables:
+                history_result: >-
+                  {{ dict(history_result, summary=_sp_summary,
+                          summary_note='From spook.history: was it in that state, time_spent in seconds, how_often it went into it, and last_time. An error means unknown, not no.') }}
+          else:
+          - variables:
+              _sp_ids: >-
+                {%- set raw = statistic_ids -%}
+                {%- set raw = raw | regex_findall('[A-Za-z0-9_:]+[.:][A-Za-z0-9_]+') if raw is string else raw -%}
+                {{ raw | select('match', '^sensor[.]') | list }}
+              _sp_raw: {}
+          - if: "{{ _sp_ids | count > 0 }}"
+            then:
+            - action: spook.value_history
+              continue_on_error: true
+              response_variable: _sp_raw
+              data:
+                entity_id: "{{ _sp_ids }}"
+                window: "{{ _sp_window }}"
+                # A day or less is set against the same hours yesterday: most readings follow the
+                # day, so the hours just before would compare afternoon with night.
+                compared_to: "{{ 'day_before' if (_sp_window.in_the_last.minutes | int(0)) <= 1440 else 'period_before' }}"
+            - if: "{{ _sp_raw is mapping and _sp_raw.get('entities') is mapping }}"
+              then:
+              - variables:
+                  history_result: >-
+                    {{ dict(history_result, summary=_sp_raw.get('entities'),
+                            summary_note='From spook.value_history: highest, lowest, average and usage from start_time to now, compared_to the same figures for the same hours yesterday (a window over a day: the period before), and the differences.') }}
+
     - variables:
         history_result: >-
           {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
