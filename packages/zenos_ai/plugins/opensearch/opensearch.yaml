@@ -1,5 +1,5 @@
 #####################################################################
-# OpenSearch provider for Index (#101235, epic #101234)  v0.5.2
+# OpenSearch provider for Index (#101235, epic #101234)  v0.12.0
 #
 # zen_root_opensearch          transport: probe and keyword search
 # zen_root_opensearch_sync     graph records: preview, synthetic test, and (not yet) live load
@@ -23,10 +23,46 @@
 #
 # Retrieval (#101240): zen_codex_index_opensearch mode recall. Consent is applied inside the
 # query, before anything is searched; the answer carries only ids, which the codex looks up
-# again in the live registries. Nothing stored in OpenSearch is returned, and no scores or
-# totals. Not wired into Index yet.
+# again in the live registries. Nothing stored in OpenSearch is returned. Index calls it for text=.
+# Server needs, setup and failure answers: README.md beside this file.
 #
-# Not yet: semantic and hybrid recall (needs the embedding endpoint).
+# Wiki pages (#101240): an alias with 'wiki' in its name holds wiki records. Recall with words only
+# also searches it, filtered in the query by audience, and shows a page only when the wiki itself, asked now with ZenOS's own wiki login, still serves it
+# published and not private at the same path. The title comes from that answer, never the index.
+# Audiences are durable ZenOS names the indexer stamps on records: zen.agent (the household's AI may
+# read it), zen.household (household members may), zen.guest (may be said to a guest). The default is
+# zen.agent and zen.household, with nothing to configure; configure audiences= replaces it. While
+# v0.11.3 (#101239): word beginnings need every word; (superseded) the looser wiki retries ran only when the registry
+#   has nothing that matched every word.
+# v0.11.4 (#101239): the retries always run; a page found by one gets one place at most beside whole matches.
+# v0.12.0 (#101239): records page with offset and next_offset (devices and entities; wiki pages on the
+#   first page only); equal scores keep one order.
+# v0.11.5 (#101239): that one place holds even when other places are free.
+# v0.11.2 (#101239): a device ranks ahead of its own sensors.
+# v0.11.1 (#101239): hybrid search also matches word beginnings in names; a label or area repeating a
+#   listed name ranks after the rest. The graph is asked for 100 candidates, because the server ranks a
+#   short list differently; the caller's limit is applied after the live checks.
+# v0.11.0 (#101239): records carry a short semantic_text (name and kind) for meaning search. The first
+#   sync after it sends every record whole once.
+# v0.10.0 (#101239): a full sync sends only new and changed records whole; unchanged ones get their
+#   generation bumped. Needs mget and update on the write alias; without them everything is sent.
+# v0.9.1 (#101239): no model id is needed (the search pipeline supplies it); setup turns meaning
+#   search on when the server answers one.
+# v0.9.1 (#101239): record text carries maker, model and label descriptions, and the check says when
+#   search is words only.
+# v0.9.0 (#101239): hybrid search (words plus meaning) when a model id is configured; words alone
+#   otherwise or when the hybrid call fails. model_id off turns it off again. The word side needs every
+#   word and the meaning side a minimum similarity (min_score, wiki_min_score in the setting; the
+#   defaults are calibrated for BGE small), so unrelated text returns nothing.
+# v0.8.5 (#101236): the registry resync ignores updates that change nothing searched and runs at most
+#   every four hours. It ran a full load every half hour on a busy house.
+# v0.8.4 (#101239): entity type is part of the indexed text; entities of the type asked for come first
+#   and update-only add-ons last.
+# v0.8.3 (#101239): a search that finds nothing on whole words retries on word beginnings.
+# v0.8.2 (#101239): limit covers registry records and wiki pages together.
+# v0.8.1 (#101239): a wiki search that finds no page with every word retries with any word.
+# guest mode is on only zen.guest is searched, whatever is configured. A record with no audience is
+# never returned.
 #####################################################################
 rest_command:
   opensearch_post:
@@ -43,6 +79,58 @@ rest_command:
 shell_command:
   zen_opensearch_push: >-
     sh /config/packages/zenos_ai/plugins/opensearch/opensearch_push.sh {{ op }} {{ url }} {{ first }} {{ second | default('') }}
+
+# Registry changes (#101236): new and renamed things become searchable without waiting for
+# midnight. The first change starts a wait, later ones are absorbed (mode single), then one
+# full sync starts. Only where an address is stored.
+automation:
+  - id: zen_opensearch_registry_resync
+    alias: Zen DojoTools OpenSearch Registry Resync
+    description: A full OpenSearch sync 15 minutes after a registry change search cares about, at most every four hours.
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: event
+        event_type:
+          - entity_registry_updated
+          - device_registry_updated
+          - area_registry_updated
+          - floor_registry_updated
+          - label_registry_updated
+    conditions:
+      # Registries update constantly for reasons search does not care about. An update counts only
+      # when it changes something the records or their visibility come from.
+      - condition: template
+        value_template: >-
+          {%- set d = trigger.event.data -%}
+          {{ d.get('action') != 'update' or d.get('changes') is not defined
+             or d.get('changes', {}).keys() | select('in', ['entity_id', 'name', 'original_name', 'name_by_user',
+                  'area_id', 'labels', 'device_id', 'device_class', 'original_device_class', 'disabled_by', 'hidden_by']) | list | count > 0 }}
+      - condition: template
+        value_template: >-
+          {%- set ic = (state_attr(states('sensor.zen_default_household_cabinet_resolved'), 'variables') or {}).get('integrations_config', {}) -%}
+          {%- set ic = ic.get('value', ic) if ic is mapping else ic -%}
+          {%- set ic = ic | from_json({}) if ic is string else ic -%}
+          {%- set c = ic.get('opensearch', {}) if ic is mapping else {} -%}
+          {{ (c.get('url', '') if c is mapping else '') != '' }}
+    actions:
+      - delay:
+          minutes: 15
+      - wait_template: "{{ is_state('script.zen_root_opensearch_sync', 'off') }}"
+        timeout:
+          minutes: 30
+      - if: "{{ wait.completed }}"
+        then:
+          - action: script.turn_on
+            target:
+              entity_id: script.zen_root_opensearch_sync
+            data:
+              variables:
+                mode: full
+      # At most one registry sync in four hours (mode single drops the changes in between;
+      # the midnight sync picks them up).
+      - delay:
+          hours: 4
 
 script:
   zen_root_opensearch_sync:
@@ -81,6 +169,8 @@ script:
           _batches_sent: 0
           _max_bytes: 0
           _deleted: 0
+          _delta: "{{ _mode == 'full' }}"
+          _unchanged: 0
           _http: 0
           _test: {}
           _consent: {}
@@ -178,7 +268,27 @@ script:
                       {%- set more = namespace(d={}) -%}
                       {%- for key2, v in f.items() if v is not none and v != '' and v != [] -%}{%- set more.d = dict(more.d, **{key2: v}) -%}{%- endfor -%}
                       {%- set r = dict(r, **more.d) -%}
-                      {%- set r = dict(r, text=([name, r.get('area_id', ''), r.get('device_class', '')] + (r.get('label_ids', []) | list)) | select | join(' ') | replace('_', ' ')) -%}
+                      {#- What the thing is, in words a person would search: maker, model and what its labels mean. Capped so a batch stays under the command limit. -#}
+                      {%- set dev = x if kind == 'device' else (device_id(x) if kind == 'entity' else none) -%}
+                      {%- set about = namespace(l=[]) -%}
+                      {%- for l in r.get('label_ids', []) -%}{%- set about.l = about.l + [label_description(l)] -%}{%- endfor -%}
+                      {%- set made = [device_attr(dev, 'manufacturer'), device_attr(dev, 'model')] | select | join(' ') if dev else '' -%}
+                      {%- set r = dict(r, text=(([name, x.split('.')[0] if kind == 'entity' else '', r.get('area_id', ''), r.get('device_class', '')] + (r.get('label_ids', []) | list)) | select | join(' ') | replace('_', ' ')) ~ ((' ' ~ made[:120]) if made else '') ~ ((' ' ~ (about.l | select | join(' '))[:300]) if about.l | select | list else '')) -%}
+                      {#- What meaning search reads: the name, plus what kind of thing it is when the name does not say.
+                          The full text above stays for word search. #}
+                      {%- set kinds = {'vacuum': 'robot vacuum cleaner', 'lawn_mower': 'robot lawn mower', 'climate': 'thermostat', 'lock': 'lock', 'light': 'light',
+                          'switch': 'switch', 'sensor': 'sensor', 'binary_sensor': 'sensor', 'cover': 'cover', 'fan': 'fan', 'camera': 'camera', 'media_player': 'media player',
+                          'water_heater': 'water heater', 'select': 'setting', 'number': 'setting', 'button': 'button', 'zone': 'zone', 'person': 'person',
+                          'automation': 'automation', 'script': 'script', 'scene': 'scene'} -%}
+                      {%- if kind == 'entity' -%}{%- set word = kinds.get(x.split('.')[0], '') -%}
+                      {%- elif kind == 'device' -%}
+                        {#- A device is what its machine is: only the kinds that define the whole thing. -#}
+                        {%- set doms = device_entities(x) | map('regex_replace', '\\..*$', '') | list -%}
+                        {%- set main = ['vacuum', 'lawn_mower', 'climate', 'lock', 'water_heater', 'camera', 'media_player'] | select('in', doms) | list -%}
+                        {%- set word = kinds.get(main | first, '') if main else '' -%}
+                      {%- else -%}{%- set word = '' -%}{%- endif -%}
+                      {%- set said = name | string | replace('_', ' ') -%}
+                      {%- set r = dict(r, semantic_text=said if word == '' or word in said | lower else said ~ ' ' ~ word) -%}
                       {%- set r = dict(r, content_hash=r | to_json(sort_keys=true) | md5) -%}
                       {%- set r = dict(r, generation=_generation | int, observed_at=_observed) -%}
                       {%- set out.l = out.l + [{'index': {'_index': 'zenos-hyperindex-write', '_id': r.record_id, 'version': _generation | int, 'version_type': 'external_gte'}} | to_json, r | to_json] -%}
@@ -191,9 +301,55 @@ script:
                 _max_bytes: "{{ [_max_bytes | int, _batch.b | length] | max }}"
             - if: "{{ _mode != 'preview' and _stop == '' and _batch.n > 0 }}"
               then:
+                # Unchanged records keep their vector: only their generation is bumped, so cleanup
+                # leaves them. If the server will not say what it holds, everything is sent.
+                - variables:
+                    _payload: "{{ _batch.b }}"
+                    _same: 0
+                - if: "{{ _delta | bool }}"
+                  then:
+                    - action: shell_command.zen_opensearch_push
+                      continue_on_error: true
+                      data:
+                        op: hashes
+                        url: "{{ _url }}"
+                        first: >-
+                          {%- set ns = namespace(ids=[]) -%}
+                          {%- for line in (_batch.b | base64_decode).split('\n') -%}
+                            {%- if loop.index0 % 2 == 1 -%}{%- set ns.ids = ns.ids + [(line | from_json).record_id] -%}{%- endif -%}
+                          {%- endfor -%}
+                          {{ {'ids': ns.ids} | to_json | base64_encode }}
+                      response_variable: _held
+                    - variables:
+                        _plan: >-
+                          {%- set lines = (_held.get('stdout', '') if _held is defined and _held is mapping else '') .split('\n') -%}
+                          {%- set code = lines[-1] | trim | int(0) -%}
+                          {%- set body = (lines[:-1] | join('\n') | trim) | from_json({}) -%}
+                          {%- set ns = namespace(h={}, out=[], same=0) -%}
+                          {%- if code == 200 and body is mapping -%}
+                            {%- for d in body.get('docs', []) if d.get('_source') -%}
+                              {%- set ns.h = dict(ns.h, **{d['_id']: d['_source'].get('content_hash', '')}) -%}
+                            {%- endfor -%}
+                          {%- endif -%}
+                          {%- set src = (_batch.b | base64_decode).split('\n') -%}
+                          {%- for i in range(0, src | count, 2) -%}
+                            {%- set r = src[i + 1] | from_json -%}
+                            {%- if ns.h.get(r.record_id) == r.content_hash -%}
+                              {%- set ns.out = ns.out + [{'update': {'_index': 'zenos-hyperindex-write', '_id': r.record_id}} | to_json,
+                                   {'doc': {'generation': r.generation, 'observed_at': r.observed_at}} | to_json] -%}
+                              {%- set ns.same = ns.same + 1 -%}
+                            {%- else -%}
+                              {%- set ns.out = ns.out + [src[i], src[i + 1]] -%}
+                            {%- endif -%}
+                          {%- endfor -%}
+                          {{ {'same': ns.same, 'asked': code, 'b': (ns.out | join('\n')) | base64_encode} }}
+                    - variables:
+                        _payload: "{{ _plan.b }}"
+                        _same: "{{ _plan.same }}"
+                        _delta: "{{ _plan.asked | int == 200 }}"
                 - action: shell_command.zen_opensearch_push
                   continue_on_error: true
-                  data: {op: bulk, url: "{{ _url }}", first: "{{ _batch.b }}"}
+                  data: {op: bulk, url: "{{ _url }}", first: "{{ _payload }}"}
                   response_variable: _push
                 - variables:
                     _check: >-
@@ -204,22 +360,59 @@ script:
                         {%- set head = lines[:-1] | join('\n') | trim -%}
                         {%- set body = head | from_json({}) -%}
                         {%- set items = body.get('items', []) if body is mapping else [] -%}
-                        {%- set good = items | map(attribute='index') | selectattr('status', 'in', [200, 201]) | list | count -%}
+                        {#- One key per item: index for a new or changed record, update for an unchanged one. -#}
+                        {%- set rows = namespace(l=[]) -%}
+                        {%- for it in items -%}{%- set rows.l = rows.l + (it.values() | list) -%}{%- endfor -%}
+                        {%- set good = rows.l | selectattr('status', 'in', [200, 201]) | list | count -%}
                         {%- if code == 0 -%}{%- set stop = head if head in ['https_required', 'no_write_login', 'no_temp_file', 'bad_body'] else 'transport_unavailable_or_timeout' -%}
                         {%- elif code in [401, 403] -%}{%- set stop = 'auth_refused' -%}
                         {%- elif code != 200 -%}{%- set stop = 'bad_response' -%}
                         {%- elif body.get('errors') is not sameas false or good != _batch.n -%}{%- set stop = 'items_refused' -%}
                         {%- else -%}{%- set stop = '' -%}{%- endif -%}
-                        {%- set bad = items | map(attribute='index') | selectattr('error', 'defined') | list -%}
+                        {%- set bad = rows.l | selectattr('error', 'defined') | list -%}
                         {%- set why = ((bad | first).error.type ~ ': ' ~ (bad | first).error.reason) if bad else (head[:300] if stop else '') -%}
                         {{ {'stop': stop, 'http': code, 'good': good, 'why': why[:300]} }}
                       {%- endif -%}
+                # A write login without the update permission: send this batch whole and stop asking.
+                - if: "{{ _check.stop == 'items_refused' and _same | int > 0 }}"
+                  then:
+                    - variables:
+                        _payload: "{{ _batch.b }}"
+                        _same: 0
+                        _delta: false
+                    - action: shell_command.zen_opensearch_push
+                      continue_on_error: true
+                      data: {op: bulk, url: "{{ _url }}", first: "{{ _payload }}"}
+                      response_variable: _push
+                    - variables:
+                        _check: >-
+                          {%- if _push is not defined or _push is not mapping -%}{{ {'stop': 'sender_failed', 'http': 0} }}
+                          {%- else -%}
+                            {%- set lines = (_push.get('stdout', '') | string).split('\n') -%}
+                            {%- set code = lines[-1] | trim | int(0) -%}
+                            {%- set head = lines[:-1] | join('\n') | trim -%}
+                            {%- set body = head | from_json({}) -%}
+                            {%- set items = body.get('items', []) if body is mapping else [] -%}
+                            {#- One key per item: index for a new or changed record, update for an unchanged one. -#}
+                            {%- set rows = namespace(l=[]) -%}
+                            {%- for it in items -%}{%- set rows.l = rows.l + (it.values() | list) -%}{%- endfor -%}
+                            {%- set good = rows.l | selectattr('status', 'in', [200, 201]) | list | count -%}
+                            {%- if code == 0 -%}{%- set stop = head if head in ['https_required', 'no_write_login', 'no_temp_file', 'bad_body'] else 'transport_unavailable_or_timeout' -%}
+                            {%- elif code in [401, 403] -%}{%- set stop = 'auth_refused' -%}
+                            {%- elif code != 200 -%}{%- set stop = 'bad_response' -%}
+                            {%- elif body.get('errors') is not sameas false or good != _batch.n -%}{%- set stop = 'items_refused' -%}
+                            {%- else -%}{%- set stop = '' -%}{%- endif -%}
+                            {%- set bad = rows.l | selectattr('error', 'defined') | list -%}
+                            {%- set why = ((bad | first).error.type ~ ': ' ~ (bad | first).error.reason) if bad else (head[:300] if stop else '') -%}
+                            {{ {'stop': stop, 'http': code, 'good': good, 'why': why[:300]} }}
+                          {%- endif -%}
                 - variables:
                     _stop: "{{ _check.stop }}"
                     _why: "{{ _check.get('why', '') }}"
                     _http: "{{ _check.http }}"
                     _sent: "{{ _sent | int + (_check.get('good', 0) | int) }}"
                     _batches_sent: "{{ _batches_sent | int + 1 }}"
+                    _unchanged: "{{ _unchanged | int + _same | int }}"
             - if: "{{ _mode == 'preview' }}"
               then:
                 - variables:
@@ -354,7 +547,7 @@ script:
               logger: zen_opensearch_sync
               message: >-
                 OpenSearch full sync {{ 'complete' if _stop == '' else 'stopped: ' ~ _stop }};
-                accepted {{ _sent }} of about {{ _total }}, batches {{ _batches_sent }}, http {{ _http }},
+                accepted {{ _sent }} of about {{ _total }} ({{ _unchanged }} unchanged), batches {{ _batches_sent }}, http {{ _http }},
                 removed {{ _deleted }}. {{ _why }}
       - variables:
           r: >-
@@ -362,7 +555,7 @@ script:
             {%- if _mode == 'preview' -%}
               {{ dict(base, status='ok', records=_sent | int, batch_size=_size, largest_batch_base64_bytes=_max_bytes | int, sent_nothing=true) }}
             {%- else -%}
-              {%- set out = dict(base, status='ok' if _stop == '' else 'error', reason=_stop or none, records_accepted=_sent | int, batches=_batches_sent | int,
+              {%- set out = dict(base, status='ok' if _stop == '' else 'error', reason=_stop or none, records_accepted=_sent | int, records_unchanged=_unchanged | int, batches=_batches_sent | int,
                                  older_records_deleted=_deleted | int, cleanup='done' if _stop == '' else 'not_done', http_status=_http | int) -%}
               {{ dict(out, lifecycle_test=_test) if _mode == 'test' and _test else out }}
             {%- endif -%}
@@ -388,6 +581,10 @@ script:
         description: 'configure only: comma list of the aliases ZenOS may search.'
         selector:
           text:
+      audiences:
+        description: 'configure only: comma list of the wiki record audiences this household may read.'
+        selector:
+          text:
       alias_name:
         description: One of the configured aliases. Default is the first.
         selector:
@@ -409,6 +606,18 @@ script:
       size:
         selector:
           number: {min: 1, max: 25}
+      model_id:
+        description: 'configure only: OpenSearch embedding model id; turns on hybrid (words plus meaning) search.'
+        selector:
+          text:
+      hybrid_pipeline:
+        description: 'configure only: search pipeline name, default zenos-hybrid-v1.'
+        selector:
+          text:
+      semantic:
+        description: 'search and wiki_search: true ranks by meaning too, when a model is configured.'
+        selector:
+          boolean:
       test_records:
         description: 'search only: true searches the sync test records, never the household ones.'
         selector:
@@ -431,8 +640,26 @@ script:
             {%- set a = _given_aliases or _cfg.get('aliases', []) -%}
             {{ (a if a is sequence and a is not string else []) | select('match', '^[a-z0-9][a-z0-9_-]*$') | list }}
       - variables:
-          _alias: "{{ alias_name | default('', true) | string | trim or (_aliases | first | default('')) }}"
+          _alias: "{{ alias_name | default('', true) | string | trim or (_aliases | reject('search', 'wiki') | first | default('')) }}"
+          _wiki_alias: "{{ _aliases | select('search', 'wiki') | first | default('') }}"
+          _audiences: >-
+            {%- set given = (audiences | default('', true) | string).split(',') | map('trim') | reject('equalto', '') | list if _action == 'configure' else [] -%}
+            {%- set a = given or _cfg.get('audiences', []) -%}
+            {{ a if a is sequence and a is not string else [] }}
+          _wiki_audiences: >-
+            {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+            {%- set given = (audiences | default('', true) | string).split(',') | map('trim') | reject('equalto', '') | list if _action == 'configure' else [] -%}
+            {%- set a = given or _cfg.get('audiences', []) -%}
+            {%- set a = a if a and a is sequence and a is not string else ['zen.agent', 'zen.household'] -%}
+            {{ ['zen.guest'] if OS.guest_context() | trim == 'yes' else a }}
           _text: "{{ query | default('', true) | string | trim | truncate(500, true, '') }}"
+          _model: "{{ (model_id | default('', true) if _action == 'configure' else _cfg.get('model_id', '')) | string | trim }}"
+          _pipeline: "{{ (hybrid_pipeline | default('', true) if _action == 'configure' else '') or _cfg.get('hybrid_pipeline', '') or 'zenos-hybrid-v1' }}"
+      - variables:
+          _hybrid: >-
+            {{ semantic | default(false) | bool(false) and _text != '' and _cfg.get('semantic', false) | bool(false)
+               and (_model | string | lower) not in ['off', 'none']
+               and (match | default('all', true)) == 'all' and (_pipeline | string is match('^[a-z0-9][a-z0-9_-]*$')) }}
       - if: "{{ _base == '' or _aliases | count == 0 }}"
         then:
           - variables:
@@ -455,6 +682,48 @@ script:
           - variables:
               r: {status: error, reason: alias_not_allowed_or_query_empty, tool: zen_root_opensearch}
           - stop: refused
+            response_variable: r
+      # Wiki pages: its own alias and its own answer. Audience is filtered in the query, before ranking.
+      # Only ids and paths come back; the caller asks the wiki for anything a person may read.
+      - if: "{{ _action == 'wiki_search' }}"
+        then:
+          - if: "{{ _wiki_alias == '' or _text == '' }}"
+            then:
+              - variables:
+                  r: {status: not_configured, reason: no_wiki_alias_or_words, tool: zen_root_opensearch}
+              - stop: no wiki search
+                response_variable: r
+          - action: rest_command.opensearch_post
+            continue_on_error: true
+            data:
+              base_url: "{{ _base }}"
+              path: "{{ _wiki_alias }}/_search{{ '?search_pipeline=' ~ _pipeline if _hybrid else '' }}"
+              payload: >-
+                {%- set q = {'filter': [{'terms': {'audience': _wiki_audiences}}],
+                    'must': [{'simple_query_string': {'query': (((_text | regex_findall('\\w{3,}')) | join('* ')) ~ '*' if (match | default('all', true)) == 'prefix' and _text | regex_findall('\\w{3,}') | count > 0 else _text), 'fields': ['title', 'body'], 'default_operator': 'or' if (match | default('all', true)) == 'any' else 'and'}}]} -%}
+                {%- set query = {'bool': q} -%}
+                {%- if _hybrid -%}
+                  {#- Words and meaning under the same audience filter. -#}
+                  {%- set lex = {'filter': q.filter, 'must': [{'simple_query_string': {'query': _text, 'fields': ['title^2', 'body'], 'default_operator': 'and'}}]} -%}
+                  {%- set query = {'hybrid': {'queries': [{'bool': lex}, {'neural': {'passage_vector': dict({'query_text': _text, 'min_score': _cfg.get('wiki_min_score', 0.83) | float(0.83), 'filter': {'bool': {'filter': q.filter}}}, **({'model_id': _model} if _model else {}))}}]}} -%}
+                {%- endif -%}
+                {{ {'size': 5, 'track_total_hits': false, '_source': ['source', 'native_id', 'path', 'updated_at'], 'query': query} | tojson }}
+            response_variable: _whttp
+          - variables:
+              r: >-
+                {%- set code = _whttp.get('status', 0) | int(0) if _whttp is defined and _whttp is mapping else 0 -%}
+                {%- set body = _whttp.get('content', {}) if code else {} -%}
+                {%- if code < 200 or code >= 300 or body is not mapping -%}
+                  {{ {'status': 'error', 'reason': 'wiki_search_failed', 'http_status': code, 'tool': 'zen_root_opensearch'} }}
+                {%- else -%}
+                  {%- set ns = namespace(h=[]) -%}
+                  {%- for h in body.get('hits', {}).get('hits', []) -%}
+                    {%- set src = h.get('_source', {}) -%}
+                    {%- set ns.h = ns.h + [{'source': src.get('source', ''), 'native_id': src.get('native_id', 0) | int(0), 'path': src.get('path', ''), 'as_of': src.get('updated_at')}] -%}
+                  {%- endfor -%}
+                  {{ {'status': 'ok', 'hits': ns.h, 'tool': 'zen_root_opensearch'} }}
+                {%- endif -%}
+          - stop: wiki searched
             response_variable: r
       # A call that fails outright leaves _http unset: transport_unavailable_or_timeout.
       - if: "{{ _action == 'search' }}"
@@ -484,7 +753,7 @@ script:
             continue_on_error: true
             data:
               base_url: "{{ _base }}"
-              path: "{{ _alias }}/_search"
+              path: "{{ _alias }}/_search{{ '?search_pipeline=' ~ _pipeline if _hybrid else '' }}"
               # track_total_hits false also keeps HA from turning this JSON text into a dict.
               payload: >-
                 {%- set filters = [{'term': {'install_id': _install}}, {'term': {'source': 'ha_registry'}}, {'terms': {'kind': ['floor', 'area', 'label', 'device', 'entity']}}] -%}
@@ -492,9 +761,25 @@ script:
                 {%- if _area != '' -%}{%- set filters = filters + [{'term': {'area_id': _area}}] -%}{%- endif -%}
                 {%- if _label != '' -%}{%- set filters = filters + [{'term': {'label_ids': _label}}] -%}{%- endif -%}
                 {%- set q = {'filter': filters, 'must_not': [{'terms': {'source_ref': _blocked}}, {'terms': {'subject_ids': _blocked}}]} -%}
-                {%- if _text != '' -%}{%- set q = dict(q, must=[{'simple_query_string': {'query': _text, 'fields': ['name', 'text'], 'default_operator': 'and'}}]) -%}{%- endif -%}
-                {{ {'size': [1, [size | default(5) | int(5), 25] | min] | max, 'track_total_hits': false,
-                    '_source': ['kind', 'source_ref'], 'query': {'bool': q}} | tojson }}
+                {%- if _text != '' -%}{%- set q = dict(q, must=[{'simple_query_string': {'query': (((_text | regex_findall('\\w{3,}')) | join('* ')) ~ '*' if (match | default('all', true)) == 'prefix' and _text | regex_findall('\\w{3,}') | count > 0 else _text), 'fields': ['name^3', 'text'], 'default_operator': 'or' if (match | default('all', true)) == 'any' else 'and'}}]) -%}{%- endif -%}
+                {%- set body = {'size': [1, [size | default(5) | int(5), 100] | min] | max, 'track_total_hits': false,
+                    '_source': ['kind', 'source_ref', 'observed_at'], 'query': {'bool': q}} -%}
+                {#- Diagnostics: a counted total and which fields matched. explain false keeps a false in the text. -#}
+                {%- if _hybrid -%}
+                  {#- Words and meaning under the same filters and exclusions. -#}
+                  {#- Whole words anywhere, or every word as a beginning of the name, so "caldera" finds "CalderaSpas"
+                      even when meaning search has hits of its own. #}
+                  {%- set ways = [{'simple_query_string': {'query': _text, 'fields': ['name^3', 'text'], 'default_operator': 'and'}}] -%}
+                  {%- set starts = _text | regex_findall('\\w{3,}') -%}
+                  {%- if starts | count > 0 -%}{%- set ways = ways + [{'simple_query_string': {'query': (starts | join('* ')) ~ '*', 'fields': ['name'], 'default_operator': 'and'}}] -%}{%- endif -%}
+                  {%- set lex = dict(q, must=[{'bool': {'should': ways, 'minimum_should_match': 1}}]) -%}
+                  {%- set scope = {'bool': {'filter': q.filter, 'must_not': q.must_not}} -%}
+                  {%- set body = dict(body, query={'hybrid': {'queries': [{'bool': lex}, {'neural': {'passage_vector': dict({'query_text': _text, 'min_score': _cfg.get('min_score', 0.88) | float(0.88), 'filter': scope}, **({'model_id': _model} if _model else {}))}}]}}) -%}
+                {%- endif -%}
+                {%- if diagnostics | default(false) | bool(false) and not _hybrid -%}
+                  {%- set body = dict(body, track_total_hits=1000, explain=false, highlight={'fields': {'name': {}, 'text': {}}}) -%}
+                {%- endif -%}
+                {{ body | tojson }}
             response_variable: _http
         else:
           # An empty search on the alias, so the reader login needs no cluster permission.
@@ -520,16 +805,41 @@ script:
                 {%- set ns = namespace(h=[]) -%}
                 {%- for h in body.get('hits', {}).get('hits', []) -%}
                   {%- set src = h.get('_source', {}) -%}
-                  {%- set ns.h = ns.h + [{'kind': src.get('kind', ''), 'source_ref': src.get('source_ref', '')}] -%}
+                  {%- set ns.h = ns.h + [{'kind': src.get('kind', ''), 'source_ref': src.get('source_ref', ''),
+                       'as_of': src.get('observed_at'), 'score': h.get('_score'),
+                       'matched_fields': (h.get('highlight', {}) | list)}] -%}
                 {%- endfor -%}
-                {{ {'status': 'ok', 'alias': _alias, 'hits': ns.h, 'tool': 'zen_root_opensearch'} }}
+                {%- set total = body.get('hits', {}).get('total') -%}
+                {{ {'status': 'ok', 'alias': _alias, 'hits': ns.h, 'hybrid': _hybrid | bool, 'tool': 'zen_root_opensearch', 'took_ms': body.get('took'),
+                    'total': total.get('value') if total is mapping else none,
+                    'total_capped': (total.get('relation') == 'gte') if total is mapping else false} }}
               {%- else -%}
-                {{ {'status': 'ok', 'alias': _alias, 'aliases': _aliases, 'tool': 'zen_root_opensearch'} }}
+                {{ {'status': 'ok', 'alias': _alias, 'aliases': _aliases, 'tool': 'zen_root_opensearch',
+                    'semantic': 'on' if _cfg.get('semantic', false) | bool(false) else 'words only'} }}
               {%- endif -%}
             {%- endif -%}
       # configure stores only an address that answered.
       - if: "{{ _action == 'configure' and r.status == 'ok' }}"
         then:
+          # Meaning search is on only if the server answers one: its pipeline and vectors exist.
+          - if: "{{ (_model | string | lower) not in ['off', 'none'] and _pipeline | string is match('^[a-z0-9][a-z0-9_-]*$') }}"
+            then:
+              - action: rest_command.opensearch_post
+                continue_on_error: true
+                data:
+                  base_url: "{{ _base }}"
+                  path: "{{ _alias }}/_search?search_pipeline={{ _pipeline }}"
+                  payload: >-
+                    {%- set empty = {'match_none': {}} -%}
+                    {%- set n = dict({'query_text': 'probe', 'min_score': 0.99, 'filter': empty}, **({'model_id': _model} if _model else {})) -%}
+                    {{ {'size': 1, 'track_total_hits': false, '_source': false, 'query': {'hybrid': {'queries': [empty, {'neural': {'passage_vector': n}}]}}} | tojson }}
+                response_variable: _probe
+          - variables:
+              _semantic_ok: >-
+                {{ _probe is defined and _probe is mapping and _probe.get('status', 0) | int(0) == 200 }}
+          - variables:
+              r: >-
+                {{ dict(r, semantic='on' if _semantic_ok | bool(false) else 'words only') }}
           - variables:
               _hh: "{{ states('sensor.zen_default_household_cabinet_resolved') }}"
           - variables:
@@ -549,7 +859,10 @@ script:
               volume_entity_id:
                 - "{{ _hh }}"
               key: integrations_config
-              value: "{{ _ic | combine({'opensearch': {'url': _base, 'aliases': _aliases}}, recursive=true) | tojson }}"
+              value: >-
+                {%- set os = {'url': _base, 'aliases': _aliases, 'audiences': _audiences, 'semantic': _semantic_ok | bool(false),
+                     'model_id': _model | string, 'hybrid_pipeline': _pipeline} -%}
+                {{ _ic | combine({'opensearch': os}, recursive=true) | tojson }}
           - variables:
               r: >-
                 {{ dict(r, **{'stored': _write is defined and _write is mapping and _write.get('status') in ['success', 'ok', 'warning']}) }}
@@ -584,6 +897,14 @@ script:
       size:
         selector:
           number: {min: 1, max: 25}
+      offset:
+        description: 'recall: next_offset from the page before.'
+        selector:
+          number: {min: 0, max: 100}
+      diagnostics:
+        description: 'recall: also say why each result ranked (rank, score, matched fields, query time).'
+        selector:
+          boolean:
     sequence:
       - variables:
           _mode: "{{ mode | default('probe') | string | trim | lower }}"
@@ -593,7 +914,7 @@ script:
               r:
                 status: ok
                 tool: zen_codex_index_opensearch
-                version: 0.5.2
+                version: 0.8.0
                 modes: {probe: Is the provider configured and reachable, recall: "text and/or entity_ids, area_id, label_id; returns live ids and names", help: This}
                 configure: "secret opensearch_authorization, then script.zen_root_opensearch action_type=configure url= aliases="
                 not_yet: [use by Index, semantic and hybrid recall]
@@ -606,15 +927,77 @@ script:
             response_variable: r
           - stop: done
             response_variable: r
+      # Filler words match half the house: searched without them, unless nothing else is left.
+      # "it" (the IT closet), "on" and "off" stay.
+      - variables:
+          _words: >-
+            {%- set all = (text | default('', true) | string | trim).split() -%}
+            {%- set filler = ['a','an','the','is','are','was','be','of','to','in','for','and','or','how','what','where','which','who','when','do','does','i','my','me','this','that','there'] -%}
+            {%- set ns = namespace(k=[]) -%}
+            {%- for w in all if (w | lower | replace('?', '')) not in filler -%}{%- set ns.k = ns.k + [w | replace('?', '')] -%}{%- endfor -%}
+            {{ (ns.k or all) | join(' ') }}
       - action: script.zen_root_opensearch
         data:
           action_type: search
-          query: "{{ text | default('', true) }}"
+          semantic: true
+          query: "{{ _words }}"
           entity_ids: "{{ entity_ids | default('', true) | string }}"
           area_id: "{{ area_id if area_id is string else '' }}"
           label_id: "{{ label_id if label_id is string else '' }}"
-          size: "{{ size | default(5) }}"
+          size: 100
+          diagnostics: "{{ diagnostics | default(false) | bool(false) }}"
         response_variable: _found
+      # A hybrid call that fails (model or pipeline) must not lose the word search.
+      - if: "{{ _found.get('status') != 'ok' }}"
+        then:
+          - action: script.zen_root_opensearch
+            data:
+              action_type: search
+              query: "{{ _words }}"
+              entity_ids: "{{ entity_ids | default('', true) | string }}"
+              area_id: "{{ area_id if area_id is string else '' }}"
+              label_id: "{{ label_id if label_id is string else '' }}"
+              size: 100
+              diagnostics: "{{ diagnostics | default(false) | bool(false) }}"
+            response_variable: _found
+      - variables:
+          _match: "{{ 'hybrid' if _found.get('hybrid') else 'all_words' }}"
+      # Every word first. Only when that finds nothing, rank on any of the words.
+      - if: >-
+          {{ _found.get('status') == 'ok' and _found.get('hits', []) | count == 0
+             and (_words | string).split() | count > 1 }}
+        then:
+          - action: script.zen_root_opensearch
+            data:
+              action_type: search
+              match: any
+              query: "{{ _words }}"
+              entity_ids: "{{ entity_ids | default('', true) | string }}"
+              area_id: "{{ area_id if area_id is string else '' }}"
+              label_id: "{{ label_id if label_id is string else '' }}"
+              size: 100
+              diagnostics: "{{ diagnostics | default(false) | bool(false) }}"
+            response_variable: _found
+          - variables:
+              _match: any_word
+      # Nothing on whole words: try word beginnings, so "caldera" finds "CalderaSpas".
+      - if: >-
+          {{ _found.get('status') == 'ok' and _found.get('hits', []) | count == 0
+             and (_words | string) | regex_findall('\\w{3,}') | count > 0 }}
+        then:
+          - action: script.zen_root_opensearch
+            data:
+              action_type: search
+              match: prefix
+              query: "{{ _words }}"
+              entity_ids: "{{ entity_ids | default('', true) | string }}"
+              area_id: "{{ area_id if area_id is string else '' }}"
+              label_id: "{{ label_id if label_id is string else '' }}"
+              size: 100
+              diagnostics: "{{ diagnostics | default(false) | bool(false) }}"
+            response_variable: _found
+          - variables:
+              _match: word_prefix
       # Looked up again in the live registries: anything deleted, hidden or without consent
       # since it was indexed is dropped, whatever the index still holds.
       - variables:
@@ -623,8 +1006,12 @@ script:
             {%- if _found.get('status') != 'ok' -%}
               {{ _found }}
             {%- else -%}
-              {%- set ns = namespace(l=[]) -%}
-              {%- for h in _found.get('hits', []) -%}
+              {%- set asked = (_words | default('') | string | lower).split() -%}
+              {%- set ns = namespace(l=[], twins=0) -%}
+              {#- Equal scores keep one order from call to call, or pages would overlap. #}
+              {%- set hits = _found.get('hits', []) | sort(attribute='source_ref') -%}
+              {%- if hits | selectattr('score', 'number') | list | count == hits | count -%}{%- set hits = hits | sort(attribute='score', reverse=true) -%}{%- endif -%}
+              {%- for h in hits -%}
                 {%- set x = h.source_ref | string -%}
                 {%- set k = h.kind | string -%}
                 {%- set name = none -%}{%- set area = none -%}
@@ -634,15 +1021,181 @@ script:
                     {%- set ok = (TARGET.location_consent(x) | from_json({'zone': false})).get('zone', false) -%}
                   {%- endif -%}
                   {%- if ok -%}{%- set name = state_attr(x, 'friendly_name') or x -%}{%- set area = area_name(x) -%}{%- endif -%}
+                {#- A device that is only its network presence tracker repeats the real one. -#}
+                {%- elif k == 'device' and device_attr(x, 'id') and device_entities(x) | count > 0
+                      and device_entities(x) | reject('match', '^device_tracker[.]') | list | count == 0 -%}
+                  {%- set ns.twins = ns.twins + 1 -%}
                 {%- elif k == 'device' and device_attr(x, 'id') -%}
                   {%- set name = device_attr(x, 'name_by_user') or device_attr(x, 'name') -%}{%- set area = area_name(x) -%}
                 {%- elif k == 'area' -%}{%- set name = area_name(x) -%}
                 {%- elif k == 'floor' -%}{%- set name = floor_name(x) -%}
                 {%- elif k == 'label' -%}{%- set name = label_name(x) -%}
                 {%- endif -%}
-                {%- if name -%}{%- set ns.l = ns.l + [{'kind': k, 'id': x, 'name': name, 'area': area}] -%}{%- endif -%}
+                {%- if name -%}
+                  {%- set row = {'kind': k, 'id': x, 'name': name, 'area': area, 'as_of': h.get('as_of')} -%}
+                  {%- if diagnostics | default(false) | bool(false) -%}
+                    {%- set row = dict(row, score=h.get('score') if (text | default('', true) | string | trim) != '' else none,
+                          matched_fields=h.get('matched_fields', [])) -%}
+                  {%- endif -%}
+                  {#- 0 the type or exact name asked for, 2 update-only add-ons (dashboard cards), 1 the rest. -#}
+                  {%- set tier = 1 -%}
+                  {%- if (k == 'entity' and x.startswith('update.'))
+                        or (k == 'device' and device_entities(x) | count > 0 and device_entities(x) | reject('match', '^(update|device_tracker)[.]') | list | count == 0) -%}
+                    {%- set tier = 2 -%}
+                  {%- elif _match in ['all_words', 'hybrid'] and ((k == 'entity' and (x.split('.')[0] | replace('_', ' ') in asked or x.split('.')[0] | replace('_', ' ') ~ 's' in asked))
+                        or (k in ['label', 'area', 'floor'] and name | lower == asked | join(' '))) -%}
+                    {%- set tier = 0 -%}
+                  {%- endif -%}
+                  {%- set ns.l = ns.l + [dict(row, tier=tier)] -%}
+                {%- endif -%}
               {%- endfor -%}
-              {{ {'status': 'ok', 'tool': 'zen_codex_index_opensearch', 'results': ns.l} }}
+              {%- set cap = [1, [size | default(5) | int(5), 25] | min] | max -%}
+              {#- A label or area that only repeats the name of something listed gives up its place to the next thing. #}
+              {%- set named = ns.l | selectattr('kind', 'in', ['device', 'entity']) | map(attribute='name') | map('string') | map('lower') | list -%}
+              {%- set said = namespace(l=named) -%}
+              {%- set kept = namespace(l=[]) -%}
+              {%- for r0 in ns.l -%}
+                {%- if r0.tier == 1 and r0.kind in ['label', 'area', 'floor'] and r0.name | string | lower in said.l -%}
+                  {%- set kept.l = kept.l + [dict(r0, tier=2)] -%}
+                {%- else -%}
+                  {%- set kept.l = kept.l + [r0] -%}
+                  {%- if r0.kind in ['label', 'area', 'floor'] -%}{%- set said.l = said.l + [r0.name | string | lower] -%}{%- endif -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {%- set ns.l = kept.l -%}
+              {#- A machine goes ahead of its own readings: the device takes the place of its first sensor. #}
+              {%- set boxes = ns.l | selectattr('kind', 'eq', 'device') | list -%}
+              {%- set box_ids = boxes | map(attribute='id') | list -%}
+              {%- set seen = namespace(l=[]) -%}
+              {%- set first = namespace(l=[]) -%}
+              {%- for r0 in ns.l -%}
+                {%- if r0.kind == 'entity' and r0.id.split('.')[0] in ['sensor', 'binary_sensor'] -%}
+                  {%- set d = device_id(r0.id) -%}
+                  {%- if d in box_ids and d not in seen.l -%}
+                    {%- set first.l = first.l + [dict(boxes | selectattr('id', 'eq', d) | first, tier=r0.tier)] -%}
+                    {%- set seen.l = seen.l + [d] -%}
+                  {%- endif -%}
+                {%- endif -%}
+                {%- if r0.kind != 'device' or r0.id not in seen.l -%}
+                  {%- set first.l = first.l + [r0] -%}
+                  {%- if r0.kind == 'device' -%}{%- set seen.l = seen.l + [r0.id] -%}{%- endif -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {%- set ns.l = first.l -%}
+              {%- set top = namespace(l=[]) -%}
+              {%- set start = [0, offset | default(0, true) | int(0)] | max -%}
+              {%- set ordered = (ns.l | selectattr('tier', 'eq', 0) | list) + (ns.l | selectattr('tier', 'eq', 1) | list) + (ns.l | selectattr('tier', 'eq', 2) | list) -%}
+              {%- for r0 in ordered[start:start + cap] -%}
+                {%- set row = dict(r0.items() | rejectattr('0', 'eq', 'tier')) -%}
+                {%- if diagnostics | default(false) | bool(false) -%}{%- set row = dict(row, rank=start + loop.index) -%}{%- endif -%}
+                {%- set top.l = top.l + [row] -%}
+              {%- endfor -%}
+              {%- set out = {'status': 'ok', 'tool': 'zen_codex_index_opensearch', 'results': top.l} -%}
+              {#- No total: the server was asked for the best 100 only. #}
+              {%- if ordered | count > start + (top.l | count) -%}{%- set out = dict(out, next_offset=start + (top.l | count)) -%}{%- endif -%}
+              {%- if diagnostics | default(false) | bool(false) -%}
+                {%- set d = {'provider': 'opensearch', 'score_kind': ('hybrid' if _match == 'hybrid' else 'lexical_bm25') if (text | default('', true) | string | trim) != '' else 'none',
+                             'match': _match, 'query_ms': _found.get('took_ms'), 'query_id': context.id if context is defined else none} -%}
+                {#- A count that includes anything dropped just now would reveal it: left out then. -#}
+                {%- if (ns.l | count) + ns.twins == _found.get('hits', []) | count -%}
+                  {%- set d = dict(d, candidate_count=_found.get('total'), candidate_count_capped=_found.get('total_capped')) -%}
+                {%- endif -%}
+                {%- set out = dict(out, diagnostics=d) -%}
+              {%- endif -%}
+              {{ out }}
             {%- endif -%}
+      # Wiki pages answer words alone, never a question about a set of entities. Nothing here can
+      # fail the registry answer.
+      - if: >-
+          {{ r.get('status') == 'ok' and (text | default('', true) | string | trim) != ''
+             and (entity_ids | default('', true) | string | trim) in ['', '[]']
+             and (area_id if area_id is string else '') == '' and (label_id if label_id is string else '') == ''
+             and offset | default(0, true) | int(0) == 0
+             and states('script.zen_root_wikijs') not in ['unknown', 'unavailable'] }}
+        then:
+          - action: script.zen_root_opensearch
+            continue_on_error: true
+            data:
+              action_type: wiki_search
+              semantic: true
+              query: "{{ _words }}"
+            response_variable: _wiki
+          - if: "{{ _wiki is not defined or _wiki is not mapping or _wiki.get('status') != 'ok' }}"
+            then:
+              - action: script.zen_root_opensearch
+                continue_on_error: true
+                data:
+                  action_type: wiki_search
+                  query: "{{ _words }}"
+                response_variable: _wiki
+          # As above: every word first, any word only when that finds no page.
+          # As above: every word first, any word only when that finds no page.
+          - variables:
+              _loose: false
+          - if: >-
+              {{ _wiki is defined and _wiki is mapping and _wiki.get('status') == 'ok' and _wiki.get('hits', []) | count == 0
+                 and (_words | string).split() | count > 1 }}
+            then:
+              - action: script.zen_root_opensearch
+                continue_on_error: true
+                data:
+                  action_type: wiki_search
+                  match: any
+                  query: "{{ _words }}"
+                response_variable: _wiki
+              - variables:
+                  _loose: true
+          - if: >-
+              {{ _wiki is defined and _wiki is mapping and _wiki.get('status') == 'ok' and _wiki.get('hits', []) | count == 0
+                 and (_words | string) | regex_findall('\\w{3,}') | count > 0 }}
+            then:
+              - action: script.zen_root_opensearch
+                continue_on_error: true
+                data:
+                  action_type: wiki_search
+                  match: prefix
+                  query: "{{ _words }}"
+                response_variable: _wiki
+              - variables:
+                  _loose: true
+          - variables:
+              _pages: []
+          - repeat:
+              for_each: "{{ _wiki.get('hits', []) if _wiki is defined and _wiki is mapping and _wiki.get('status') == 'ok' else [] }}"
+              sequence:
+                - variables:
+                    _page_raw: {}
+                - action: script.zen_root_wikijs
+                  continue_on_error: true
+                  data:
+                    action_type: graphql_query
+                    query: "{{ '{ pages { single(id: ' ~ (repeat.item.native_id | int(0)) ~ ') { id path title isPublished isPrivate } } }' }}"
+                  response_variable: _page_raw
+                - variables:
+                    _pages: >-
+                      {%- set d = _page_raw.get('result', {}) if _page_raw is mapping and _page_raw.get('status') == 'success' else {} -%}
+                      {%- set d = d.get('data', {}) if d is mapping else {} -%}
+                      {%- set p = ((d or {}).get('pages') or {}).get('single') -%}
+                      {%- if p is mapping and p.get('isPublished') == true and p.get('isPrivate') == false and p.get('path') == repeat.item.path -%}
+                        {{ _pages + [{'kind': 'wiki_page', 'id': repeat.item.source ~ ':' ~ repeat.item.native_id, 'name': p.get('title'),
+                                      'area': none, 'path': p.get('path'), 'as_of': repeat.item.as_of}] }}
+                      {%- else -%}
+                        {{ _pages }}
+                      {%- endif -%}
+          # A configured wiki that could not be searched says so; no wiki alias stays quiet.
+          - variables:
+              r: >-
+                {%- set w = _wiki if _wiki is defined and _wiki is mapping else {'status': 'error', 'reason': 'no_answer'} -%}
+                {#- One limit for both sources. Pages get any free slots, and at least half when both have more. -#}
+                {%- set cap = [1, [size | default(5) | int(5), 25] | min] | max -%}
+                {%- set reg = r.get('results', []) -%}
+                {%- set keep = [_pages | count, [cap - (reg | count), cap // 2] | max] | min -%}
+                {#- A page found only by a looser retry may share a single word with the question: beside records
+                    that matched it whole, only one such page is listed, even when places are free. #}
+                {%- if _loose and _match in ['all_words', 'hybrid'] -%}{%- set keep = [keep, 1] | min -%}{%- endif -%}
+                {%- set out = dict(r, results=reg[:cap - keep] + _pages[:keep]) -%}
+                {#- Records pushed off the first page by wiki pages start the next one. #}
+                {%- if reg[:cap - keep] | count < reg | count -%}{%- set out = dict(out, next_offset=reg[:cap - keep] | count) -%}{%- endif -%}
+                {{ dict(out, wiki={'status': w.get('status'), 'reason': w.get('reason'), 'http_status': w.get('http_status')}) if w.get('status') == 'error' else out }}
       - stop: done
         response_variable: r

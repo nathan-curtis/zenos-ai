@@ -1,6 +1,11 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Zen Spa
-# Version: 5.24.2
+# Version: 5.25.1
+# v5.25.1 (#101128): reconcile reports a look-alike product outside the catalog that holds the stock of an empty
+#   or low row (stock_on_lookalike), and action=repoint is offered in the action list.
+# v5.25.0 (#101128): consumables action=reconcile lists, without writing, rows that share a product or SKU, have a unit
+# mismatch, cannot be read or read empty. add_to_shopping answers with what it added, not the plain status.
+# A minimum counted in the purchase unit is converted with Grocy's factor.
 # v5.24.2 (#101180): consumables answers dependency_unavailable or dependency_disabled when Inventory cannot run, instead of failing part way.
 # v5.24.1 (#101254): its summary component is off until the user turns it on.
 # v5.24.0 (#101125): the chemistry_attention and sensor_trust decisions see a short 24h history.
@@ -397,10 +402,10 @@ script:
         default: false
       action:
         name: Action
-        description: "consumables sub-action: status, add_to_shopping, log_replaced, log_purchased, provision"
+        description: "consumables sub-action: status, reconcile (read-only list of rows to fix), add_to_shopping, log_replaced, log_purchased, provision, repoint (config_json {old_product_id, new_product_id})"
         selector:
           select:
-            options: [status, add_to_shopping, log_replaced, log_purchased, provision]
+            options: [status, reconcile, add_to_shopping, log_replaced, log_purchased, provision, repoint]
         required: false
       part:
         name: Part
@@ -819,7 +824,7 @@ script:
                 summary='Hot tub control, water chemistry and readouts',
                 display_name='Spa Master',
                 tier='dojotools',
-                version='5.24.0',
+                version='5.25.1',
                 health={'configured': true, 'status': 'ok', 'notes': []},
                 required_labels=['dojotools'],
                 optional_labels=['spa', 'hot_tub_manager'],
@@ -1697,7 +1702,7 @@ script:
         _sc_gated: >-
           {{ _mode in ['scene', 'lights', 'jets', 'temperature', 'cover', 'setup']
              or (_mode == 'log' and ((boost_chlorine | default(false) | bool) or (close_cover | default(false) | bool) or ((set_hold_temp | default(0) | float(0)) > 0) or ((mps_record | default('', true) | string | trim) != '')))
-             or (_mode == 'consumables' and ((action | default('status') | string | trim | lower) not in ['status', ''])) }}
+             or (_mode == 'consumables' and ((action | default('status') | string | trim | lower) not in ['status', 'reconcile', ''])) }}
         _sc_caller_token: "{{ caller_token | default('', true) }}"
     - if: "{{ _result is not defined and _sc_gated | bool }}"
       then:
@@ -4900,7 +4905,7 @@ script:
                       'note': ('No product resolved, nothing was written.' if _prov_resolved | int(0) == 0 else ('The stored catalog did not read back as written: mode=consumables action=status to check.' if not _prov_verified else 'Catalog merged into the stored one and read back. No stock was booked: a new product starts at zero. Record real stock with action=log_purchased part=<key> amount=<n>.'))} }}
 
       # ── shared stock check (status + add_to_shopping) ──────────────────────
-      - if: "{{ _cons_action in ['status', 'add_to_shopping'] and _gc_parts | length > 0 }}"
+      - if: "{{ _cons_action in ['status', 'reconcile', 'add_to_shopping'] and _gc_parts | length > 0 }}"
         then:
         - variables:
             _unique_locs: >-
@@ -4949,6 +4954,7 @@ script:
         - variables:
             _stock_by_pid: {}
             _unit_by_pid: {}
+            _buy_by_pid: {}
         - repeat:
             for_each: "{{ _cons_catalog.values() | selectattr('product_id', 'defined') | map(attribute='product_id') | select('ne', none) | map('int') | unique | list }}"
             sequence:
@@ -4975,6 +4981,11 @@ script:
                       _unit_by_pid: >-
                         {%- set u = _sp_raw.get('result', {}).get('quantity_unit_stock') -%}
                         {{ dict(_unit_by_pid, **{(repeat.item | string): (u.get('name', '') if u is mapping else '') | string}) }}
+                      _buy_by_pid: >-
+                        {%- set r = _sp_raw.get('result', {}) -%}
+                        {%- set u = r.get('default_quantity_unit_purchase') -%}
+                        {{ dict(_buy_by_pid, **{(repeat.item | string): {'unit': (u.get('name', '') if u is mapping else '') | string,
+                                                                         'factor': r.get('qu_conversion_factor_purchase_to_stock') | float(0)}}) }}
 
         - variables:
             _consumables_report: >-
@@ -4990,6 +5001,14 @@ script:
                   {%- set want_u = def.get('unit', '') | string | lower -%}
                   {%- set have_u = _unit_by_pid.get(pid, '') | string | lower -%}
                   {%- set mismatch = want_u != '' and have_u != '' and want_u.rstrip('s') != have_u.rstrip('s') -%}
+                  {#- The minimum is counted in the purchase unit: Grocy's own factor converts the stock (#101128). -#}
+                  {%- set buy = _buy_by_pid.get(pid, {}) -%}
+                  {%- set conv = {} -%}
+                  {%- if mismatch and pid in _stock_by_pid and buy.get('factor', 0) > 0 and want_u.rstrip('s') == (buy.get('unit', '') | lower).rstrip('s') -%}
+                    {%- set conv = {'amount': _stock_by_pid[pid], 'unit': _unit_by_pid.get(pid)} -%}
+                    {%- set amt = (_stock_by_pid[pid] / buy.factor) | round(2) -%}
+                    {%- set mismatch = false -%}
+                  {%- endif -%}
                   {%- set status = 'maintenance' if maint else ('unknown' if amt is none else ('needs_reconcile' if mismatch else ('ok' if amt >= min_s else ('low' if amt > 0 else 'out')))) -%}
                   {%- set ns.parts = ns.parts + [{
                     'part':      pk,
@@ -4998,13 +5017,14 @@ script:
                     'category':  pv.get('category', 'part'),
                     'stock':     none if maint else amt,
                     'min_stock': none if maint else min_s,
-                    'unit':      none if maint else (_unit_by_pid.get(pid, '') or none),
+                    'unit':      none if maint else (buy.unit if conv else (_unit_by_pid.get(pid, '') or none)),
                     'status':    status,
                     'chore_id':  pv.get('chore_id', none)
                   } | combine({'min_stock_unit': def.get('unit')} if mismatch and not maint else {})
+                    | combine({'converted_from': conv} if conv and not maint else {})
                     | combine({'acts_on': def.get('acts_on')} if maint else {})] -%}
                   {%- if status in ['low', 'out'] -%}
-                    {%- set needed = [min_s - amt, 1] | max -%}
+                    {%- set needed = [(min_s - amt) | round(0, 'ceil') | int, 1] | max -%}
                     {%- set ns.shopping = ns.shopping + [{
                       'product_id': pv.product_id,
                       'product':    pv.get('name', pk),
@@ -5019,6 +5039,99 @@ script:
               {%- set st = _consumables_report.get('parts', []) | map(attribute='status') | list -%}
               {{ 'needs_reorder' if _consumables_report.get('shopping_actions', []) | length > 0
                  else ('needs_reconcile' if 'needs_reconcile' in st or 'unknown' in st else 'ok') }}
+
+        # Read only: what a person has to sort out before the numbers can be trusted (#101128).
+        - if: "{{ _cons_action == 'reconcile' }}"
+          then:
+          # A row that reads empty or low may only be pointed at the wrong copy: look for
+          # a look-alike outside the catalog that holds stock. Read only.
+          - variables:
+              _rc_short: >-
+                {{ _consumables_report.get('parts', []) | selectattr('status', 'in', ['out', 'low', 'unknown']) | list }}
+              _rc_products: []
+              _rc_stock: {}
+          - if: "{{ _rc_short | count > 0 and states('script.zen_dojotools_inventory') in ['on', 'off'] }}"
+            then:
+            - repeat:
+                for_each: ['spa_chem', 'spa_part']
+                sequence:
+                - variables:
+                    _rc_tag_raw: {}
+                - action: script.zen_dojotools_inventory
+                  continue_on_error: true
+                  data:
+                    mode: catalog_find_by_tag
+                    ha_labels: "{{ repeat.item }}"
+                    active_only: true
+                    per_page: 100
+                  response_variable: _rc_tag_raw
+                - variables:
+                    _rc_products: >-
+                      {%- set r = _rc_tag_raw if _rc_tag_raw is mapping else {} -%}
+                      {%- set r = r.get('result') if r.get('result') is mapping else r -%}
+                      {%- set mine = _cons_catalog.values() | selectattr('product_id', 'defined') | map(attribute='product_id') | select('ne', none) | map('int') | list -%}
+                      {%- set ns = namespace(l=_rc_products) -%}
+                      {%- for x in r.get('products', []) if x.id | int not in mine -%}
+                        {%- set ns.l = ns.l + [{'id': x.id | int, 'name': x.name}] -%}
+                      {%- endfor -%}
+                      {{ ns.l }}
+            - variables:
+                _rc_match: >-
+                  {%- import 'zenos_ai/zen_spa_chem.jinja' as CH -%}
+                  {%- set ns = namespace(d={}) -%}
+                  {%- for r in _rc_short -%}
+                    {%- set ns.d = dict(ns.d, **{r.part: CH.lookalikes(r.name, _rc_products | unique(attribute='id') | list) | from_json}) -%}
+                  {%- endfor -%}
+                  {{ ns.d }}
+            - repeat:
+                for_each: "{{ (_rc_match.values() | sum(start=[]) | map(attribute='id') | unique | list)[:12] }}"
+                sequence:
+                - variables:
+                    _rc_one: {}
+                - action: script.zen_dojotools_inventory
+                  continue_on_error: true
+                  data:
+                    mode: stock_get_product_details
+                    product_id: "{{ repeat.item }}"
+                  response_variable: _rc_one
+                - variables:
+                    _rc_stock: >-
+                      {%- set r = _rc_one.get('result', {}) if _rc_one is mapping else {} -%}
+                      {%- set amt = r.get('stock_amount') if r is mapping else none -%}
+                      {%- set u = r.get('quantity_unit_stock') if r is mapping else none -%}
+                      {{ dict(_rc_stock, **{(repeat.item | string): {'stock': amt, 'unit': (u.get('name', '') if u is mapping else '')}})
+                         if amt is number and amt > 0 else _rc_stock }}
+          - variables:
+              _result: >-
+                {%- set rows = _consumables_report.get('parts', []) | selectattr('status', 'ne', 'maintenance') | list -%}
+                {%- set ns = namespace(l=[]) -%}
+                {%- for r in rows -%}
+                  {%- set why = [] -%}
+                  {%- set me = _cons_catalog.get(r.part, {}) -%}
+                  {%- for o in rows if o.part != r.part -%}
+                    {%- if _cons_catalog.get(o.part, {}).get('product_id') == me.get('product_id') -%}
+                      {%- set why = why + ['same_product_as:' ~ o.part] -%}
+                    {%- elif r.sku and o.sku == r.sku -%}
+                      {%- set why = why + ['same_sku_as:' ~ o.part] -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                  {%- if r.status == 'needs_reconcile' -%}{%- set why = why + ['unit_mismatch'] -%}{%- endif -%}
+                  {%- if r.status == 'unknown' -%}{%- set why = why + ['stock_unreadable'] -%}{%- endif -%}
+                  {%- if r.status == 'out' -%}{%- set why = why + ['reads_empty_count_the_shelf'] -%}{%- endif -%}
+                  {%- set like = namespace(l=[]) -%}
+                  {%- for c in (_rc_match | default({})).get(r.part, []) if (c.id | string) in _rc_stock -%}
+                    {%- set like.l = like.l + [dict(_rc_stock[c.id | string], product_id=c.id, name=c.name)] -%}
+                  {%- endfor -%}
+                  {%- if like.l -%}{%- set why = why + ['stock_on_lookalike'] -%}{%- endif -%}
+                  {%- if why -%}
+                    {%- set row = dict(r, reasons=why) -%}
+                    {%- if like.l -%}{%- set row = dict(row, product_id=me.get('product_id'), lookalikes=like.l) -%}{%- endif -%}
+                    {%- set ns.l = ns.l + [row] -%}
+                  {%- endif -%}
+                {%- endfor -%}
+                {{ {'mode': 'consumables', 'action': 'reconcile', 'result': 'needs_reconcile' if ns.l else 'ok',
+                    'rows': ns.l, 'checked': rows | count, 'written': false,
+                    'note': 'Nothing was written and nothing was merged. Count the shelf, then correct stock or units in Inventory. stock_on_lookalike: if it is the same product, confirm with the user, then action=repoint config_json={"old_product_id": product_id, "new_product_id": the lookalike}.'} }}
 
         - if: "{{ _cons_action == 'add_to_shopping' }}"
           then:
@@ -5054,14 +5167,16 @@ script:
                     'shopping_list_id': (_shop_adds | map(attribute='list_id') | list | first | default(1)),
                     'consumables': _consumables_report.get('parts', [])} }}
 
-        - variables:
-            _result: >-
-              {{ {'mode': 'consumables', 'action': 'status',
-                  'result': _cons_status_result,
-                  'spa_entity': _e_climate,
-                  'consumables': _consumables_report.get('parts', []),
-                  'shopping_actions': _consumables_report.get('shopping_actions', []),
-                  'note': 'action=add_to_shopping queues all out/low items. A maintenance row is work on an installed part and is never reordered. unknown or needs_reconcile rows are never reordered: count the shelf and correct the stock in Inventory. action=provision to set up from scratch.'} }}
+        - if: "{{ _cons_action == 'status' }}"
+          then:
+          - variables:
+              _result: >-
+                {{ {'mode': 'consumables', 'action': 'status',
+                    'result': _cons_status_result,
+                    'spa_entity': _e_climate,
+                    'consumables': _consumables_report.get('parts', []),
+                    'shopping_actions': _consumables_report.get('shopping_actions', []),
+                    'note': 'action=add_to_shopping queues all out/low items. A maintenance row is work on an installed part and is never reordered. unknown or needs_reconcile rows are never reordered: count the shelf and correct the stock in Inventory. action=provision to set up from scratch.'} }}
 
       # ── action=log_replaced ─────────────────────────────────────────────────
       - if: "{{ _cons_action == 'log_replaced' }}"
@@ -5234,12 +5349,12 @@ script:
                     'old_product_id': _rp_old, 'new_product_id': _rp_new, 'moved': _rp_plan.moved} }}
 
       # ── unknown action fallback ─────────────────────────────────────────────
-      - if: "{{ _cons_action not in ['status', 'add_to_shopping', 'log_replaced', 'log_purchased', 'provision', 'repoint'] }}"
+      - if: "{{ _cons_action not in ['status', 'reconcile', 'add_to_shopping', 'log_replaced', 'log_purchased', 'provision', 'repoint'] }}"
         then:
         - variables:
             _result: >-
               {{ {'mode': 'consumables', 'result': 'error',
-                  'note': 'Unknown action: ' ~ _cons_action ~ '. Valid: status, add_to_shopping, log_replaced, log_purchased, provision, repoint.'} }}
+                  'note': 'Unknown action: ' ~ _cons_action ~ '. Valid: status, reconcile, add_to_shopping, log_replaced, log_purchased, provision, repoint.'} }}
 
     # ── DEFAULT ───────────────────────────────────────────────────────────────
     - if: "{{ _result is not defined }}"

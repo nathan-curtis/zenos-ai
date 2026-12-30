@@ -1,0 +1,318 @@
+{#- zen_meditate.jinja v1.3.0 (#10711)
+    v1.3.0: forecast and summary ids, per-claim confidence, Brier score, coverage
+      and abstention for measured claims. An unresolved claim is never a miss.
+    v1.2.0: the whole-home loop for SuperSummary (whole_state, turn).
+    v1.1.0: calibration() gives the next forecast its own recent track record.
+    Checkable forecast claims for meditate. A claim may carry a check
+    {entity_id, is, value}; code scores it from recorded History intervals, so
+    the model does not mark its own homework. Pure macros: every input is passed.
+
+    is: reaches_above, reaches_below, stays_above, stays_below (numbers)
+        becomes, stays (state text) -#}
+
+{%- macro _num_op(op) -%}
+{{- '1' if op in ['reaches_above', 'reaches_below', 'stays_above', 'stays_below'] else '' -}}
+{%- endmacro -%}
+
+{#- Does one state satisfy the comparison? 'y', 'n', or 'gap' when it cannot tell. -#}
+{%- macro _cmp(state, op, value) -%}
+  {%- set s = state | string | lower -%}
+  {%- if op in ['becomes', 'stays'] -%}
+    {%- set v = value | string | lower -%}
+    {{- 'y' if s == v else ('gap' if s in ['unavailable', 'unknown', ''] else 'n') -}}
+  {%- else -%}
+    {%- set x = state | float(none) -%}
+    {%- if x is none -%}gap
+    {%- elif op in ['reaches_above', 'stays_above'] -%}{{- 'y' if x > value | float else 'n' -}}
+    {%- else -%}{{- 'y' if x < value | float else 'n' -}}
+    {%- endif -%}
+  {%- endif -%}
+{%- endmacro -%}
+
+{#- parse(predictions, current): up to 3 claims as text, and the checks that are
+    usable. current = {entity_id: state} of what may be checked. A check already
+    true when made is marked carried: it says nothing about foresight. -#}
+{%- macro parse(predictions, current) -%}
+  {%- set ns = namespace(f=[], c=[]) -%}
+  {%- if predictions is sequence and predictions is not string and predictions is not mapping -%}
+    {%- for x in predictions[:3] if x is not none -%}
+      {%- if x is mapping and x.get('claim') is string -%}{%- set text = x.get('claim') -%}
+      {%- elif x is mapping -%}{%- set text = x.values() | select('string') | list | join(' ') -%}
+      {%- else -%}{%- set text = x | string -%}{%- endif -%}
+      {%- if text | trim != '' -%}
+        {%- set k = x.get('check') if x is mapping else none -%}
+        {%- if k is mapping -%}
+          {%- set e = k.get('entity_id', '') -%}
+          {%- set op = k.get('is', '') -%}
+          {%- set v = k.get('value') -%}
+          {#- Small models write {entity_id, stays_above: 5}: the operator as the key. -#}
+          {%- if not op -%}
+            {%- set f = namespace(op='', v=none) -%}
+            {%- for o in ['reaches_above', 'reaches_below', 'stays_above', 'stays_below', 'becomes', 'stays'] -%}
+              {%- if o in k and not f.op -%}{%- set f.op = o -%}{%- set f.v = k.get(o) -%}{%- endif -%}
+            {%- endfor -%}
+            {%- set op = f.op -%}{%- set v = f.v -%}
+          {%- endif -%}
+          {%- if e is string and e in current and op in ['reaches_above', 'reaches_below', 'stays_above', 'stays_below', 'becomes', 'stays']
+                and v is not none and v | string | length <= 40
+                and (_num_op(op) == '' or v | float(none) is not none) -%}
+            {%- set item = {'i': ns.f | count, 'e': e, 'is': op, 'v': v, 'c': _cmp(current[e], op, v) == 'y'} -%}
+            {%- set p = x.get('confidence') | float(none) -%}
+            {%- if p is not none and 0 <= p <= 1 -%}{%- set item = dict(item, p=p | round(2)) -%}{%- endif -%}
+            {%- set ns.c = ns.c + [item] -%}
+          {%- endif -%}
+        {%- endif -%}
+        {%- set ns.f = ns.f + [text[:160]] -%}
+      {%- endif -%}
+    {%- endfor -%}
+  {%- endif -%}
+  {{- {'forecast': ns.f, 'checks': ns.c} | tojson -}}
+{%- endmacro -%}
+
+{#- unchecked(forecast, checks): the claims only a model can judge. -#}
+{%- macro unchecked(forecast, checks) -%}
+  {%- set done = checks | map(attribute='i') | list if checks is sequence else [] -%}
+  {%- set ns = namespace(l=[]) -%}
+  {%- for t in forecast -%}{%- if loop.index0 not in done -%}{%- set ns.l = ns.l + [t] -%}{%- endif -%}{%- endfor -%}
+  {{- ns.l | tojson -}}
+{%- endmacro -%}
+
+{#- score(forecast, checks, history_response, since, until): each check judged
+    against the intervals that overlap the window. No rows, a truncated entity or
+    a gap that could change the answer is unknown, never a miss. -#}
+{%- macro score(forecast, checks, raw, since, until) -%}
+  {%- set r = namespace(d=raw if raw is mapping else {}) -%}
+  {%- for _ in range(3) -%}
+    {%- if 'history' not in r.d and r.d.get('result') is mapping -%}{%- set r.d = r.d.get('result') -%}{%- endif -%}
+  {%- endfor -%}
+  {%- set hist = r.d.get('history') if r.d.get('history') is mapping else {} -%}
+  {%- set cut = r.d.get('truncated') -%}
+  {%- set cut = cut if cut is sequence and cut is not string else [] -%}
+  {%- set a = as_datetime(since, none) -%}
+  {%- set b = as_datetime(until, none) -%}
+  {%- set ns = namespace(out=[], hit=0, miss=0, unknown=0, chit=0, ctotal=0, hits=[], misses=[], unknowns=[], res=[], bsum=0.0, bn=0) -%}
+  {%- for k in checks if checks is sequence -%}
+    {%- set q = namespace(y=0, n=0, gap=0) -%}
+    {%- if a is not none and b is not none and k.e not in cut -%}
+      {%- for row in hist.get(k.e, []) -%}
+        {%- set s = as_datetime(row.get('start', ''), none) -%}
+        {%- set e = as_datetime(row.get('end', ''), none) -%}
+        {%- if s is not none and e is not none and e > a and s < b -%}
+          {%- set c = _cmp(row.get('state'), k['is'], k.v) -%}
+          {%- if c == 'y' -%}{%- set q.y = q.y + 1 -%}{%- elif c == 'n' -%}{%- set q.n = q.n + 1 -%}{%- elif ([e, b] | min - [s, a] | max).total_seconds() > 120 -%}{%- set q.gap = q.gap + 1 -%}{%- endif -%}
+          {#- A dropout of two minutes or less is not missing evidence. -#}
+        {%- endif -%}
+      {%- endfor -%}
+    {%- endif -%}
+    {%- if k['is'] in ['reaches_above', 'reaches_below', 'becomes'] -%}
+      {%- set res = 'hit' if q.y else ('unknown' if q.gap or not q.n else 'miss') -%}
+    {%- else -%}
+      {%- set res = 'miss' if q.n else ('unknown' if q.gap or not q.y else 'hit') -%}
+    {%- endif -%}
+    {%- set claim = forecast[k.i] if k.i < forecast | count else k.e -%}
+    {%- set row_ = {'i': k.i, 'result': res} -%}
+    {%- if k.c -%}{%- set row_ = dict(row_, already_true=true) -%}{%- endif -%}
+    {%- if res == 'unknown' -%}
+      {%- set why = 'truncated' if k.e in cut else ('no_history' if not hist.get(k.e) else 'gap') -%}
+      {%- set row_ = dict(row_, reason=why) -%}
+    {%- elif k.get('p') is number and not k.c -%}
+      {%- set ns.bsum = ns.bsum + (k.p - (1 if res == 'hit' else 0)) ** 2 -%}
+      {%- set ns.bn = ns.bn + 1 -%}
+    {%- endif -%}
+    {%- set ns.res = ns.res + [row_] -%}
+    {%- if res == 'unknown' -%}
+      {%- set ns.unknown = ns.unknown + 1 -%}
+      {%- set ns.unknowns = ns.unknowns + [('measured: ' ~ claim)[:160]] -%}
+    {%- elif k.c -%}
+      {%- set ns.ctotal = ns.ctotal + 1 -%}
+      {%- set ns.chit = ns.chit + (1 if res == 'hit' else 0) -%}
+      {%- if res == 'miss' -%}{%- set ns.misses = ns.misses + [('measured: ' ~ claim)[:160]] -%}{%- endif -%}
+    {%- elif res == 'hit' -%}
+      {%- set ns.hit = ns.hit + 1 -%}
+      {%- set ns.hits = ns.hits + [('measured: ' ~ claim)[:160]] -%}
+    {%- else -%}
+      {%- set ns.miss = ns.miss + 1 -%}
+      {%- set ns.misses = ns.misses + [('measured: ' ~ claim)[:160]] -%}
+    {%- endif -%}
+  {%- endfor -%}
+  {{- {'hit': ns.hit, 'miss': ns.miss, 'unknown': ns.unknown, 'carried_hit': ns.chit, 'carried': ns.ctotal,
+       'hits': ns.hits, 'misses': ns.misses, 'unknowns': ns.unknowns,
+       'results': ns.res, 'brier_sum': ns.bsum, 'brier_n': ns.bn} | tojson -}}
+{%- endmacro -%}
+
+{#- merge(reflection, measured, model_claims): the measured result wins. score is
+    the hit rate of claims that were not already true; the model's score is used
+    only when nothing was measured and it had claims of its own to judge. -#}
+{%- macro merge(o, m, model_claims) -%}
+  {%- set n = m.hit + m.miss -%}
+  {%- set out = dict(o,
+        hits=(m.hits + (o.get('hits', []) if model_claims else []))[:3],
+        misses=(m.misses + (o.get('misses', []) if model_claims else []))[:3],
+        unknowns=(m.unknowns + (o.get('unknowns', []) if model_claims else []))[:3],
+        score=(m.hit / n) | round(2) if n else (o.get('score') if model_claims else none),
+        score_by='measured' if n else ('model' if model_claims else 'none'),
+        checked={'hit': m.hit, 'miss': m.miss, 'unknown': m.unknown, 'carried_hit': m.carried_hit, 'carried': m.carried},
+        status='judged' if (n or m.carried or m.unknown or model_claims) else 'not_judged') -%}
+  {{- out | tojson -}}
+{%- endmacro -%}
+
+{#- calibration(ledger, since): a compact track record of this component's judged
+    forecasts, from the history ledger already kept; nothing new is stored.
+    since = ISO time; older entries are ignored. Measured claims, the model's own
+    judgements and claims already true when made are counted apart. {} = no record. -#}
+{%- macro calibration(ledger, since) -%}
+  {%- set v = ledger.get('value', ledger) if ledger is mapping else {} -%}
+  {%- set v = (v | from_json({})) if v is string else v -%}
+  {%- set e = v.get('entries', []) if v is mapping else [] -%}
+  {%- set e = e if e is sequence and e is not string and e is not mapping else [] -%}
+  {%- set ns = namespace(n=0, hit=0, miss=0, chit=0, ctotal=0, shit=0, smiss=0, unresolved=0, expired=0, misses=[], bsum=0.0, bn=0, claims=0, checkable=0, resolved=0) -%}
+  {%- for x in (e | list)[-20:] | reverse if x is mapping and (x.get('judged_at', '') | string) > since -%}
+    {%- if x.get('status') == 'expired' -%}
+      {%- set ns.expired = ns.expired + 1 -%}
+    {%- else -%}
+      {%- set ns.n = ns.n + 1 -%}
+      {%- set k = x.get('checked') if x.get('checked') is mapping else {} -%}
+      {%- set ns.hit = ns.hit + k.get('hit', 0) | int(0) -%}
+      {%- set ns.miss = ns.miss + k.get('miss', 0) | int(0) -%}
+      {%- set ns.chit = ns.chit + k.get('carried_hit', 0) | int(0) -%}
+      {%- set ns.ctotal = ns.ctotal + k.get('carried', 0) | int(0) -%}
+      {%- set ns.unresolved = ns.unresolved + k.get('unknown', 0) | int(0) -%}
+      {%- if x.get('brier') is number -%}
+        {%- set ns.bsum = ns.bsum + x.get('brier') * x.get('brier_n', 1) -%}
+        {%- set ns.bn = ns.bn + x.get('brier_n', 1) -%}
+      {%- endif -%}
+      {%- set rs = x.get('results') -%}
+      {%- if rs is sequence and rs is not string and x.get('forecast') is sequence -%}
+        {%- set ns.claims = ns.claims + x.get('forecast') | count -%}
+        {%- set ns.checkable = ns.checkable + rs | count -%}
+        {%- set ns.resolved = ns.resolved + rs | rejectattr('result', 'eq', 'unknown') | list | count -%}
+      {%- endif -%}
+      {#- Lines the model wrote carry no "measured: " prefix. -#}
+      {%- for key in ['hits', 'misses', 'unknowns'] -%}
+        {%- set l = x.get(key) -%}
+        {%- for t in (l if l is sequence and l is not string and l is not mapping else []) if t is string -%}
+          {%- if key == 'misses' and ns.misses | count < 3 -%}
+            {%- set ns.misses = ns.misses + [(t if t.startswith('measured: ') else 'self: ' ~ t)[:120]] -%}
+          {%- endif -%}
+          {%- if not t.startswith('measured: ') -%}
+            {%- if key == 'hits' -%}{%- set ns.shit = ns.shit + 1 -%}
+            {%- elif key == 'misses' -%}{%- set ns.smiss = ns.smiss + 1 -%}
+            {%- else -%}{%- set ns.unresolved = ns.unresolved + 1 -%}{%- endif -%}
+          {%- endif -%}
+        {%- endfor -%}
+      {%- endfor -%}
+    {%- endif -%}
+  {%- endfor -%}
+  {%- set m = ns.hit + ns.miss -%}
+  {%- set s = ns.shit + ns.smiss -%}
+  {%- set out = {} -%}
+  {%- if m or s or ns.ctotal or ns.unresolved -%}
+    {%- set out = {'judged_forecasts': ns.n, 'unresolved_claims': ns.unresolved} -%}
+    {%- if m -%}{%- set out = dict(out, measured={'hit': ns.hit, 'of': m, 'hit_rate': (ns.hit / m) | round(2)}) -%}{%- endif -%}
+    {%- if s -%}{%- set out = dict(out, self_scored={'hit': ns.shit, 'of': s}) -%}{%- endif -%}
+    {%- if ns.ctotal -%}{%- set out = dict(out, already_true_when_made={'held': ns.chit, 'of': ns.ctotal}) -%}{%- endif -%}
+    {%- if ns.expired -%}{%- set out = dict(out, expired_unjudged_forecasts=ns.expired) -%}{%- endif -%}
+    {%- if ns.bn -%}{%- set out = dict(out, brier={'mean': (ns.bsum / ns.bn) | round(3), 'of': ns.bn, 'note': '0 is perfect, 0.25 is a coin flip'}) -%}{%- endif -%}
+    {%- if ns.claims -%}{%- set out = dict(out, coverage={'claims': ns.claims, 'no_check': ns.claims - ns.checkable, 'resolved': ns.resolved}) -%}{%- endif -%}
+    {%- if ns.misses -%}{%- set out = dict(out, recent_misses=ns.misses) -%}{%- endif -%}
+    {%- if m < 10 -%}{%- set out = dict(out, caution='Small sample: ' ~ m ~ ' measured claims. Too few to call a tendency.') -%}{%- endif -%}
+  {%- endif -%}
+  {{- out | tojson -}}
+{%- endmacro -%}
+
+{#- status(switch_on, config, ledgers): what help says about meditate.
+    config = the zen_ninja_config value, ledgers = the history cabinet's variables. -#}
+{%- macro status(switch_on, config, ledgers) -%}
+  {%- set c = config.get('value', config) if config is mapping else config -%}
+  {%- set c = (c | from_json({})) if c is string else c -%}
+  {%- set l = c.get('meditate_components', []) if c is mapping else [] -%}
+  {%- set l = l if l is sequence and l is not string else [] -%}
+  {%- set ns = namespace(r={}) -%}
+  {%- for name in (l | list)[:20] -%}
+    {%- set d = (ledgers if ledgers is mapping else {}).get('meditation_' ~ name, {}) -%}
+    {%- set v = d.get('value', d) if d is mapping else {} -%}
+    {%- set e = v.get('entries', []) if v is mapping else [] -%}
+    {%- set t = namespace(m=[], s=[]) -%}
+    {%- for x in e if x is mapping and x.get('score') is number -%}
+      {%- if x.get('score_by') == 'measured' -%}{%- set t.m = t.m + [x.get('score')] -%}{%- else -%}{%- set t.s = t.s + [x.get('score')] -%}{%- endif -%}
+    {%- endfor -%}
+    {%- set ns.r = dict(ns.r, **{name: {'forecasts': e | count,
+        'measured_score': (t.m | sum / t.m | count) | round(2) if t.m else none, 'measured': t.m | count,
+        'self_scored': (t.s | sum / t.s | count) | round(2) if t.s else none, 'self': t.s | count}}) -%}
+  {%- endfor -%}
+  {{- {'switch': 'input_boolean.zen_meditate is ' ~ ('on' if switch_on else 'off'),
+       'what': 'A meditating component forecasts up to 3 claims on each run and judges the last ones. Claims that name an entity and a value are scored from recorded History.',
+       'enable': 'Turn the switch on and list the component in meditate_components in zen_ninja_config (household cabinet). super_summary there adds a whole-home forecast to SuperSummary, at most once per meditate_super_hours (default and most 23). Optional: meditation_history {component: {entity_id: [up to 5]}} there picks what may be checked.',
+       'records': 'sensor.zenos_default_household_history_cabinet, path meditation_<component>',
+       'components': ns.r} | tojson -}}
+{%- endmacro -%}
+
+{#- whole_state(open, now): where the whole-home forecast stands. none = no record,
+    pending = its window is still open (add nothing to the run), open = judge it now,
+    expired = older than 48 hours, recorded and never scored. -#}
+{%- macro whole_state(o, now_iso) -%}
+  {%- set made = as_datetime(o.get('made_at', ''), none) if o is mapping else none -%}
+  {%- set until = as_datetime(o.get('horizon_until', ''), none) if o is mapping else none -%}
+  {%- set n = as_datetime(now_iso) -%}
+  {%- if made is none -%}none
+  {%- elif until is not none and n < until -%}pending
+  {%- elif not o.get('forecast') -%}none
+  {%- elif (n - made).total_seconds() > 172800 -%}expired
+  {%- else -%}open{%- endif -%}
+{%- endmacro -%}
+
+{#- turn(open, state, reply, current, history, now, horizon, ids): one forecasting run.
+    ids = {forecast_id, summary_id} of the record being opened.
+    reply = the model's parsed answer. Returns the next open record and, when the
+    last one was closed, its judged entry. A run with no usable claim still opens a
+    record, so the next try waits for the window like any other. -#}
+{%- macro turn(o, state, reply, current, raw, now_iso, until_iso, ids={}) -%}
+  {%- set r = reply if reply is mapping else {} -%}
+  {%- set parsed = parse(r.get('meditate_predict'), current) | from_json -%}
+  {%- set rec = dict({'made_at': now_iso, 'horizon_until': until_iso, 'scope': 'home', 'forecast': parsed.forecast, 'checks': parsed.checks}, **ids) -%}
+  {%- set out = namespace(judged={}, ids={}) -%}
+  {%- if state == 'open' -%}
+    {%- set m = r.get('meditate_reflect') if r.get('meditate_reflect') is mapping else {} -%}
+    {%- set claims = unchecked(o.get('forecast', []), o.get('checks', [])) | from_json -%}
+    {%- set sc = m.get('score') -%}
+    {#- A namespace: a plain set inside the loop would not survive it. -#}
+    {%- set x_ = namespace(e={'score': ([[sc | float, 0.0] | max, 1.0] | min) if sc is number else none, 'of_made_at': o.get('made_at'), 'horizon_until': o.get('horizon_until')}) -%}
+    {%- for k in ['hits', 'misses', 'unknowns'] -%}
+      {%- set l = m.get(k) -%}
+      {%- set t = namespace(l=[]) -%}
+      {%- if l is sequence and l is not string and l is not mapping -%}
+        {%- for x in (l | list)[:3] if x is not none -%}{%- set t.l = t.l + [(x | string)[:160]] -%}{%- endfor -%}
+      {%- endif -%}
+      {%- set x_.e = dict(x_.e, **{k: t.l}) -%}
+    {%- endfor -%}
+    {%- set e = x_.e -%}
+    {%- set e = dict(e, status='judged' if (sc is number or e.hits or e.misses or e.unknowns) else 'not_judged') -%}
+    {%- if o.get('checks') -%}
+      {#- raw is read over the forecast's own window, so a late run still measures it. -#}
+      {%- set measured = score(o.get('forecast', []), o.get('checks', []), raw, o.get('made_at'), o.get('horizon_until')) | from_json -%}
+      {%- set e = merge(e, measured, claims) | from_json -%}
+      {%- set e = dict(e, results=measured.results) -%}
+      {%- if measured.brier_n -%}{%- set e = dict(e, brier=(measured.brier_sum / measured.brier_n) | round(3), brier_n=measured.brier_n) -%}{%- endif -%}
+    {%- endif -%}
+    {%- for k in ['forecast_id', 'summary_id'] if o.get(k) -%}{%- set out.ids = dict(out.ids, **{k: o.get(k)}) -%}{%- endfor -%}
+    {%- if e.status == 'judged' -%}{%- set out.judged = dict(e, forecast=o.get('forecast', []), judged_at=now_iso, **out.ids) -%}{%- endif -%}
+  {%- elif state == 'expired' -%}
+    {%- for k in ['forecast_id', 'summary_id'] if o.get(k) -%}{%- set out.ids = dict(out.ids, **{k: o.get(k)}) -%}{%- endfor -%}
+    {%- set out.judged = dict({'status': 'expired', 'of_made_at': o.get('made_at'), 'score': none, 'forecast': o.get('forecast', []), 'judged_at': now_iso}, **out.ids) -%}
+  {%- endif -%}
+  {{- {'open': rec, 'judged': out.judged} | tojson -}}
+{%- endmacro -%}
+
+{#- ledger(old, turn): the history drawer after a run: the open record and the last
+    20 judged entries of 30 days, 12000 characters at most. -#}
+{%- macro ledger(old, t, since) -%}
+  {%- set v = old.get('value', old) if old is mapping else {} -%}
+  {%- set v = (v | from_json({})) if v is string else v -%}
+  {%- set e = v.get('entries', []) if v is mapping else [] -%}
+  {%- set e = e if e is sequence and e is not string and e is not mapping else [] -%}
+  {%- set ns = namespace(l=[]) -%}
+  {%- for x in e if x is mapping and (x.get('judged_at', '') | string) > since -%}{%- set ns.l = ns.l + [x] -%}{%- endfor -%}
+  {%- if t.get('judged') -%}{%- set ns.l = ns.l[-19:] + [t.judged] -%}{%- endif -%}
+  {%- for _ in range(19) if ns.l | count > 1 and ns.l | to_json(ensure_ascii=true) | length > 12000 -%}{%- set ns.l = ns.l[1:] -%}{%- endfor -%}
+  {{- {'open': t.open, 'entries': ns.l} | tojson -}}
+{%- endmacro -%}

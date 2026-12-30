@@ -1,6 +1,13 @@
 ###############################################################################
 # ZenOS-AI Plugin: Grocy ERP Integration
-# Version: 5.30.2
+# Version: 5.33.0
+# v5.33.0 (#10710): per-run consumption. supply_per_run records on a product how much one machine cycle
+#   uses; machine_run takes that from stock. Schema 1.11.0 adds zen_per_run.
+# v5.32.0 (#10710): a 'no' to a machine_checkup question is remembered on the product (checkup_dismiss,
+#   checkup_restore). Schema 1.10.0 adds zen_not_for.
+# v5.31.0 (#10710): machine_checkup, retire_product and swap_supply. (#101271): chores_find takes chore_id and
+#   refuses without chore_id or item; chores_list returns lean rows, a page at a time. mode=help is one line
+#   per operation; item=<operation or section> gives that entry in full.
 # v5.30.2 (#101254): the seed reads answer not_configured with no Grocy address (battery status: no Battery Notes sensors).
 # v5.30.1 (#101232): stock_audit_perishable leaves never-expires (non-perishable) products out. It lists
 #   perishable stock in perishable locations that has no date.
@@ -1001,6 +1008,13 @@ script:
             - recipes_copy
             - chores_list
             - chores_find
+            - machine_checkup
+            - checkup_dismiss
+            - checkup_restore
+            - supply_per_run
+            - machine_run
+            - retire_product
+            - swap_supply
             - chores_execute
             - chores_undo
             - tasks_list
@@ -1477,6 +1491,15 @@ script:
         selector:
           boolean:
         default: true
+      new_product_id:
+        name: New Product ID
+        description: For swap_supply only. The product now in use, replacing product_id.
+        required: false
+        selector:
+          number:
+            min: 1
+            max: 1000000
+            mode: box
       confirm_action:
         name: Confirm Action
         description: Bypass dupe guard on locations_add; confirm protected ops.
@@ -1684,7 +1707,7 @@ script:
     # early on every path, so the gate is the first step and stops here.
     # Automations, the scheduler and Flynn's lens registration (no user) pass.
     - variables:
-        tool_version: '5.30.2'
+        tool_version: '5.33.0'
         _inv_gate: >-
           {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
           {{ OS.entry_gate((context.user_id if context is defined else '') or '', 'zen_dojotools_inventory', (mode | default('', true) | string | trim | lower) or 'help') | from_json({'pass': false, 'reason': 'guarded: the onboarding gate could not be read'}) }}
@@ -1870,7 +1893,7 @@ script:
     - variables:
         show_trace: '{{ show_trace | default(false) }}'
         tool_name: Zen DojoTools Inventory
-        schema_version: "1.9.0"
+        schema_version: "1.11.0"
     # ─── CASE AUTHORING CHECKLIST ────────────────────────────────────────────────
     # When adding a new mode/case to this script, update ALL of the following:
     #  1. fields: mode: enum        — add the mode name to the selector options list
@@ -2278,11 +2301,54 @@ script:
             does: GET /objects/chores
             example: "{'mode':'chores_list'}"
           chores_find:
-            intent: Find chores by name.
+            intent: Find one chore by id, or chores by name. Full rows, 10 a page (at most 25).
             needs:
-            - item
-            does: GET /objects/chores + local name match
-            example: "{'mode':'chores_find','item':'kitchen'}"
+            - chore_id OR item
+            does: GET /objects/chores + local match
+            example: "{'mode':'chores_find','chore_id':126}"
+          machine_checkup:
+            intent: Read only. What is wrong in each managed machine's supplies and chores, each with a plain sentence and the call that fixes it.
+            needs: []
+            optional: [ha_labels, page, per_page]
+            does: reads products, chores and stock
+            notes:
+            - Read the findings to the person, take one approval for the set, run the fixes, then run it again.
+            - needs_answer findings are questions only the person can settle.
+            example: "{'mode':'machine_checkup','ha_labels':'dishwasher'}"
+          checkup_dismiss:
+            intent: A person said no to a checkup question. Remembered on the product, so it is not asked again for that machine.
+            needs: [product_id OR item, ha_labels]
+            does: PUT the zen_not_for userfield
+            example: "{'mode':'checkup_dismiss','product_id':575,'ha_labels':'dishwasher'}"
+          checkup_restore:
+            intent: Take back a checkup no, so the question is asked again.
+            needs: [product_id OR item, ha_labels]
+            does: PUT the zen_not_for userfield
+            example: "{'mode':'checkup_restore','product_id':575,'ha_labels':'dishwasher'}"
+          supply_per_run:
+            intent: Record how much of a supply one cycle of its machine uses.
+            needs: [product_id OR item, amount]
+            does: PUT the zen_per_run userfield (amount 0 clears it)
+            example: "{'mode':'supply_per_run','product_id':275,'amount':1}"
+          machine_run:
+            intent: A machine finished one cycle. Takes each per-run supply from stock.
+            needs: [ha_labels, confirm_action]
+            does: POST /stock/products/{productId}/consume for each product of that machine with a per-run amount. Preview without confirm_action.
+            example: "{'mode':'machine_run','ha_labels':'washing_machine','confirm_action':true}"
+          retire_product:
+            intent: Stop using a product. Makes it inactive, marks the name and clears its machine label.
+            needs: [product_id OR item]
+            optional: [confirm_action]
+            does: preview, then PUT product and userfields
+            notes:
+            - Refused while it holds stock, or a chore, recipe or sub-product uses it.
+            example: "{'mode':'retire_product','product_id':1168,'confirm_action':true}"
+          swap_supply:
+            intent: A machine now uses a different product. Moves its label and chores to the new one.
+            needs: [product_id OR item, new_product_id]
+            optional: [confirm_action]
+            does: preview, then label the new product, repoint chores, unlabel the old one
+            example: "{'mode':'swap_supply','product_id':575,'new_product_id':1425,'confirm_action':true}"
           chores_execute:
             intent: Execute a chore.
             needs:
@@ -3513,9 +3579,9 @@ script:
                 'peers': {'finance': 'zen_dojotools_finance'},
                 'see_also': 'zen_dojotools_manifest mode=domains name=inventory'
               }) }}
-        # A bare call (no mode passed) gets the compact list: operation names
-        # only, from the same cases dict. The full catalogue (~100k chars) is
-        # for an explicit mode=help.
+        # The whole catalogue is ~150k chars, more than a caller can read. A bare
+        # call gets operation names; mode=help gets one line per operation;
+        # item=<operation or section> gets that entry in full.
         - variables:
             final_response: >-
               {%- if mode is not defined -%}
@@ -3524,8 +3590,22 @@ script:
                     'modes': _inv_ops.public if cases is mapping else [],
                     'operation_count': (_inv_ops.public | count) if cases is mapping else 0,
                     'more': 'mode=help for every mode with needs/optional/example'} }}
+              {%- elif item_norm != '' and item_norm in cases -%}
+                {{ {'status': 'help', 'mode': 'help', 'operation': item_norm, 'help': cases[item_norm]} }}
+              {%- elif item_norm != '' and item_norm in help_json and item_norm not in ['cases', 'message'] -%}
+                {{ {'status': 'help', 'mode': 'help', 'section': item_norm, 'help': help_json[item_norm]} }}
               {%- else -%}
-                {{ {'status': 'help', 'message': help_json.get('message', ''), 'help': help_json} }}
+                {%- set ns = namespace(o={}) -%}
+                {%- for k in _inv_ops.public -%}
+                  {%- set line = (cases[k].get('intent', '') if cases[k] is mapping else '') | string -%}
+                  {%- set ns.o = ns.o | combine({k: (line.split('. ') | first)[:90]}) -%}
+                {%- endfor -%}
+                {{ {'status': 'help', 'mode': 'help', 'tool': 'zen_dojotools_inventory', 'version': tool_version,
+                    'overview': help_json.get('overview', ''), 'read_this_first': help_json.get('read_this_first', ''),
+                    'operations': ns.o,
+                    'sections': help_json.keys() | reject('in', ['cases', 'message', 'status', 'tool', 'version', 'overview', 'read_this_first', 'operations', 'domain', 'peers', 'see_also']) | list,
+                    'unknown_item': item_norm if item_norm != '' else none,
+                    'more': 'mode=help item=<operation> for needs, optional and example; item=<section> for a section.'} }}
               {%- endif -%}
         - stop: Help Mode
           response_variable: final_response
@@ -3972,7 +4052,7 @@ script:
           value_template: "{{\n  mode_norm in [\n                 'catalog_find_product','stock_check_item','stock_where_is_item',\n
             \                'stock_entries_for_item','stock_add_purchase','stock_buy_product',\n
             \                'stock_consume','stock_inventory_adjust','stock_transfer_location',\n
-            \                'get_product_meta','rename_product',\n                 'update_product_meta','set_default_location_for_product',\n                 'stock_get_product_details','stock_open_item',\n                 'shopping_add_product','shopping_remove_product',\n                 'stock_entry_update','catalog_delete_product','product_refs_get','product_ref_add','product_ref_remove',\n                 'products_tag'\n
+            \                'get_product_meta','rename_product',\n                 'update_product_meta','set_default_location_for_product',\n                 'stock_get_product_details','stock_open_item',\n                 'shopping_add_product','shopping_remove_product',\n                 'stock_entry_update','catalog_delete_product','product_refs_get','product_ref_add','product_ref_remove',\n                 'products_tag','retire_product','swap_supply','checkup_dismiss','checkup_restore','supply_per_run'\n
             \               ]\n            and (product_id_resolved is none)\n            and
             (has_item_name)\n}}"
         sequence:
@@ -4749,6 +4829,8 @@ script:
                 {'entity':'products','name':'ha_labels','caption':'HA label slugs (CSV) — HA is owner, Grocy is reference','type':'text-single-line','show_as_column_in_tables':0},
                 {'entity':'products','name':'zen_service_status','caption':'in_service|out_of_service (empty = unknown)','type':'text-single-line','show_as_column_in_tables':0},
                 {'entity':'products','name':'zen_service_reason','caption':'Why it is out of service and what has to happen','type':'text-single-line','show_as_column_in_tables':0},
+                {'entity':'products','name':'zen_not_for','caption':'Machine labels a person said do not use this product (CSV)','type':'text-single-line','show_as_column_in_tables':0},
+                {'entity':'products','name':'zen_per_run','caption':'Amount one machine cycle uses, in stock units (empty = not used up per cycle)','type':'text-single-line','show_as_column_in_tables':0},
                 {'entity':'products','name':'zen_service_log','caption':'Last 10 service status changes (JSON)','type':'text-single-line','show_as_column_in_tables':0},
                 {'entity':'products','name':'zen_vendor_refs','caption':'CRM vendor links (JSON: company_id, role, preferred)','type':'text-single-line','show_as_column_in_tables':0},
                 {'entity':'products','name':'zen_ticket_refs','caption':'Zammad ticket IDs (JSON array)','type':'text-single-line','show_as_column_in_tables':0},
@@ -6960,7 +7042,7 @@ script:
       - conditions:
         - alias: 'Error: Endpoint not Resolved'
           condition: template
-          value_template: "{{\n  (final_endpoint is none)\n  and mode_norm not in ['catalog_find_product', 'catalog_search', 'catalog_add_product', 'catalog_delete_product', 'catalog_audit', 'locations_reparent_bulk', 'locations_delete_safe', 'stock_list_by_location', 'locations_hierarchy_rebuild', 'stock_register_asset', 'stock_area_summary', 'stock_area_volatile', 'stock_area_inventory', 'chores_by_area', 'chores_due', 'room_brief', 'managed_snapshot', 'chores_add', 'chores_tag', 'products_tag', 'catalog_find_by_tag', 'object_lens', 'chores_delete', 'chores_edit', 'tasks_add', 'tasks_tag', 'update_product_meta', 'provision_bom', 'catalog_import_bom', 'product_refs_get', 'product_ref_add', 'product_ref_remove', 'bulk_tag', 'bulk_location_move', 'bulk_label_add', 'bulk_label_remove', 'bulk_stock_add', 'bulk_stock_reconcile_recent', 'bulk_product_ref_add', 'catalog_find_by_barcode', 'by_anchor', 'batteries_due', 'battery_status', 'battery_overdue', 'battery_replace', 'stock_audit_perishable', 'stock_bbd_audit', 'shelf_profile_list', 'shelf_profile_get', 'shelf_profile_set', 'shelf_audit', 'shelf_classify', 'shelf_apply', 'bulk_product_meta_update', 'shelf_profile_seed', 'bulk_stock_entry_update', 'product_unit_repair', 'product_unit_audit', 'stock_waste_expired', 'receipt_intake']\n}}\n"
+          value_template: "{{\n  (final_endpoint is none)\n  and mode_norm not in ['catalog_find_product', 'catalog_search', 'catalog_add_product', 'catalog_delete_product', 'catalog_audit', 'locations_reparent_bulk', 'locations_delete_safe', 'stock_list_by_location', 'locations_hierarchy_rebuild', 'stock_register_asset', 'stock_area_summary', 'stock_area_volatile', 'stock_area_inventory', 'chores_by_area', 'chores_due', 'room_brief', 'managed_snapshot', 'chores_list', 'chores_find', 'machine_checkup', 'checkup_dismiss', 'checkup_restore', 'supply_per_run', 'machine_run', 'retire_product', 'swap_supply', 'chores_add', 'chores_tag', 'products_tag', 'catalog_find_by_tag', 'object_lens', 'chores_delete', 'chores_edit', 'tasks_add', 'tasks_tag', 'update_product_meta', 'provision_bom', 'catalog_import_bom', 'product_refs_get', 'product_ref_add', 'product_ref_remove', 'bulk_tag', 'bulk_location_move', 'bulk_label_add', 'bulk_label_remove', 'bulk_stock_add', 'bulk_stock_reconcile_recent', 'bulk_product_ref_add', 'catalog_find_by_barcode', 'by_anchor', 'batteries_due', 'battery_status', 'battery_overdue', 'battery_replace', 'stock_audit_perishable', 'stock_bbd_audit', 'shelf_profile_list', 'shelf_profile_get', 'shelf_profile_set', 'shelf_audit', 'shelf_classify', 'shelf_apply', 'bulk_product_meta_update', 'shelf_profile_seed', 'bulk_stock_entry_update', 'product_unit_repair', 'product_unit_audit', 'stock_waste_expired', 'receipt_intake']\n}}\n"
         sequence:
         - variables:
             final_response:
@@ -9082,7 +9164,8 @@ script:
               continue_on_error: true
               data:
                 action_type: read
-                endpoint: "objects/locations"
+                endpoint: /objects/locations
+                read_all: true
             - variables:
                 _se_locs: >-
                   {%- set c = _se_lraw['result']['content'] if _se_lraw is mapping and _se_lraw['result'] is mapping else none -%}
@@ -11796,6 +11879,753 @@ script:
               tool: "{{ tool_name }}"
               version: "{{ tool_version }}"
         - stop: Chores Due
+          response_variable: final_response
+    - alias: 'chores_list / chores_find — bounded rows'
+      choose:
+      - conditions:
+        - condition: template
+          value_template: "{{ mode_norm in ['chores_list', 'chores_find'] }}"
+        sequence:
+        - if: "{{ mode_norm == 'chores_find' and cid_in in [none, ''] and not has_item_name }}"
+          then:
+          - variables:
+              final_response:
+                status: error
+                mode: chores_find
+                message: "chores_find needs chore_id or item. Use chores_list to browse."
+          - stop: chores_find refused
+            response_variable: final_response
+        - action: script.zen_sutra_grocy
+          response_variable: _cl_raw
+          continue_on_error: true
+          data:
+            action_type: read
+            endpoint: /objects/chores
+            read_all: true
+            keep: ['id', 'name', 'description', 'product_id', 'product_amount', 'consume_product_on_execution', 'active', 'period_type', 'period_days', 'userfields']
+        - if: "{{ _cl_raw is not defined or _cl_raw.get('status') != 'success' }}"
+          then:
+          - variables:
+              final_response:
+                status: error
+                mode: chores_list
+                message: "A Grocy read failed. Nothing was written."
+          - stop: chores_list read failed
+            response_variable: final_response
+        - variables:
+            _cl_size: "{{ [[per_page | default(50 if mode_norm == 'chores_list' else 10, true) | int(50), 1] | max, 100 if mode_norm == 'chores_list' else 25] | min }}"
+            _cl_page: "{{ [page | default(1, true) | int(1), 1] | max }}"
+            _cl_rows: >-
+              {%- set rows = _cl_raw['result']['content'] or [] -%}
+              {%- if mode_norm == 'chores_list' -%}
+                {%- set ns = namespace(r=[]) -%}
+                {%- for c in rows -%}
+                  {%- set uf = c.get('userfields') if c.get('userfields') is mapping else {} -%}
+                  {%- set ns.r = ns.r + [{'id': c.id | int, 'name': c.name, 'product_id': c.get('product_id'), 'product_amount': c.get('product_amount'),
+                        'period_type': c.get('period_type'), 'period_days': c.get('period_days'), 'active': c.get('active', 1),
+                        'area': uf.get('homeassistant_area'), 'ha_labels': uf.get('ha_labels')}] -%}
+                {%- endfor -%}
+                {{ ns.r }}
+              {%- elif cid_in not in [none, ''] -%}
+                {{ rows | selectattr('id', 'in', [cid_in | int(-1), cid_in | string]) | list }}
+              {%- else -%}
+                {%- set exact = rows | selectattr('name', 'search', '(?i)^' ~ (item_norm | regex_replace('([^A-Za-z0-9 ])', '\\\\\\1')) ~ '$') | list -%}
+                {%- set part = rows | selectattr('name', 'search', '(?i)' ~ (item_norm | regex_replace('([^A-Za-z0-9 ])', '\\\\\\1'))) | rejectattr('id', 'in', exact | map(attribute='id') | list) | list -%}
+                {{ exact + part }}
+              {%- endif -%}
+        - variables:
+            final_response:
+              status: success
+              mode: "{{ mode_norm }}"
+              case: "{{ mode_norm }}"
+              result: "{{ _cl_rows[(_cl_page | int - 1) * _cl_size | int : _cl_page | int * _cl_size | int] }}"
+              total: "{{ _cl_rows | count }}"
+              page: "{{ _cl_page }}"
+              per_page: "{{ _cl_size }}"
+              has_more: "{{ _cl_page | int * _cl_size | int < _cl_rows | count }}"
+              hint: "{{ 'Lean rows. chores_find chore_id=<id> returns one chore in full.' if mode_norm == 'chores_list' else none }}"
+              tool: "{{ tool_name }}"
+              version: "{{ tool_version }}"
+        - stop: chores rows
+          response_variable: final_response
+    - alias: 'machine_checkup — read only findings per machine'
+      choose:
+      - conditions:
+        - condition: template
+          value_template: "{{ mode_norm == 'machine_checkup' }}"
+        sequence:
+        - action: script.zen_sutra_grocy
+          response_variable: _mc_c
+          continue_on_error: true
+          data:
+            action_type: read
+            endpoint: /objects/chores
+            read_all: true
+            keep: ['id', 'name', 'product_id', 'product_amount', 'consume_product_on_execution', 'active', 'period_type', 'period_days', 'userfields.homeassistant_area', 'userfields.ha_labels']
+        - action: script.zen_sutra_grocy
+          response_variable: _mc_s
+          continue_on_error: true
+          data:
+            action_type: read
+            endpoint: /objects/stock
+            read_all: true
+            keep: ['product_id', 'amount']
+        - variables:
+            _mc_p_rows: []
+            _mc_p_ok: true
+            _mc_p_more: true
+            _mc_p_want: >-
+              {%- set ns = namespace(l=[]) -%}
+              {%- for r in (_mc_s['result']['content'] if _mc_s is defined and _mc_s.get('status') == 'success' else []) -%}{%- set ns.l = ns.l + [r.get('product_id') | string] -%}{%- endfor -%}
+              {%- for c in (_mc_c['result']['content'] if _mc_c is defined and _mc_c.get('status') == 'success' else []) -%}{%- set ns.l = ns.l + [c.get('product_id') | string] -%}{%- endfor -%}
+              {{ ns.l | unique | list }}
+        - repeat:
+            while:
+            - condition: template
+              value_template: "{{ _mc_p_more and _mc_p_ok and repeat.index <= 40 }}"
+            sequence:
+            - action: script.zen_sutra_grocy
+              response_variable: _mc_p_page
+              continue_on_error: true
+              data:
+                action_type: read
+                endpoint: /objects/products
+                read_page: "{{ repeat.index }}"
+                read_per_page: 500
+                keep: ['id', 'name', 'active', 'qu_id_stock', 'parent_product_id', 'userfields.ha_labels', 'userfields.zen_not_for']
+            - variables:
+                _mc_p_ok: "{{ _mc_p_page is defined and _mc_p_page.get('status') == 'success' }}"
+                _mc_p_more: "{{ _mc_p_page is defined and _mc_p_page.get('status') == 'success' and _mc_p_page['result'].get('has_more', false) }}"
+                _mc_p_rows: >-
+                  {%- set ns = namespace(r=_mc_p_rows) -%}
+                  {%- for p in (_mc_p_page['result']['content'] if _mc_p_page is defined and _mc_p_page.get('status') == 'success' else []) -%}
+                    {%- set hl = ((p.get('userfields') or {}).get('ha_labels') or '') | string | trim -%}
+                    {%- if hl != '' or p.id | string in _mc_p_want or p.get('parent_product_id') not in [none, ''] -%}
+                      {%- set ns.r = ns.r + [{'id': p.id, 'name': p.name, 'active': p.get('active', 1), 'qu_id_stock': p.get('qu_id_stock'),
+                            'parent_product_id': p.get('parent_product_id'), 'userfields': {'ha_labels': hl, 'zen_not_for': (p.get('userfields') or {}).get('zen_not_for') or ''}}] -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                  {{ ns.r }}
+        - variables:
+            _mc_p: "{{ {'status': 'success' if _mc_p_ok else 'error', 'result': {'content': _mc_p_rows}} }}"
+        - if: "{{ _mc_p is not defined or _mc_p.get('status') != 'success' or _mc_c is not defined or _mc_c.get('status') != 'success' or _mc_s is not defined or _mc_s.get('status') != 'success' }}"
+          then:
+          - variables:
+              final_response:
+                status: error
+                mode: machine_checkup
+                message: "A Grocy read failed. Nothing was written."
+          - stop: machine_checkup read failed
+            response_variable: final_response
+        - variables:
+            _mc_findings: >-
+              {%- import 'zenos_ai/zen_spa_chem.jinja' as SC -%}
+              {%- set want = (ha_labels | default('', true)) | string | regex_findall('[^,\\s]+') -%}
+              {%- set st = namespace(m={}) -%}
+              {%- for r in _mc_s['result']['content'] or [] -%}
+                {%- set k = r.get('product_id') | string -%}
+                {%- set st.m = st.m | combine({k: (st.m.get(k, 0) | float(0)) + (r.get('amount') | float(0))}) -%}
+              {%- endfor -%}
+              {%- set pr = namespace(m={}, kids={}, loose=[], mach={}) -%}
+              {%- for p in _mc_p['result']['content'] or [] -%}
+                {%- set uf = p.get('userfields') if p.get('userfields') is mapping else {} -%}
+                {%- set hl = (uf.get('ha_labels') or '') | string | trim -%}
+                {%- set live = (p.get('active', 1) | string | lower) not in ['0', 'false'] and 'retired' not in (p.name | lower) -%}
+                {%- set pr.m = pr.m | combine({p.id | string: {'name': p.name, 'live': live, 'root': hl.split(',') | first | trim}}) -%}
+                {%- if p.get('parent_product_id') not in [none, ''] -%}
+                  {%- set k = p.get('parent_product_id') | string -%}
+                  {%- set pr.kids = pr.kids | combine({k: (pr.kids.get(k, 0) | float(0)) + (st.m.get(p.id | string, 0) | float(0))}) -%}
+                {%- endif -%}
+                {%- if live and hl == '' and (st.m.get(p.id | string, 0) | float(0)) > 0 -%}
+                  {%- set pr.loose = pr.loose + [{'id': p.id | int, 'name': p.name, 'not_for': ((uf.get('zen_not_for') or '') | string) | regex_findall('[^,\\s]+')}] -%}
+                {%- elif live and hl != '' -%}
+                  {%- set root = hl.split(',') | first | trim -%}
+                  {%- set pr.mach = pr.mach | combine({root: pr.mach.get(root, []) + [p.id | string]}) -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {%- set ch = namespace(l=[]) -%}
+              {%- for c in _mc_c['result']['content'] or [] if (c.get('active', 1) | string | lower) not in ['0', 'false'] -%}
+                {%- set uf = c.get('userfields') if c.get('userfields') is mapping else {} -%}
+                {%- set ch.l = ch.l + [{'id': c.id | int, 'name': c.name,
+                      'pid': (c.get('product_id') | string if c.get('product_id') not in [none, ''] else ''),
+                      'uses': (c.get('consume_product_on_execution', 0) | int(0)) == 1 and (c.get('product_amount') | float(0)) > 0,
+                      'days': c.get('period_days'), 'labels': ((uf.get('ha_labels') or '') | string) | regex_findall('[^,\\s]+')}] -%}
+              {%- endfor -%}
+              {%- set out = namespace(f=[], seen=[]) -%}
+              {%- for m in (want if want else pr.mach.keys() | list | sort) -%}
+                {%- set ids = pr.mach.get(m, []) -%}
+                {%- set mine = namespace(c=[]) -%}
+                {%- for c in ch.l if c.pid in ids or m in c.labels or (c.pid != '' and pr.m.get(c.pid, {}).get('root') == m) -%}{%- set mine.c = mine.c + [c] -%}{%- endfor -%}
+                {%- if mine.c -%}
+                  {%- for i in ids if (st.m.get(i, 0) | float(0)) + (pr.kids.get(i, 0) | float(0)) <= 0 -%}
+                    {%- for t in SC.lookalikes(pr.m[i].name, pr.loose | rejectattr('not_for', 'contains', m) | list) | from_json -%}
+                      {%- set out.seen = out.seen + [t.id] -%}
+                      {%- set out.f = out.f + [{'machine': m, 'type': 'stock_on_unlabelled_twin', 'needs_answer': true,
+                            'say': '"' ~ pr.m[i].name ~ '" is linked to this machine and is empty. "' ~ t.name ~ '" looks like it and has stock. Is that the one in use?',
+                            'fix': {'mode': 'swap_supply', 'product_id': i | int, 'new_product_id': t.id},
+                            'if_no': {'mode': 'checkup_dismiss', 'product_id': t.id, 'ha_labels': m},
+                            'undo': 'swap_supply the other way round'}] -%}
+                    {%- endfor -%}
+                  {%- endfor -%}
+                  {%- set word = m | replace('_', ' ') | lower -%}
+                  {#- whole words: range must not match orange, nor spa spare -#}
+                  {%- for t in pr.loose if (t.name | lower) is search('\\b' ~ word ~ '\\b') and t.id not in out.seen and m not in t.not_for -%}
+                    {%- set out.f = out.f + [{'machine': m, 'type': 'unlabelled_names_machine', 'needs_answer': true,
+                          'say': '"' ~ t.name ~ '" has stock and no machine label. Does the ' ~ word ~ ' use it?',
+                          'fix': {'mode': 'products_tag', 'product_id': t.id, 'ha_labels': m ~ ',' ~ m ~ '_part'},
+                          'if_no': {'mode': 'checkup_dismiss', 'product_id': t.id, 'ha_labels': m},
+                          'undo': 'products_tag with a single space as ha_labels'}] -%}
+                  {%- endfor -%}
+                  {%- set dup = namespace(k=[]) -%}
+                  {%- for c in mine.c -%}
+                    {%- set key = c.pid ~ '|' ~ (c.name | lower | trim) -%}
+                    {%- if key in dup.k -%}
+                      {%- set out.f = out.f + [{'machine': m, 'type': 'duplicate_chore', 'needs_answer': true,
+                            'say': 'Two chores are called "' ~ c.name ~ '" for the same product. Which interval should stay? This one is every ' ~ c.days ~ ' days (chore ' ~ c.id ~ ').',
+                            'fix': {'mode': 'chores_delete', 'chore_id': c.id},
+                            'undo': 'none: a deleted chore loses its history'}] -%}
+                    {%- endif -%}
+                    {%- set dup.k = dup.k + [key] -%}
+                    {%- if c.pid != '' and not pr.m.get(c.pid, {}).get('live', false) -%}
+                      {%- set out.f = out.f + [{'machine': m, 'type': 'chore_on_retired_product', 'needs_answer': true,
+                            'say': 'Chore "' ~ c.name ~ '" still uses a retired or inactive product. What replaces it?',
+                            'fix': {'mode': 'chores_edit', 'chore_id': c.id, 'product_id': '<replacement id>'},
+                            'undo': 'chores_edit back to product ' ~ c.pid}] -%}
+                    {%- elif c.uses and c.pid != '' and (st.m.get(c.pid, 0) | float(0)) + (pr.kids.get(c.pid, 0) | float(0)) <= 0
+                          and SC.lookalikes(pr.m.get(c.pid, {}).get('name', ''), pr.loose) | from_json | count == 0 -%}
+                      {%- set out.f = out.f + [{'machine': m, 'type': 'supply_empty', 'needs_answer': true,
+                            'say': 'Stock shows no "' ~ pr.m.get(c.pid, {}).get('name', c.pid) ~ '". Is the shelf really empty?',
+                            'fix': {'mode': 'shopping_add_product', 'product_id': c.pid | int, 'amount': 1},
+                            'undo': 'shopping_remove_product'}] -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ out.f }}
+            _mc_size: "{{ [[per_page | default(25, true) | int(25), 1] | max, 50] | min }}"
+            _mc_page: "{{ [page | default(1, true) | int(1), 1] | max }}"
+        - variables:
+            final_response:
+              status: success
+              mode: machine_checkup
+              findings: "{{ _mc_findings[(_mc_page | int - 1) * _mc_size | int : _mc_page | int * _mc_size | int] }}"
+              total: "{{ _mc_findings | count }}"
+              page: "{{ _mc_page }}"
+              per_page: "{{ _mc_size }}"
+              has_more: "{{ _mc_page | int * _mc_size | int < _mc_findings | count }}"
+              how_to_use: "Nothing was changed. Read each finding to the person, take one approval for the set, run each fix (swap_supply also needs confirm_action=true), run if_no for a no so it is not asked again, then run machine_checkup again."
+              tool: "{{ tool_name }}"
+              version: "{{ tool_version }}"
+        - stop: machine_checkup
+          response_variable: final_response
+    - alias: 'checkup_dismiss / checkup_restore — remember a no on the product'
+      choose:
+      - conditions:
+        - condition: template
+          value_template: "{{ mode_norm in ['checkup_dismiss', 'checkup_restore'] }}"
+        sequence:
+        - variables:
+            _cq_machines: "{{ (ha_labels | default('', true)) | string | regex_findall('[^,\\s]+') }}"
+        - if: "{{ product_id_resolved in [none, ''] or _cq_machines | count == 0 }}"
+          then:
+          - variables:
+              final_response:
+                status: error
+                mode: "{{ mode_norm }}"
+                message: "Needs product_id (or item) and ha_labels=<the machine's label>."
+          - stop: checkup answer input
+            response_variable: final_response
+        - action: script.zen_sutra_grocy
+          response_variable: _cq_raw
+          continue_on_error: true
+          data:
+            action_type: read
+            endpoint: /objects/products?query%5B%5D=id%3D{{ product_id_resolved | int }}
+            read_all: true
+        - variables:
+            _cq_rows: "{{ _cq_raw['result']['content'] if _cq_raw is defined and _cq_raw.get('status') == 'success' else [] }}"
+        - if: "{{ _cq_rows | count != 1 }}"
+          then:
+          - variables:
+              final_response:
+                status: error
+                mode: "{{ mode_norm }}"
+                message: "That product could not be read. Nothing was written."
+          - stop: checkup answer read
+            response_variable: final_response
+        - variables:
+            _cq_was: "{{ (((_cq_rows | first).get('userfields') or {}).get('zen_not_for') or '') | string | regex_findall('[^,\\s]+') }}"
+        - variables:
+            _cq_now: >-
+              {{ (_cq_was + _cq_machines) | unique | list if mode_norm == 'checkup_dismiss'
+                 else _cq_was | reject('in', _cq_machines) | list }}
+        - action: script.zen_sutra_grocy
+          response_variable: _cq_w
+          continue_on_error: true
+          data:
+            action_type: update
+            endpoint: /userfields/products/{{ product_id_resolved | int }}
+            payload: "{{ {'zen_not_for': _cq_now | join(',')} | tojson }}"
+        - variables:
+            _cq_ok: "{{ _cq_w is defined and _cq_w.get('status') == 'success' }}"
+        - variables:
+            final_response:
+              status: "{{ 'success' if _cq_ok else 'error' }}"
+              mode: "{{ mode_norm }}"
+              product_id: "{{ product_id_resolved | int }}"
+              name: "{{ (_cq_rows | first).name }}"
+              not_for: "{{ _cq_now if _cq_ok else _cq_was }}"
+              message: "{{ none if _cq_ok else 'Nothing was stored. If the zen_not_for field is missing, run userfields_deploy.' }}"
+              undo: "{{ ('checkup_restore' if mode_norm == 'checkup_dismiss' else 'checkup_dismiss') ~ ' product_id=' ~ (product_id_resolved | int) ~ ' ha_labels=' ~ (_cq_machines | join(',')) }}"
+              tool: "{{ tool_name }}"
+              version: "{{ tool_version }}"
+        - stop: checkup answer stored
+          response_variable: final_response
+    - alias: 'supply_per_run — how much one machine cycle uses, kept on the product'
+      choose:
+      - conditions:
+        - condition: template
+          value_template: "{{ mode_norm == 'supply_per_run' }}"
+        sequence:
+        - if: "{{ product_id_resolved in [none, ''] or amount is not defined or amount | string | trim == '' or amount | float(-1) < 0 }}"
+          then:
+          - variables:
+              final_response:
+                status: error
+                mode: supply_per_run
+                message: "Needs product_id (or item) and amount, in stock units. amount=0 stops per-run use."
+          - stop: supply_per_run input
+            response_variable: final_response
+        - action: script.zen_sutra_grocy
+          response_variable: _pr_w
+          continue_on_error: true
+          data:
+            action_type: update
+            endpoint: /userfields/products/{{ product_id_resolved | int }}
+            payload: "{{ {'zen_per_run': (amount | string if amount | float > 0 else '')} | tojson }}"
+        - variables:
+            final_response:
+              status: "{{ 'success' if _pr_w is defined and _pr_w.get('status') == 'success' else 'error' }}"
+              mode: supply_per_run
+              product_id: "{{ product_id_resolved | int }}"
+              per_run: "{{ amount | float }}"
+              message: "{{ none if _pr_w is defined and _pr_w.get('status') == 'success' else 'Nothing was stored. If the zen_per_run field is missing, run userfields_deploy.' }}"
+              tool: "{{ tool_name }}"
+              version: "{{ tool_version }}"
+        - stop: supply_per_run stored
+          response_variable: final_response
+    - alias: 'machine_run — one cycle: take each per-run supply from stock'
+      choose:
+      - conditions:
+        - condition: template
+          value_template: "{{ mode_norm == 'machine_run' }}"
+        sequence:
+        - variables:
+            _mr_machines: "{{ (ha_labels | default('', true)) | string | regex_findall('[^,\\s]+') }}"
+        - if: "{{ _mr_machines | count != 1 }}"
+          then:
+          - variables:
+              final_response:
+                status: error
+                mode: machine_run
+                message: "machine_run needs ha_labels=<one machine label>."
+          - stop: machine_run input
+            response_variable: final_response
+        - variables:
+            _mr_rows: []
+            _mr_ok: true
+            _mr_more: true
+        - repeat:
+            while:
+            - condition: template
+              value_template: "{{ _mr_more and _mr_ok and repeat.index <= 40 }}"
+            sequence:
+            - action: script.zen_sutra_grocy
+              response_variable: _mr_page
+              continue_on_error: true
+              data:
+                action_type: read
+                endpoint: /objects/products
+                read_page: "{{ repeat.index }}"
+                read_per_page: 500
+                keep: ['id', 'name', 'active', 'userfields.ha_labels', 'userfields.zen_per_run']
+            - variables:
+                _mr_ok: "{{ _mr_page is defined and _mr_page.get('status') == 'success' }}"
+                _mr_more: "{{ _mr_page is defined and _mr_page.get('status') == 'success' and _mr_page['result'].get('has_more', false) }}"
+                _mr_rows: >-
+                  {%- set ns = namespace(r=_mr_rows) -%}
+                  {%- for p in (_mr_page['result']['content'] if _mr_page is defined and _mr_page.get('status') == 'success' else []) -%}
+                    {%- set uf = p.get('userfields') or {} -%}
+                    {%- set first = ((uf.get('ha_labels') or '') | string | regex_findall('[^,\\s]+') | first) | default('') -%}
+                    {%- set n = uf.get('zen_per_run') | float(0) -%}
+                    {%- if first == _mr_machines[0] and n > 0 and (p.get('active', 1) | string | lower) not in ['0', 'false'] -%}
+                      {%- set ns.r = ns.r + [{'product_id': p.id | int, 'name': p.name, 'amount': n}] -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                  {{ ns.r }}
+        - if: "{{ not _mr_ok or _mr_more }}"
+          then:
+          - variables:
+              final_response:
+                status: error
+                mode: machine_run
+                message: "The product list could not be read. Nothing was taken from stock."
+          - stop: machine_run read failed
+            response_variable: final_response
+        - if: "{{ not confirm_action_in or _mr_rows | count == 0 }}"
+          then:
+          - variables:
+              final_response:
+                status: "{{ 'preview' if _mr_rows | count > 0 else 'nothing_to_use' }}"
+                mode: machine_run
+                machine: "{{ _mr_machines[0] }}"
+                would_use: "{{ _mr_rows }}"
+                message: "{{ 'Nothing was taken. Repeat with confirm_action=true.' if _mr_rows | count > 0 else 'No product of this machine has a per-run amount. Set one with supply_per_run.' }}"
+                tool: "{{ tool_name }}"
+                version: "{{ tool_version }}"
+          - stop: machine_run preview
+            response_variable: final_response
+        - variables:
+            _mr_used: []
+            _mr_short: []
+        - repeat:
+            for_each: "{{ _mr_rows }}"
+            sequence:
+            - variables:
+                _mr_w: {}
+            - action: script.zen_sutra_grocy
+              response_variable: _mr_w
+              continue_on_error: true
+              data:
+                action_type: create
+                endpoint: /stock/products/{{ repeat.item.product_id }}/consume
+                payload: "{{ {'amount': repeat.item.amount, 'transaction_type': 'consume', 'spoiled': false} | tojson }}"
+            - variables:
+                _mr_used: "{{ _mr_used + ([repeat.item] if _mr_w.get('status') == 'success' else []) }}"
+                _mr_short: "{{ _mr_short + ([] if _mr_w.get('status') == 'success' else [repeat.item]) }}"
+        - variables:
+            final_response:
+              status: "{{ 'success' if _mr_short | count == 0 else 'partial' }}"
+              mode: machine_run
+              machine: "{{ _mr_machines[0] }}"
+              used: "{{ _mr_used }}"
+              not_taken: "{{ _mr_short }}"
+              message: "{{ none if _mr_short | count == 0 else 'Not taken, usually because there is not enough in stock.' }}"
+              tool: "{{ tool_name }}"
+              version: "{{ tool_version }}"
+        - stop: machine_run done
+          response_variable: final_response
+    - alias: 'retire_product — deactivate, mark and unlabel a product'
+      choose:
+      - conditions:
+        - condition: template
+          value_template: "{{ mode_norm == 'retire_product' }}"
+        sequence:
+        - if: "{{ product_id_resolved in [none, ''] }}"
+          then:
+          - variables:
+              final_response:
+                status: error
+                mode: retire_product
+                message: "Product not found. Pass product_id, or item as the exact name."
+          - stop: retire_product refused
+            response_variable: final_response
+        - action: script.zen_sutra_grocy
+          response_variable: _rp_c
+          continue_on_error: true
+          data:
+            action_type: read
+            endpoint: /objects/chores
+            read_all: true
+            keep: ['id', 'name', 'product_id', 'product_amount', 'consume_product_on_execution', 'active', 'period_type', 'period_days', 'userfields.homeassistant_area', 'userfields.ha_labels']
+        - action: script.zen_sutra_grocy
+          response_variable: _rp_s
+          continue_on_error: true
+          data:
+            action_type: read
+            endpoint: /objects/stock
+            read_all: true
+            keep: ['product_id', 'amount']
+        - action: script.zen_sutra_grocy
+          response_variable: _rp_r
+          continue_on_error: true
+          data:
+            action_type: read
+            endpoint: /objects/recipes
+            read_all: true
+            keep: ['id', 'name', 'product_id']
+        - action: script.zen_sutra_grocy
+          response_variable: _rp_rp
+          continue_on_error: true
+          data:
+            action_type: read
+            endpoint: /objects/recipes_pos
+            read_all: true
+            keep: ['recipe_id', 'product_id']
+        - variables:
+            _rp_p_rows: []
+            _rp_p_ok: true
+            _rp_p_more: true
+        - repeat:
+            while:
+            - condition: template
+              value_template: "{{ _rp_p_more and _rp_p_ok and repeat.index <= 40 }}"
+            sequence:
+            - action: script.zen_sutra_grocy
+              response_variable: _rp_p_page
+              continue_on_error: true
+              data:
+                action_type: read
+                endpoint: /objects/products
+                read_page: "{{ repeat.index }}"
+                read_per_page: 500
+                keep: ['id', 'name', 'active', 'qu_id_stock', 'parent_product_id', 'userfields.ha_labels']
+            - variables:
+                _rp_p_ok: "{{ _rp_p_page is defined and _rp_p_page.get('status') == 'success' }}"
+                _rp_p_more: "{{ _rp_p_page is defined and _rp_p_page.get('status') == 'success' and _rp_p_page['result'].get('has_more', false) }}"
+                _rp_p_rows: >-
+                  {%- set ns = namespace(r=_rp_p_rows) -%}
+                  {%- for p in (_rp_p_page['result']['content'] if _rp_p_page is defined and _rp_p_page.get('status') == 'success' else []) -%}
+                    {%- set hl = ((p.get('userfields') or {}).get('ha_labels') or '') | string | trim -%}
+                    {%- if p.id | int == product_id_resolved | int or p.get('parent_product_id') | int(0) == product_id_resolved | int -%}
+                      {%- set ns.r = ns.r + [{'id': p.id, 'name': p.name, 'active': p.get('active', 1), 'qu_id_stock': p.get('qu_id_stock'),
+                            'parent_product_id': p.get('parent_product_id'), 'userfields': {'ha_labels': hl}}] -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                  {{ ns.r }}
+        - variables:
+            _rp_p: "{{ {'status': 'success' if _rp_p_ok else 'error', 'result': {'content': _rp_p_rows}} }}"
+        - if: "{{ _rp_p is not defined or _rp_p.get('status') != 'success' or _rp_c is not defined or _rp_c.get('status') != 'success' or _rp_s is not defined or _rp_s.get('status') != 'success' or _rp_r is not defined or _rp_r.get('status') != 'success' or _rp_rp is not defined or _rp_rp.get('status') != 'success' }}"
+          then:
+          - variables:
+              final_response:
+                status: error
+                mode: retire_product
+                message: "A Grocy read failed. Nothing was written."
+          - stop: retire_product read failed
+            response_variable: final_response
+        - variables:
+            _rp_id: "{{ product_id_resolved | int }}"
+            _rp_row: "{{ (_rp_p['result']['content'] | selectattr('id', 'in', [product_id_resolved | int, product_id_resolved | string]) | list | first) | default({}, true) }}"
+        - if: "{{ not _rp_row }}"
+          then:
+          - variables:
+              final_response:
+                status: error
+                mode: retire_product
+                message: "No product has that id."
+          - stop: retire_product refused
+            response_variable: final_response
+        - variables:
+            _rp_stock: "{{ _rp_s['result']['content'] | selectattr('product_id', 'in', [_rp_id | int, _rp_id | string]) | map(attribute='amount') | map('float', 0) | sum }}"
+            _rp_blockers: >-
+              {%- set ids = [_rp_id | int, _rp_id | string] -%}
+              {%- set b = [] -%}
+              {%- if _rp_stock | float > 0 -%}{%- set b = b + ['It still holds ' ~ _rp_stock ~ ' in stock.'] -%}{%- endif -%}
+              {%- for c in _rp_c['result']['content'] or [] if c.get('product_id') in ids -%}{%- set b = b + ['Chore ' ~ c.id ~ ' "' ~ c.name ~ '" uses it.'] -%}{%- endfor -%}
+              {%- for r in _rp_r['result']['content'] or [] if r.get('product_id') in ids -%}{%- set b = b + ['Recipe "' ~ r.name ~ '" produces it.'] -%}{%- endfor -%}
+              {%- for r in _rp_rp['result']['content'] or [] if r.get('product_id') in ids -%}{%- set b = b + ['Recipe ' ~ r.recipe_id ~ ' has it as an ingredient.'] -%}{%- endfor -%}
+              {%- for p in _rp_p['result']['content'] or [] if p.get('parent_product_id') in ids -%}{%- set b = b + ['Product ' ~ p.id ~ ' is its sub-product.'] -%}{%- endfor -%}
+              {{ b }}
+            _rp_new_name: "{{ _rp_row.name if 'retired' in (_rp_row.name | lower) else _rp_row.name ~ ' (retired #' ~ _rp_id ~ ')' }}"
+        - if: "{{ _rp_blockers | count > 0 or not confirm_action_in }}"
+          then:
+          - variables:
+              final_response:
+                status: "{{ 'refused' if _rp_blockers | count > 0 else 'preview' }}"
+                mode: retire_product
+                product_id: "{{ _rp_id }}"
+                name: "{{ _rp_row.name }}"
+                would_rename_to: "{{ _rp_new_name }}"
+                blockers: "{{ _rp_blockers[:20] }}"
+                message: "{{ 'Nothing was changed. Clear the blockers first (swap_supply moves a machine to another product).' if _rp_blockers | count > 0 else 'Nothing was changed. Repeat with confirm_action=true to retire it.' }}"
+                tool: "{{ tool_name }}"
+                version: "{{ tool_version }}"
+          - stop: retire_product not written
+            response_variable: final_response
+        - action: script.zen_sutra_grocy
+          response_variable: _rp_w1
+          continue_on_error: true
+          data:
+            action_type: update
+            endpoint: /objects/products/{{ _rp_id }}
+            payload: "{{ {'name': _rp_new_name, 'active': 0} | tojson }}"
+        - action: script.zen_sutra_grocy
+          response_variable: _rp_w2
+          continue_on_error: true
+          data:
+            action_type: update
+            endpoint: /userfields/products/{{ _rp_id }}
+            payload: "{{ {'ha_labels': ''} | tojson }}"
+        - variables:
+            final_response:
+              status: "{{ 'success' if _rp_w1 is defined and _rp_w1.get('status') == 'success' and _rp_w2 is defined and _rp_w2.get('status') == 'success' else 'error' }}"
+              mode: retire_product
+              product_id: "{{ _rp_id }}"
+              name: "{{ _rp_new_name }}"
+              was: "{{ {'name': _rp_row.name, 'ha_labels': (_rp_row.get('userfields') or {}).get('ha_labels')} }}"
+              undo: "Set the product active in Grocy, rename_product and products_tag with the values in was."
+              tool: "{{ tool_name }}"
+              version: "{{ tool_version }}"
+        - stop: retire_product done
+          response_variable: final_response
+    - alias: 'swap_supply — move a machine from one product to another'
+      choose:
+      - conditions:
+        - condition: template
+          value_template: "{{ mode_norm == 'swap_supply' }}"
+        sequence:
+        - if: "{{ product_id_resolved in [none, ''] or new_product_id | default(0, true) | int(0) <= 0 }}"
+          then:
+          - variables:
+              final_response:
+                status: error
+                mode: swap_supply
+                message: "swap_supply needs product_id (or item) for the old product and new_product_id for the one now in use."
+          - stop: swap_supply refused
+            response_variable: final_response
+        - action: script.zen_sutra_grocy
+          response_variable: _sw_c
+          continue_on_error: true
+          data:
+            action_type: read
+            endpoint: /objects/chores
+            read_all: true
+            keep: ['id', 'name', 'product_id', 'product_amount', 'consume_product_on_execution', 'active', 'period_type', 'period_days', 'userfields.homeassistant_area', 'userfields.ha_labels']
+        - variables:
+            _sw_p_rows: []
+            _sw_p_ok: true
+            _sw_p_more: true
+        - repeat:
+            while:
+            - condition: template
+              value_template: "{{ _sw_p_more and _sw_p_ok and repeat.index <= 40 }}"
+            sequence:
+            - action: script.zen_sutra_grocy
+              response_variable: _sw_p_page
+              continue_on_error: true
+              data:
+                action_type: read
+                endpoint: /objects/products
+                read_page: "{{ repeat.index }}"
+                read_per_page: 500
+                keep: ['id', 'name', 'active', 'qu_id_stock', 'parent_product_id', 'userfields.ha_labels', 'userfields.zen_per_run']
+            - variables:
+                _sw_p_ok: "{{ _sw_p_page is defined and _sw_p_page.get('status') == 'success' }}"
+                _sw_p_more: "{{ _sw_p_page is defined and _sw_p_page.get('status') == 'success' and _sw_p_page['result'].get('has_more', false) }}"
+                _sw_p_rows: >-
+                  {%- set ns = namespace(r=_sw_p_rows) -%}
+                  {%- for p in (_sw_p_page['result']['content'] if _sw_p_page is defined and _sw_p_page.get('status') == 'success' else []) -%}
+                    {%- set hl = ((p.get('userfields') or {}).get('ha_labels') or '') | string | trim -%}
+                    {%- if p.id | int in [product_id_resolved | int, new_product_id | int] -%}
+                      {%- set ns.r = ns.r + [{'id': p.id, 'name': p.name, 'active': p.get('active', 1), 'qu_id_stock': p.get('qu_id_stock'),
+                            'parent_product_id': p.get('parent_product_id'), 'userfields': {'ha_labels': hl, 'zen_per_run': (p.get('userfields') or {}).get('zen_per_run') or ''}}] -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                  {{ ns.r }}
+        - variables:
+            _sw_p: "{{ {'status': 'success' if _sw_p_ok else 'error', 'result': {'content': _sw_p_rows}} }}"
+        - if: "{{ _sw_p is not defined or _sw_p.get('status') != 'success' or _sw_c is not defined or _sw_c.get('status') != 'success' }}"
+          then:
+          - variables:
+              final_response:
+                status: error
+                mode: swap_supply
+                message: "A Grocy read failed. Nothing was written."
+          - stop: swap_supply read failed
+            response_variable: final_response
+        - variables:
+            _sw_old: "{{ (_sw_p['result']['content'] | selectattr('id', 'in', [product_id_resolved | int, product_id_resolved | string]) | list | first) | default({}, true) }}"
+            _sw_new: "{{ (_sw_p['result']['content'] | selectattr('id', 'in', [new_product_id | int, new_product_id | string]) | list | first) | default({}, true) }}"
+        - if: "{{ not _sw_old or not _sw_new or _sw_old.id | int == _sw_new.id | int or (_sw_new.get('active', 1) | string | lower) in ['0', 'false'] or 'retired' in (_sw_new.name | lower) }}"
+          then:
+          - variables:
+              final_response:
+                status: error
+                mode: swap_supply
+                message: "Both products must exist and differ, and the new one must be active and not retired. Nothing was changed."
+          - stop: swap_supply refused
+            response_variable: final_response
+        - variables:
+            _sw_old_labels: "{{ ((_sw_old.get('userfields') or {}).get('ha_labels') or '') | string }}"
+            _sw_new_labels: "{{ ((_sw_new.get('userfields') or {}).get('ha_labels') or '') | string }}"
+            _sw_per_run: "{{ ((_sw_old.get('userfields') or {}).get('zen_per_run') or '') | string }}"
+            _sw_chores: >-
+              {%- set ns = namespace(l=[]) -%}
+              {%- for c in _sw_c['result']['content'] or [] if c.get('product_id') in [_sw_old.id | int, _sw_old.id | string] -%}
+                {%- set ns.l = ns.l + [{'chore_id': c.id | int, 'name': c.name, 'amount': c.get('product_amount')}] -%}
+              {%- endfor -%}
+              {{ ns.l }}
+        - variables:
+            _sw_labels: "{{ ((_sw_new_labels ~ ',' ~ _sw_old_labels) | regex_findall('[^,\\s]+') | unique | list) | join(',') }}"
+            _sw_warnings: >-
+              {%- set w = [] -%}
+              {%- if _sw_old.get('qu_id_stock') != _sw_new.get('qu_id_stock') and _sw_chores | selectattr('amount') | list | count > 0 -%}
+                {%- set w = w + ['The two products count in different units. Check each chore amount.'] -%}
+              {%- endif -%}
+              {{ w + ['Automations and scripts that name product ' ~ _sw_old.id ~ ' are not changed.'] }}
+        - if: "{{ not confirm_action_in }}"
+          then:
+          - variables:
+              final_response:
+                status: preview
+                mode: swap_supply
+                old: "{{ {'product_id': _sw_old.id, 'name': _sw_old.name, 'ha_labels': _sw_old_labels} }}"
+                new: "{{ {'product_id': _sw_new.id, 'name': _sw_new.name, 'ha_labels': _sw_new_labels} }}"
+                labels_new_would_get: "{{ _sw_labels }}"
+                chores_would_move: "{{ _sw_chores }}"
+                warnings: "{{ _sw_warnings }}"
+                message: "Nothing was changed. Repeat with confirm_action=true."
+                tool: "{{ tool_name }}"
+                version: "{{ tool_version }}"
+          - stop: swap_supply preview
+            response_variable: final_response
+        - action: script.zen_sutra_grocy
+          response_variable: _sw_w1
+          continue_on_error: true
+          data:
+            action_type: update
+            endpoint: /userfields/products/{{ _sw_new.id }}
+            payload: "{{ dict({'ha_labels': _sw_labels}, **({'zen_per_run': _sw_per_run} if _sw_per_run else {})) | tojson }}"
+        - variables:
+            _sw_failed: "{{ [] if _sw_w1 is defined and _sw_w1.get('status') == 'success' else ['labels on the new product'] }}"
+        - repeat:
+            for_each: "{{ _sw_chores if _sw_failed | count == 0 else [] }}"
+            sequence:
+            - action: script.zen_sutra_grocy
+              response_variable: _sw_wc
+              continue_on_error: true
+              data:
+                action_type: update
+                endpoint: /objects/chores/{{ repeat.item.chore_id }}
+                payload: "{{ {'product_id': _sw_new.id | int} | tojson }}"
+            - variables:
+                _sw_failed: "{{ _sw_failed + ([] if _sw_wc is defined and _sw_wc.get('status') == 'success' else ['chore ' ~ repeat.item.chore_id]) }}"
+        - if: "{{ _sw_failed | count == 0 }}"
+          then:
+          - action: script.zen_sutra_grocy
+            response_variable: _sw_w2
+            continue_on_error: true
+            data:
+              action_type: update
+              endpoint: /userfields/products/{{ _sw_old.id }}
+              payload: "{{ dict({'ha_labels': ''}, **({'zen_per_run': ''} if _sw_per_run else {})) | tojson }}"
+          - variables:
+              _sw_failed: "{{ [] if _sw_w2 is defined and _sw_w2.get('status') == 'success' else ['labels on the old product'] }}"
+        - variables:
+            final_response:
+              status: "{{ 'success' if _sw_failed | count == 0 else 'partial' }}"
+              mode: swap_supply
+              old_product_id: "{{ _sw_old.id }}"
+              new_product_id: "{{ _sw_new.id }}"
+              ha_labels: "{{ _sw_labels }}"
+              chores_moved: "{{ _sw_chores | map(attribute='chore_id') | list }}"
+              failed: "{{ _sw_failed }}"
+              warnings: "{{ _sw_warnings }}"
+              undo: "swap_supply product_id={{ _sw_new.id }} new_product_id={{ _sw_old.id }}"
+              tool: "{{ tool_name }}"
+              version: "{{ tool_version }}"
+        - stop: swap_supply done
           response_variable: final_response
     - alias: 'managed_snapshot — one page of managed machines: products, linked chores, stock'
       choose:
@@ -16597,9 +17427,7 @@ script:
         filtered_result: "{% if mode_norm == 'shopping_locations_list' %}\n  {% set ns_loc = namespace(out=[]) %}\n  {% for o in content %}\n    {% set _cid = ((o.get('userfields', {}) or {}).get('crm_company_id') or '') | string | trim %}\n    {% set _crm = _loc_crm_map.get(_cid, none) if _cid != '' else none %}\n    {% set ns_loc.out = ns_loc.out + [ o | combine({'crm_company': _crm}) if _crm is not none else o ] %}\n  {% endfor %}\n  {{ ns_loc.out }}\n{% elif mode_norm == 'catalog_find_product' %}\n  {% if product_matches
           is defined and product_matches | length > 0 %}\n    {{ product_matches }}\n
           \ {% elif grocy_product is not none %}\n    {{ [ grocy_product ] }}\n  {%
-          else %}\n    []\n  {% endif %}\n{% elif mode_norm == 'chores_find' and has_item_name
-          %}\n  {{ content | selectattr('name','search','(?i)' ~ item_norm) | list }}\n{%
-          elif mode_norm == 'tasks_find' and has_item_name %}\n  {{ content | selectattr('name','search','(?i)'
+          else %}\n    []\n  {% endif %}\n{% elif mode_norm == 'tasks_find' and has_item_name %}\n  {{ content | selectattr('name','search','(?i)'
           ~ item_norm) | list }}\n{% elif mode_norm == 'locations_find' %}\n  {% if location_id_resolved is not none %}\n    {{ content | selectattr('id','equalto', location_id_resolved | int) | list }}\n  {% elif has_loc_name and parent_lid_resolved is not none %}\n    {{ content | selectattr('name','search','(?i)' ~ loc_norm) | list | selectattr('userfields.grocy_parent_location_id','equalto', parent_lid_resolved | string) | list }}\n  {% elif has_loc_name %}\n    {{ content | selectattr('name','search','(?i)' ~ loc_norm) | list }}\n  {% elif has_item_name and parent_lid_resolved is not none %}\n    {{ content | selectattr('name','search','(?i)' ~ item_norm) | list | selectattr('userfields.grocy_parent_location_id','equalto', parent_lid_resolved | string) | list }}\n  {% elif has_item_name %}\n    {{ content | selectattr('name','search','(?i)' ~ item_norm) | list }}\n  {% elif parent_lid_resolved is not none %}\n    {{ content | selectattr('userfields.grocy_parent_location_id','equalto', parent_lid_resolved | string) | list }}\n  {% else %}\n    {{ [] }}\n  {% endif %}\n{% elif mode_norm == 'locations_get_by_area' %}\n  {{ content | selectattr('userfields.homeassistant_area','search','(?i)^' ~ area_id_norm ~ '$') | list }}\n{% elif mode_norm == 'units_find' and
           has_unit_name %}\n  {{ content | selectattr('name','equalto', unit_norm) |
           list }}

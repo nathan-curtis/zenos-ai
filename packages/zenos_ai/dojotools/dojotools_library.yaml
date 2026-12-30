@@ -1,6 +1,15 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Library
-# Version: 6.21.0
+# Version: 6.22.1
+# v6.22.1 (#101239): the OpenSearch setup steps include meaning search.
+# v6.22.0 (#101239): stacks_configure stack=opensearch set takes model_id and hybrid_pipeline, and stack inside input_json
+#   is honored.
+# v6.21.2 (#101239): stack=wiki get, find, list and by_anchor hand FileCabinet its own fields (path,
+#   query, path_prefix, tags, anchor_type, anchor_ids), which were lost inside input_json. stacks_ modes
+#   with stack=radar (except stacks_search) or stack=opensearch (except stacks_configure) are refused
+#   with unsupported_mode instead of reaching Paperless.
+# v6.21.1 (#101239): stacks_search with stack=wiki searches Wiki.js (through FileCabinet) instead of
+#   Paperless; every other stacks_ mode with stack=wiki is refused.
 # v6.21.0 (#101236): stacks_configure stack=opensearch action sync_now.
 # v6.20.0 (#101236): stacks_configure stack=opensearch action preview and sync_test.
 # v6.19.0 (#101235): stacks_configure stack=opensearch, so an agent can check and set up OpenSearch.
@@ -304,7 +313,11 @@ script:
           {%- if _sec_raw != '' -%}{{ _sec_raw }}
           {%- elif (mode | default('', true) | string | trim | lower) == 'by_anchor' -%}catalog
           {%- else -%}stacks{%- endif -%}
-        stack_norm: "{{ stack | default('', true) | string | trim | lower }}"
+        # stack given inside input_json counts too: ignoring it wrote one connector's setup over another's.
+        stack_norm: >-
+          {%- set raw = input_json | default('', true) -%}
+          {%- set d = raw if raw is mapping else (raw | from_json({}) if raw is string and raw | trim != '' else {}) -%}
+          {{ (stack | default('', true) or (d.get('stack', '') if d is mapping else '')) | string | trim | lower }}
         mode_norm: "{{ mode | default('help') | string | trim | lower }}"
         query_norm: "{{ query | default('') | string | trim }}"
         item_type_norm: "{{ item_type | default('music_recording', true) | string | lower | trim }}"
@@ -323,12 +336,12 @@ script:
             intent: Return Library/Stacks help.
             reads: none
           stacks_configure:
-            intent: "Inspect or set up Paperless; stack=opensearch does the same for OpenSearch (input_json action inspect; set with url and aliases; preview builds the graph records and sends nothing; sync_test writes and removes made-up ones; sync_now starts a full load, which also runs nightly)."
+            intent: "Inspect or set up Paperless; stack=opensearch does the same for OpenSearch (input_json action inspect; set with url and aliases (audiences for a wiki alias; meaning search turns on when the server supports it, model_id off turns it off); preview builds the graph records and sends nothing; sync_test writes and removes made-up ones; sync_now starts a full load, which also runs nightly)."
             reads: household cabinet integrations_config.paperless_ngx
           summary:
             intent: "One scored answer about the documents (read-only): urgency 0-5, action_required at 3, reasons (failed_imports 3, paperless_unreachable 2, inbox_backlog 2 at 25+, inbox_waiting 1), counts and failed file names, never content. The seed of the library KFC; asking needs no cert, the background summary needs zenos.library.read."
           stacks_search:
-            intent: Full-text search Paperless documents.
+            intent: "Full-text search Paperless documents. With stack=wiki it searches Wiki.js pages instead (published pages only; unpublished matches are counted, not listed)."
             needs: [query OR input_json.query]
             endpoint: /api/documents/?query=
           stacks_document_get:
@@ -469,7 +482,9 @@ script:
               {%- set rows = [['zen_stack_radar', 'No tickets were read.']] -%}
             {%- elif stack_norm == 'paperless' and _dep_mode in ['get', 'find', 'list', 'by_anchor'] -%}
               {%- set rows = [['zen_stack_paperless', 'No documents were read.']] -%}
-            {%- elif _dep_mode.startswith('stacks_') -%}
+            {%- elif stack_norm == 'wiki' and _dep_mode == 'stacks_search' -%}
+              {%- set rows = [['zen_dojotools_filecabinet', 'No wiki pages were searched.']] -%}
+            {%- elif _dep_mode.startswith('stacks_') and stack_norm not in ['wiki', 'radar', 'opensearch'] -%}
               {%- set rows = [['zen_sutra_paperless', 'No documents were read or written.']] -%}
             {%- endif -%}
           {%- endif -%}
@@ -563,6 +578,75 @@ script:
         - variables:
             result: >-
               {{ ((_lib_cd_raw | from_json) if _lib_cd_raw is string else _lib_cd_raw) | combine({'mode': mode_norm, 'section': section_norm, 'caller_token': caller_token_norm}) }}
+
+    # #101239: the stacks_ modes are Paperless operations. With stack=wiki,
+    # stacks_search goes to the wiki search (FileCabinet, which keeps unpublished
+    # pages unlisted) and every other one is refused here, before anything
+    # reaches Paperless. The same refusal covers radar (only stacks_search) and
+    # opensearch (only stacks_configure).
+    - if: >-
+        {{ result is not defined and section_norm == 'stacks'
+           and mode_norm.startswith('stacks_') and mode_norm != 'stacks_list'
+           and (stack_norm == 'wiki'
+                or (stack_norm == 'radar' and mode_norm != 'stacks_search')
+                or (stack_norm == 'opensearch' and mode_norm != 'stacks_configure')) }}
+      then:
+      - variables:
+          _wiki_query: >-
+            {{ (input_data.get('query', query_norm) if input_data is mapping else query_norm) | string | trim }}
+      - choose:
+        - conditions:
+          - condition: template
+            value_template: '{{ stack_norm != "wiki" or mode_norm != "stacks_search" }}'
+          sequence:
+          - variables:
+              result:
+                status: error
+                tool: Zen DojoTools Library
+                section: stacks
+                stack: "{{ stack_norm }}"
+                mode: "{{ mode_norm }}"
+                error_code: unsupported_mode
+                message: >-
+                  {{ mode_norm }} is Paperless only and does not run with stack={{ stack_norm }}. Nothing was read or written.
+                  {% if stack_norm == 'radar' -%}
+                  For tickets use stack=radar mode=stacks_search, get, find or list, or zen_dojotools_servicedesk.
+                  {%- elif stack_norm == 'opensearch' -%}
+                  stack=opensearch takes mode=stacks_configure only. To search use zen_dojotools_index; for documents use stack=paperless.
+                  {%- else -%}
+                  For wiki pages use mode=stacks_search with a query, or zen_dojotools_index, or zen_dojotools_filecabinet stack=wiki.
+                  {%- endif %}
+                caller_token: "{{ caller_token_norm }}"
+        - conditions:
+          - condition: template
+            value_template: '{{ _wiki_query == "" }}'
+          sequence:
+          - variables:
+              result:
+                status: error
+                tool: Zen DojoTools Library
+                section: stacks
+                stack: wiki
+                mode: stacks_search
+                message: "Missing required field: query"
+                caller_token: "{{ caller_token_norm }}"
+        default:
+        - action: script.zen_dojotools_filecabinet
+          response_variable: _wiki_search_raw
+          continue_on_error: true
+          data:
+            action_type: search
+            stack: wiki
+            query: "{{ _wiki_query }}"
+            caller_token: "{{ caller_token_norm }}"
+        - variables:
+            result: >-
+              {%- set r = _wiki_search_raw if _wiki_search_raw is defined and _wiki_search_raw is mapping else {} -%}
+              {%- set r = r.get('result') if r.get('result') is mapping else r -%}
+              {%- if not r.get('status') -%}
+                {%- set r = {'status': 'error', 'message': 'The wiki search gave no answer. No results were read.'} -%}
+              {%- endif -%}
+              {{ r | combine({'stack': 'wiki', 'library_mode': 'stacks_search', 'source': {'system': 'wiki_js'}, 'caller_token': caller_token_norm}) }}
 
     - if: "{{ result is not defined }}"
       then:
@@ -1073,6 +1157,9 @@ script:
               _os_aliases: >-
                 {%- set a = input_data.get('aliases', '') if input_data is mapping else '' -%}
                 {{ a if a is string else (a | join(',') if a is sequence else '') }}
+              _os_audiences: >-
+                {%- set a = input_data.get('audiences', '') if input_data is mapping else '' -%}
+                {{ a if a is string else (a | join(',') if a is sequence else '') }}
               _os_installed: "{{ states('script.zen_root_opensearch') not in ['unknown', 'unavailable'] }}"
           - variables:
               _os_call: "{{ _os_installed and _os_action == 'set' and _os_url.startswith('https://') }}"
@@ -1084,6 +1171,9 @@ script:
                 action_type: configure
                 url: "{{ _os_url }}"
                 aliases: "{{ _os_aliases }}"
+                audiences: "{{ _os_audiences | default('') }}"
+                model_id: "{{ input_data.get('model_id', '') if input_data is mapping else '' }}"
+                hybrid_pipeline: "{{ input_data.get('hybrid_pipeline', '') if input_data is mapping else '' }}"
               response_variable: _os_res
           - if: "{{ _os_installed and _os_action in ['inspect', 'get', 'read', ''] }}"
             then:
@@ -1112,7 +1202,7 @@ script:
               response_variable: _os_res
           - variables:
               _os_r: "{{ _os_res if _os_res is defined and _os_res is mapping else {'status': 'error', 'reason': 'no_answer'} }}"
-              _os_steps: "1. A person adds opensearch_authorization (the reader login) to secrets.yaml and restarts Home Assistant. 2. stacks_configure stack=opensearch input_json {\"action\":\"set\",\"url\":\"https://host\",\"aliases\":\"zenos-hyperindex-read\"}. The address is stored only if it answers."
+              _os_steps: "1. A person adds opensearch_authorization (the reader login) to secrets.yaml and restarts Home Assistant. 2. stacks_configure stack=opensearch input_json {\"action\":\"set\",\"url\":\"https://host\",\"aliases\":\"zenos-hyperindex-read\"}. The address is stored only if it answers. 3. Meaning search (the reason to run it) turns on at step 2 when the server has a text embedding model, a search pipeline named zenos-hybrid-v1 that names it as the default for passage_vector, and an ingest pipeline that fills passage_vector (384 dimensions). Otherwise the check says words only. model_id off turns it off."
           - variables:
               result: >-
                 {%- set base = {'tool': 'Zen DojoTools Library', 'section': 'stacks', 'stack': 'opensearch', 'mode': 'stacks_configure', 'caller_token': caller_token_norm} -%}
@@ -2862,14 +2952,15 @@ script:
                 section: stacks
                 stack: wiki
                 mode: help
-                message: Wiki stack. Calls zen_sutra_wikijs via zen_dojotools_filecabinet stack=wiki.
-                modes: [get, find, list, configure, by_anchor]
+                message: Wiki stack. Calls zen_sutra_wikijs via zen_dojotools_filecabinet stack=wiki. stacks_search is the only stacks_ mode it takes.
+                modes: [get, find, list, configure, by_anchor, stacks_search]
                 verb_map:
-                  get: action_type=get path=<path>
-                  find: action_type=search query=<query>
-                  list: action_type=list
+                  get: input_json {"path":"<path>"}
+                  find: query=<query> or input_json {"query":"<query>"}
+                  stacks_search: query=<query> or input_json {"query":"<query>"}
+                  list: "optional input_json {path_prefix, tags}"
                   configure: "n/a — wiki is always available"
-                  by_anchor: action_type=stacks_by_anchor anchor_type=<type> anchor_ids=<ids>
+                  by_anchor: section=stacks anchor_type=<type> anchor_ids=<ids>, as fields or in input_json
                 caller_token: "{{ caller_token_norm }}"
         - conditions:
           - condition: template
@@ -2882,13 +2973,21 @@ script:
                 list: list
                 by_anchor: stacks_by_anchor
               _wiki_action: "{{ _wiki_action_map.get(mode_norm, mode_norm) }}"
+              # FileCabinet has no input_json: its own fields are read from
+              # input_json first, then from this tool's top-level fields.
+              _wiki_args: "{{ input_data if input_data is mapping else {} }}"
           - action: script.zen_dojotools_filecabinet
             response_variable: _wiki_result
             continue_on_error: true
             data:
-              action_type: "{{ _wiki_action }}"
+              mode: "{{ _wiki_action }}"
               stack: wiki
-              input_json: "{{ input_json_norm }}"
+              path: "{{ _wiki_args.get('path', '') }}"
+              query: "{{ _wiki_args.get('query', '') or query_norm }}"
+              path_prefix: "{{ _wiki_args.get('path_prefix', '') }}"
+              tags: "{{ _wiki_args.get('tags', '') }}"
+              anchor_type: "{{ _wiki_args.get('anchor_type', '') or anchor_type | default('', true) or 'label' }}"
+              anchor_ids: "{{ _wiki_args.get('anchor_ids', '') or anchor_ids | default('', true) }}"
               caller_token: "{{ caller_token_norm }}"
           - variables:
               result: >-

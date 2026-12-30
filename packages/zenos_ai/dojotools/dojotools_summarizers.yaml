@@ -11,6 +11,13 @@
 # v5.23.0 (#10642): meditate carries the next scheduled run, judges a forecast against its own window
 #   (no prior and expired are marked), reads optional meditation_history entities, records what
 #   evidence it had, and bounds the record (3000 characters) and ledger (20 entries, 30 days).
+# ninja 5.26.0 (#10711): a forecasting run is given a bounded calibration digest of its own judged forecasts
+#   (zen_meditate.jinja calibration), computed from the history ledger. Nothing new stored, no new runs.
+# supersummary 4.13.0 (#10711): zen_event zen_summary_committed after a verified write (summary_id); forecasts carry ids, confidence and a Brier score. Opt-in whole-home forecast in its own model call after the summary, once a window, scored from History.
+# ninja 5.25.0 (#101247): a meditating run is given History's per-entity summary (Spook 6.2: time in
+#   state, how often, last time) and records how many it had. No summary, no change.
+# ninja 5.24.0 (#10711): a forecast claim may carry a check {entity_id, is, value}. Code scores it from History
+#   (zen_meditate.jinja); a claim already true when made counts apart; the model judges only unchecked claims.
 # ninja 5.23.4 (#101254): the Trapper Keeper digest is off until turned on.
 # ninja 5.23.3 (#101254): a seed that answers not_configured skips the run before any model call (summarizer_skip, reason not_configured).
 # ninja 5.23.2 / supersummary 4.12.0 (#101228): each records when its model call starts and ends, for the
@@ -366,6 +373,8 @@ script:
                   (the canonical home state that loads the agent's prompt context).
                   Respects zen_summarizers_enabled and zen_supersummarizer_enabled
                   kill switches. force=true bypasses the cooldown governor.
+                  Whole-home forecast, off by default: meditate switch on and super_summary in
+                  meditate_components; see zen_dojotools_ninja_summarizer mode=help (meditate).
                   mode=tool_manifest -- this tool's manifest declaration. mode=help --
                   this reference.
 
@@ -383,10 +392,12 @@ script:
                   summary='Writes the whole-home summary for the agent',
                   display_name='SuperSummary - Whole-Home Synthesizer',
                   tier='dojotools',
-                  version='4.12.0',
+                  version='4.13.0',
                   dependencies=[
                       {'tool': 'zen_sutra_filecabinet', 'required': true,
-                       'uses': 'Reads and writes the supersummary drawers (get, update); without it the supersummary cannot be read or saved.'}
+                       'uses': 'Reads and writes the supersummary drawers (get, update); without it the supersummary cannot be read or saved.'},
+                      {'tool': 'zen_dojotools_history', 'required': false,
+                       'uses': 'Recorded state changes that score the whole-home forecast when meditate is on for super_summary; without it claims are judged by the model.'}
                   ],
                   health={'configured': true, 'status': 'ok', 'notes': []},
                   required_labels=['dojotools', 'zen_kfc_provider'],
@@ -526,7 +537,7 @@ script:
               final_response:
                 status: ok
                 tool: zen_dojotools_supersummary
-                version: "4.12.0"
+                version: "4.13.0"
                 mode: kfc_manifest
                 kfc: "{{ _kfc_out }}"
                 count: "{{ _kfc_out | length }}"
@@ -894,6 +905,98 @@ script:
                             )
                           }}
 
+              # ── 6b. Whole-home forecast (#10711) ─────────────────────────────
+              # Opt-in twice: the meditate switch, and super_summary in zen_ninja_config
+              # meditate_components. One forecast a window; other runs add nothing.
+              - alias: Whole-home forecast inputs
+                variables:
+                  _med_cfg: >-
+                    {%- set v = state_attr('sensor.zenos_default_household_cabinet', 'variables') or {} -%}
+                    {%- set c = v.get('zen_ninja_config', {}) -%}
+                    {%- set c = c.get('value', c) if c is mapping else c -%}
+                    {%- set c = (c | from_json({})) if c is string else c -%}
+                    {{ c if c is mapping else {} }}
+              - variables:
+                  _med_on: >-
+                    {%- set l = _med_cfg.get('meditate_components', []) -%}
+                    {{ is_state('input_boolean.zen_meditate', 'on') and l is sequence and l is not string and 'super_summary' in l
+                       and post_to_kata_cabinet | default(false) | bool(false) }}
+                  _med_ledger: >-
+                    {%- set d = (state_attr('sensor.zenos_default_household_history_cabinet', 'variables') or {}).get('meditation_super_summary', {}) -%}
+                    {%- set v = d.get('value', d) if d is mapping else {} -%}
+                    {%- set v = (v | from_json({})) if v is string else v -%}
+                    {{ v if v is mapping else {} }}
+              - variables:
+                  _med_prior: "{{ _med_ledger.get('open', {}) }}"
+                  _med_state: >-
+                    {%- import 'zenos_ai/zen_meditate.jinja' as MED -%}
+                    {{ MED.whole_state(_med_ledger.get('open', {}), now().isoformat()) | trim if _med_on | bool(false) else 'off' }}
+                  _med_run: "{{ false }}"
+                  _med_hist_raw: {}
+              - variables:
+                  _med_run: "{{ _med_state in ['none', 'open', 'expired'] }}"
+              # What claims may be checked against: the configured entities, else the watch
+              # lists of the components in this summary, most urgent first. No people or places.
+              - variables:
+                  _med_ids: >-
+                    {%- import 'zenos_ai/zen_target_resolve.jinja' as TARGET -%}
+                    {%- set h = _med_cfg.get('meditation_history', {}) -%}
+                    {%- set m = h.get('super_summary') if h is mapping else none -%}
+                    {%- set w = m.get('entity_id', []) if m is mapping else [] -%}
+                    {%- set w = [w] if w is string else (w | list) -%}
+                    {%- if not w -%}
+                      {%- set kata = state_attr(kata_cabinet, 'variables') or {} -%}
+                      {%- set rank = namespace(l=[]) -%}
+                      {%- for c in active_component_ids -%}
+                        {%- set d = kata.get(c, {}) -%}
+                        {%- set v = d.get('value', d) if d is mapping else {} -%}
+                        {%- set v = (v | from_json({})) if v is string else v -%}
+                        {%- if v is mapping and v.get('watchlist') is sequence and v.get('watchlist') is not string -%}
+                          {%- set rank.l = rank.l + [{'u': v.get('urgency', 0) | int(0), 'w': v.get('watchlist') | list}] -%}
+                        {%- endif -%}
+                      {%- endfor -%}
+                      {%- set w = rank.l | sort(attribute='u', reverse=true) | map(attribute='w') | sum(start=[]) -%}
+                    {%- endif -%}
+                    {%- set ns = namespace(l=[]) -%}
+                    {%- for e in w if e is string and e is match('[a-z_]+[.][a-z0-9_]+$') and states[e] is not none and e not in ns.l -%}
+                      {%- if e.split('.')[0] in ['sensor', 'binary_sensor', 'switch', 'lock', 'cover', 'climate', 'vacuum', 'water_heater', 'light', 'fan', 'input_boolean']
+                             and (TARGET.location_derived(e) | trim) != 'true' -%}
+                        {%- set ns.l = ns.l + [e] -%}
+                      {%- endif -%}
+                    {%- endfor -%}
+                    {{ ns.l[:5] if _med_run | bool(false) else [] }}
+              - if: "{{ _med_ids | count > 0 and states('script.zen_dojotools_history') not in ['unknown', 'unavailable'] }}"
+                then:
+                  - action: script.zen_dojotools_history
+                    continue_on_error: true
+                    data:
+                      mode: history
+                      entity_id: "{{ _med_ids }}"
+                      allow_truncation: true
+                      # An open forecast is read over its own window (23 h at most), however
+                      # late this run is; otherwise the last 6 hours, for what can be checked.
+                      start_time: >-
+                        {%- set made = as_datetime(_med_prior.get('made_at', ''), none) -%}
+                        {{ (made if _med_state == 'open' and made is not none else now() - timedelta(hours=6)).isoformat() }}
+                      end_time: >-
+                        {%- set until = as_datetime(_med_prior.get('horizon_until', ''), none) -%}
+                        {{ (until if _med_state == 'open' and until is not none else now()).isoformat() }}
+                    response_variable: _med_hist_raw
+              - variables:
+                  _med_now: >-
+                    {%- set r = namespace(d=_med_hist_raw if _med_hist_raw is mapping else {}) -%}
+                    {%- for _ in range(3) -%}
+                      {%- if 'history' not in r.d and r.d.get('result') is mapping -%}{%- set r.d = r.d.get('result') -%}{%- endif -%}
+                    {%- endfor -%}
+                    {%- set ns = namespace(d={}) -%}
+                    {%- for e in (r.d.get('history') if r.d.get('history') is mapping else {}) if states[e] is not none -%}
+                      {%- set ns.d = dict(ns.d, **{e: states(e)[:40]}) -%}
+                    {%- endfor -%}
+                    {{ ns.d }}
+                  # The window: at most 23 hours, so the run that judges it can still read it all.
+                  _med_until: >-
+                    {{ (now() + timedelta(hours=[[_med_cfg.get('meditate_super_hours', 23) | int(23), 1] | max, 23] | min)).isoformat() }}
+
               # ── 7. Build prompt ───────────────────────────────────────────────────
               - alias: Build summarization prompt
                 variables:
@@ -1168,6 +1271,8 @@ script:
                       label_input: zen_summary
 
                   # ── 9. Post to kata cabinet ───────────────────────────────────────────
+                  - variables:
+                      _summary_id: "ss-{{ now().strftime('%Y%m%dT%H%M%S') }}"
                   - alias: Post zen_summary to kata cabinet
                     if:
                       - alias: If post set to true with valid parsed data
@@ -1191,6 +1296,29 @@ script:
                           value: "{{ zen_summary }}"
                           tags: Zen Summary
                         response_variable: filecabinet_response
+                      # #10711: announced only once the summary is really in the cabinet.
+                      - if: >-
+                          {{ filecabinet_response is mapping and filecabinet_response.get('status') == 'success'
+                             and filecabinet_response.get('write_verified', true) | bool(true) }}
+                        then:
+                          - event: zen_event
+                            event_data:
+                              event:
+                                kind: zen_summary_committed
+                                component: super_summary
+                                severity: info
+                                summary_id: "{{ _summary_id }}"
+                                timestamp: "{{ now().isoformat() }}"
+                                summary: Whole-home summary saved.
+                                metadata:
+                                  run_started_at: "{{ started_at | default('') }}"
+                                  components: "{{ active_component_ids | default([]) | count }}"
+                          - action: system_log.write
+                            continue_on_error: true
+                            data:
+                              level: info
+                              logger: zenos.supersummary
+                              message: "zen_summary_committed {{ _summary_id }}"
 
                   # ── 10. Build response + emit ─────────────────────────────────────────
                   - alias: Build final response
@@ -1203,6 +1331,7 @@ script:
                             "monk":                 monk_response | default({}),
                             "post":                 post_to_kata_cabinet | default(false),
                             "filecabinet_write":    filecabinet_response | default({}),
+                            "summary_id":           _summary_id,
                             "caller_token":         caller_token,
                             "duration_seconds":     duration_seconds | default(0),
                             "run_started_at":       started_at | default('')
@@ -1241,6 +1370,77 @@ script:
                     data:
                       message: 'zen_event {{ _ze_evt.component }} | {{ _ze_evt.kind }} | {{ _ze_evt.severity }} | summary="{{ _ze_evt.summary }}" | meta={{ _ze_evt.metadata | default({}) | tojson }}'
                       level: "{{ 'warning' if _ze_evt.severity == 'warn' else _ze_evt.severity }}"
+
+                  # ── 11. Whole-home forecast (#10711) ─────────────────────────────
+                  # Its own small model call after the summary is saved, so a bad
+                  # reply can never cost a summary. The record is written whatever
+                  # comes back: one try a window, and measured claims still score.
+                  - if: >-
+                      {{ _med_run | bool(false) and _zen_summary_parsed is mapping
+                         and _zen_summary_parsed | count > 0 and _zen_substantive | bool }}
+                    then:
+                      - variables:
+                          _med_prompt: >-
+                            {%- import 'zenos_ai/zen_meditate.jinja' as MED -%}
+                            {%- set claims = MED.unchecked(_med_prior.get('forecast', []), _med_prior.get('checks', [])) | from_json if _med_state == 'open' else [] -%}
+                            {%- set cal = MED.calibration(_med_ledger, (now() - timedelta(days=30)).isoformat()) | from_json -%}
+                            {%- set text = "Return ONLY a JSON object with the two fields in structure. meditate_reflect judges prior_forecast (claims about forecast_made_at to horizon_until) against home_summary: score 0 to 1, null if nothing can be judged, with short lists hits, misses and unknowns; an outcome you cannot see is unknown, never a miss. meditate_predict is a list of at most 3 objects {claim, confidence, check} about this home between now and next_horizon. claim is one short plain sentence. confidence, 0 to 1, is your probability that it comes true. check lets code score it from recorded history: {entity_id, is, value}, entity_id one of checkable, is one of reaches_above, reaches_below, stays_above, stays_below, becomes, stays. Never use an entity_id that is not a key of checkable; use null when none can decide the claim. Prefer claims that could turn out wrong: one already true now earns nothing." -%}
+                            {%- if cal -%}{%- set text = text ~ " calibration is the track record of your earlier forecasts. Use it only to choose and word new claims." -%}{%- endif -%}
+                            {%- set b = {'instructions': text,
+                                         'structure': {'meditate_reflect': {'score': none, 'hits': [], 'misses': [], 'unknowns': []}, 'meditate_predict': []},
+                                         'now': now().isoformat(), 'next_horizon': _med_until, 'checkable': _med_now,
+                                         'home_summary': _zen_summary_parsed.get('zen_summary', {}),
+                                         'components': _zen_summary_parsed.get('active_components', {}),
+                                         'prior_forecast': claims,
+                                         'forecast_made_at': _med_prior.get('made_at') if _med_state == 'open' else none,
+                                         'horizon_until': _med_prior.get('horizon_until') if _med_state == 'open' else none} -%}
+                            {{ (dict(b, calibration=cal) if cal else b) | to_json }}
+                          _med_response: {}
+                      - action: script.zen_sutra_filecabinet
+                        continue_on_error: true
+                        data:
+                          action_type: upsert
+                          mode: replace
+                          volume_entity_id: sensor.zenos_scratchpad_cabinet
+                          path: zen_super_call
+                          title: zen_super_call
+                          value: "{{ {'started': as_timestamp(now())} | tojson }}"
+                      - alias: Reflection Runner
+                        action: ai_task.generate_data
+                        continue_on_error: true
+                        data:
+                          task_name: SuperSummary Reflection
+                          instructions: "{{ _med_prompt }}"
+                          entity_id: "{{ states('input_text.zenos_ai_task_entity') }}"
+                        response_variable: _med_response
+                      - action: script.zen_sutra_filecabinet
+                        continue_on_error: true
+                        data:
+                          action_type: upsert
+                          mode: replace
+                          volume_entity_id: sensor.zenos_scratchpad_cabinet
+                          path: zen_super_call
+                          title: zen_super_call
+                          value: "{{ {'started': 0} | tojson }}"
+                      - variables:
+                          _med_reply: >-
+                            {%- set raw = _med_response.get('data', '') | string if _med_response is mapping else '' -%}
+                            {%- set a = raw.find('{') -%}{%- set z = raw.rfind('}') -%}
+                            {%- set v = raw[a:z + 1] | from_json({}) if a != -1 and z > a else {} -%}
+                            {{ v if v is mapping else {} }}
+                      - action: script.zen_sutra_filecabinet
+                        continue_on_error: true
+                        data:
+                          action_type: upsert
+                          mode: replace
+                          volume_entity_id:
+                            - sensor.zenos_default_household_history_cabinet
+                          path: meditation_super_summary
+                          value: >-
+                            {%- import 'zenos_ai/zen_meditate.jinja' as MED -%}
+                            {%- set ids = {'forecast_id': 'fc-' ~ now().strftime('%Y%m%dT%H%M%S'), 'summary_id': _summary_id} -%}
+                            {%- set t = MED.turn(_med_prior, _med_state, _med_reply, _med_now, _med_hist_raw, now().isoformat(), _med_until, ids) | from_json -%}
+                            {{ MED.ledger(_med_ledger, t, (now() - timedelta(days=30)).isoformat()) | from_json | to_json }}
 
       - variables:
           final_response: >-
@@ -1379,6 +1579,11 @@ script:
                   status=queued at once. force=true bypasses the run governor
                   (dedup burnout window). mode=tool_manifest -- this tool's
                   manifest declaration. mode=help -- this reference.
+                meditate: >-
+                  {%- import 'zenos_ai/zen_meditate.jinja' as MED -%}
+                  {{ MED.status(is_state('input_boolean.zen_meditate', 'on'),
+                                (state_attr('sensor.zenos_default_household_cabinet', 'variables') or {}).get('zen_ninja_config', {}),
+                                state_attr('sensor.zenos_default_household_history_cabinet', 'variables') or {}) | from_json }}
 
       # --- tool_manifest ---
       - choose:
@@ -1394,7 +1599,7 @@ script:
                   summary='Writes one component summary for the agent',
                   display_name='Ninja Summarizer - Per-Component Kata Writer',
                   tier='dojotools',
-                  version='5.23.4',
+                  version='5.26.0',
                   dependencies=[
                       {'tool': 'zen_dojotools_history', 'required': false, 'uses': 'Recorded state changes for a meditating component that declares meditation_history; without it the forecast is judged on current data only.'},
                       {'tool': 'zen_sutra_ninja_summarizer', 'required': true,
@@ -2758,9 +2963,22 @@ script:
                   {%- endfor -%}
                 {%- endif -%}
                 {%- set cut = ns.r.get('truncated') -%}
+                {%- set sm = ns.r.get('summary') -%}
                 {{ {'status': 'not_declared' if _med_hist_ids | count == 0
                               else ('unavailable' if not ns.h else ('truncated' if cut else 'ok')),
-                    'entities': ns.h} }}
+                    'entities': ns.h, 'summary': sm if sm is mapping else {}} }}
+              # #10711: what a claim may be checked against: only what History returned
+              # for this component (History applies its own read rules).
+              _med_now: >-
+                {%- set ns = namespace(d={}) -%}
+                {%- for e in (_med_hist.get('entities', {}) if _med_hist is mapping else {}) if states[e] is not none -%}
+                  {%- set ns.d = dict(ns.d, **{e: states(e)[:40]}) -%}
+                {%- endfor -%}
+                {{ ns.d }}
+              # Claims with a check are scored by code; the model is shown only the others.
+              _med_open_claims: >-
+                {%- import 'zenos_ai/zen_meditate.jinja' as MED -%}
+                {%- if _med_state == 'open' -%}{{ MED.unchecked(_med_prior.get('forecast', []), _med_prior.get('checks', [])) | from_json }}{%- else -%}{{ [] }}{%- endif -%}
 
           - alias: Build monk prompt
             variables:
@@ -2838,6 +3056,14 @@ script:
                 "urgency":2,"confidence":0.9,
                 "action_required":false,"suggested_act_event":null}
               supplemental_instructions: "{{ supplemental_prompt | default('') }}"
+              # #10711: the component's own track record from the ledger (30 days, at most
+              # 20 forecasts). Read only on a run that forecasts; {} adds nothing.
+              _med_cal: >-
+                {%- if (_med_on | bool(false)) and _med_state != 'pending' -%}
+                  {%- import 'zenos_ai/zen_meditate.jinja' as MED -%}
+                  {%- set l = (state_attr('sensor.zenos_default_household_history_cabinet', 'variables') or {}).get('meditation_' ~ component_slug, {}) -%}
+                  {{ MED.calibration(l, (now() - timedelta(days=30)).isoformat()) | from_json }}
+                {%- else -%}{{ {} }}{%- endif -%}
               _med_text: >-
                 After the normal fields, fill meditate_reflect and meditate_predict.
                 meditate_reflect judges prior_forecast against what review_data shows now:
@@ -2847,14 +3073,23 @@ script:
                 Judge only whether each prior_forecast claim came true, never the summary or
                 its format. Judge it against its own window, forecast_made_at to horizon_until; if evidence
                 for that window is missing, say so in unknowns. observed_history, when present,
-                lists recorded state changes. A truncated or unavailable history is missing
-                evidence. Before saying a value rose or fell, compare the two numbers.
+                lists recorded state changes. observed_summary, when present, says per entity
+                whether it was in that state, time_spent in seconds, how_often and last_time;
+                an error there, or no entry, is unknown, never zero or no. A truncated or
+                unavailable history is missing evidence. Before saying a value rose or fell, compare the two numbers.
                 Days are hours divided by 24.
-                meditate_predict is a list of at most 3 short claims, each a plain sentence
-                string (not an object), about what to prepare
-                for before next_scheduled_run. Each claim concerns only the time from now to
-                next_scheduled_run; leave out anything later. When that is unknown, do not
-                state when the component is next summarized.
+                meditate_predict is a list of at most 3 objects {"claim", "check"} about what
+                to prepare for before next_scheduled_run. claim is one short plain sentence.
+                check lets the claim be scored from recorded history: {"entity_id", "is",
+                "value"}, where entity_id is one of checkable, value is a number or a state
+                text, and is is reaches_above, reaches_below, stays_above, stays_below,
+                becomes or stays. Example check: {"entity_id": "sensor.tank_level", "is":
+                "stays_above", "value": 20}. Never use an entity_id that is not a key of
+                checkable. Use null when no listed entity can decide the claim. Prefer
+                claims that could turn out wrong: a claim already true now earns nothing.
+                Each claim concerns only the time from now to next_scheduled_run; leave out
+                anything later. When that is unknown, do not state when the component is next
+                summarized.
               prompt: >-
                 {{
                   {
@@ -2863,7 +3098,7 @@ script:
                     "example_data":              example_data | default({}),
                     "review_data":               review_data | default({}),
                     "supplemental_instructions": supplemental_instructions | default({})
-                  } | combine({"meditation": {"instructions": _med_text, "next_scheduled_run": _med_next, "prior_forecast": (_med_prior.get("forecast", []) if _med_state == "open" else []), "forecast_made_at": (_med_prior.get("made_at") if _med_state == "open" else none), "horizon_until": (_med_prior.get("horizon_until", "unknown") if _med_state == "open" else none), "observed_history": _med_hist.get("entities", {})}} if (_med_on | bool(false) and _med_state != 'pending') else {})
+                  } | combine({"meditation": {"instructions": _med_text ~ (" calibration is the track record of your earlier forecasts here. Use it only to choose and word new claims more carefully. measured was scored by code, self_scored by you, already_true_when_made shows no foresight. It says nothing about the current state; never report it in other fields." if _med_cal else ""), "next_scheduled_run": _med_next, "prior_forecast": _med_open_claims, "checkable": _med_now, "forecast_made_at": (_med_prior.get("made_at") if _med_state == "open" else none), "horizon_until": (_med_prior.get("horizon_until", "unknown") if _med_state == "open" else none), "observed_history": _med_hist.get("entities", {})} | combine({"observed_summary": _med_hist.summary} if _med_hist.get("summary") else {}) | combine({"calibration": _med_cal} if _med_cal else {})} if (_med_on | bool(false) and _med_state != 'pending') else {})
                   | to_json
                 }}
 
@@ -3781,13 +4016,17 @@ script:
                   {%- endmacro -%}
                   {%- set p = _kata_parsed.get('meditate_predict') if _kata_parsed is mapping else none -%}
                   {%- set r = _kata_parsed.get('meditate_reflect') if _kata_parsed is mapping else none -%}
-                  {%- set ns = namespace(f=[], o={}, rec={}) -%}
+                  {%- import 'zenos_ai/zen_meditate.jinja' as MED -%}
+                  {%- set ns = namespace(f=[], o={}, rec={}, p=[], c=[]) -%}
                   {%- if p is sequence and p is not string and p is not mapping -%}
                     {%- for x in p[:3] if x is not none -%}
-                      {%- set t = (x.values() | select('string') | list | join(' ')) if x is mapping else (x | string) -%}
-                      {%- if t | trim != '' and not bad(t) and not late(t) -%}{%- set ns.f = ns.f + [t[:160]] -%}{%- endif -%}
+                      {%- set t = (x.get('claim', '') | string if x is mapping and x.get('claim') is string else (x.values() | select('string') | list | join(' '))) if x is mapping else (x | string) -%}
+                      {%- if t | trim != '' and not bad(t) and not late(t) -%}{%- set ns.p = ns.p + [x] -%}{%- endif -%}
                     {%- endfor -%}
                   {%- endif -%}
+                  {%- set parsed = MED.parse(ns.p, _med_now) | from_json -%}
+                  {%- set ns.f = parsed.forecast -%}
+                  {%- set ns.c = parsed.checks -%}
                   {%- if _med_state == 'open' -%}
                     {%- set r = r if r is mapping else {} -%}
                     {%- set s = r.get('score') -%}
@@ -3811,6 +4050,15 @@ script:
                     {%- if doubt.l -%}{%- set ns.o = dict(ns.o, unknowns=(doubt.l + ns.o.unknowns)[:3], score=none) -%}{%- endif -%}
                     {%- set judged = s is number or ns.o.hits or ns.o.misses or ns.o.unknowns -%}
                     {%- set ns.o = dict(ns.o, status='judged' if judged else 'not_judged') -%}
+                    {%- set checks = _med_prior.get('checks', []) -%}
+                    {%- if checks -%}
+                      {#- History reaches back 24 hours; an older window cannot be measured. -#}
+                      {%- set made = as_datetime(_med_prior.get('made_at', ''), none) -%}
+                      {%- set raw = _med_hist_raw if made is not none and now() - made <= timedelta(hours=24) else {} -%}
+                      {%- set until = as_datetime(_med_prior.get('horizon_until', ''), none) -%}
+                      {%- set measured = MED.score(_med_prior.get('forecast', []), checks, raw, _med_prior.get('made_at'), (until if until is not none else now()).isoformat()) | from_json -%}
+                      {%- set ns.o = MED.merge(ns.o, measured, _med_open_claims) | from_json -%}
+                    {%- endif -%}
                   {%- elif _med_state == 'expired' -%}
                     {%- set ns.o = {'status': 'expired', 'of_made_at': _med_prior.get('made_at'), 'score': none} -%}
                   {%- else -%}
@@ -3818,12 +4066,13 @@ script:
                   {%- endif -%}
                   {%- if ns.f -%}
                     {%- set ns.rec = {'made_at': now().isoformat(), 'horizon_until': _med_next, 'forecast': ns.f, 'reflection': ns.o,
-                                      'evidence': {'seed': (((_drawer_clean | default({})).get('seed') or {}).get('tool')) or 'index', 'history': _med_hist.get('status'), 'history_entities': _med_hist.get('entities', {}).keys() | list}} -%}
+                                      'evidence': {'seed': (((_drawer_clean | default({})).get('seed') or {}).get('tool')) or 'index', 'history': _med_hist.get('status'), 'history_summaries': _med_hist.get('summary', {}) | count, 'history_entities': _med_hist.get('entities', {}).keys() | list}} -%}
+                    {%- if ns.c -%}{%- set ns.rec = dict(ns.rec, checks=ns.c) -%}{%- endif -%}
                     {%- if ns.rec | to_json(ensure_ascii=true) | length > 3000 -%}
                       {%- for k in ['hits', 'misses', 'unknowns'] if k in ns.o -%}{%- set ns.o = dict(ns.o, **{k: []}) -%}{%- endfor -%}
                       {%- set ns.rec = dict(ns.rec, reflection=dict(ns.o, trimmed=true)) -%}
                     {%- endif -%}
-                    {%- if ns.rec | to_json(ensure_ascii=true) | length > 3000 -%}{%- set ns.rec = dict(ns.rec, forecast=ns.f[:1]) -%}{%- endif -%}
+                    {%- if ns.rec | to_json(ensure_ascii=true) | length > 3000 -%}{%- set ns.rec = dict(ns.rec, forecast=ns.f[:1], checks=ns.c | selectattr('i', 'eq', 0) | list) -%}{%- endif -%}
                     {{ ns.rec if ns.rec | to_json(ensure_ascii=true) | length <= 3000 else _med_prior }}
                   {%- else -%}{{ _med_prior }}{%- endif -%}
                 {%- endif -%}

@@ -113,6 +113,9 @@ installation's `ha_registry` records are searched. The answer is looked up again
 registries, so deleted or hidden items are dropped. No stored document text, scores or totals are
 returned. Index does not use it yet.
 
+Every word must match first; if nothing has them all, results are ranked on any of them. Words with no
+selected set answer with `result.records` alone. `ids_only` answers carry `records` too.
+
 ## Sync test
 
 `stacks_configure` `{"action":"sync_test"}` writes three made-up records, writes two of them again

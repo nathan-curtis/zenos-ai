@@ -1,6 +1,15 @@
 ###############################################################################
 # ZenOS-AI Plugin: WikiJS — Sutra
-# Version: 0.4.3
+# Version: 0.4.6
+# v0.4.6 (#101240): publish|unpublish one page or a path and everything under it, previewed
+#   unless confirm_action. set_published with is_published=false no longer toggles instead.
+# v0.4.5 (#101240): search and stacks_by_anchor return published pages for everyone and only
+#   count the unpublished matches (unpublished_matches), matched on title, path and tags: the
+#   wiki's own search leaves unpublished pages out. list shows them to an editor and counts them
+#   for anyone else.
+# v0.4.4 (#101240): unpublished pages follow the wiki's own rule, shown only to someone who may
+#   edit. get, list, search and stacks_by_anchor hide them unless a signed-in caller holds
+#   zenos.knowledge.stacks_edit.
 # v0.4.3: tool_manifest reports a health block.
 # v0.4.2: verb read from mode= as well as action= (bootstrap_stacks sends mode=register,
 #   so Wiki.js never self-registered); register goes through the central lens writer.
@@ -82,6 +91,8 @@ script:
             - clone
             - set_expiry
             - set_published
+            - publish
+            - unpublish
         default: get
       page_id:
         name: Page ID
@@ -180,7 +191,7 @@ script:
             status: ok
             tool: zen_sutra_wikijs
             summary: "Internal: Wiki.js connector"
-            version: 0.3.0
+            version: 0.3.3
             tier: sutra
             domain: knowledge
             provider_key: wiki_js
@@ -270,7 +281,7 @@ script:
             {%- elif rs[:1] == '[' -%}{{ rs | from_json | default([]) }}
             {%- else -%}{{ rs.split(',') | map('trim') | select | list }}{%- endif -%}
           {%- endif -%}
-        _is_published_raw: "{{ is_published | default('', true) | string | trim | lower }}"
+        _is_published_raw: "{{ (is_published if is_published is defined and is_published is not none else '') | string | trim | lower }}"
 
     - action: script.zen_sutra_filecabinet
       response_variable: _ic_fc_raw
@@ -335,6 +346,33 @@ script:
               {%- set _match = (_pr_pages | selectattr('path', 'equalto', _path) | list) if _pr_pages is sequence else [] -%}
               {{ _match[0].get('id', 0) | int(0) if _match | length > 0 else 0 }}
 
+    # --- Unpublished pages (#101240) ---
+    # The wiki shows an unpublished page only to users who may write it, and ZenOS reads with its
+    # own login, which may. So get and list need the caller's own wiki edit cert, and a call with
+    # no signed-in user sees published pages only. search and stacks_by_anchor never list them:
+    # they give a count.
+    - variables:
+        _sees_drafts: false
+    - if:
+        - condition: template
+          value_template: >-
+            {{ _action in ['get', 'list']
+               and (context.user_id if context is defined else none) not in [none, ''] }}
+      then:
+        - action: script.zen_dojotools_identity
+          continue_on_error: true
+          response_variable: _dr_raw
+          data:
+            mode: resolve_caller_identity
+            required_cert: zenos.knowledge.stacks_edit
+            required_cert_level: 1
+            caller_token: "{{ _caller_token }}"
+        - variables:
+            _sees_drafts: >-
+              {%- from 'zenos_ai/zen_os_1.jinja' import resolve_identity_fields -%}
+              {%- set g = resolve_identity_fields(_dr_raw | default({})) | from_json({}) -%}
+              {{ g.get('authorized') == true and g.get('policy_status') == 'allowed' and g.get('cert_level', 0) | int(0) >= 1 }}
+
     # --- GET ---
     - choose:
       - conditions:
@@ -353,6 +391,9 @@ script:
               {%- set _ok = _raw is mapping and _raw.get('status') == 'success' -%}
               {%- set _d = _raw.get('result', {}).get('data', {}) if _raw is mapping else {} -%}
               {%- set _page = _d.get('pages', {}).get('single', {}) if _d is mapping else {} -%}
+              {%- if not _sees_drafts and not (_page is mapping and _page.get('isPublished') == true) -%}
+                {%- set _page = {} -%}
+              {%- endif -%}
               {{
                 {
                   'status': 'success' if (_ok and _page is mapping and _page.get('id') is not none) else 'error',
@@ -384,14 +425,24 @@ script:
             base_url: "{{ _base_url }}"
             query: >-
               {%- if _tags_raw | length > 0 -%}
-                {{ '{ pages { list(orderBy: TITLE, tags: ' ~ (_tags_raw | tojson) ~ ') { id path title tags } } }' }}
+                {{ '{ pages { list(orderBy: TITLE, tags: ' ~ (_tags_raw | tojson) ~ ') { id path title tags isPublished } } }' }}
               {%- else -%}
-                { pages { list(orderBy: TITLE) { id path title tags } } }
+                { pages { list(orderBy: TITLE) { id path title tags isPublished } } }
               {%- endif -%}
         - variables:
             _all_pages: >-
               {%- set _d = _raw.get('result', {}).get('data', {}) if _raw is mapping else {} -%}
-              {{ _d.get('pages', {}).get('list', []) if _d is mapping else [] }}
+              {%- set _l = _d.get('pages', {}).get('list', []) if _d is mapping else [] -%}
+              {{ _l if _sees_drafts else _l | selectattr('isPublished', 'defined') | selectattr('isPublished', 'eq', true) | list }}
+            _hidden: >-
+              {%- set _d = _raw.get('result', {}).get('data', {}) if _raw is mapping else {} -%}
+              {%- set ns = namespace(n=0) -%}
+              {%- for p in (_d.get('pages', {}).get('list', []) if _d is mapping else [])
+                    if not _sees_drafts and p.get('isPublished') != true
+                       and (_path_prefix == '' or (p.get('path', '') | string).startswith(_path_prefix)) -%}
+                {%- set ns.n = ns.n + 1 -%}
+              {%- endfor -%}
+              {{ ns.n }}
         - variables:
             result: >-
               {%- set _ok = _raw is mapping and _raw.get('status') == 'success' -%}
@@ -412,6 +463,8 @@ script:
                   'action': 'list',
                   'pages': ns.pages,
                   'count': ns.pages | length,
+                  'unpublished_matches': _hidden | int(0),
+                  'unpublished_note': ('+ ' ~ (_hidden | int(0)) ~ ' unpublished pages, shown only to someone who may edit the wiki.') if _hidden | int(0) > 0 else '',
                   'tag_filter': _tags_raw,
                   'path_prefix': _path_prefix,
                   'stewardship': {'mode': 'n/a', 'surgical_check': 'skipped', 'tags_merged': false, 'warnings': []},
@@ -437,12 +490,27 @@ script:
           data:
             action_type: graphql_query
             base_url: "{{ _base_url }}"
-            query: "{{ '{ pages { search(query: ' ~ (_query_str | tojson) ~ ') { results { id path title } } } }' }}"
+            query: "{{ '{ pages { search(query: ' ~ (_query_str | tojson) ~ ') { results { id path title } } all: list { path title tags isPublished } } }' }}"
+        - variables:
+            _hidden: >-
+              {%- set _d = _raw.get('result', {}).get('data', {}) if _raw is mapping else {} -%}
+              {%- set words = (_query_str | string | lower).split() -%}
+              {%- set ns = namespace(n=0) -%}
+              {%- for p in (_d.get('pages', {}).get('all', []) if _d is mapping else []) if words and p.get('isPublished') != true -%}
+                {%- set hay = ([p.get('path', ''), p.get('title', '')] + (p.get('tags', []) | list)) | join(' ') | lower -%}
+                {%- set miss = namespace(v=false) -%}
+                {%- for w in words if w not in hay -%}{%- set miss.v = true -%}{%- endfor -%}
+                {%- if not miss.v -%}{%- set ns.n = ns.n + 1 -%}{%- endif -%}
+              {%- endfor -%}
+              {{ ns.n }}
         - variables:
             result: >-
               {%- set _ok = _raw is mapping and _raw.get('status') == 'success' -%}
               {%- set _d = _raw.get('result', {}).get('data', {}) if _raw is mapping else {} -%}
               {%- set _results = _d.get('pages', {}).get('search', {}).get('results', []) if _d is mapping else [] -%}
+              {#- A search hit does not say whether it is published; the page list does. -#}
+              {%- set _pub = (_d.get('pages', {}).get('all', []) if _d is mapping else []) | selectattr('isPublished', 'eq', true) | map(attribute='path') | list -%}
+              {%- set _results = _results | selectattr('path', 'in', _pub) | list -%}
               {{
                 {
                   'status': 'success' if _ok else 'error',
@@ -451,6 +519,8 @@ script:
                   'query': _query_str,
                   'results': _results if _results is sequence else [],
                   'count': (_results | length) if _results is sequence else 0,
+                  'unpublished_matches': _hidden | int(0),
+                  'unpublished_note': ('+ ' ~ (_hidden | int(0)) ~ ' unpublished matches (title, path or tags). mode=list shows them to someone who may edit the wiki.') if _hidden | int(0) > 0 else '',
                   'stewardship': {'mode': 'n/a', 'surgical_check': 'skipped', 'tags_merged': false, 'warnings': []},
                   'trace': {
                     'availability': _raw.get('availability', {}) if _raw is mapping else {},
@@ -995,18 +1065,36 @@ script:
             base_url: "{{ _base_url }}"
             query: >-
               {%- if _anchor_type in ['label', 'area_id'] -%}
-                {{ '{ pages { list(orderBy: TITLE, tags: ' ~ (_anchor_ids_raw | tojson) ~ ') { id path title tags } } }' }}
+                {{ '{ pages { list(orderBy: TITLE, tags: ' ~ (_anchor_ids_raw | tojson) ~ ') { id path title tags isPublished } } }' }}
               {%- else -%}
-                {{ '{ pages { search(query: ' ~ (_anchor_query | tojson) ~ ') { results { id path title } } } }' }}
+                {{ '{ pages { search(query: ' ~ (_anchor_query | tojson) ~ ') { results { id path title } } all: list { path title tags isPublished } } }' }}
               {%- endif -%}
         - variables:
             _results: >-
               {%- set _d = _raw.get('result', {}).get('data', {}) if _raw is mapping else {} -%}
               {%- if _anchor_type in ['label', 'area_id'] -%}
-                {{ _d.get('pages', {}).get('list', []) if _d is mapping else [] }}
+                {%- set _l = _d.get('pages', {}).get('list', []) if _d is mapping else [] -%}
+                {{ _l | selectattr('isPublished', 'defined') | selectattr('isPublished', 'eq', true) | list }}
               {%- else -%}
-                {{ _d.get('pages', {}).get('search', {}).get('results', []) if _d is mapping else [] }}
+                {%- set _l = _d.get('pages', {}).get('search', {}).get('results', []) if _d is mapping else [] -%}
+                {%- set _pub = (_d.get('pages', {}).get('all', []) if _d is mapping else []) | selectattr('isPublished', 'eq', true) | map(attribute='path') | list -%}
+                {{ _l | selectattr('path', 'in', _pub) | list }}
               {%- endif -%}
+            _hidden: >-
+              {%- set _d = _raw.get('result', {}).get('data', {}) if _raw is mapping else {} -%}
+              {%- set ns = namespace(n=0) -%}
+              {%- if _anchor_type in ['label', 'area_id'] -%}
+                {%- set ns.n = (_d.get('pages', {}).get('list', []) if _d is mapping else []) | rejectattr('isPublished', 'eq', true) | list | count -%}
+              {%- else -%}
+                {%- set words = (_anchor_query | string | lower).split() -%}
+                {%- for p in (_d.get('pages', {}).get('all', []) if _d is mapping else []) if words and p.get('isPublished') != true -%}
+                  {%- set hay = ([p.get('path', ''), p.get('title', '')] + (p.get('tags', []) | list)) | join(' ') | lower -%}
+                  {%- set miss = namespace(v=false) -%}
+                  {%- for w in words if w not in hay -%}{%- set miss.v = true -%}{%- endfor -%}
+                  {%- if not miss.v -%}{%- set ns.n = ns.n + 1 -%}{%- endif -%}
+                {%- endfor -%}
+              {%- endif -%}
+              {{ ns.n }}
         - variables:
             _evidence: >-
               {%- set _ids = _anchor_ids_raw if _anchor_ids_raw is sequence else [] -%}
@@ -1041,6 +1129,7 @@ script:
                   'anchor_ids': _anchor_ids_raw,
                   'evidence': _evidence if _evidence is sequence else [],
                   'count': (_evidence | length) if _evidence is sequence else 0,
+                  'unpublished_matches': _hidden | int(0),
                   'trace': {
                     'availability': _raw.get('availability', {}) if _raw is mapping else {},
                     'caller_token': _caller_token
@@ -1335,13 +1424,91 @@ script:
         - stop: wikijs sutra set_published done
           response_variable: result
 
+    # --- PUBLISH / UNPUBLISH (a page, or a path and everything under it) ---
+    - choose:
+      - conditions:
+        - condition: template
+          value_template: "{{ _action in ['publish', 'unpublish'] }}"
+        sequence:
+        - if:
+            - condition: template
+              value_template: "{{ _path | trim('/') == '' }}"
+          then:
+            - variables:
+                result:
+                  status: error
+                  tool: zen_sutra_wikijs
+                  action: "{{ _action }}"
+                  message: "path is required: a page, or a folder such as rooms/garage."
+            - stop: wikijs sutra publish missing path
+              response_variable: result
+        - action: script.zen_root_wikijs
+          response_variable: _pl_raw
+          continue_on_error: true
+          data:
+            action_type: graphql_query
+            base_url: "{{ _base_url }}"
+            query: "{ pages { list(orderBy: PATH) { id path title isPublished } } }"
+        - variables:
+            _targets: >-
+              {%- set _d = _pl_raw.get('result', {}).get('data', {}) if _pl_raw is mapping else {} -%}
+              {%- set root = _path | trim('/') -%}
+              {%- set ns = namespace(l=[]) -%}
+              {%- for p in (_d.get('pages', {}).get('list', []) if _d is mapping else [])
+                    if (p.path == root or p.path.startswith(root ~ '/')) and p.isPublished != (_action == 'publish') -%}
+                {%- set ns.l = ns.l + [{'id': p.id, 'path': p.path, 'title': p.title}] -%}
+              {%- endfor -%}
+              {{ ns.l }}
+            _failed: []
+        - if:
+            - condition: template
+              value_template: "{{ not (confirm_action | default(false) | bool(false)) or _targets | count == 0 }}"
+          then:
+            - variables:
+                result:
+                  status: "{{ 'preview' if _targets | count > 0 else 'success' }}"
+                  tool: zen_sutra_wikijs
+                  action: "{{ _action }}"
+                  would_change: "{{ _targets }}"
+                  count: "{{ _targets | count }}"
+                  message: >-
+                    {{ ('Nothing changed. Run again with confirm_action=true.' ~ (' Published pages are visible to everyone who can read the wiki.' if _action == 'publish' else ''))
+                       if _targets | count > 0 else 'Nothing to change: no page at or under this path needs it.' }}
+            - stop: wikijs sutra publish preview
+              response_variable: result
+        - repeat:
+            for_each: "{{ _targets }}"
+            sequence:
+              - variables:
+                  _one: {}
+              - action: script.zen_sutra_wikijs
+                response_variable: _one
+                continue_on_error: true
+                data:
+                  action: set_published
+                  page_id: "{{ repeat.item.id }}"
+                  is_published: "{{ 'yes' if _action == 'publish' else 'no' }}"
+                  caller_token: "{{ _caller_token }}"
+              - variables:
+                  _failed: >-
+                    {{ _failed if _one is mapping and _one.get('status') == 'success' else _failed + [repeat.item.path] }}
+        - variables:
+            result:
+              status: "{{ 'success' if _failed | count == 0 else 'error' }}"
+              tool: zen_sutra_wikijs
+              action: "{{ _action }}"
+              changed: "{{ _targets | rejectattr('path', 'in', _failed) | map(attribute='path') | list }}"
+              failed: "{{ _failed }}"
+        - stop: wikijs sutra publish done
+          response_variable: result
+
     # --- Unknown action fallback ---
     - variables:
         result:
           status: error
           tool: zen_sutra_wikijs
           action: "{{ _action }}"
-          message: "Unknown action: {{ _action }}. Use get | create | update | upsert | delete | set_published | move | list | search | stacks_by_anchor | register | unregister | inspect | health | audit."
+          message: "Unknown action: {{ _action }}. Use get | create | update | upsert | delete | set_published | publish | unpublish | move | list | search | stacks_by_anchor | register | unregister | inspect | health | audit."
     - stop: wikijs sutra unknown action
       response_variable: result
 
