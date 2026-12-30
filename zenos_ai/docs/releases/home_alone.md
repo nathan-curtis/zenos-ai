@@ -709,7 +709,7 @@ Keep the change, ya filthy animals.
 
 ## 2026.12.1 — Patch
 
-**Status:** Release candidate 3, release date to be set after testing (patch on 2026.12.0, `feat/2026.12.1`)
+**Status:** Released 2026-12-30 (patch on 2026.12.0, `feat/2026.12.1`)
 
 ### Fixed
 
