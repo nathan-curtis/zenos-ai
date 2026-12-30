@@ -248,13 +248,21 @@ mealie_bearer: Bearer eyJhbGci...
 
 To get a long-lived token: log in to Mealie → Profile (top-right avatar) → API Tokens → Create Token. Prefix the result with `Bearer `.
 
-2. Set `input_text.mealie_url` in Home Assistant (Settings → Helpers, or Developer Tools):
+2. Set the address (restart first, so the secret is loaded). It is tested and stored, and a new address asks a
+   person to approve it. See [Connecting a service](connecting_services.md).
 
-```text
-http://<your-mealie-host>:<port>
-```
+   ```yaml
+   action: script.zen_dojotools_systemtools
+   data:
+     mode: integration_configure
+     integration: mealie
+     input_json:
+       action: set
+       url: http://<your-mealie-host>:<port>
+     confirm_action: true
+   ```
 
-No trailing slash. This persists across restarts.
+   No trailing slash.
 
 3. Expose `zen_dojotools_kitchen` to the conversation agent. Keep `zen_sutra_mealie` internal.
 

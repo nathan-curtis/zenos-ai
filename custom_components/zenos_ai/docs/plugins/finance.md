@@ -105,7 +105,7 @@ COGS (cost of goods sold) posts Grocy stock consumption as a Firefly expense. A 
 
 ## Firefly III Connection
 
-- URL: `input_text.firefly_url` (e.g. `http://firefly.local:8080`)
+- URL: set with `integration_configure`, `integration: firefly` (see [Connecting a service](connecting_services.md)); use HTTPS
 - Auth: `!secret firefly_iii_bearer` (the value includes the `Bearer ` prefix)
 - `zen_dojotools_finance mode=run case=health` checks reachability
 

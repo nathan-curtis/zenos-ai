@@ -248,13 +248,18 @@ Do not call `zen_root_firefly` directly from AI or MCP integrations. It has no c
    firefly_iii_bearer: "Bearer <your-personal-access-token>"
    ```
 
-3. In Home Assistant, create a helper or set the input text entity `input_text.firefly_url`:
+3. Set the address (restart first, so the secret is loaded). It is tested and stored, and a new address asks a
+   person to approve it. See [Connecting a service](connecting_services.md).
 
-   **Settings → Helpers → Add Helper → Text**  
-   Name it `Firefly III URL`, entity ID `input_text.firefly_url`, and set the value to:
-
-   ```text
-   https://<your-firefly-host>
+   ```yaml
+   action: script.zen_dojotools_systemtools
+   data:
+     mode: integration_configure
+     integration: firefly
+     input_json:
+       action: set
+       url: https://<your-firefly-host>
+     confirm_action: true
    ```
 
    Do not add a trailing slash. Use HTTPS. HTTP will cause POST-to-GET redirect on writes, which silently breaks all transaction logging.
@@ -273,7 +278,7 @@ The YAML notes a planned n8n integration for bank feed → Firefly sync. n8n pus
 
 | Symptom | Likely cause | Fix |
 |---------|--------------|-----|
-| Reads work, writes fail | `firefly_url` is HTTP or proxy redirects POST→GET | Set `input_text.firefly_url` to HTTPS directly |
+| Reads work, writes fail | `firefly_url` is HTTP or proxy redirects POST→GET | Set the address to HTTPS directly (`integration_configure`) |
 | `account_get` returns "No account found" | Name doesn't match exactly | Check candidates list in the error; use Firefly autocomplete spelling |
 | `transaction_add` logs without a category | Category name not found or mismatched | Confirm category exists in Firefly; check exact spelling |
 | `spend_summary` returns `snapshot_written: false` | `sensor.zen_default_household_cabinet_resolved` not available | Household cabinet not configured; snapshot skipped, briefing data still returned |

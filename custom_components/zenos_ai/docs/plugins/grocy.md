@@ -360,11 +360,19 @@ See also: [SpaMaster](../components/spamaster.md).
 grocy_api_key: <your_api_key>
 ```
 
-2. In Home Assistant, set `input_text.grocy_url` to the HTTPS base URL for Grocy:
+2. Set the address (restart first, so the secret is loaded). It is tested and stored, and a new address asks a
+   person to approve it. See [Connecting a service](connecting_services.md).
 
-```text
-https://<your-grocy-host>
-```
+   ```yaml
+   action: script.zen_dojotools_systemtools
+   data:
+     mode: integration_configure
+     integration: grocy
+     input_json:
+       action: set
+       url: https://<your-grocy-host>
+     confirm_action: true
+   ```
 
 Do not add a trailing slash. Use HTTPS, not HTTP. If a reverse proxy redirects HTTP to HTTPS, Home Assistant may follow the redirect in a way that changes POST requests into GET requests, which breaks writes.
 
@@ -754,7 +762,7 @@ Once rooms exist as userobjects, you can attach chores and inventory stock to th
 
 | Symptom | Likely cause | Check |
 |---------|--------------|-------|
-| Grocy reads work but writes fail | `grocy_url` is HTTP or proxy redirects POST | Set `input_text.grocy_url` to HTTPS directly |
+| Grocy reads work but writes fail | `grocy_url` is HTTP or proxy redirects POST | Set the address to HTTPS directly (`integration_configure`) |
 | AutoVac says consumables are not provisioned | `autovac.grocy_catalog` missing | Run AutoVac `mode=consumables action=provision` |
 | SpaMaster says consumables are not provisioned | `spa_config.grocy_catalog.parts` missing | Run SpaMaster `mode=consumables action=provision` |
 | Room inventory is empty | Grocy locations are not tagged with `homeassistant_area` | Use `locations_metadata_set` or `locations_audit` |

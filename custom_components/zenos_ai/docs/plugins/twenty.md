@@ -67,10 +67,10 @@ Generate an API key in Twenty under Settings > API & Webhooks.
 ```yaml
 zen_dojotools_rolodex:
   mode: configure
-  config_json: '{"url": "http://your-twenty-host:3000"}'
+  input_json: '{"action": "set", "url": "http://your-twenty-host:3000"}'
 ```
 
-The URL is stored in `household.integrations_config.twenty.url`. The legacy `input_text.twenty_url` helper is a fallback that remains until configure is run. (2026.7.1: the `integrations_config` drawer read is now guarded against the value coming back as a JSON-encoded string instead of an already-parsed mapping — matters if the drawer was written by an older tool version or an external cabinet edit.)
+The URL is stored in `household.integrations_config.twenty.url`. A new address asks a person to approve it ([Connecting a service](connecting_services.md)). The `input_text.twenty_url` helper is deprecated in 2027.1 and removed in 2027.2. (2026.7.1: the `integrations_config` drawer read is now guarded against the value coming back as a JSON-encoded string instead of an already-parsed mapping — matters if the drawer was written by an older tool version or an external cabinet edit.)
 
 3. Label HA entities for property operations:
 

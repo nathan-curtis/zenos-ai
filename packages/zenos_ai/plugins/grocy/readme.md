@@ -62,13 +62,21 @@ Grocy uses a bare key — no prefix.
 
 ### 2. Set Grocy Base URL
 
-After HA loads, set `input_text.grocy_url` via the HA UI:
+Set the address after HA loads. It is tested and stored, and a new address asks a
+person to approve it. See [Connecting a service](../../../../custom_components/zenos_ai/docs/plugins/connecting_services.md).
 
-```
-Settings → Helpers → grocy_url → Edit → set value to https://<your-grocy-host>
+```yaml
+action: script.zen_dojotools_systemtools
+data:
+  mode: integration_configure
+  integration: grocy
+  input_json:
+    action: set
+    url: https://<your-grocy-host>
+  confirm_action: true
 ```
 
-No trailing slash. **Must be HTTPS.** This helper has no `initial:` value by design — set it once and HA persists it. Do not add `initial:` to the helper definition; doing so resets the value on every HA reload.
+No trailing slash. **Must be HTTPS.** The `input_text.grocy_url` helper is deprecated in 2027.1 and removed in 2027.2.
 
 If Grocy is behind a reverse proxy that redirects HTTP → HTTPS, HA follows the 301 and converts POST requests to GET per RFC behavior. All write operations fail silently on HTTP.
 

@@ -112,6 +112,8 @@ Reference docs for every major ZenOS-AI tool. Each covers modes, discovery, para
 * [`components/systemtools.md`](components/systemtools.md) — SystemTools: home mode, quiet/work hours, scheduler anchors, guest/entertaining toggles, home_status rollup
 * [`plugins/grocy.md`](plugins/grocy.md) — Grocy Inventory Component: governed inventory, room locations, stock_area_volatile, shopping, chores, AutoVac and SpaMaster consumables, area inventory getting-started walkthrough
 * [`plugins/opensearch.md`](plugins/opensearch.md) — OpenSearch: optional Index search provider and its setup.
+* [`plugins/opensearch_corpus_security.md`](plugins/opensearch_corpus_security.md) — OpenSearch corpora: what a server must provide, and mounting by approval
+* [`plugins/connecting_services.md`](plugins/connecting_services.md) — Connecting a service: the one setup call for every plugin
 * [`components/zenlux.md`](components/zenlux.md) — ZenLux: lighting *and switch* control, bleed-aware scenes, `scene_stage` (relocated in from Room Manager), media awareness, sync_shades, Room Manager v3 room-lock guard, reflex_sync, `zenos.actuation.lighting_control` identity gate
 * [`components/zenshade.md`](components/zenshade.md) — ZenShade: cover management, tilt support, barrier exclusion, ZenLux sync, `zenos.actuation.cover_control` identity gate (asymmetric barrier/non-barrier risk)
 * [`plugins/finance.md`](plugins/finance.md) — Finance: Firefly III budgeting/transactions, Lens Bus provider for label/person/transaction anchors

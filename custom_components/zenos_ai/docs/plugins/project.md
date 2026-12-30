@@ -177,8 +177,8 @@ Response includes `total_events`, `attention_count`, and the full `needs_attenti
 
 Prerequisites: Grocy and Firefly III must already be configured with their respective plugins. See:
 
-* [Grocy](grocy.md) — `input_text.grocy_url` and Grocy API key
-* [Firefly III](firefly_iii.md) — `input_text.firefly_url` and Firefly III bearer token
+* [Grocy](grocy.md) — its address ([Connecting a service](connecting_services.md)) and Grocy API key
+* [Firefly III](firefly_iii.md) — its address and Firefly III bearer token
 
 Per-project setup:
 
@@ -210,8 +210,8 @@ A CRM layer (Twenty or EspoCRM) and a service desk (Zammad) are noted in the YAM
 |---------|--------------|-----|
 | `project_receipt_log` returns `reconcile_needed` | A previous call left the saga in `pending` state | Run `project_reconcile` to inspect; resolve Grocy or Firefly side manually, then mark or re-log |
 | `project_receipt_log` returns `already_logged` | Identical receipt was logged before | Expected behavior — no action needed |
-| Grocy product not found and create fails | Grocy unreachable or API key wrong | Check `input_text.grocy_url` and Grocy API key in `secrets.yaml` |
-| Firefly transaction not created (`firefly_ok: false`) | Firefly unreachable, bad bearer token, or account name not found | Verify `input_text.firefly_url` is HTTPS and bearer token is current |
+| Grocy product not found and create fails | Grocy unreachable or API key wrong | Check the Grocy address (`integration_configure`) and the API key in `secrets.yaml` |
+| Firefly transaction not created (`firefly_ok: false`) | Firefly unreachable, bad bearer token, or account name not found | Verify the Firefly address (`integration_configure`) is HTTPS and bearer token is current |
 | `project_list` shows no projects | No manifests written yet | Run `project_setup` for each project |
 | `project_setup` userentity creation silently skipped | Userentity already exists | Expected — setup is idempotent; check `userentities_list` via `zen_dojotools_inventory` |
 

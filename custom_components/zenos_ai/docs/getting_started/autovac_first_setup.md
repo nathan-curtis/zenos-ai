@@ -260,11 +260,19 @@ Grocy is required for the full consumables loop: bags, filters, brushes, pads, s
 grocy_api_key: <your_api_key>
 ```
 
-2. Set `input_text.grocy_url` in HA:
+2. Set the address (restart first, so the secret is loaded). It is tested and stored, and a new address asks a
+   person to approve it. See [Connecting a service](../plugins/connecting_services.md).
 
-```text
-https://<your-grocy-host>
-```
+   ```yaml
+   action: script.zen_dojotools_systemtools
+   data:
+     mode: integration_configure
+     integration: grocy
+     input_json:
+       action: set
+       url: https://<your-grocy-host>
+     confirm_action: true
+   ```
 
 Use HTTPS directly. Do not use an HTTP URL that redirects to HTTPS.
 

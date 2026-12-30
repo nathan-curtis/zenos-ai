@@ -325,6 +325,8 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 - **Long lists are paged.** A caller that relied on getting everything must page.
 - **Grant what moved, and what you use.** Disarm needs `zenos.actuation.security_disarm`, and log reads need `zenos.system.log_read`; neither is in a bundle. Add `zenos.comms.mail_read`, `zenos.comms.teams_read` and `zenos.security.read` for lock reads if you want them. None of this happens by itself.
 - **Night close is now opt-in.** With `cover_night_close_enabled` off, turning to Night closes nothing.
+- **Allow your containers again.** The old `controllable_containers` list is no longer read, so the agent can control none until you approve them. See [Connecting a service](../plugins/connecting_services.md#portainer).
+- **Connecting or changing a service address needs `zenos.system.home_config_write`** for an agent, and you approve a new address.
 
 ### Files and configuration
 
