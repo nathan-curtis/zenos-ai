@@ -118,7 +118,7 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 
 - **A separate time limit for SuperSummary.** SystemTools `mode: pipeline_tuning` takes `super_run_timeout_seconds` (60 to 3600) for the whole-home rollup, which reads far more than a single summary. Left unset it follows `run_timeout_seconds`. It is doubled the same way.
 - **The summary pipeline can be tuned by name.** `zen_dojotools_systemtools mode=pipeline_tuning` lists nine settings, previews a change and applies it with `confirm_action=true`. It includes `run_timeout_seconds` (60 to 1800, default 120). A model call still running after **twice** that is treated as hung, so by default after 240 seconds. See [SystemTools](../components/systemtools.md#pipeline_tuning).
-- **The summarizer can check its own forecasts.** Off by default. A listed component makes a short forecast and is scored once the window closes. No History-backed score has been seen live yet. See [Summarizers](../scripts/zen_dojotools_summarizers_readme.md).
+- **The summarizer can check its own forecasts.** Off by default. A listed component makes a short forecast and is scored once the window closes, from recorded History where a claim can be checked. It can also forecast the whole home after SuperSummary. The newest scoring has had little live use. See [Summarizers](../scripts/zen_dojotools_summarizers_readme.md).
 
 ### History and run receipts
 
@@ -141,7 +141,9 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 ### Activities and planning
 
 - **Pause a component** until a date or until something changes; it turns itself back on. See [Scribe](../scripts/zen_dojotools_scribe_readme.md#pause-a-component).
-- **A finished machine waits to be unloaded.** Label a running signal and a flag, and the flag sets itself. No real cycle seen yet. See [Plant](../components/plant_manager.md#machine-watcher).
+- **A finished machine waits to be unloaded.** Any machine with an on/off or status entity: `mode=machine_setup` makes the flag and labels, and the flag sets itself. Needs Spook 6.2. No real cycle seen yet. See [Plant](../components/plant_manager.md#machine-watcher).
+- **Machine supplies.** Inventory records how much one cycle uses and takes it from stock when the load finishes, and a checkup lists what is wrong with each machine's supplies. See [Inventory](../plugins/grocy.md#machine-supplies).
+- **See everything that is paused or off** with Scribe `mode=list_paused`.
 - **The spa says when it last sampled.** Status and chemistry show the last chemistry sample and the next expected one, history adds a 24 hour timeline beside salt output, boost, jets and cover, and after a treatment it says whether a sample has landed since. The timeline shows what the spa was doing beside each sample, and after three days at one salt output says whether chlorine is holding, rising or falling. Needs Home Assistant 2026.12. See [SpaMaster](../components/spamaster.md).
 - **Cooking probes and sessions.** Read a probe, set its target, follow a cook against a recipe's stages, and get spoken alerts with satellite timers. A session can carry a serve time and timed dishes, and keeps history only if you ask. Combustion probes are proven; MEATER is untested on real hardware. Alerts need Home Assistant 2026.12. Each dish is timed back from the serve time on its own steps; dishes are not fitted around an oven or burners. A session's temperature history can still be read after the probe disconnects, and can include an appliance you name; sessions started on an earlier build list the probe under `no_sensor`. Per-dish timing and history after a probe disconnects have not been tried live with a real probe.
 - **Timers:** dismiss a ringing satellite timer, copy or move one between lists, and set a preferred household list.
@@ -166,10 +168,12 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 
 ### Search
 
-- **Optional OpenSearch provider.** Index accepts optional `text` and adds matching records. Upload is off until you add the writer secret `opensearch_sync_authorization`; then it runs at midnight, or on `sync_now`. It sends entity, device, area, floor and label names and ids, never states or locations, and leaves out people and trackers without location consent. See [OpenSearch](../plugins/opensearch.md#live-sync).
+- **Optional OpenSearch provider.** Index accepts optional `text` and adds matching records. Upload is off until you add the writer secret `opensearch_sync_authorization`; then it runs at midnight, after registry changes, or on `sync_now`. It sends names, ids, types, maker, model and label descriptions, never states or locations, and leaves out people and trackers without location consent. Results are ranked and paged, can include wiki pages, and can also rank by meaning when your server has an embedding model. See [OpenSearch](../plugins/opensearch.md#live-sync).
+- **Index names the decisions a tool offers**, so they can be found without knowing the host. See [Index](../scripts/zen_dojotools_index_readme.md#tool-decisions).
 
 ### Household
 
+- **SpaMaster consumables** can list, without writing, the rows that need fixing (`action=reconcile`), and `add_to_shopping` says what it added.
 - **Inventory:** mark an asset in or out of service, link vendors, and set up a durable asset in one call.
 - **Inventory:** correct a stock entry's amount and location, with a preview and a stale-data guard.
 - **To Do:** move an item up or down within its list. Needs Spook. See [ToDo](../scripts/zen_dojotools_todo_readme.md).
@@ -200,6 +204,7 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 - **Cert stage `e` can also be written `a`, `act` or `emit`.** Grants and declarations are still stored as `e`.
 - **Certificates warn before they expire**, at 30, 7 and 1 days, and an expired grant no longer shows as held. Nothing renews itself. No real warning has been raised yet.
 - **Cert lists answer a page of 20.** A script that needs them all passes `full: true`.
+- **Unpublished wiki pages are shown only to someone who may edit the wiki.** Others see published pages and a count of the rest. FileCabinet can also `publish` and `unpublish` a page or a whole path. See [Wiki.js](../plugins/wiki_js.md#published-and-unpublished-pages).
 
 ### Agent runtime and tools
 
@@ -208,7 +213,8 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 - **A summary asked while another runs answers `queued`** to an agent, and tool help no longer waits behind summaries.
 - **Summary components are off until you turn them on.** A newly added component starts disabled; turn it on with Scribe (`mode=enable`). Components you already have keep their on or off setting. One that has nothing set up answers `not_configured` and no model is called.
 - **Cabinets hold more.** The cap is 196,608 bytes, with a soft warning at 163,840.
-- **Long lists are paged.** Library browse, find and search answer 100 at a time, and so do the battery, unit audit and area volatile reads (250 at most). A caller that relied on getting everything must page.
+- **Long lists are paged.** Library browse, find and search answer 100 at a time, and so do the battery, unit audit and area volatile reads (250 at most). Inventory `chores_list` and large `ticket_search` pages answer short rows. A caller that relied on getting everything must page.
+- **Index refuses a command it does not understand**: an unknown `index_command` key or a negative limit.
 - **AdminTools is one file per script.** The combined `dojotools_admintools.yaml` is gone; scripts, entity ids and modes are unchanged.
 
 ### Rooms, lighting and media
@@ -218,6 +224,7 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 - **Rooms pick their scene once, with one rule.** The dispatch, ZenLux and Room Manager's `reflex_wire` all use it, so the scene that fires is the scene the readout shows. The nightlight is one scene per room, and its timer runs as long as the room's occupied timer. One setting now moves the occupied, engaged and nightlight timers together. See [the REFLEX doc](../components/room_manager_v3_reflex.md#wiring-reflex-scenes).
 - **`home_overview` is compact by default.** About a seventh of the size. Pass `extended=true` for the full answer. `summary` is unchanged. See [Room Manager](../components/room_manager.md).
 - **`now_playing` with no room** lists what is playing across the whole home.
+- **An announcement speaks on one station**, not every speaker in turn: the one you name, else the one person home, else your default. Urgency 9 and up still goes everywhere. See [Announcements](../scripts/zen_dojotools_postman_readme.md#announce).
 - **Media Manager asks which player listens.** A listen request that lands on an announce-only player is refused `listen_not_commissioned`; label the player that should play music `listen`. `discover` and `resolve_debug` now share one read of the room. See [Media Manager](../components/media_manager.md#role-diagnostics).
 - **The Universal Media Player spec is 1.3.0, with a build-and-verify guide.** It adds the rules learned commissioning four rooms: configure a `source_list` attribute (not only the command), list only entities that can do the action in `turn_on` and `turn_off`, keep the fallback child reachable, and a ten-step build, a troubleshooting table and the known gaps. An audio-only room defines no power commands. See the [spec](../components/zen_mm_universal_spec.md#build-and-verify-a-ump-step-by-step).
 
@@ -278,6 +285,9 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 
 - **A tool whose add-on is off says so.** Room Manager `get` no longer fails without Inventory, and consumables and Library searches name what is missing instead of failing or answering an empty success.
 - **Compound Index commands with a true or false filter work**, and an empty result stays empty.
+- **A `filter_json` on its own searches with it.** It answered with the label roots instead.
+- **Library wiki `get`, `find`, `list` and `by_anchor` receive their arguments.**
+- **Wiki `set_published` with `is_published: false` unpublishes.** It toggled instead.
 - **`ticket_search` applies states together with a query**, and long ticket lists page instead of failing.
 - **Taskmaster `catch_up` goes on past an item that will not move.** Recurring Microsoft 365 items still advance one day a run.
 - **Whole-house announcements lower playing speakers.**
@@ -323,9 +333,10 @@ For any later reload, go templates, template entities, automations, then scripts
 
 ### If you use these
 
-- **Spook 6.2** is needed for the forecast watch, dry windows and the History summaries. Without it, Home Assistant disables the Forecast Watch automation and logs `Invalid trigger 'spook.rain_expected'`; nothing else changes.
+- **Spook 6.2** is needed for the forecast watch, dry windows, the History summaries and the machine watcher. Without it, Home Assistant disables the automations that use its triggers: Forecast Watch (logging `Invalid trigger 'spook.rain_expected'`) and Plant Machine Watch.
 - **For severe weather alerts**, create the label `zen_severe_weather` and put it on an official alert sensor.
 - **Spook 6.0.0 or later** is needed for Z-Wave mesh management and lighting snapshots. On older Spook each answers `spook_version_required`. Without it, make the nightlight scene in the Home Assistant UI and tag it `scene_nightlight` plus the room.
 - **Certs:** `zenos.infra.zwave_control` is now max level 3, and `zenos.lighting.scene_snapshot_control` is new (max level 2). See the [certification manual](../getting_started/security_certification_manual.md).
 - **Service Desk:** run `radar_setup action=schema dry_run=true`, then without `dry_run`, on a new install to deploy the typed fields. A saved view or automation in Zammad that filters on a legacy release tag is not readable from the API; check them there.
+- **Announcements:** to choose the default speaker, label one satellite `zen_announce_default`. Label one `zen_announce_never` to keep it silent.
 - **Close old hot tub chores.** Chores made under a title that carried a reading stay open until you close them.

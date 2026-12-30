@@ -1,6 +1,6 @@
 # Zen DojoTools Postman — v5.6.7
 
-> **2027.1.0:** an announcement with no `target_area` now lowers every playing speaker except the ones announcing. `duck_media=false` turns this off. Not tried with music playing.
+> **2027.1.0:** announcements speak on one station; see [Announce](#announce). An announcement with no `target_area` now lowers every playing speaker except the ones announcing. `duck_media=false` turns this off. Not tried with music playing.
 
 > **2026.12.0 (5.6.3 to 5.6.6):** `announce` (Announce 1.3.0) called by a user or an agent needs `zenos.comms.dispatch` level 1 before any satellite, media duck or speech. A call no user started (automations, and the internal notices of Climate, Dispatcher and Security Manager) passes, so if a user or agent started one of those and the agent lacks the cert, the spoken notice is dropped (they are fail-soft). The cert is a Steward bundle member, interactive stage. A kata that supplies no text (attention false, empty or a number) is skipped with `no_message` and nothing is sent; at life-safety urgency it still says Action required.
 
@@ -183,6 +183,27 @@ Routes to `assist_satellite.announce` or `assist_satellite.ask_question` (when `
 ### `teams`
 
 Dispatches to `script.zen_dojotools_teams action=send`.
+
+---
+
+## Announce
+
+`zen_dojotools_announce` (1.4.0) speaks on **one** station. First match wins:
+
+1. the `satellite_entity` or `target_area` you name;
+2. at `urgency` 9 or more, every satellite at once;
+3. when exactly one person is home, their `postman_profile` `tts_satellite` preference;
+4. the satellite labelled `zen_announce_default`. With no label, one satellite, never all.
+
+```json
+"tts_satellite": { "mode": "follow_me", "preferred": "assist_satellite.living_room" }
+```
+
+`mode` is `fixed` (the preferred satellite), `follow_me` (the room the person is in) or `handset` (no speaker,
+push to the phone). A `preferred` with no `mode` means `fixed`.
+
+A station that cannot speak falls to the default and then a phone push. `target_only: true` speaks at the chosen
+target or not at all. A satellite labelled `zen_announce_never` is never spoken or asked on, even at urgency 9.
 
 ---
 

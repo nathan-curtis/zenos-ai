@@ -417,12 +417,28 @@ Entities tagged `zen_rm_ignore` are excluded from the home_overview plant snapsh
 
 ## Machine watcher
 
-Flags a finished dishwasher, washer or dryer as waiting to be unloaded. Needs Spook.
+Flags a finished machine as waiting to be unloaded, and can take its supplies from stock. Needs Spook 6.2.
 
-1. Label the "is running" entity `zen_machine_run`.
-2. Label the machine's flag, an `input_boolean`, `zen_machine_state`.
-3. Give both the same component label, one ending `_manager` (`alert_manager` does not count).
+**Set one up** with `zen_dojotools_plant mode=machine_setup`. It previews unless `confirm_action=true`, and is
+safe to run again.
 
-Five unbroken minutes of running clears the flag. Five quiet minutes after it stops sets it. A person or the agent clears it once the load is out. Exactly one flag has to match, or a warning is logged and nothing happens. No real appliance cycle has been observed yet.
+| Field | What to give |
+|---|---|
+| `machine_name` | e.g. `Dryer`. The done flag is `Dryer Complete`, and supplies carry the label `dryer` |
+| `run_entity` | reads `off`, `idle` or `error` when not running ([sensor contract](zen_machine_run_sensor.md)) |
+| `machine_component` | the `<x>_manager` label that reports the machine; omit if the running signal has one |
+| `feeds` | optional: a machine this one feeds (washer feeds dryer), so its flag clears when that one starts |
+| `flag_entity` | optional: use an existing `input_boolean` as the flag |
 
-While a `zen_machine_state` entity is not off or idle, the component's row in the prompt shows it, at any urgency. Create that label yourself.
+By hand, the labels are: `zen_machine_run`, `machine_<name>` and `<x>_manager` on the running signal;
+`zen_machine_state`, `machine_<name>` and `<x>_manager` on the flag; `feeds_<name>` on the flag, optional.
+Flynn creates `zen_machine_run` and `zen_machine_state`. A power reading is a number, not a running signal:
+make a Threshold helper from it first.
+
+**What it does.** Five unbroken minutes of running clears the flag. Fifteen quiet minutes ends the run, so a
+pause mid-cycle does not count as finished; a run under 20 minutes is not counted. It then sets the flag, takes
+each supply's per-run amount from stock ([Inventory](../plugins/grocy.md#machine-supplies)), queues restock and
+announces. A person or the agent turns the flag off once the load is out. A machine needs exactly one flag, or
+a warning is logged and nothing happens. No real appliance cycle has been observed yet.
+
+While a machine is running or its flag is on, the component's row in the prompt shows it, at any urgency.

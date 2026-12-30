@@ -102,6 +102,7 @@ Reference docs for every major ZenOS-AI tool. Each covers modes, discovery, para
 * [`plugins/plant_electrical_codex.md`](plugins/plant_electrical_codex.md) — Plant Codex: electrical (panel, circuits, load), the `electrical` component
 * [`plugins/span_panel_codex.md`](plugins/span_panel_codex.md) — Plant Codex: SPAN Panel circuit-level energy monitoring
 * [`components/plant_manager.md`](components/plant_manager.md) — Plant Manager: electric, water, gas, HVAC, mechanical, circuits, managed, validate, label_suggest (SPAN/Emporia circuit labeling)
+* [`components/zen_machine_run_sensor.md`](components/zen_machine_run_sensor.md) — Machines: the running signal the machine watcher reads, and how to make one from a power sensor
 * [`components/media_manager.md`](components/media_manager.md) — Media Manager (NyxMau5): whole-home discovery, source management, intent routing
 * [`components/autovac.md`](components/autovac.md) — AutoVac: room election, readiness gates, cleaning runs, and post-run analysis
 * [`components/spamaster.md`](components/spamaster.md) — SpaMaster: spa/hot tub management, ESPHome discovery, scene/chemistry/log

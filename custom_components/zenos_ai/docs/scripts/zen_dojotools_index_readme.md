@@ -1,4 +1,6 @@
-# Zen DojoTools Index — 5.9.0
+# Zen DojoTools Index — 5.13.0
+
+> **2027.1.0 (5.9.1 to 5.13.0):** [text search](#text-search), [tool decisions](#tool-decisions), a `filter_json` on its own, and stricter `index_command` checks.
 
 > **2027.1.0 (5.9.0):** a result holding a few ZenOS tools says whether each is exposed and set up, and the next step (`result.tools`).
 
@@ -165,6 +167,27 @@ The Zen Index uses:
 - fallback paths when the Indexer is unavailable  
 
 The result is deterministic, drift-free, and LLM-safe.
+
+---
+
+## Text search
+
+With the optional [OpenSearch provider](../plugins/opensearch.md), `text` adds `result.records`
+(`status`: `ok`, `unavailable` or `not_installed`) beside the normal results, within the same set. `text` may
+also sit inside `index_command`, with `limit`, `offset` and `diagnostics`. Page with `offset` and
+`records.next_offset`. Words alone answer with records and no label list.
+
+## Tool decisions
+
+When a result holds five or fewer ZenOS tools, `result.tools[].decisions` lists `{host, templates}` for a tool
+that offers Oracle decisions, and the next step shows how to ask one. See [Oracle](zen_dojotools_oracle_readme.md).
+
+## Filters and refusals
+
+- A `filter_json` with no seed runs the query on its own. `mode=query` is the same as normal.
+- With a seed, a filter that matches nothing returns the unfiltered seed set unless `strict=true` or the filter
+  only excludes.
+- An unknown `index_command` key, or a negative `limit` or `offset`, is refused.
 
 ---
 

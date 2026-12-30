@@ -79,6 +79,10 @@ mode: stacks_list
 
 ---
 
+`stack=wiki` with `stacks_search` searches Wiki.js; other `stacks_` modes refuse `stack=wiki`.
+
+---
+
 ## `zen_stack_radar` — Zammad Service Desk Stack
 
 **Plugin:** `plugins/zammad/zammad.yaml`

@@ -3,6 +3,12 @@
 > **2027.1.0 (Ninja 5.22.0):** `help` and `tool_manifest` no longer wait behind model runs. Runs are held one at a time by the new internal script `zen_sutra_ninja_summarizer`. An agent that asks for a run while another is running gets `status: queued` and reads the component's kata drawer afterwards (a full queue says so and queues nothing); automations still wait for the result.
 >
 > **Meditate (5.21.0 to 5.23.1), off by default.** With `input_boolean.zen_meditate` on, each component listed in `zen_ninja_config` `meditate_components` makes a short forecast and scores it on a later run, once the forecast's own window has closed. It reads the entities in `meditation_history` `{component: {entity_id: [...]}}` (up to 5), else the seed's `watch_entities`. Scores go to the household history cabinet, 20 entries, 30 days. A live History-backed score has not been seen yet, and the checks can miss vague wording.
+>
+> **Meditate (5.24.0 to 5.26.0, SuperSummary 4.13.0).** A claim that names an entity and a value is scored from recorded History as hit, miss or unknown; a claim already true when made is counted apart, and the model judges only the claims that cannot be checked. A sensor dropout of two minutes or less does not make a claim unknown. A forecasting run is given a short record of its own past hits and misses, and (with Spook 6.2) History's per-entity summary. Scored forecasts carry ids, confidence and a Brier score (0 is perfect, 0.25 a coin flip).
+>
+> **Whole-home forecast**, off by default: turn the switch on and add `super_summary` to `meditate_components`. SuperSummary then makes one extra, small model call, at most once per `meditate_super_hours` (default and most 23), scored over its own window. `mode=help` shows the switch, the counts per component and how to enable it.
+>
+> After a verified write, SuperSummary fires `zen_event` kind `zen_summary_committed` with a `summary_id`. The kind is reserved.
 
 > **2027.1.0:** (5.19.0, 5.20.0) the Ninja keeps its run records in the scratchpad cabinet, not Kata, and every Ninja and SuperSummary run is told the date in words.
 

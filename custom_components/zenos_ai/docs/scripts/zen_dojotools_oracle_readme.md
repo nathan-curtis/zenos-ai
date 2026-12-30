@@ -299,6 +299,8 @@ What `decision_bind` must honor:
 
 A host must not call Oracle from inside itself: Oracle calls back into the host to bind, and a queued host would wait on itself. That is why Room Manager's `mode=decision` only lists templates.
 
+A tool's decisions are found by `host=` whether or not its summary component is mounted, and Index lists them beside the tool.
+
 ### The hosts
 
 Every host's rules come first: a case the rules can settle (no prior summary, no hazard, a reading out of range, a severe hazard) is answered without a model, and a life-safety or severe case is never judged away.

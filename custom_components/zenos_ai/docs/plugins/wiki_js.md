@@ -61,11 +61,19 @@ zen_dojotools_filecabinet:
 | `copy` | `page_id` or `path`, `destination_path` | Duplicates page at new path. |
 | `relabel` | `page_id` or `path`, `tags_json` | Update tags only — does not change content. |
 | `set_published` | `page_id` or `path` | Pass `is_published: true/false/toggle`. |
+| `publish` / `unpublish` | `path` | One page, or a folder and everything under it. Lists what would change unless `confirm_action: true`. |
 | `health` | — | Probe Wiki.js reachability. |
 | `inspect` | — | Read Lens registry entry for wiki_js. |
 | `register` | — | Register wiki_js in the household Lens registry. |
 | `unregister` | — | Remove wiki_js from the Lens registry. |
 | `audit` | — | Return Lens security and policy metadata. |
+
+### Published and unpublished pages
+
+Unpublished pages follow the wiki's own rule: only a signed-in caller holding `zenos.knowledge.stacks_edit` sees
+them in `get` and `list`. Everyone else gets published pages, and `unpublished_matches` counts what was left
+out. `search` and `stacks_by_anchor` return published pages only, to anyone. `publish` and `unpublish` need the
+same certificate.
 
 **Not supported on the wiki stack** (no-ops that return `status: not_supported`): `mount_cabinet`, `dismount_cabinet`, `set_mount`, `remove_mount`, `set_cabinet_ro`, `clone`, `set_expiry`. These concepts have no meaning for wiki pages; the sutra returns a clear reason for each.
 

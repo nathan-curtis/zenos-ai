@@ -165,6 +165,26 @@ Use `mode=help` on `zen_dojotools_inventory` for the complete 96-operation catal
 
 ---
 
+## Machine supplies
+
+For a machine set up in [Plant](../components/plant_manager.md#machine-watcher), label its supply products with
+the machine's name (`dishwasher`). Modes that change something preview unless `confirm_action=true`.
+
+| Mode | What it does |
+|---|---|
+| `machine_checkup` | read only: what is wrong with a machine's supplies, each with the call that fixes it |
+| `checkup_dismiss` / `checkup_restore` | remember, or forget, a "no" to a checkup question (per product and machine) |
+| `supply_per_run` | how much one cycle uses, on the product (`0` clears it) |
+| `machine_run` | takes one cycle's supplies from stock; the machine watcher calls it |
+| `swap_supply` | the product now in use replaces another, carrying the per-run amount |
+| `retire_product` | retires a product |
+
+These add the product fields `zen_not_for` and `zen_per_run` (schema 1.11.0). `userfields_deploy` creates them,
+or the daily self-repair does. `chores_find` takes `chore_id` or `item`, `chores_list` answers short rows a page
+at a time, and `mode=help item=<operation>` gives the detail for one operation.
+
+---
+
 ## Area And Location Model
 
 Grocy locations can be bound into Home Assistant topology with userfield metadata:

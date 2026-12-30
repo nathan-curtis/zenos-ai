@@ -79,6 +79,8 @@ in different states.
 
 `mode=disable` with `until=<date or date-time>`, or `until_entity=` and `until_state=`, turns the component off for now. A check every ten minutes turns it back on. A pause that could never end is refused. Changing the component's decision drops the timed resume. While off or paused, its row in the prompt says so and carries no old urgency.
 
+`mode=list_paused` names every component that is off, paused or never turned on, and what turns each back on.
+
 ---
 
 ## The Scope Model

@@ -368,7 +368,7 @@ The `stack` field on `zen_dojotools_filecabinet` determines the backend:
 | `wiki` | `zen_sutra_wikijs` | Optional; requires WikiJS integration |
 | `all` | Read-only aggregate | List, health, stacks_by_anchor only |
 
-`stack=wiki` is how FileCabinet provides wiki surface access. There is no separate `zen_dojotools_wikijs` script. Specify `stack=wiki` explicitly for all wiki operations — the default is `cabinet`.
+`mode=publish` and `mode=unpublish` publish or unpublish a wiki page or a whole path ([Wiki.js](../plugins/wiki_js.md#published-and-unpublished-pages)). `stack=wiki` is how FileCabinet provides wiki surface access. There is no separate `zen_dojotools_wikijs` script. Specify `stack=wiki` explicitly for all wiki operations — the default is `cabinet`.
 
 Cross-stack copy and move are supported via `destination_stack`.
 

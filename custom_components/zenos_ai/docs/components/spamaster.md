@@ -416,6 +416,8 @@ What it does:
 
 `mode=consumables` is the ERP surface for spa supply tracking. It integrates with Grocy for inventory, shopping lists, and scheduled maintenance chores.
 
+`action=reconcile` lists, without writing anything, rows that share a product or SKU, have a unit mismatch, cannot be read or read empty. `stock_on_lookalike` means another product with a matching name holds the stock; if it is the same thing, confirm with the user and run `action=repoint`. `add_to_shopping` answers with what it added.
+
 For the shared Grocy inventory contract used by SpaMaster and AutoVac, see [Grocy Inventory Component](../plugins/grocy.md).
 
 ### Actions

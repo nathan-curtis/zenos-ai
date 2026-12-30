@@ -175,3 +175,8 @@ each. Every item's result is checked, also on HTTP 200.
 3. Raise `generation`, leave one record out, run the cleanup: that record is gone, the rest remain.
 4. A record with an unknown field is refused.
 5. The reader cannot write; the writer cannot touch an index outside its alias.
+
+## Sharing the index
+
+Wiki records and registry records can share the index and installation id. Each writer removes only its own
+records: ZenOS cleanup deletes `source=ha_registry` only.
