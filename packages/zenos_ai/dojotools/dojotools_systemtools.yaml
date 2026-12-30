@@ -2,6 +2,9 @@
 # ZenOS-AI DojoTools: SystemTools Package
 # 2027.1.0: cabinet cap 196,608 and soft warning 163,840, defined once in zenos_cabinets.jinja (#101170).
 # Version: 5.17.0
+# v5.20.0 (#10622): the URL helpers are deprecated (removed in 2027.2); replies say so and the move is logged, not notified.
+# v5.19.0 (#10622): integration_configure asks a person before a login is sent to a new address.
+# v5.18.0 (#10622): mode=integration_configure inspects, sets and resets the address of every connected service one way.
 # v5.17.0 (#10983): KF6.5 decisions health_change_review and repair_review_priority; modes decision and
 #   decision_bind; cert zenos.decision.component.zen_system.
 # v5.16.0: pipeline_tuning sets super_run_timeout_seconds, the hung-call limit for SuperSummary alone.
@@ -950,7 +953,7 @@ script:
                 summary='Health, reloads, notifications, repairs, home settings',
                 display_name='SystemTools - ZenOS Platform Kernel',
                 tier='dojotools',
-                version='5.17.0',
+                version='5.20.0',
                 dependencies=[
                     {'tool': 'zen_sutra_ha_api', 'required': true,
                      'uses': 'check_config and service calls go through the HA API sutra; without it config check, reload and restart do nothing.'},
@@ -2224,6 +2227,7 @@ script:
               {%- endif -%}
         - variables:
             _diagnosis: >-
+              {% import 'zenos_ai/zen_integrations.jinja' as INT -%}
               {%- set _ns = namespace(issues=[]) -%}
               {%- if _ai_task_raw not in ['', 'unknown', 'unavailable'] and not _ai_task_valid -%}
                 {%- set _ns.issues = _ns.issues + ['CRITICAL: input_text.zenos_ai_task_entity is set to "' ~ _ai_task_raw ~ '", which is not a real entity — ' ~ _ai_task_hint] -%}
@@ -2357,7 +2361,7 @@ script:
               {%- endif -%}
               {#- Grocy configured but its schema never deployed: area-scoped inventory
                   returns nothing until it is. Self-heal runs on boot and daily. -#}
-              {%- set _gurl = states('input_text.grocy_url') | default('', true) | trim -%}
+              {%- set _gurl = (INT.url('grocy') | trim) | default('', true) | trim -%}
               {%- if _gurl not in ['', 'unknown', 'unavailable'] -%}
                 {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
                 {%- set _gs = CABS.cabinet_drawer_value(states('sensor.zen_default_household_cabinet_resolved'), 'grocy_schema') | from_json -%}
@@ -4205,6 +4209,296 @@ script:
                 entertaining: "{{ is_state('input_boolean.zen_entertaining', 'on') }}"
                 action: "{{ 'set' if value | default('') | trim != '' else 'get' }}"
 
+      # --- integration_configure (#10622): one setup call for every connected service. ---
+      - conditions:
+        - condition: template
+          value_template: "{{ response is not defined and tool == 'integration_configure' }}"
+        sequence:
+        - variables:
+            _ig_in: >-
+              {%- set v = input_json if input_json is defined and input_json is not none else (value | default('')) -%}
+              {%- set v = (v | from_json(none)) if v is string else v -%}
+              {{ v if v is mapping else {} }}
+        - variables:
+            _ig_name: "{{ integration | default('', true) | string | trim | lower or _ig_in.get('integration', '') | string | trim | lower }}"
+            _ig_action: "{{ _ig_in.get('action', 'set' if _ig_in.get('url', '') | string | trim != '' else 'inspect') | string | trim | lower }}"
+            _ig_url: "{{ _ig_in.get('url', '') | string | trim | regex_replace('/+$', '') }}"
+        - variables:
+            _ig_reg: >-
+              {%- import 'zenos_ai/zen_integrations.jinja' as INT -%}
+              {{ INT.registry() | from_json }}
+        - variables:
+            _ig_svc: "{{ _ig_reg.get(_ig_name, {}) }}"
+        - variables:
+            _ig_installed: "{{ _ig_svc != {} and states(_ig_svc.installed) not in ['unknown', 'unavailable'] }}"
+            _ig_refusal: >-
+              {%- if _ig_action not in ['inspect', 'set', 'reset', 'migrate'] -%}guarded: action is inspect, set, reset or migrate.
+              {%- elif _ig_name != '' and _ig_svc == {} -%}guarded: unknown integration. One of {{ _ig_reg.keys() | list | join(', ') }}.
+              {%- elif _ig_action in ['set', 'reset'] and _ig_name == '' -%}guarded: name the integration. One of {{ _ig_reg.keys() | list | join(', ') }}.
+              {%- elif _ig_action in ['set', 'reset'] and not _ig_installed -%}guarded: that plugin is not installed or its tool is turned off.
+              {%- elif _ig_action == 'set' and not (_ig_url.startswith('http://') or _ig_url.startswith('https://')) -%}guarded: url must start with http:// or https://.
+              {%- elif _ig_action == 'set' and _ig_name == 'opensearch' and not _ig_url.startswith('https://') -%}guarded: OpenSearch needs an https:// address.
+              {%- endif -%}
+        - if: "{{ _ig_refusal | trim != '' }}"
+          then:
+          - variables:
+              response:
+                tool: integration_configure
+                result: error
+                message: "{{ _ig_refusal | trim }}"
+        # migrate: an address still in an old input_text helper is tested and, only
+        # when the server answers with the stored login, copied into the drawer.
+        # It points nowhere new, so it needs no cert. Flynn runs it after a start.
+        - if: "{{ response is not defined and _ig_action == 'migrate' }}"
+          then:
+          - variables:
+              _ig_todo: >-
+                {%- import 'zenos_ai/zen_integrations.jinja' as INT -%}
+                {%- set ns = namespace(l=[]) -%}
+                {%- for n, r in _ig_reg.items() if r.helper != '' and _ig_name in ['', n] -%}
+                  {%- set st = INT.status(n) | from_json -%}
+                  {%- if st.installed and st.url_from == r.helper and (st.url.startswith('http://') or st.url.startswith('https://')) -%}
+                    {%- set ns.l = ns.l + [{'name': n, 'title': r.title, 'key': r.key, 'probe': r.probe, 'helper': r.helper, 'url': st.url}] -%}
+                  {%- endif -%}
+                {%- endfor -%}
+                {{ ns.l }}
+              _ig_moved: []
+              _ig_kept: []
+          - repeat:
+              for_each: "{{ _ig_todo }}"
+              sequence:
+              - variables:
+                  _ig_probe: {}
+              - action: "rest_command.{{ repeat.item.probe }}"
+                continue_on_error: true
+                response_variable: _ig_probe
+                data:
+                  base: "{{ repeat.item.url }}"
+              - variables:
+                  _ig_ok: "{{ _ig_probe is mapping and 200 <= (_ig_probe.status | default(0) | int(0)) < 300 }}"
+              - if: "{{ _ig_ok | bool(false) }}"
+                then:
+                - variables:
+                    _ig_all: >-
+                      {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+                      {%- set ic = CABS.cabinet_drawer_value(states('sensor.zen_default_household_cabinet_resolved'), 'integrations_config', {}) | from_json({}) -%}
+                      {{ ic if ic is mapping else {} }}
+                - variables:
+                    _ig_new: >-
+                      {%- set e = _ig_all.get(repeat.item.key, {}) -%}
+                      {%- set e = e if e is mapping else {} -%}
+                      {{ dict(_ig_all, **{repeat.item.key: dict(e, url=repeat.item.url, status='ok', tested_at=now().isoformat())}) | tojson }}
+                - action: script.zen_sutra_filecabinet
+                  response_variable: _ig_write
+                  continue_on_error: true
+                  data:
+                    action_type: upsert
+                    mode: replace
+                    force_action: true
+                    set_timestamp: true
+                    volume_entity_id:
+                    - "{{ states('sensor.zen_default_household_cabinet_resolved') }}"
+                    key: integrations_config
+                    value: "{{ _ig_new | tojson if _ig_new is mapping else _ig_new }}"
+                - variables:
+                    _ig_ok: "{{ _ig_write is defined and _ig_write is mapping and _ig_write.get('status', '') in ['success', 'ok'] }}"
+              - variables:
+                  _ig_moved: "{{ _ig_moved + [repeat.item.title] if _ig_ok | bool(false) else _ig_moved }}"
+                  _ig_kept: "{{ _ig_kept if _ig_ok | bool(false) else _ig_kept + [repeat.item.title] }}"
+          # Deprecation is logged, never put on the dashboard.
+          - variables:
+              _ig_held: >-
+                {%- import 'zenos_ai/zen_integrations.jinja' as INT -%}
+                {%- set ns = namespace(l=[]) -%}
+                {%- for n, r in _ig_reg.items() if r.helper != '' and _ig_name in ['', n] and INT.deprecation(n) | trim != '' -%}
+                  {%- set ns.l = ns.l + [r.helper] -%}
+                {%- endfor -%}
+                {{ ns.l }}
+          - if: "{{ _ig_held | count > 0 }}"
+            then:
+            - action: system_log.write
+              continue_on_error: true
+              data:
+                level: warning
+                logger: zenos_ai.integrations
+                message: >-
+                  Deprecated, removed in ZenOS 2027.2: {{ _ig_held | join(', ') }}.
+                  Moved into ZenOS setup now: {{ _ig_moved | join(', ') or 'nothing new' }}.
+                  {{ 'Not moved (no answer yet, the helper is still used): ' ~ _ig_kept | join(', ') ~ '.' if _ig_kept | count > 0 else '' }}
+          - variables:
+              response:
+                tool: integration_configure
+                result: ok
+                action: migrate
+                moved: "{{ _ig_moved }}"
+                not_moved: "{{ _ig_kept }}"
+                deprecated_helpers: "{{ _ig_held }}"
+        - if: "{{ response is not defined and _ig_action == 'inspect' }}"
+          then:
+          - variables:
+              response: >-
+                {%- import 'zenos_ai/zen_integrations.jinja' as INT -%}
+                {%- set names = [_ig_name] if _ig_name != '' else _ig_reg.keys() | list -%}
+                {%- set ns = namespace(l=[]) -%}
+                {%- for n in names -%}
+                  {%- set st = INT.status(n) | from_json -%}
+                  {%- if _ig_name != '' or st.installed -%}{%- set ns.l = ns.l + [st] -%}{%- endif -%}
+                {%- endfor -%}
+                {{ {'tool': 'integration_configure', 'result': 'ok', 'action': 'inspect', 'integrations': ns.l,
+                    'how': "integration=<name> input_json={\"action\":\"set\",\"url\":\"https://host\"} confirm_action=true. A person first adds the named secret to secrets.yaml and restarts Home Assistant."} }}
+        - if: "{{ response is not defined }}"
+          then:
+          - action: script.zen_dojotools_identity
+            response_variable: _ig_id_raw
+            continue_on_error: true
+            data:
+              mode: resolve_caller_identity
+              required_cert: zenos.system.home_config_write
+              required_cert_level: 1
+              caller_token: "{{ caller_token | default('') }}"
+          - variables:
+              _ig_authorized: >-
+                {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+                {%- set _raw = OS.resolve_identity_fields(_ig_id_raw | default({})) -%}
+                {%- set f = (_raw | from_json) if _raw is string else _raw -%}
+                {{- f.authorized -}}
+          - if: "{{ not (_ig_authorized | bool(false)) }}"
+            then:
+            - variables:
+                response:
+                  tool: integration_configure
+                  result: error
+                  error: cert_insufficient
+                  message: Changing a service address needs zenos.system.home_config_write level 1. Nothing was changed.
+                  request_via: {tool: zen_dojotools_persona_editor, mode: cert_req_grant, cert_component: zenos.system.home_config_write, cert_level: 1}
+        - if: "{{ response is not defined }}"
+          then:
+          - variables:
+              _ig_before: >-
+                {%- import 'zenos_ai/zen_integrations.jinja' as INT -%}
+                {{ INT.url(_ig_name) | trim }}
+          - if: "{{ not (confirm | bool(false)) }}"
+            then:
+            - variables:
+                response:
+                  tool: integration_configure
+                  result: ok
+                  status: preview
+                  integration: "{{ _ig_name }}"
+                  would: "{{ _ig_action }}"
+                  url_now: "{{ _ig_before }}"
+                  url_new: "{{ _ig_url if _ig_action == 'set' else '' }}"
+                  message: "Nothing changed. Setting an address sends this service's login to it. Ask the user, then repeat with confirm_action=true."
+        # A new address gets this service's login, so a person approves it (#10697).
+        - if: "{{ response is not defined and _ig_action == 'set' and _ig_url | lower != _ig_before | trim | lower }}"
+          then:
+          - action: script.zen_dojotools_identity
+            response_variable: _ig_ack_raw
+            continue_on_error: true
+            data:
+              mode: request_live_ack
+              ack_message: >-
+                Connect {{ _ig_svc.title }} to {{ _ig_url }}? Its stored login will be sent to that host to test it{{ (' (it is now ' ~ (_ig_before | trim) ~ ')') if _ig_before | trim != '' else '' }}. Approve only if you typed or expect this address.
+              caller_token: "{{ caller_token | default('') }}"
+          - if: "{{ not (_ig_ack_raw is defined and _ig_ack_raw is mapping and _ig_ack_raw.get('approved', false)) }}"
+            then:
+            - variables:
+                response:
+                  tool: integration_configure
+                  result: error
+                  error: url_not_approved
+                  integration: "{{ _ig_name }}"
+                  message: "A new address needs a fresh approval from a person before the login is sent to it. Not approved; nothing was tested or saved."
+        - if: "{{ response is not defined and _ig_name == 'opensearch' and _ig_action == 'set' }}"
+          then:
+          - action: script.zen_root_opensearch
+            continue_on_error: true
+            response_variable: _ig_os
+            data:
+              action_type: configure
+              url: "{{ _ig_url }}"
+              aliases: "{{ _ig_in.get('aliases', '') if _ig_in.get('aliases', '') is string else _ig_in.get('aliases') | join(',') }}"
+          - variables:
+              response:
+                tool: integration_configure
+                result: "{{ 'ok' if (_ig_os | default({})).get('status', '') == 'ok' else 'error' }}"
+                integration: opensearch
+                action: set
+                detail: "{{ _ig_os | default({}) }}"
+        - if: "{{ response is not defined }}"
+          then:
+          - if: "{{ _ig_action == 'set' }}"
+            then:
+            - action: "rest_command.{{ _ig_svc.probe }}"
+              continue_on_error: true
+              response_variable: _ig_probe
+              data:
+                base: "{{ _ig_url }}"
+                # Portainer tests with its own general GET, which takes these two.
+                base_url: "{{ _ig_url }}"
+                endpoint: "/api/endpoints"
+          - variables:
+              _ig_code: "{{ (_ig_probe.status | int(0)) if _ig_probe is defined and _ig_probe is mapping else 0 }}"
+          - variables:
+              _ig_status: >-
+                {%- set c = _ig_code | int(0) -%}
+                {%- if _ig_action == 'reset' -%}
+                {%- elif 200 <= c < 300 or (c == 405 and _ig_name == 'webdav') -%}ok
+                {%- elif c in [401, 403] -%}login_refused
+                {%- else -%}unreachable{%- endif -%}
+              _ig_hh: "{{ states('sensor.zen_default_household_cabinet_resolved') }}"
+          - variables:
+              _ig_all: >-
+                {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+                {%- set ic = CABS.cabinet_drawer_value(_ig_hh, 'integrations_config', {}) | from_json({}) -%}
+                {{ ic if ic is mapping else {} }}
+          - variables:
+              _ig_new: >-
+                {%- set e = _ig_all.get(_ig_svc.key, {}) -%}
+                {%- set e = e if e is mapping else {} -%}
+                {%- if _ig_action == 'reset' -%}
+                  {%- set e = dict(e, url='', status='not_configured', tested_at=none) -%}
+                {%- else -%}
+                  {%- set e = dict(e, url=_ig_url, status=_ig_status | trim, tested_at=now().isoformat()) -%}
+                {%- endif -%}
+                {{ dict(_ig_all, **{_ig_svc.key: e}) | tojson }}
+          - action: script.zen_sutra_filecabinet
+            response_variable: _ig_write
+            continue_on_error: true
+            data:
+              action_type: upsert
+              mode: replace
+              force_action: true
+              set_timestamp: true
+              volume_entity_id:
+              - "{{ _ig_hh }}"
+              key: integrations_config
+              value: "{{ _ig_new | tojson if _ig_new is mapping else _ig_new }}"
+          - variables:
+              _ig_saved: "{{ _ig_write is defined and _ig_write is mapping and _ig_write.get('status', '') in ['success', 'ok'] }}"
+              _ig_after: >-
+                {%- import 'zenos_ai/zen_integrations.jinja' as INT -%}
+                {{ INT.url(_ig_name) | trim }}
+          - variables:
+              response:
+                tool: integration_configure
+                result: "{{ 'ok' if _ig_saved else 'error' }}"
+                integration: "{{ _ig_name }}"
+                action: "{{ _ig_action }}"
+                saved: "{{ _ig_saved }}"
+                status: "{{ _ig_status | trim or 'reset' }}"
+                http_status: "{{ _ig_code }}"
+                url: "{{ _ig_after }}"
+                url_before: "{{ _ig_before }}"
+                deprecated: >-
+                  {%- import 'zenos_ai/zen_integrations.jinja' as INT -%}
+                  {{ INT.deprecation(_ig_name) | trim or none }}
+                message: >-
+                  {%- if not _ig_saved -%}The household drawer did not confirm the write.
+                  {%- elif _ig_action == 'reset' -%}Stored address removed.{{ ' The older helper is in use again.' if _ig_after != '' else '' }}
+                  {%- elif _ig_status | trim == 'ok' -%}Connected and stored.
+                  {%- elif _ig_status | trim == 'login_refused' -%}Stored, but the server refused the login. Check {{ _ig_svc.secret }} in secrets.yaml.
+                  {%- else -%}Stored, but the server did not answer. Check the address, or set url_before again.{%- endif -%}
       # --- tool_setup (#101242): which ZenOS tools are in the agent's tool list, in batches. ---
       # Exposing goes through Ectoplasm, so its cert check, its admin plane refusal and its
       # event apply to every tool. zen_exposed records what was exposed this way (HA does not
@@ -4358,7 +4652,7 @@ script:
     - stop: return
       response_variable: _envelope
     alias: Zen DojoTools SystemTools
-    description: 'Platform health and control. repairs_list and notice_dashboard: what is wrong (start here). zen_health_report: system health. pipeline: summarizers. render_* and prompt_health: inspect the prompt. ha_update_*: HA updates. ha_reload_* and ha_config_check: YAML reload. ha_restart and ha_reload_all need confirm_action=true, never self-confirm. pnotif_*: notifications. home_mode, quiet_hours, work_hours, guest_mode, entertaining: household settings. CALL tool_setup: list, expose or unexpose ZenOS tools in batches. CALL mode=help FIRST: reload decision guide and gotchas.'
+    description: 'Platform health and control. repairs_list and notice_dashboard: what is wrong (start here). zen_health_report: system health. pipeline: summarizers. render_* and prompt_health: inspect the prompt. ha_update_*: HA updates. ha_reload_* and ha_config_check: YAML reload. ha_restart and ha_reload_all need confirm_action=true, never self-confirm. pnotif_*: notifications. home_mode, quiet_hours, work_hours, guest_mode, entertaining: household settings. CALL integration_configure: connect Grocy, Mealie, Firefly and other services. CALL tool_setup: list, expose or unexpose ZenOS tools in batches. CALL mode=help FIRST: reload decision guide and gotchas.'
     fields:
       decision_template:
         name: Decision template
@@ -4412,10 +4706,23 @@ script:
             - zen_log_enable
             - envelope_check
             - tool_setup
+            - integration_configure
       tool:
         selector:
           text:
         description: "Alias for mode: accepted for backward compatibility"
+      integration:
+        name: Integration
+        description: 'integration_configure only: grocy, mealie, firefly, twenty, zammad, paperless, wikijs, webdav, portainer or opensearch. Empty inspects all installed.'
+        required: false
+        selector:
+          text:
+      input_json:
+        name: Input JSON
+        description: 'integration_configure only: {"action":"inspect|set|reset","url":"https://host"}. set and reset need confirm_action=true.'
+        required: false
+        selector:
+          object:
       confirm_action:
         selector:
           boolean:

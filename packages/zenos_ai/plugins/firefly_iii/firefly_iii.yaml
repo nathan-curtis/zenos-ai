@@ -1,6 +1,7 @@
 ###############################################################################
 # ZenOS-AI Plugin: Firefly III — Finance
 # Version: 2.12.2
+# v2.13.0 (#10622): mode=configure connects Firefly III; input_text.firefly_url is the fallback.
 # v2.12.2 (#101254): the finance components are off until the user turns them on, and their seed cases answer not_configured with no Firefly address.
 # v2.12.1 (#101062): a missing or disabled add-on tool skips its step instead of ending the run.
 # v2.12.0 (#10929): case=transaction_delete removes the transaction the user asked to delete, behind zenos.finance.transaction_delete level 2; user-started call, preview first, confirm=true, read back. To correct history without removing it, use compensate.
@@ -63,9 +64,9 @@
 #    Get your token: Firefly III → Profile → OAuth → Personal Access Tokens
 #    Include "Bearer " prefix in the secret value.
 #
-# 2. Set input_text.firefly_url in HA (Settings > Helpers):
-#      https://<your-firefly-host>   (no trailing slash, use HTTPS)
-#    Set once — persists across restarts.
+# 2. Connect it: zen_dojotools_systemtools mode=integration_configure,
+#    integration=firefly, input_json {"action":"set","url":"https://your-host"},
+#    confirm_action=true. (The input_text helper is deprecated; removed in 2027.2.)
 #    *** USE HTTPS *** — HTTP will cause POST→GET redirect on writes.
 #
 # 3. (Optional) configure n8n on <your-host> for bank feed → Firefly sync.
@@ -73,21 +74,29 @@
 #    HA side webhook registration is Phase 2.
 ###############################################################################
 
+# Deprecated in 2027.1, removed in 2027.2: connect with mode=configure instead.
 input_text:
   firefly_url:
-    name: Firefly III URL
+    name: Firefly III URL (deprecated)
     max: 255
     mode: text
     icon: mdi:bank
 
 rest_command:
+  zen_probe_firefly:
+    url: "{{ base }}/api/v1/about"
+    method: GET
+    headers:
+      Authorization: !secret firefly_iii_bearer
+    timeout: 15
 
   firefly_api_advanced_get:
     url: >-
+      {% import 'zenos_ai/zen_integrations.jinja' as INT -%}
       {%- set ep = endpoint | default('') | string | trim -%}
       {%- set ep = ep | replace('/api/v1/', '') | replace('api/v1/', '') -%}
       {%- if ep and ep[0] == '/' -%}{%- set ep = ep[1:] -%}{%- endif -%}
-      {%- set base = states('input_text.firefly_url') | trim | regex_replace('/$', '') -%}
+      {%- set base = (INT.url('firefly') | trim) | trim | regex_replace('/$', '') -%}
       {%- set sep = '&' if '?' in ep else '?' -%}
       {{ base }}/api/v1/{{ ep }}{{ sep }}limit={{ perPage | default(50) | int }}&page={{ pageNumber | default(1) | int }}{% if search is defined and search | trim != '' %}&query={{ search | trim | urlencode }}{% endif %}
     method: GET
@@ -98,10 +107,11 @@ rest_command:
 
   firefly_api_advanced_post:
     url: >-
+      {% import 'zenos_ai/zen_integrations.jinja' as INT -%}
       {%- set ep = endpoint | default('') | string | trim -%}
       {%- set ep = ep | replace('/api/v1/', '') | replace('api/v1/', '') -%}
       {%- if ep and ep[0] == '/' -%}{%- set ep = ep[1:] -%}{%- endif -%}
-      {%- set base = states('input_text.firefly_url') | trim | regex_replace('/$', '') -%}
+      {%- set base = (INT.url('firefly') | trim) | trim | regex_replace('/$', '') -%}
       {{ base }}/api/v1/{{ ep }}
     method: POST
     headers:
@@ -113,10 +123,11 @@ rest_command:
 
   firefly_api_advanced_put:
     url: >-
+      {% import 'zenos_ai/zen_integrations.jinja' as INT -%}
       {%- set ep = endpoint | default('') | string | trim -%}
       {%- set ep = ep | replace('/api/v1/', '') | replace('api/v1/', '') -%}
       {%- if ep and ep[0] == '/' -%}{%- set ep = ep[1:] -%}{%- endif -%}
-      {%- set base = states('input_text.firefly_url') | trim | regex_replace('/$', '') -%}
+      {%- set base = (INT.url('firefly') | trim) | trim | regex_replace('/$', '') -%}
       {{ base }}/api/v1/{{ ep }}
     method: PUT
     headers:
@@ -128,10 +139,11 @@ rest_command:
 
   firefly_api_advanced_delete:
     url: >-
+      {% import 'zenos_ai/zen_integrations.jinja' as INT -%}
       {%- set ep = endpoint | default('') | string | trim -%}
       {%- set ep = ep | replace('/api/v1/', '') | replace('api/v1/', '') -%}
       {%- if ep and ep[0] == '/' -%}{%- set ep = ep[1:] -%}{%- endif -%}
-      {%- set base = states('input_text.firefly_url') | trim | regex_replace('/$', '') -%}
+      {%- set base = (INT.url('firefly') | trim) | trim | regex_replace('/$', '') -%}
       {{ base }}/api/v1/{{ ep }}
     method: DELETE
     headers:
@@ -684,10 +696,16 @@ script:
     mode: parallel
     icon: mdi:cash-multiple
     fields:
+      input_json:
+        name: Input JSON
+        description: 'mode=configure only: {"action":"inspect|set|reset","url":"https://host"}. set and reset need confirm=true.'
+        required: false
+        selector:
+          object:
       mode:
         selector:
           select:
-            options: [help, run, report, tool_manifest, kfc_manifest]
+            options: [help, configure, run, report, tool_manifest, kfc_manifest]
         default: help
       case:
         selector:
@@ -990,11 +1008,29 @@ script:
             step: 0.01
             mode: box
     sequence:
+    # #10622: setup is one shared call; this tool's mode=configure forwards to it.
+    - if: "{{ (mode | default('', true) | string | lower | trim) == 'configure' }}"
+      then:
+      - action: script.zen_dojotools_systemtools
+        continue_on_error: true
+        response_variable: _cfg_result
+        data:
+          mode: integration_configure
+          integration: firefly
+          input_json: "{{ input_json | default({}, true) }}"
+          confirm_action: "{{ confirm | default(false) }}"
+          caller_token: "{{ caller_token | default('', true) }}"
+      - variables:
+          _cfg_out: >-
+            {{ _cfg_result if _cfg_result is defined and _cfg_result is mapping else {'status': 'error', 'tool': 'zen_dojotools_finance', 'message': 'SystemTools did not answer. It does the setup; check that it is installed and on.'} }}
+      - stop: configure
+        response_variable: _cfg_out
     # #101254: the seed read of a summary stops here when there is nothing set up.
     - if:
         - condition: template
           value_template: >-
-            {{ (case | default('', true) | string | lower | trim) in ['budget_summary', 'bills_list', 'net_worth_snapshot', 'finance_rollup'] and (states('input_text.firefly_url') | trim | lower in ['', 'unknown', 'unavailable', 'none']) }}
+            {% import 'zenos_ai/zen_integrations.jinja' as INT -%}
+            {{ (case | default('', true) | string | lower | trim) in ['budget_summary', 'bills_list', 'net_worth_snapshot', 'finance_rollup'] and ((INT.url('firefly') | trim) | trim | lower in ['', 'unknown', 'unavailable', 'none']) }}
       then:
         - variables:
             _nc_result:
@@ -1014,7 +1050,7 @@ script:
                 summary='Money: accounts, bills, budgets, and asset value',
                 display_name='Finance',
                 tier='dojotools',
-                version='2.12.1',
+                version='2.13.0',
                 dependencies=[
                     {'tool': 'zen_dojotools_identity', 'required': true,
                      'uses': 'resolve_caller_identity checks the caller before cert-gated writes (transaction_write, cogs_control, account_control); without it those modes refuse.'},
@@ -3080,7 +3116,7 @@ script:
                 user_role: '{{ _hlt_user_data.get("role", "unknown") if _hlt_user_data is mapping else "unknown" }}'
                 default_currency: '{{ _hlt_cur_attrs.get("code", "unknown") if _hlt_cur_attrs is mapping else "unknown" }}'
                 default_currency_name: '{{ _hlt_cur_attrs.get("name", "") if _hlt_cur_attrs is mapping else "" }}'
-                firefly_url: '{{ states("input_text.firefly_url") }}'
+                firefly_url: '{% import "zenos_ai/zen_integrations.jinja" as INT %}{{ (INT.url("firefly") | trim) }}'
                 case_conflicts_checked: '{{ _hlt_reg_ok }}'
                 case_conflicts: '{{ _hlt_conflicts }}'
 

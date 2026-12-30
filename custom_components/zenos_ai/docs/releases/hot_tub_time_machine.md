@@ -120,6 +120,7 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 - **The summarizer switches are yours.** The assistant cannot turn them, the decision switch or automatic Cortex upgrades on or off without `zenos.system.pipeline_switch` at level 4, which no bundle grants.
 - **Setup offers your summaries.** For each thing you opt in to, your AI offers the tools and the summary together. Every summary except system health starts off.
 - **A reminder about your AI's instructions.** Flynn asks you to paste the ZenOS prompt into your conversation agent and label it `zenos_conversation_agent`; the label clears the notice. Existing installs see it once too, until the label is added.
+- **One way to connect your services.** Each takes the same `inspect`, `set` and `reset` setup call, now including Portainer from the IT console. See [Connecting services](../plugins/connecting_services.md).
 - **`resolve` says whether a tool can be used, and why not**, including which of its certs you hold. ToolMap is now a lens with filters and paging. See [Manifest](../scripts/zen_dojotools_manifest_readme.md).
 
 ### Summaries
@@ -174,6 +175,7 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 
 ### Search
 
+- **Screens work like speakers.** Display can cast to several rooms or screens, or follow the person home; alerts that find no screen go to the phone. Label a fallback screen `zen_display_default`. The announcement and display labels are guarded: you tag them as usual, and the agent needs your approval to change one. See [which screen](../scripts/zen_dojotools_display_readme.md#which-screen-modeshow).
 - **Optional OpenSearch provider.** Index accepts optional `text` and adds matching records. Upload is off until you add the writer secret `opensearch_sync_authorization`; then it runs at midnight, after registry changes, or on `sync_now`. It sends names, ids, types, maker, model and label descriptions, never states or locations, and leaves out people and trackers without location consent. Results are ranked and paged, can include wiki pages, and can also rank by meaning when your server has an embedding model. See [OpenSearch](../plugins/opensearch.md#live-sync).
 - **Index names the decisions a tool offers**, so they can be found without knowing the host. See [Index](../scripts/zen_dojotools_index_readme.md#tool-decisions).
 
@@ -195,6 +197,8 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 
 ### Security and privacy
 
+- **Allow your containers again after upgrading.** The agent may control a container only when its certificate names it. The old `controllable_containers` list is no longer read, so nothing is controllable until you approve it. Run `zen_dojotools_infra mode=configure` with `input_json` `{"action": "containers"}` to see every container your Portainer key can see, then allow the ones you want by exact name; you approve each request. Allowing gives start and restart, and stop or remove asks every time and needs level 3 of `zenos.infra.container_control`. See [Portainer](../plugins/connecting_services.md#portainer).
+- **Connecting a service needs `zenos.system.home_config_write`**, on every setup path, and you approve a new address. Library `stacks_configure` and the service desk `configure` used other certificates before.
 - **CabinetAdmin has no certificate or approval gates.** It is the repair tool; do not expose it to an agent. Its own flags (`hammer_ok`, `confirm`, `confirm_action`) stay.
 
   > ⚠️ **Destructive:** `mode: reset` with no `target_cabinet` wipes **every Ring-0 cabinet**. Take a backup first, and name the target unless you mean all of them.
@@ -303,6 +307,12 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 - **Hot tub chores no longer repeat** when a reading moves, and sensor pH and chlorine are rounded to two places.
 - **SpaMaster consumables** no longer reorders a maintenance action, or a stock it cannot read or compare.
 - **Z-Wave tickets can close on recovery**, and expired Display sessions are reported cleared only when the write worked.
+
+---
+
+## Deprecated
+
+- **`input_text.grocy_url`, `mealie_url`, `firefly_url` and `twenty_url`** are removed in 2027.2. Connect services with `integration_configure` instead (see [Connecting a service](../plugins/connecting_services.md)). A few minutes after a start ZenOS stores a working helper address for you and writes a warning to the log, not to your dashboard.
 
 ---
 

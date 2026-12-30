@@ -1,6 +1,11 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Library
 # Version: 6.22.1
+# v6.27.0 (#10622): stacks_configure set and reset use the setup cert (home_config_write) and a new address needs approval.
+# v6.26.0 (#101239): unmounting a corpus also needs an admin approval.
+# v6.25.0 (#101239): stack=opensearch mode=configure actions mount and unmount a corpus.
+# v6.24.0 (#101239): stack=opensearch mode=configure actions paperless_count (numbers only) and corpus_list (the server's menu, read only).
+# v6.23.0 (#10622): section=stacks mode=configure connects paperless, wiki, webdav or opensearch.
 # v6.22.1 (#101239): the OpenSearch setup steps include meaning search.
 # v6.22.0 (#101239): stacks_configure stack=opensearch set takes model_id and hybrid_pipeline, and stack inside input_json
 #   is honored.
@@ -178,6 +183,12 @@ script:
     mode: parallel
     icon: mdi:library
     fields:
+      confirm_action:
+        name: Confirm Action
+        description: 'mode=configure: true stores or removes the service address. A new address also asks a person.'
+        required: false
+        selector:
+          boolean:
       section:
         name: Section
         description: "Library department: stacks=documents/tickets/wiki, catalog=FRBR physical items (item_type routes to collection)."
@@ -196,6 +207,7 @@ script:
             - paperless
             - opensearch
             - radar
+            - webdav
             - wiki
       mode:
         name: Mode
@@ -293,6 +305,117 @@ script:
         default: music_recording
 
     sequence:
+    # #10622: mode=configure connects a stack's server the way every service is connected.
+    - if: "{{ (section | default('stacks', true) | string | lower | trim) == 'stacks' and (((mode | default('', true) | string | lower | trim) == 'configure') or (stack | default('', true) | string | lower | trim) == 'webdav') }}"
+      then:
+      - if: "{{ (mode | default('', true) | string | lower | trim) != 'configure' }}"
+        then:
+        - variables:
+            _cfg_out: {status: error, tool: zen_dojotools_library, message: "guarded: stack=webdav takes mode=configure only."}
+        - stop: webdav is configure only
+          response_variable: _cfg_out
+      - variables:
+          _cfg_stack: "{{ {'paperless': 'paperless', 'wiki': 'wikijs', 'webdav': 'webdav', 'opensearch': 'opensearch'}.get(stack | default('', true) | string | lower | trim, '') }}"
+      - if: "{{ _cfg_stack == '' }}"
+        then:
+        - variables:
+            _cfg_out: {status: error, tool: zen_dojotools_library, message: "guarded: mode=configure needs stack=paperless, wiki, webdav or opensearch."}
+        - stop: stack needed
+          response_variable: _cfg_out
+      - variables:
+          _cfg_in: >-
+            {%- set v = input_json if input_json is defined and input_json is not none else {} -%}
+            {%- set v = (v | from_json(none)) if v is string else v -%}
+            {{ v if v is mapping else {} }}
+      - if: "{{ _cfg_stack == 'opensearch' and _cfg_in.get('action', '') in ['paperless_count', 'corpus_list'] }}"
+        then:
+        - action: script.zen_root_opensearch
+          continue_on_error: true
+          response_variable: _cfg_count
+          data:
+            action_type: "{{ _cfg_in.action }}"
+            query: "{{ _cfg_in.get('document_type', '') }}"
+        - variables:
+            _cfg_out: >-
+              {{ _cfg_count if _cfg_count is defined and _cfg_count is mapping else {'status': 'error', 'tool': 'zen_dojotools_library', 'message': 'The OpenSearch plugin did not answer.'} }}
+        - stop: opensearch read
+          response_variable: _cfg_out
+      # Mount or unmount a corpus in search (#101239).
+      - if: "{{ _cfg_stack == 'opensearch' and _cfg_in.get('action', '') in ['mount', 'unmount'] }}"
+        then:
+        - variables:
+            _mt_key: "{{ _cfg_in.get('key', '') | string | trim | lower }}"
+            _mt_action: "{{ _cfg_in.action }}"
+        - action: script.zen_dojotools_identity
+          response_variable: _mt_id
+          continue_on_error: true
+          data:
+            mode: resolve_caller_identity
+            required_cert: zenos.system.home_config_write
+            required_cert_level: 1
+            caller_token: "{{ caller_token | default('', true) }}"
+        - variables:
+            _mt_auth: >-
+              {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+              {%- set _raw = OS.resolve_identity_fields(_mt_id | default({})) -%}
+              {%- set f = (_raw | from_json) if _raw is string else _raw -%}
+              {{- f.authorized -}}
+        - if: "{{ not (_mt_auth | bool(false)) }}"
+          then:
+          - variables:
+              _cfg_out: {status: error, error: cert_insufficient, tool: zen_dojotools_library, message: "Mounting and unmounting need zenos.system.home_config_write level 1. Nothing changed.", request_via: {tool: zen_dojotools_persona_editor, mode: cert_req_grant, cert_component: zenos.system.home_config_write, cert_level: 1}}
+          - stop: cert
+            response_variable: _cfg_out
+        - if: "{{ not (confirm_action | default(false) | bool(false)) }}"
+          then:
+          - variables:
+              _cfg_out: {status: preview, tool: zen_dojotools_library, would: "{{ _mt_action }}", key: "{{ _mt_key }}", message: "Nothing changed. Ask the user, then repeat with confirm_action=true."}
+          - stop: preview
+            response_variable: _cfg_out
+        # Both ways change what a search finds, so a person approves both.
+        - if: "{{ _mt_action in ['mount', 'unmount'] }}"
+          then:
+          - action: script.zen_dojotools_identity
+            response_variable: _mt_ack
+            continue_on_error: true
+            data:
+              mode: request_live_ack
+              ack_message: >-
+                {{ "Mount the search collection '" ~ _mt_key ~ "' so the agent can search it? Its results are for the agent only until a sharing check exists."
+                   if _mt_action == 'mount' else
+                   "Unmount the search collection '" ~ _mt_key ~ "'? Searches will stop finding anything in it." }}
+              caller_token: "{{ caller_token | default('', true) }}"
+          - if: "{{ not (_mt_ack is defined and _mt_ack is mapping and _mt_ack.get('approved', false)) }}"
+            then:
+            - variables:
+                _cfg_out: {status: error, error: not_approved, tool: zen_dojotools_library, message: "An admin has to approve this. Nothing changed."}
+            - stop: not approved
+              response_variable: _cfg_out
+        - action: script.zen_root_opensearch
+          continue_on_error: true
+          response_variable: _mt_res
+          data:
+            action_type: "corpus_{{ _mt_action }}"
+            corpus: "{{ _mt_key }}"
+        - variables:
+            _cfg_out: >-
+              {{ _mt_res if _mt_res is defined and _mt_res is mapping else {'status': 'error', 'tool': 'zen_dojotools_library', 'message': 'The OpenSearch plugin did not answer.'} }}
+        - stop: mounted
+          response_variable: _cfg_out
+      - action: script.zen_dojotools_systemtools
+        continue_on_error: true
+        response_variable: _cfg_result
+        data:
+          mode: integration_configure
+          integration: "{{ _cfg_stack }}"
+          input_json: "{{ input_json | default({}, true) }}"
+          confirm_action: "{{ confirm_action | default(false) }}"
+          caller_token: "{{ caller_token | default('', true) }}"
+      - variables:
+          _cfg_out: >-
+            {{ _cfg_result if _cfg_result is defined and _cfg_result is mapping else {'status': 'error', 'tool': 'zen_dojotools_library', 'message': 'SystemTools did not answer. It does the setup; check that it is installed and on.'} }}
+      - stop: configure
+        response_variable: _cfg_out
     - variables:
         caller_token_norm: "{{ caller_token | default('') }}"
         # 'by_anchor' is unambiguously a catalog-
@@ -515,13 +638,17 @@ script:
                                 'stacks_note_add', 'stacks_correspondent_create', 'stacks_tag_create',
                                 'stacks_document_type_create', 'stacks_storage_path_create', 'stacks_document_restore'] -%}
             zenos.knowledge.stacks_edit
+          {%- elif mode_norm == 'stacks_configure' and ((input_data.get('action', 'inspect') | string | trim | lower) if input_data is mapping else 'inspect') in ['set', 'update', 'reset'] -%}
+            zenos.system.home_config_write
           {%- elif mode_norm == 'stacks_configure' and ((input_data.get('action', 'inspect') | string | trim | lower) if input_data is mapping else 'inspect') not in ['inspect', 'get', 'read', ''] -%}
             zenos.knowledge.stacks_edit
           {%- elif (mode_norm in ['add', 'update', 'loan', 'return', 'move', 'configure'] and section_norm == 'catalog') or mode_norm in ['catalog_configure', 'catalog_add', 'catalog_update', 'catalog_loan', 'catalog_return'] -%}
             zenos.knowledge.catalog_edit
           {%- else -%}
           {%- endif -%}
-        _lib_required_level: "{{ 2 if mode_norm == 'stacks_configure' else 1 }}"
+        _lib_required_level: >-
+          {{ 2 if mode_norm == 'stacks_configure'
+             and ((input_data.get('action', 'inspect') | string | trim | lower) if input_data is mapping else 'inspect') not in ['set', 'update', 'reset'] else 1 }}
     # Onboarding gate (zen_os_1 entry_gate): an agent without
     # zenos.agent.basic gets help and tool_manifest only. Calls no user
     # started pass.
@@ -927,10 +1054,15 @@ script:
                      'live_ack_required_for': [],
                      'grant_via': 'persona_editor mode=cert_req_grant cert_component=zenos.library.read cert_stages=isl'},
                     {'cert': 'zenos.knowledge.stacks_edit', 'level': 1, 'resolve_modes': ['stacks_document_update', 'stacks_document_tag', 'stacks_document_delete', 'stacks_document_restore', 'stacks_note_add', 'stacks_bulk_edit', 'stacks_correspondent_create', 'stacks_correspondent_update', 'stacks_tag_create', 'stacks_document_type_create', 'stacks_storage_path_create', 'stacks_flag_for_review'], 'display_name': 'Library Stacks Edit',
-                     'description': "Edit and file your scanned documents", 'detail': '2026-09-10, household: steel-mag pattern -- Paperless document writes (correspondent/tag/type/storage-path create+update, document update/tag/delete/restore, note_add, bulk_edit, flag_for_review). Level 1 for those. Level 2 for a stacks_configure write (set, update, reset; an inspect stays open). FileCabinet uses the same cert for the wiki stack (level 1 to write a page, level 2 to delete or move one out). A level 2 grant is always explicit: no bundle carries it.',
-                     'max_level': 2, 'gates': ['mode=stacks_document_update/stacks_document_tag/stacks_document_delete/stacks_document_restore/stacks_note_add/stacks_bulk_edit/stacks_correspondent_create/stacks_correspondent_update/stacks_tag_create/stacks_document_type_create/stacks_storage_path_create/stacks_flag_for_review (level 1)', 'mode=stacks_configure with action set, update or reset (level 2)'],
+                     'description': "Edit and file your scanned documents", 'detail': '2026-09-10, household: steel-mag pattern -- Paperless document writes (correspondent/tag/type/storage-path create+update, document update/tag/delete/restore, note_add, bulk_edit, flag_for_review). Level 1 for those. Setup (stacks_configure) is guarded by zenos.system.home_config_write, not this cert. FileCabinet uses the same cert for the wiki stack (level 1 to write a page, level 2 to delete or move one out). A level 2 grant is always explicit: no bundle carries it.',
+                     'max_level': 1, 'gates': ['mode=stacks_document_update/stacks_document_tag/stacks_document_delete/stacks_document_restore/stacks_note_add/stacks_bulk_edit/stacks_correspondent_create/stacks_correspondent_update/stacks_tag_create/stacks_document_type_create/stacks_storage_path_create/stacks_flag_for_review (level 1)'],
                      'live_ack_required_for': [],
                      'grant_via': 'persona_editor mode=cert_req_grant cert_component=zenos.knowledge.stacks_edit (or zen_dojotools_identity mode=cert_list to see current status)'},
+                    {'cert': 'zenos.system.home_config_write', 'display_name': 'Home Settings Write',
+                     'description': "Connect the home's services", 'detail': 'stacks_configure set, update and reset need it, and a new address also needs a person to approve. OpenSearch corpus mount and unmount need it too.',
+                     'max_level': 1, 'gates': ['mode=stacks_configure with action set, update, reset, mount or unmount'],
+                     'live_ack_required_for': ['a new service address', 'mounting or unmounting a corpus'],
+                     'grant_via': 'persona_editor mode=cert_req_grant cert_component=zenos.system.home_config_write (or zen_dojotools_identity mode=cert_list to see current status)'},
                     {'cert': 'zenos.knowledge.catalog_edit', 'display_name': 'Library Catalog Edit',
                      'description': "Update the home item catalog and loans", 'detail': '2026-09-10, household: steel-mag pattern -- physical item catalog writes (add/update/loan/return/move/configure).',
                      'max_level': 1, 'gates': ['section=catalog mode=add/update/loan/return/move/configure'],
@@ -1161,6 +1293,28 @@ script:
                 {%- set a = input_data.get('audiences', '') if input_data is mapping else '' -%}
                 {{ a if a is string else (a | join(',') if a is sequence else '') }}
               _os_installed: "{{ states('script.zen_root_opensearch') not in ['unknown', 'unavailable'] }}"
+          # A new address gets this service's login, so a person approves it (#10697).
+          - if: >-
+              {{ result is not defined
+                 and (input_data.get('action', '') | string | trim | lower if input_data is mapping else '') in ['set', 'update']
+                 and _os_url | string | trim != ''
+                 and _os_url | string | trim | lower | regex_replace('/+$', '') !=
+                     (((state_attr(states('sensor.zen_default_household_cabinet_resolved'), 'variables') or {}).get('integrations_config', {}).get('value', {}) or {}).get('opensearch', {}) or {}).get('url', '') | string | trim | lower | regex_replace('/+$', '') }}
+            then:
+            - action: script.zen_dojotools_identity
+              response_variable: _sc_ack
+              continue_on_error: true
+              data:
+                mode: request_live_ack
+                ack_message: >-
+                  Connect OpenSearch to {{ _os_url }}? Its stored login will be sent to that host. Approve only if you typed or expect this address.
+                caller_token: "{{ caller_token | default('', true) }}"
+            - if: "{{ not (_sc_ack is defined and _sc_ack is mapping and _sc_ack.get('approved', false)) }}"
+              then:
+              - variables:
+                  _sc_refused: {status: error, tool: zen_dojotools_library, error: url_not_approved, message: "A new address needs a fresh approval from a person. Not approved; nothing was tested or saved."}
+              - stop: address not approved
+                response_variable: _sc_refused
           - variables:
               _os_call: "{{ _os_installed and _os_action == 'set' and _os_url.startswith('https://') }}"
           - if: "{{ _os_call }}"
@@ -1232,6 +1386,28 @@ script:
           - variables:
               _cfg_valid_scheme: "{{ _cfg_url.startswith('https://') or _cfg_url.startswith('http://') }}"
               _cfg_insecure_scheme: "{{ _cfg_url.startswith('http://') }}"
+          # A new address gets this service's login, so a person approves it (#10697).
+          - if: >-
+              {{ result is not defined
+                 and (input_data.get('action', '') | string | trim | lower if input_data is mapping else '') in ['set', 'update']
+                 and _cfg_url | string | trim != ''
+                 and _cfg_url | string | trim | lower | regex_replace('/+$', '') !=
+                     (((state_attr(states('sensor.zen_default_household_cabinet_resolved'), 'variables') or {}).get('integrations_config', {}).get('value', {}) or {}).get('paperless_ngx', {}) or {}).get('url', '') | string | trim | lower | regex_replace('/+$', '') }}
+            then:
+            - action: script.zen_dojotools_identity
+              response_variable: _sc_ack
+              continue_on_error: true
+              data:
+                mode: request_live_ack
+                ack_message: >-
+                  Connect Paperless to {{ _cfg_url }}? Its stored login will be sent to that host. Approve only if you typed or expect this address.
+                caller_token: "{{ caller_token | default('', true) }}"
+            - if: "{{ not (_sc_ack is defined and _sc_ack is mapping and _sc_ack.get('approved', false)) }}"
+              then:
+              - variables:
+                  _sc_refused: {status: error, tool: zen_dojotools_library, error: url_not_approved, message: "A new address needs a fresh approval from a person. Not approved; nothing was tested or saved."}
+              - stop: address not approved
+                response_variable: _sc_refused
           - action: script.zen_sutra_filecabinet
             response_variable: _ic_fc_raw
             continue_on_error: true

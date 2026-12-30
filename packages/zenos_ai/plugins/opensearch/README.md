@@ -33,7 +33,7 @@ Meaning search is optional on top. It needs:
    opensearch_sync_authorization: "Basic <base64 of writer:password>"
    ```
 
-2. Store the address. This needs certificate `zenos.knowledge.stacks_edit`, level 2.
+2. Store the address. This needs certificate `zenos.system.home_config_write`, and a person approves a new address.
 
    ```
    zen_dojotools_library  section=stacks  stack=opensearch  mode=stacks_configure

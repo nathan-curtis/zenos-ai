@@ -73,9 +73,9 @@ An optional add-on bolted onto the same console script — same "inert unless co
 
 | Mode | Class | Gating |
 |---|---|---|
-| `containers_list` | read | None beyond "codex configured" — lists every container across all endpoints, each annotated `controllable: true/false` per the admin allow-list |
+| `containers_list` | read | None beyond "codex configured" — lists every container across all endpoints, each annotated `controllable: true/false` from the container certificate's scope |
 | `container_get` | read | Same as above, resolved/inspects a single container by name/substring |
-| `container_restart` | x (write) | Allow-list + `zenos.infra.container_control` cert level ≥ `min_cert_level.x` (default 2) |
+| `container_restart` | x (write) | Container named in the scope + `zenos.infra.container_control` cert level ≥ `min_cert_level.x` (default 2) |
 | `container_start` | x (write) | Same gating as `container_restart` |
 | `container_stop` | d (destructive) | Allow-list + cert level ≥ `min_cert_level.d` (default 3) **plus** a live household-admin acknowledgment |
 | `container_remove` | d (destructive) | Same gating as `container_stop` |
@@ -87,17 +87,17 @@ An optional add-on bolted onto the same console script — same "inert unless co
 | `container` | `container_get`, all `container_*` write modes | Name/substring to resolve. Must resolve to exactly one container or the call is denied (`ambiguous_or_not_found_container`) — no best-guess execution |
 | `endpoint_id` | optional | Restrict to one Portainer endpoint; omit to search all endpoints |
 | `caller_id` | optional | **Audit label only — not an authenticated identity.** See Identity Model below |
-| `portainer_url` | optional, one-time | If the codex is unconfigured and this is passed, it self-provisions the connection URL (via `zen_admintools_portainer_acl` internally) and continues with the requested action in the same call. Only sets the URL — the controllable-containers allow-list stays empty until an admin explicitly grants it |
+| `portainer_url` | deprecated | Ignored. Connect with `mode=configure`. |
 
 ### Gate Sequence (write/destructive modes)
 
 1. **Container resolution** — `container` must match exactly one container across the searched endpoint(s); ambiguous or zero matches are denied.
-2. **Allow-list check** — the resolved container's name must match an admin-configured pattern in `controllable_containers`.
+2. **Scope check** — the container's exact name must be in the certificate's scope (`ask` or `allow`). Not listed, or `deny`, is refused. A person changes the scope by approving a certificate request (`mode=configure`, `action: containers`); see [connecting services](../plugins/connecting_services.md#portainer).
 3. **Identity + certification** — `zen_dojotools_identity mode=resolve_caller_identity` is called with `required_cert: zenos.infra.container_control` and the mode's minimum level. Denied if `policy_status != allowed` or the resolved cert level is below the required minimum.
 4. **(`container_stop`/`container_remove` only) Live household-admin acknowledgment** — delegates to the shared `zen_dojotools_identity mode=request_live_ack` chokepoint (2026-08-15; this exact fire+poll block used to be hand-rolled here, in `zen_dojotools_locks`, and twice in `zen_dojotools_persona_editor`, before consolidation). A decline or timeout denies the action (fail-closed). Note: the pre-consolidation default (`notify_target: mobile`) never actually dispatched — only `notify_target: postman` wires real yes/no capture — so every ack on this path had been failing closed by accident prior to the fix, not by design. An admin can exempt a specific container from this per-call ack via `cert_grant cert_component=zenos.infra.container_control cert_scope=["<container name>"]` — resolution goes through the shared `cert_scope_check` macro (`target_entity=<container name>` on `resolve_caller_identity`), same centralized mechanism locks/covers/security_manager/room_manager/ZenLux all use as of 2026-08-16.
 5. **Execute** — POSTs the Docker action (`restart`/`start`/`stop`/`remove`) through `zen_root_portainer`, logs the outcome via `zen_dojotools_event_emitter` (`component: portainer`), and returns `status: success` or `status: error`.
 
-Every denial at any gate also fires a `container_action_denied` event with the specific `reason` (`ambiguous_or_not_found_container`, `not_in_allow_list`, `identity_policy_blocked`, `cert_insufficient`, `hoh_ack_timeout`, `hoh_ack_declined`).
+Every denial at any gate also fires a `container_action_denied` event with the specific `reason` (`ambiguous_or_not_found_container`, `not_in_cert_scope`, `cert_scope_denied`, `identity_policy_blocked`, `cert_insufficient`, `hoh_ack_timeout`, `hoh_ack_declined`).
 
 ### Identity Model
 
@@ -158,13 +158,13 @@ Gates `zwave_diag_enable` (level 1) and the three mesh modes (level 2 for one de
 
 ## Admin Configuration — `zen_admintools_portainer_acl`
 
-**Not MCP-exposed.** Run via HA Developer Tools → Actions only. This is the sole writer of `integrations_config.portainer` (connection URL, `controllable_containers` allow-list, `min_cert_level.x`/`.d`); the container-control codex only ever reads it.
+**Not MCP-exposed.** Run via HA Developer Tools → Actions only. This is the sole writer of `integrations_config.portainer` (connection URL, `min_cert_level.x`/`.d`; `controllable_containers` is still stored but no longer read); the container-control codex only ever reads it.
 
 | Mode | Description |
 |---|---|
 | `help` | Field/mode reference |
-| `config_get` | Read current url, allow-list, and min cert levels |
-| `config_set` | Set/replace url, `controllable_containers` (a real list, e.g. `["wud"]`), and/or `min_cert_x`/`min_cert_d`. Requires `confirm: true` |
+| `config_get` | Read current url and min cert levels |
+| `config_set` | Set/replace url and/or `min_cert_x`/`min_cert_d`. Requires `confirm: true` |
 | `tool_manifest` | Standard manifest response |
 
 `config_set` refuses without `confirm: true` — same defense-in-depth pattern used elsewhere in this repo for admin-plane writes (e.g. `stacks_bulk_edit` delete/split, `reload_all`).
@@ -182,8 +182,8 @@ Gates `zwave_diag_enable` (level 1) and the three mesh modes (level 2 for one de
 1. No setup required for the read/status modes (`status`, `nodes`, `containers`, `monitors`, `updates`, `certs`, `ha`, `log`, `discover`) — self-bootstrapping via label/integration lookup, same as before v1.3.0.
 2. For the container-control codex:
    - Set `secrets.yaml: portainer_token` to a Portainer API key.
-   - Run `zen_admintools_portainer_acl mode=config_set url="https://portainer.<your-domain>:9443/" controllable_containers='["wud"]' confirm=true` (or pass `portainer_url` on a codex call to self-provision the URL only — the allow-list still needs an explicit admin grant).
-   - Read-only codex modes (`containers_list`, `container_get`) work once the URL is set; write modes additionally need the target container on the allow-list and the default agent's `zenos.infra.container_control` certification at the required level.
+   - Connect with `mode=configure` (`action: set`, `url`), which needs a certificate and a person's approval.
+   - Read-only codex modes (`containers_list`, `container_get`) work once the URL is set; write modes additionally need the target container in the scope of the default agent's `zenos.infra.container_control` certification, at the required level.
 
 ---
 

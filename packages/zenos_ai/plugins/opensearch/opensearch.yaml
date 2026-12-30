@@ -1,5 +1,5 @@
 #####################################################################
-# OpenSearch provider for Index (#101235, epic #101234)  v0.12.0
+# OpenSearch provider for Index (#101235, epic #101234)  v0.17.0
 #
 # zen_root_opensearch          transport: probe and keyword search
 # zen_root_opensearch_sync     graph records: preview, synthetic test, and (not yet) live load
@@ -572,7 +572,7 @@ script:
       action_type:
         selector:
           select:
-            options: [probe, search, configure]
+            options: [probe, search, configure, paperless_count, corpus_list, corpus_mount, corpus_unmount, corpus_check, corpus_search]
       url:
         description: 'configure only: https://host:9200'
         selector:
@@ -583,6 +583,10 @@ script:
           text:
       audiences:
         description: 'configure only: comma list of the wiki record audiences this household may read.'
+        selector:
+          text:
+      corpus:
+        description: 'corpus_mount, corpus_unmount, corpus_search: a key from the corpus table.'
         selector:
           text:
       alias_name:
@@ -682,6 +686,254 @@ script:
           - variables:
               r: {status: error, reason: alias_not_allowed_or_query_empty, tool: zen_root_opensearch}
           - stop: refused
+            response_variable: r
+      # Paperless corpus check (#101239): numbers only. No id, title or text is asked
+      # for, so nothing here can show a document. Recall is not built on this.
+      - if: "{{ _action == 'paperless_count' }}"
+        then:
+          - variables:
+              _guest: >-
+                {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+                {{ OS.guest_context() | trim == 'yes' }}
+          - if: "{{ _guest | bool(false) }}"
+            then:
+              - variables:
+                  r: {status: error, reason: not_in_guest_mode, tool: zen_root_opensearch}
+              - stop: guest mode
+                response_variable: r
+          - action: rest_command.opensearch_post
+            continue_on_error: true
+            data:
+              base_url: "{{ _base }}"
+              path: zenos-paperless-read/_search
+              payload: >-
+                {%- set p = {'size': 0, 'track_total_hits': true} -%}
+                {%- if _text != '' -%}
+                  {%- set p = dict(p, aggs={'of_type': {'filter': {'term': {'document_type': _text}}}}) -%}
+                {%- endif -%}
+                {{ p | tojson }}
+            response_variable: _phttp
+          - variables:
+              r: >-
+                {%- set code = _phttp.get('status', 0) | int(0) if _phttp is defined and _phttp is mapping else 0 -%}
+                {%- set body = _phttp.get('content', {}) if code else {} -%}
+                {%- if code < 200 or code >= 300 or body is not mapping -%}
+                  {{ {'status': 'error', 'reason': 'paperless_count_failed', 'http_status': code, 'tool': 'zen_root_opensearch'} }}
+                {%- else -%}
+                  {{ {'status': 'ok', 'visible': body.get('hits', {}).get('total', {}).get('value', 0),
+                      'document_type': _text or none,
+                      'of_type': body.get('aggregations', {}).get('of_type', {}).get('doc_count') if _text != '' else none,
+                      'tool': 'zen_root_opensearch'} }}
+                {%- endif -%}
+          - stop: paperless counted
+            response_variable: r
+      # Corpus menu and mounts (#101239). The table describes and grants nothing: no
+      # address or permission is taken from it, and listing turns nothing on. A mounted
+      # corpus is searched beside the registry and wiki answers, never mixed into them.
+      - if: "{{ _action in ['corpus_list', 'corpus_mount', 'corpus_unmount', 'corpus_check'] }}"
+        then:
+          - variables:
+              _guest: >-
+                {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+                {{ OS.guest_context() | trim == 'yes' }}
+              _key: "{{ corpus | default('', true) | string | trim | lower }}"
+              _mounts: "{{ _cfg.get('corpora', {}) if _cfg.get('corpora', {}) is mapping else {} }}"
+              _announced: "{{ _cfg.get('corpora_announced', []) if _cfg.get('corpora_announced', []) is list else [] }}"
+              _hh: "{{ states('sensor.zen_default_household_cabinet_resolved') }}"
+          - if: "{{ _guest | bool(false) }}"
+            then:
+              - variables:
+                  r: {status: error, reason: not_in_guest_mode, tool: zen_root_opensearch}
+              - stop: guest mode
+                response_variable: r
+          - if: "{{ _action != 'corpus_unmount' }}"
+            then:
+              - action: rest_command.opensearch_post
+                continue_on_error: true
+                data:
+                  base_url: "{{ _base }}"
+                  path: zenos-manifest-read/_search
+                  payload: "{{ {'size': 50, 'sort': ['key']} | tojson }}"
+                response_variable: _chttp
+          - variables:
+              _rows: >-
+                {%- set body = _chttp.get('content', {}) if _chttp is defined and _chttp is mapping and _chttp.get('status', 0) | int(0) == 200 else none -%}
+                {%- set ns = namespace(l=[], bad=0, ok=body is mapping) -%}
+                {%- if ns.ok -%}
+                  {%- for h in body.get('hits', {}).get('hits', []) -%}
+                    {%- set s = h.get('_source', {}) -%}
+                    {%- if s.get('schema_version') | int(0) == 1
+                          and (s.get('key', '') | string) is match('^[a-z0-9_-]{1,40}$')
+                          and (s.get('read_alias', '') | string) is match('^zenos-[a-z0-9-]{1,40}-read$') -%}
+                      {%- set au = s.get('audiences', []) -%}
+                      {%- set au = (au if au is list else []) | select('match', '^[a-z0-9._-]{1,40}$') | list -%}
+                      {%- set pl = s.get('search_pipeline', '') | string -%}
+                      {%- set ns.l = ns.l + [{'key': s.key, 'alias': s.read_alias, 'title': s.get('title', '') | string | truncate(80),
+                          'description': s.get('description', '') | string | truncate(200),
+                          'access': s.get('access_statement', '') | string | truncate(300),
+                          'security_docs': s.get('security_reference', '') | string | truncate(200),
+                          'recipient_check': s.get('recipient_check', '') | string | truncate(200),
+                          'audiences': au,
+                          'pipeline': pl if pl is match('^[a-z0-9][a-z0-9_-]{0,60}$') else '',
+                          'min_score': s.get('min_score') | float(0.85),
+                          'updated_at': s.get('updated_at')}] -%}
+                    {%- else -%}{%- set ns.bad = ns.bad + 1 -%}{%- endif -%}
+                  {%- endfor -%}
+                {%- endif -%}
+                {{ {'ok': ns.ok, 'rows': ns.l, 'bad': ns.bad} }}
+          - if: "{{ _action != 'corpus_unmount' and not (_rows.ok | bool(false)) }}"
+            then:
+              - variables:
+                  r: {status: error, reason: corpus_list_failed, tool: zen_root_opensearch}
+              - stop: no list
+                response_variable: r
+          - if: "{{ _action == 'corpus_list' }}"
+            then:
+              - variables:
+                  r: >-
+                    {%- set ns = namespace(l=[], new=[]) -%}
+                    {%- for c in _rows.rows -%}
+                      {%- set m = 'built_in' if c.alias in _aliases else ('yes' if c.key in _mounts else 'no') -%}
+                      {%- set ns.l = ns.l + [{'key': c.key, 'title': c.title, 'description': c.description, 'mounted': m,
+                          'access': c.access, 'security_docs': c.security_docs, 'recipient_check': c.recipient_check, 'updated_at': c.updated_at}] -%}
+                      {%- if m == 'no' -%}{%- set ns.new = ns.new + [c.key] -%}{%- endif -%}
+                    {%- endfor -%}
+                    {{ {'status': 'ok', 'corpora': ns.l, 'skipped_invalid': _rows.bad, 'not_mounted': ns.new,
+                        'how': 'For one not mounted: tell the user its title, description and who has access, and ask if they want it mounted in search. An admin approves: action mount with key.',
+                        'tool': 'zen_root_opensearch'} }}
+              - stop: corpora listed
+                response_variable: r
+          - if: "{{ _action == 'corpus_check' }}"
+            then:
+              - variables:
+                  _new: >-
+                    {%- set ns = namespace(l=[]) -%}
+                    {%- for c in _rows.rows if c.alias not in _aliases and c.key not in _mounts and c.key not in _announced -%}
+                      {%- set ns.l = ns.l + [{'key': c.key, 'title': c.title, 'description': c.description}] -%}
+                    {%- endfor -%}
+                    {{ ns.l }}
+              - if: "{{ _new | count > 0 }}"
+                then:
+                  - repeat:
+                      for_each: "{{ _new }}"
+                      sequence:
+                        - action: script.zen_dojotools_event_emitter
+                          continue_on_error: true
+                          data:
+                            mode: emit
+                            component: opensearch
+                            severity: info
+                            kind: corpus_available
+                            summary: >-
+                              New search collection "{{ repeat.item.title }}": {{ repeat.item.description }} Not mounted.
+                              Ask the user whether to mount it in search (zen_dojotools_library section=stacks stack=opensearch
+                              mode=configure input_json {"action":"mount","key":"{{ repeat.item.key }}"}).
+                            metadata: {key: "{{ repeat.item.key }}"}
+                  - action: script.zen_sutra_filecabinet
+                    continue_on_error: true
+                    data:
+                      action_type: upsert
+                      mode: replace
+                      force_action: true
+                      set_timestamp: true
+                      volume_entity_id: ["{{ _hh }}"]
+                      key: integrations_config
+                      value: >-
+                        {%- set ic = (state_attr(_hh, 'variables') or {}).get('integrations_config', {}) -%}
+                        {%- set ic = ic.get('value', ic) if ic is mapping else ic -%}
+                        {%- set ic = ic | from_json({}) if ic is string else ic -%}
+                        {{ dict(ic, opensearch=dict(_cfg, corpora_announced=(_announced + (_new | map(attribute='key') | list)) | unique | list)) | tojson }}
+              - variables:
+                  r: {status: ok, tool: zen_root_opensearch, announced: "{{ _new | map(attribute='key') | list }}"}
+              - stop: checked
+                response_variable: r
+          # mount and unmount: the caller (Library) has already checked the cert and approval.
+          - variables:
+              _row: "{{ (_rows.rows | selectattr('key', 'equalto', _key) | list | first) if _action == 'corpus_mount' and (_rows.rows | selectattr('key', 'equalto', _key) | list | count > 0) else {} }}"
+          - if: "{{ (_action == 'corpus_mount' and (_row == {} or _row.get('alias', '') in _aliases)) or (_action == 'corpus_unmount' and _key not in _mounts) }}"
+            then:
+              - variables:
+                  r: {status: error, reason: "{{ 'not_mounted' if _action == 'corpus_unmount' else 'not_listed_or_already_built_in' }}", tool: zen_root_opensearch}
+              - stop: refused
+                response_variable: r
+          - variables:
+              _new_mounts: >-
+                {%- if _action == 'corpus_mount' -%}
+                  {{ dict(_mounts, **{_key: {'alias': _row.alias, 'title': _row.title, 'audiences': _row.audiences, 'pipeline': _row.pipeline,
+                      'min_score': _row.min_score, 'recipient_check': _row.recipient_check, 'mounted_at': now().isoformat()}}) | tojson }}
+                {%- else -%}
+                  {%- set ns = namespace(d={}) -%}
+                  {%- for k, v in _mounts.items() if k != _key -%}{%- set ns.d = dict(ns.d, **{k: v}) -%}{%- endfor -%}
+                  {{ ns.d | tojson }}
+                {%- endif -%}
+          - action: script.zen_sutra_filecabinet
+            response_variable: _mw
+            continue_on_error: true
+            data:
+              action_type: upsert
+              mode: replace
+              force_action: true
+              set_timestamp: true
+              volume_entity_id: ["{{ _hh }}"]
+              key: integrations_config
+              value: >-
+                {%- set ic = (state_attr(_hh, 'variables') or {}).get('integrations_config', {}) -%}
+                {%- set ic = ic.get('value', ic) if ic is mapping else ic -%}
+                {%- set ic = ic | from_json({}) if ic is string else ic -%}
+                {%- set nm = _new_mounts | from_json if _new_mounts is string else _new_mounts -%}
+                {{ dict(ic, opensearch=dict(_cfg, corpora=nm)) | tojson }}
+          - variables:
+              r: >-
+                {{ {'status': 'ok' if _mw is defined and _mw is mapping and _mw.get('status') in ['success', 'ok', 'warning'] else 'error',
+                    'action': _action, 'key': _key, 'tool': 'zen_root_opensearch'} }}
+          - stop: mounts changed
+            response_variable: r
+      # One mounted corpus (#101239). Same shape for every corpus: title, body, native_id,
+      # updated_at, audience. The pair was fixed when an admin mounted it.
+      - if: "{{ _action == 'corpus_search' }}"
+        then:
+          - variables:
+              _key: "{{ corpus | default('', true) | string | trim | lower }}"
+              _m: "{{ (_cfg.get('corpora', {}) if _cfg.get('corpora', {}) is mapping else {}).get(corpus | default('', true) | string | trim | lower, {}) }}"
+              _guest: >-
+                {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+                {{ OS.guest_context() | trim == 'yes' }}
+          - if: "{{ _guest | bool(false) or _m == {} or _text == '' or _m.get('audiences', []) | count == 0 }}"
+            then:
+              - variables:
+                  r: {status: error, reason: not_mounted_or_not_allowed, tool: zen_root_opensearch}
+              - stop: refused
+                response_variable: r
+          - action: rest_command.opensearch_post
+            continue_on_error: true
+            data:
+              base_url: "{{ _base }}"
+              path: "{{ _m.alias }}/_search{{ '?search_pipeline=' ~ _m.pipeline if _m.get('pipeline', '') != '' else '' }}"
+              payload: >-
+                {%- set f = [{'terms': {'audience': _m.audiences}}] -%}
+                {%- set lex = {'bool': {'filter': f, 'must': [{'simple_query_string': {'query': _text, 'fields': ['title^2', 'body'],
+                    'default_operator': 'or' if (match | default('all', true)) == 'any' else 'and'}}]}} -%}
+                {%- set q = lex -%}
+                {%- if _m.get('pipeline', '') != '' and (match | default('all', true)) == 'all' -%}
+                  {%- set q = {'hybrid': {'queries': [lex, {'neural': {'passage_vector': {'query_text': _text, 'min_score': _m.get('min_score', 0.85) | float(0.85), 'filter': {'bool': {'filter': f}}}}}]}} -%}
+                {%- endif -%}
+                {{ {'size': 5, 'track_total_hits': false, '_source': ['native_id', 'title', 'updated_at'], 'query': q} | tojson }}
+            response_variable: _khttp
+          - variables:
+              r: >-
+                {%- set code = _khttp.get('status', 0) | int(0) if _khttp is defined and _khttp is mapping else 0 -%}
+                {%- set body = _khttp.get('content', {}) if code else {} -%}
+                {%- if code < 200 or code >= 300 or body is not mapping -%}
+                  {{ {'status': 'error', 'reason': 'corpus_search_failed', 'http_status': code, 'tool': 'zen_root_opensearch'} }}
+                {%- else -%}
+                  {%- set ns = namespace(h=[]) -%}
+                  {%- for h in body.get('hits', {}).get('hits', []) -%}
+                    {%- set src = h.get('_source', {}) -%}
+                    {%- set ns.h = ns.h + [{'id': src.get('native_id'), 'name': src.get('title', '') | string | truncate(120), 'as_of': src.get('updated_at')}] -%}
+                  {%- endfor -%}
+                  {{ {'status': 'ok', 'hits': ns.h, 'tool': 'zen_root_opensearch'} }}
+                {%- endif -%}
+          - stop: corpus searched
             response_variable: r
       # Wiki pages: its own alias and its own answer. Audience is filtered in the query, before ranking.
       # Only ids and paths come back; the caller asks the wiki for anything a person may read.
@@ -1197,5 +1449,59 @@ script:
                 {#- Records pushed off the first page by wiki pages start the next one. #}
                 {%- if reg[:cap - keep] | count < reg | count -%}{%- set out = dict(out, next_offset=reg[:cap - keep] | count) -%}{%- endif -%}
                 {{ dict(out, wiki={'status': w.get('status'), 'reason': w.get('reason'), 'http_status': w.get('http_status')}) if w.get('status') == 'error' else out }}
+      # Mounted corpora (#101239): their own group, after and apart from the answer above,
+      # which they never change. Nothing mounted means nothing here runs.
+      - variables:
+          _mounted: >-
+            {%- set ic = (state_attr(states('sensor.zen_default_household_cabinet_resolved'), 'variables') or {}).get('integrations_config', {}) -%}
+            {%- set ic = ic.get('value', ic) if ic is mapping else ic -%}
+            {%- set ic = ic | from_json({}) if ic is string else ic -%}
+            {%- set c = ic.get('opensearch', {}).get('corpora', {}) if ic is mapping else {} -%}
+            {{ (c.keys() | list)[:5] if c is mapping else [] }}
+          _collections: {}
+      - if: >-
+          {{ _mounted | count > 0 and r.get('status') == 'ok' and (text | default('', true) | string | trim) != ''
+             and (entity_ids | default('', true) | string | trim) in ['', '[]']
+             and (area_id if area_id is string else '') == '' and (label_id if label_id is string else '') == ''
+             and offset | default(0, true) | int(0) == 0 }}
+        then:
+          - repeat:
+              for_each: "{{ _mounted }}"
+              sequence:
+                - variables:
+                    _one: {}
+                - action: script.zen_root_opensearch
+                  continue_on_error: true
+                  data:
+                    action_type: corpus_search
+                    corpus: "{{ repeat.item }}"
+                    query: "{{ _words }}"
+                  response_variable: _one
+                - if: >-
+                    {{ _one is mapping and _one.get('status') == 'ok' and _one.get('hits', []) | count == 0
+                       and (_words | string).split() | count > 1 }}
+                  then:
+                    - action: script.zen_root_opensearch
+                      continue_on_error: true
+                      data:
+                        action_type: corpus_search
+                        match: any
+                        corpus: "{{ repeat.item }}"
+                        query: "{{ _words }}"
+                      response_variable: _one
+                - variables:
+                    _collections: >-
+                      {%- set ic = (state_attr(states('sensor.zen_default_household_cabinet_resolved'), 'variables') or {}).get('integrations_config', {}) -%}
+                      {%- set ic = ic.get('value', ic) if ic is mapping else ic -%}
+                      {%- set ic = ic | from_json({}) if ic is string else ic -%}
+                      {%- set m = ic.get('opensearch', {}).get('corpora', {}).get(repeat.item, {}) -%}
+                      {%- if _one is mapping and _one.get('status') == 'ok' and _one.get('hits', []) | count > 0 -%}
+                        {{ dict(_collections, **{repeat.item: {'title': m.get('title', repeat.item), 'agent_only': true,
+                            'check_before_sharing': m.get('recipient_check', ''), 'results': _one.hits}}) }}
+                      {%- else -%}{{ _collections }}{%- endif -%}
+      - if: "{{ _collections != {} }}"
+        then:
+          - variables:
+              r: "{{ dict(r, collections=_collections) }}"
       - stop: done
         response_variable: r

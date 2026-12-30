@@ -143,6 +143,23 @@ unconditionally now (cheap, idempotent) on all three families.
 
 ---
 
+## Which screen (`mode=show`)
+
+The same order announcements use for speakers. The first that applies wins:
+
+| Order | Screens |
+|---|---|
+| Named | `entity_id=`, `room=` (one or a comma list) or `label=`. Every match; in a room with several, those labeled `zen_display_target`. |
+| Urgent | `urgency` 9 or higher and nothing named: every `zen_display_target` screen. |
+| One person home | Their `postman_profile.display_surface`: `{"mode": "fixed", "preferred": "media_player.x"}`, `{"mode": "follow_me"}` or `{"mode": "handset"}`. Without it, a `follow_me` or `handset` voice preference (`tts_satellite`) applies. `follow_me` needs location consent. |
+| Default | The screen labeled `zen_display_default`. With no such label, nothing is cast. |
+
+`zen_display_default`, `zen_display_target`, `zen_announce_default` and `zen_announce_never` are guarded labels: tag them in Home Assistant as usual; an agent changing one needs `zenos.system.home_config_write` and a person's approval.
+
+A screen that is unavailable, in use, or missing its `base_url` is skipped, then the default is tried.
+`handset` casts nothing and returns `status: handset`: send a Postman notification.
+`update`, `dismiss` and `status` still take one screen: pass `entity_id` from the reply's `entity_ids`.
+
 ## Active-Use Guard (`mode=show`)
 
 A cast can interrupt real, in-progress media on the target. An earlier version of this guard

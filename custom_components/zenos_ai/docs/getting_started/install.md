@@ -362,12 +362,14 @@ Plugins compound. Tier 1 (Mealie + Grocy) gives food and inventory. Tier 2 (2026
 
 Each plugin gets its server URL one of two ways. A few read an `input_text` URL helper that the plugin package creates. Set it under **Settings → Devices & services → Helpers** after the restart:
 
+Each connected service is set up the same way: see [Connecting a service](../plugins/connecting_services.md). The `input_text` URL helpers named below still work and are moved over for you.
+
 | Plugin | File | Requires | Secret Key(s) |
 |---|---|---|---|
-| Mealie | `plugins/mealie/mealie.yaml` | Mealie instance + `input_text.mealie_url` | `mealie_bearer` |
-| Grocy | `plugins/grocy/grocy.yaml` | Grocy instance + `input_text.grocy_url` | `grocy_api_key` |
+| Mealie | `plugins/mealie/mealie.yaml` | Mealie instance + its address | `mealie_bearer` |
+| Grocy | `plugins/grocy/grocy.yaml` | Grocy instance + its address | `grocy_api_key` |
 | Kitchen Sync | `plugins/mealie/kitchen_sync.yaml` | Mealie + Grocy both installed | — |
-| Firefly III | `plugins/firefly_iii/firefly_iii.yaml` | Firefly III instance + `input_text.firefly_url` | `firefly_iii_bearer` |
+| Firefly III | `plugins/firefly_iii/firefly_iii.yaml` | Firefly III instance + its address | `firefly_iii_bearer` |
 | Battery Notes | `plugins/battery_notes/battery_notes.yaml` | The HACS "Battery Notes" integration, installed and configured. See [Battery Notes](../plugins/battery_notes.md). | — |
 
 The rest have no URL helper. Their URL lives in the household cabinet's `integrations_config` drawer, written by a configure call. Your AI can make the MCP-exposed calls for you. Run the internal ones yourself from **Developer Tools → Actions**. Either way, the dojotools configure calls work only once your agent has its backstage pass:
@@ -375,11 +377,11 @@ The rest have no URL helper. Their URL lives in the household cabinet's `integra
 | Plugin | File | Configure with | Stored at | Secret Key(s) |
 |---|---|---|---|---|
 | Zammad (Radar) | `plugins/zammad/zammad.yaml` | `zen_dojotools_servicedesk` `mode: configure`, `input_json: {"url": "http://your-zammad-host/"}` | `integrations_config.fulfillment.url` | `zammad_token` |
-| Twenty CRM (Rolodex) | `plugins/twenty/twenty.yaml` | `zen_dojotools_rolodex` `mode: configure`, `config_json: {"url": "https://your-twenty-host"}`. The older `input_text.twenty_url` helper still works as a fallback until you run configure. | `integrations_config.twenty.url` | `twenty_bearer` |
+| Twenty CRM (Rolodex) | `plugins/twenty/twenty.yaml` | `zen_dojotools_rolodex` `mode: configure`, `input_json: {"action": "set", "url": "https://your-twenty-host"}`. The older `input_text.twenty_url` helper is deprecated and removed in 2027.2. | `integrations_config.twenty.url` | `twenty_bearer` |
 | Paperless-NGX | `plugins/paperless_ngx/paperless_ngx.yaml` | `zen_dojotools_library` `section: stacks`, `mode: stacks_configure`, `input_json: {"action": "set", "url": "https://your-paperless-host"}` | `integrations_config.paperless_ngx.url` | `paperless_ngx_token` |
 | Wiki.js | `plugins/wiki_js/dojotools_wikijs.yaml` and `plugins/wiki_js/wiki_js_rest_commands.yaml` | `script.zen_root_wikijs` `action_type: configure`, `base_url: https://your-wiki-host` (internal, not MCP-exposed) | `integrations_config.wikijs.url` | `wikijs_token_bearer` |
 | OpenSearch (optional, Index search provider) | `plugins/opensearch/opensearch.yaml` | `script.zen_root_opensearch` `action_type: configure`, `url:`, `aliases:`. See [OpenSearch](../plugins/opensearch.md). | `integrations_config.opensearch` | `opensearch_authorization` |
-| Portainer | `plugins/portainer/portainer.yaml` | `script.zen_admintools_portainer_acl` `mode: config_set`, `url: https://your-portainer-host:9443`, `confirm: true` (admin, not MCP-exposed). Containers stay uncontrollable until you also set `controllable_containers`. | `integrations_config.portainer.url` | `portainer_token` |
+| Portainer | `plugins/portainer/portainer.yaml` | `zen_dojotools_infra` `mode: configure`, `input_json: {action: set, url: https://your-portainer-host:9443}` (needs a certificate and a person's approval). Containers stay uncontrollable until each is allowed with `action: containers`. | `integrations_config.portainer.url` | `portainer_token` |
 | Scavio (optional, Kitchen retailer availability) | `plugins/scavio/scavio.yaml` | Nothing to configure. Install it only with `scavio_auth` set; Kitchen authorizes the requests and owns the configured store. See [Mealie](../plugins/mealie.md). | — | `scavio_auth` |
 
 One more plugin is not configured at all:

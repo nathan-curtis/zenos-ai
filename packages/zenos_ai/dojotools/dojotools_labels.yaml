@@ -1,6 +1,8 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Labels
-# Version: 5.14.2
+# Version: 5.15.0
+# v5.15.0 (#101294): guarded labels. An agent changing an announce or display routing label needs
+#   home_config_write and a person's approval.
 # v5.14.2: tool_manifest declares what it asks for over the event bus.
 # v5.14.1 (#101059): the labels tool_manifest declares its real direct tool calls as dependencies (it declared none, so the toolmap reported it self_contained). Required: identity. Optional: ha_api. Manifest report only; no mode, gate, read or write behavior changed.
 # v5.14.0 (#10852): zen_plant_auto_shutoff can only be tagged onto a switch or a valve: any other target (a sensor, a light, a script) is refused with plant_shutoff_bad_target before any change, for every caller; the leak responder already closed only switch and valve entities.
@@ -312,6 +314,72 @@ script:
                   persona_editor mode=cert_req_grant cert_component=zenos.plant.auto_shutoff_config_edit.
                 caller_token: "{{ caller_token }}"
 
+    # ── Guarded labels (#101294). These decide where the house speaks and shows
+    # things, so an agent changing one needs zenos.system.home_config_write and
+    # a person's approval. Tagging them by hand in Home Assistant is unchanged.
+    # Add a label to this list to guard it. ──
+    - variables:
+        _lbl_guarded: [zen_announce_default, zen_announce_never, zen_display_default, zen_display_target]
+    - variables:
+        _lbl_guard_hit: >-
+          {%- set _ll = label_list | default([], true) -%}
+          {%- set _ll = (_ll | from_json([]) if (_ll is string and (_ll | trim)[:1] == '[') else ([_ll] if _ll is string else _ll)) -%}
+          {{ (_ll if _ll is sequence and _ll is not string else []) | map('string') | map('slugify') | select('in', _lbl_guarded) | list }}
+    - if: >-
+        {{ response is not defined and _lbl_caller_uid != '' and _lbl_guard_hit | count > 0
+           and action in ['tag', 'untag', 'update', 'delete'] }}
+      then:
+      - action: script.zen_dojotools_identity
+        response_variable: _lbl_gd_id_raw
+        continue_on_error: true
+        data:
+          mode: resolve_caller_identity
+          required_cert: zenos.system.home_config_write
+          required_cert_level: 1
+          caller_token: "{{ caller_token }}"
+      - variables:
+          _lbl_gd_ok: >-
+            {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+            {%- set _raw = OS.resolve_identity_fields(_lbl_gd_id_raw | default({})) -%}
+            {%- set f = (_raw | from_json) if _raw is string else _raw -%}
+            {{- f.policy_status == 'allowed' and f.authorized -}}
+      - if: "{{ not (_lbl_gd_ok | bool(false)) }}"
+        then:
+          - variables:
+              response:
+                status: error
+                tool: zen_dojotools_labels
+                action: "{{ action }}"
+                reason: guarded_label_cert_required
+                message: >-
+                  {{ _lbl_guard_hit | join(', ') }} is a guarded label. Changing it needs cert
+                  zenos.system.home_config_write at level 1. Nothing was changed. Request it:
+                  persona_editor mode=cert_req_grant cert_component=zenos.system.home_config_write.
+                caller_token: "{{ caller_token }}"
+      - if: "{{ response is not defined }}"
+        then:
+        - action: script.zen_dojotools_identity
+          response_variable: _lbl_gd_ack
+          continue_on_error: true
+          data:
+            mode: request_live_ack
+            ack_message: >-
+              {{ action | capitalize }} guarded label {{ _lbl_guard_hit | join(', ') }}
+              {%- set _on = [target_entities | default([], true), target_areas | default([], true)] %}
+              {%- if action in ['tag', 'untag'] %} {{ 'on' if action == 'tag' else 'from' }} {{ _on[0] }}{{ ' areas ' ~ _on[1] if _on[1] else '' }}{% endif %}?
+              It decides where announcements and screens go.
+            caller_token: "{{ caller_token }}"
+        - if: "{{ not (_lbl_gd_ack is defined and _lbl_gd_ack is mapping and _lbl_gd_ack.get('approved', false)) }}"
+          then:
+            - variables:
+                response:
+                  status: error
+                  tool: zen_dojotools_labels
+                  action: "{{ action }}"
+                  reason: guarded_label_not_approved
+                  message: A person did not approve it. Nothing was changed.
+                  caller_token: "{{ caller_token }}"
+
     # ── Plant shutoff target domain (#10852). Only a switch or a valve can be a
     # shutoff target: the label is the set of devices the leak responder may
     # close, so tagging anything else (a sensor, a light, a script) is refused
@@ -352,7 +420,7 @@ script:
                 summary='Add, remove, and manage labels on entities and areas',
                 display_name='Labels — HA Label CRUD',
                 tier='dojotools',
-                version='5.14.2',
+                version='5.15.0',
                 dependencies=[
                     {'tool': 'zen_dojotools_index', 'required': false, 'via': 'event', 'event': 'label_mutation', 'handler': 'zen_label_mutation_router',
                      'uses': 'Over the event bus: the compact index rebuild after a label change; if the handler is off or missing this does not happen.'},
@@ -380,6 +448,7 @@ script:
                 {'cert': 'zenos.registry.label_lifecycle_control', 'max_level': 2, 'description': "Create and edit labels; level 2 also deletes", 'level': 2, 'modes': ['delete', 'reset', 'install']},
                 {'cert': 'zenos.registry.lifecycle_control', 'max_level': 2, 'description': "Hide, rename and organize devices; level 2 also disables or removes", 'level': 1, 'modes': ['area_assign', 'area_remove']},
                 {'cert': 'zenos.system.cabinet_admin', 'max_level': 2, 'description': "Make protected system changes (asks you each time); level 2 also changes cabinet labels", 'level': 2, 'modes': ['tag', 'untag', 'create', 'update', 'delete'], 'scope': 'cabinet entities and cabinet labels (zen_cabinet, zen_*_cabinet)'},
+                {'cert': 'zenos.system.home_config_write', 'max_level': 1, 'description': "Change home mode, quiet hours and schedules", 'level': 1, 'modes': ['tag', 'untag', 'update', 'delete'], 'scope': 'guarded labels (announce and display routing), which also ask a person'},
                 {'cert': 'zenos.plant.auto_shutoff_config_edit', 'max_level': 1, 'description': "Change which devices the leak responder may shut off", 'level': 1, 'modes': ['tag', 'untag', 'create', 'update', 'delete'], 'scope': 'the zen_plant_auto_shutoff label only'}
               ]}) -}}
 

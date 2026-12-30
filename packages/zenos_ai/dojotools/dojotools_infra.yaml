@@ -1,6 +1,10 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Infrastructure Console
-# Version: 1.11.3
+# Version: 1.13.0
+# v1.12.0 (#10622): mode=configure connects Portainer through the one setup call (cert and a person's approval).
+#   action=containers lists every container the Portainer key sees. Which may be controlled is now the
+#   container_control cert's scope (the old allow list is ignored); allow/disallow ask a person for that grant.
+#   The control cert levels stay with zen_admintools_portainer_acl.
 # v1.11.3 (#101023): tickets are for dead nodes only, and an hourly automation runs the sync when integrations_config.infra.zwave_ticket_sync is true (off by default).
 # v1.11.2 (#101023): ticket sync closes a Z-Wave ticket only when every kind of fault recorded on it has a readable sensor again, and it reads each open ticket for its tag (search rows carry none, so nothing was closed).
 # v1.11.2: tool_manifest names the level and modes of each cert it declares.
@@ -105,6 +109,11 @@ script:
               - zwave_rebuild_node_routes
               - zwave_reinterview_node
               - zwave_rebuild_routes
+              - configure
+      input_json:
+        description: 'configure only: {"module":"portainer","action":"inspect|set|reset|containers","url":"https://host:9443","allow":["name"],"disallow":["name"]}. Changes need confirm_action=true.'
+        selector:
+          object:
       filter:
         description: "Filter by name substring (monitors/updates/nodes modes)"
         selector:
@@ -122,7 +131,7 @@ script:
         selector:
           text:
       portainer_url:
-        description: 'Deprecated and ignored. An admin sets it with zen_admintools_portainer_acl.'
+        description: 'Deprecated and ignored. Use mode=configure.'
         selector:
           text:
       config_entry_id:
@@ -130,7 +139,7 @@ script:
         selector:
           text:
       confirm_action:
-        description: 'zwave rebuild and reinterview modes: false previews, true runs.'
+        description: 'configure, and zwave rebuild and reinterview modes: false previews, true runs.'
         selector:
           boolean:
       caller_token:
@@ -171,6 +180,37 @@ script:
               logger: zen_entry_gate
               message: "{{ _if_gate.get('log') or 'onboarding gate refused a call (gate result unreadable)' }}"
 
+      # -- configure: connect a module's server the way every service is connected (#10622) --
+      - if: "{{ result is not defined and _mode == 'configure' }}"
+        then:
+          - variables:
+              _cfg_in: >-
+                {%- set v = input_json if input_json is defined and input_json is not none else {} -%}
+                {%- set v = (v | from_json(none)) if v is string else v -%}
+                {{ v if v is mapping else {} }}
+          - variables:
+              _cfg_module: "{{ _cfg_in.get('module', 'portainer') | string | trim | lower }}"
+          - if: "{{ _cfg_module != 'portainer' }}"
+            then:
+              - variables:
+                  result: {status: error, mode: configure, message: "guarded: module is portainer."}
+            else:
+          # action=containers is answered by the container codex below, which lists them.
+          - if: "{{ result is not defined and _cfg_in.get('action', '') | string | trim | lower != 'containers' }}"
+            then:
+              - action: script.zen_dojotools_systemtools
+                continue_on_error: true
+                response_variable: _cfg_result
+                data:
+                  mode: integration_configure
+                  integration: portainer
+                  input_json: "{{ _cfg_in }}"
+                  confirm_action: "{{ confirm_action | default(false) }}"
+                  caller_token: "{{ _caller_token }}"
+              - variables:
+                  result: >-
+                    {{ _cfg_result if _cfg_result is defined and _cfg_result is mapping else {'status': 'error', 'mode': 'configure', 'message': 'SystemTools did not answer. It does the setup; check that it is installed and on.'} }}
+
       # -- help ------------------------------------------------------------------
       - if: "{{ result is not defined and _mode == 'help' }}"
         then:
@@ -191,7 +231,7 @@ script:
                     'certs':      'Full SSL certificate expiry table',
                     'discover':   'Dump raw label→entity bindings — use to verify setup',
                     'help':       'This listing',
-                    'containers_list': 'Container-control codex (r) — list every container across all endpoints, each annotated with controllable (true/false per the admin-managed allow-list). Inert unless Portainer is configured.',
+                    'containers_list': 'Container-control codex (r) — list every container across all endpoints, each annotated with controllable (true/false, from the container_control cert scope). Inert unless Portainer is configured.',
                     'container_get': 'Container-control codex (r) — resolve/inspect one container, annotated with controllable (true/false). Inert unless Portainer is configured.',
                     'container_restart': 'Container-control codex (x) — requires ACL grant + certification for the calling caller_id.',
                     'container_start':   'Container-control codex (x) — same gating as container_restart.',
@@ -218,7 +258,7 @@ script:
                   'container_control_codex': {
                     'status': 'active only if integrations_config.portainer is configured — otherwise every container_* mode returns not_configured',
                     'identity_model': 'No mechanism yet binds an MCP session to a persona cabinet, so caller_id cannot be authenticated. Every x/d action is checked against the default agent cabinet'"'"'s own zenos.infra.container_control certification — acting as the default agent, or denied. caller_id is audit-only.',
-                    'acl_admin': 'zen_admintools_portainer_acl manages the connection url, controllable-containers allow-list, and global min_cert_level. It is never MCP-exposed — run it via HA Developer Tools > Actions.',
+                    'acl_admin': 'zen_admintools_portainer_acl also manages the url, and alone sets the global min_cert_level. It is never MCP-exposed — run it via HA Developer Tools > Actions.',
                     'fail_policy': 'closed — any ambiguity, missing config, insufficient cert, or failed household-admin ack denies the action'
                   },
                   'label_bindings': {
@@ -241,7 +281,7 @@ script:
                   summary='IT ops: servers, containers, monitors, Z-Wave health',
                   display_name='IT Console',
                   tier='dojotools',
-                  version='1.11.3',
+                  version='1.13.0',
                   dependencies=[
                       {'tool': 'zen_dojotools_identity', 'required': true,
                        'uses': 'resolve_caller_identity and request_live_ack check the caller before cert-gated container actions; without it those modes refuse.'},
@@ -267,6 +307,14 @@ script:
                 ) | from_json -%}
                 {{- _tm | combine({
                     'certs_required': [{
+                      'cert': 'zenos.system.home_config_write', 'level': 1, 'resolve_modes': ['configure'],
+                      'display_name': 'Home Settings Write',
+                      'description': "Connect the home's services", 'detail': 'Portainer setup through mode=configure: the address. A person approves a new address. Which containers may be controlled is the container_control cert scope.',
+                      'max_level': 1,
+                      'gates': ['mode=configure action set or reset'],
+                      'live_ack_required_for': ['a new Portainer address'],
+                      'grant_via': "persona_editor mode=cert_req_grant cert_component=zenos.system.home_config_write (or zen_dojotools_identity mode=cert_list to see current status)"
+                    }, {
                       'cert': 'zenos.infra.container_control', 'level': 1, 'resolve_modes': ['container_restart', 'container_start'],
                       'display_name': 'Infra Container Control',
                       'description': "Restart server apps; level 3 also stops or removes them", 'detail': "Portainer container start/restart/stop/remove via zen_dojotools_infra's container-control codex.",
@@ -863,9 +911,9 @@ script:
       # Bolts on to this console only when integrations_config.portainer is set —
       # same "inert unless configured" idiom used by lens providers elsewhere in
       # this codebase. zen_admintools_portainer_acl (never MCP-exposed) is the
-      # only writer of config/allow-list/ACL; this codex only ever reads them.
+      # only writer of config; the container scope lives on the cert.
       # Fail-closed throughout: any ambiguity or lookup failure denies the action.
-      - if: "{{ result is not defined and _mode in ['containers_list', 'container_get', 'container_restart', 'container_start', 'container_stop', 'container_remove'] }}"
+      - if: "{{ result is not defined and _mode in ['containers_list', 'container_get', 'container_restart', 'container_start', 'container_stop', 'container_remove', 'configure'] }}"
         then:
           - variables:
               _hh: "{{ states('sensor.zen_default_household_cabinet_resolved') }}"
@@ -893,9 +941,9 @@ script:
                     status: not_configured
                     tool: zen_dojotools_infra
                     mode: "{{ _mode }}"
-                    message: "Container-control codex is not configured. Ask an admin to run zen_admintools_portainer_acl (Developer Tools > Actions only, never MCP-exposed).{{ ' The portainer_url you passed was ignored: this tool never writes configuration.' if _portainer_url_bootstrap != '' else '' }}"
+                    message: "Container-control codex is not configured. Run mode=configure with input_json {action: set, url} (needs a cert and a person's approval).{{ ' The portainer_url you passed was ignored: this tool never writes configuration.' if _portainer_url_bootstrap != '' else '' }}"
                     portainer_url_ignored: "{{ _portainer_url_bootstrap != '' }}"
-                    setup_hint: 'Direct: config_set url="https://portainer.<your-domain>:9443/" controllable_containers=''["wud"]'' confirm=true — or, behind a reverse-proxy CNAME (no port needed): url="https://<your-configured-hostname>/".'
+                    setup_hint: 'mode=configure input_json {"action":"set","url":"https://portainer.<your-domain>:9443"} confirm_action=true. An admin then allows containers with zen_admintools_portainer_acl mode=config_set.'
                     caller_token: "{{ _caller_token }}"
 
           - if: "{{ result is not defined }}"
@@ -908,11 +956,33 @@ script:
             # cert store that actually exists and is bound to this HA instance.
             # caller_id is kept as an optional audit label only, never a trust input.
             - variables:
-                _pc_allow_list: >-
-                  {%- set al = _pc_cfg.get('controllable_containers', []) if _pc_cfg is mapping else [] -%}
-                  {{ al if al is sequence and al is not string else [] }}
                 _pc_min_cert_x: "{{ (_pc_cfg.get('min_cert_level', {}).get('x', 2) | int(2)) if _pc_cfg is mapping and _pc_cfg.get('min_cert_level', {}) is mapping else 2 }}"
                 _pc_min_cert_d: "{{ (_pc_cfg.get('min_cert_level', {}).get('d', 3) | int(3)) if _pc_cfg is mapping and _pc_cfg.get('min_cert_level', {}) is mapping else 3 }}"
+
+            # Which containers: the scope on the default agent's zenos.infra.container_control
+            # cert (#10622). Not listed means not controllable.
+            - action: script.zen_dojotools_identity
+              response_variable: _pc_held_raw
+              continue_on_error: true
+              data:
+                mode: resolve_caller_identity
+                required_cert: zenos.infra.container_control
+                required_cert_level: 1
+                caller_token: "{{ _caller_token }}"
+            - variables:
+                _pc_held: >-
+                  {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+                  {%- set _raw = OS.resolve_identity_fields(_pc_held_raw | default({})) -%}
+                  {{- (_raw | from_json) if _raw is string else _raw -}}
+            - variables:
+                _pc_scope: >-
+                  {%- set sc = _pc_held.cert_scope if _pc_held is mapping and _pc_held.cert_scope is defined else [] -%}
+                  {%- set ns = namespace(out={}) -%}
+                  {%- for e in (sc if sc is sequence and sc is not string else []) -%}
+                    {%- if e is mapping -%}{%- set ns.out = dict(ns.out, **{e.get('entity', ''): e.get('acl', 'allow') | lower}) -%}
+                    {%- else -%}{%- set ns.out = dict(ns.out, **{e | string: 'allow'}) -%}{%- endif -%}
+                  {%- endfor -%}
+                  {{ ns.out }}
 
             # Resolve endpoint(s) then union their live container lists.
             - if: "{{ _endpoint_id != '' }}"
@@ -959,13 +1029,99 @@ script:
                         {%- set ns = namespace(out=_pc_all_containers) -%}
                         {%- for c in (_pc_ct_content if _pc_ct_content is sequence and _pc_ct_content is not string else []) if c is mapping -%}
                           {%- set nm = (c.get('Names', ['']) | first | default('', true)) | string | regex_replace('^/', '') -%}
-                          {%- set _ctrl = namespace(ok=false) -%}
-                          {%- for pat in _pc_allow_list -%}
-                            {%- if (pat | string | lower) in (nm | lower) -%}{%- set _ctrl.ok = true -%}{%- endif -%}
-                          {%- endfor -%}
-                          {%- set ns.out = ns.out + [{'id': c.get('Id', ''), 'name': nm, 'state': c.get('State', ''), 'image': c.get('Image', ''), 'endpoint_id': repeat.item | string, 'controllable': _ctrl.ok}] -%}
+                          {%- set ns.out = ns.out + [{'id': c.get('Id', ''), 'name': nm, 'state': c.get('State', ''), 'image': c.get('Image', ''), 'endpoint_id': repeat.item | string, 'controllable': _pc_scope.get(nm, 'deny') != 'deny'}] -%}
                         {%- endfor -%}
                         {{ ns.out }}
+
+            # -- setup menu (#10622): every container the Portainer key can see and
+            # its standing in the container_control cert. allow/disallow ask the
+            # person for a cert grant; nothing here writes the cert itself.
+            - if: "{{ _mode == 'configure' }}"
+              then:
+                - variables:
+                    _al_in: "{{ _cfg_in }}"
+                    _al_names: "{{ _pc_all_containers | map(attribute='name') | unique | list }}"
+                    _al_old: "{{ _pc_cfg.get('controllable_containers', []) if _pc_cfg is mapping else [] }}"
+                - variables:
+                    _al_change: "{{ _al_in.allow is defined or _al_in.disallow is defined or _al_in.containers is defined }}"
+                    _al_bad: >-
+                      {%- set ns = namespace(bad=_al_in.containers is defined) -%}
+                      {%- for k in ['allow', 'disallow'] if k in _al_in -%}
+                        {%- if _al_in[k] is string or _al_in[k] is mapping or _al_in[k] is not sequence -%}{%- set ns.bad = true -%}{%- endif -%}
+                      {%- endfor -%}
+                      {{ ns.bad }}
+                - variables:
+                    _al_plan: >-
+                      {%- set ns = namespace(grant=[], unknown=[], menu=[]) -%}
+                      {%- if not _al_bad -%}
+                        {%- for n in _al_in.get('allow', []) | map('string') | map('trim') | unique -%}
+                          {%- if n not in _al_names -%}{%- set ns.unknown = ns.unknown + [n] -%}
+                          {%- elif _pc_scope.get(n, '') not in ['ask', 'allow'] -%}{%- set ns.grant = ns.grant + [{'entity': n, 'acl': 'ask'}] -%}{%- endif -%}
+                        {%- endfor -%}
+                        {%- for n in _al_in.get('disallow', []) | map('string') | map('trim') | unique -%}
+                          {%- if n in _pc_scope -%}{%- set ns.grant = ns.grant + [{'entity': n, 'acl': 'remove'}] -%}{%- endif -%}
+                        {%- endfor -%}
+                      {%- endif -%}
+                      {%- for c in _pc_all_containers | sort(attribute='name') -%}
+                        {%- set ns.menu = ns.menu + [{'name': c.name, 'state': c.state, 'access': _pc_scope.get(c.name, 'none')}] -%}
+                      {%- endfor -%}
+                      {{ {'grant': ns.grant, 'unknown': ns.unknown, 'menu': ns.menu} }}
+                - choose:
+                    - conditions: "{{ not _al_change }}"
+                      sequence:
+                        - variables:
+                            result:
+                              status: success
+                              mode: configure
+                              action: containers
+                              containers: "{{ _al_plan.menu }}"
+                              count: "{{ _al_plan.menu | length }}"
+                              cert_level: "{{ _pc_held.cert_level | default(0) if _pc_held is mapping else 0 }}"
+                              old_list_ignored: "{{ _al_old }}"
+                              access: "none = not controllable; ask = start and restart, asks you before stop or remove; allow = no asking; deny = refused."
+                              message: "{{ 'No containers came back from Portainer: check the address and what its key can see.' if not _al_plan.menu else 'Change with allow and disallow (lists of exact names), then confirm_action=true.' }}"
+                    - conditions: "{{ _al_bad }}"
+                      sequence:
+                        - variables:
+                            result: {status: error, mode: configure, action: containers, message: "guarded: use allow and disallow, each a list of container names. Nothing changed."}
+                    - conditions: "{{ _al_plan.unknown | length > 0 }}"
+                      sequence:
+                        - variables:
+                            result: {status: error, mode: configure, action: containers, unknown: "{{ _al_plan.unknown }}", message: "guarded: Portainer shows no container by that exact name. Nothing changed."}
+                    - conditions: "{{ _al_plan.grant | length == 0 }}"
+                      sequence:
+                        - variables:
+                            result: {status: success, mode: configure, action: containers, changes: [], message: "Already that way. Nothing to change."}
+                    - conditions: "{{ not (confirm_action | default(false) | bool(false)) }}"
+                      sequence:
+                        - variables:
+                            result: {status: preview, mode: configure, action: containers, changes: "{{ _al_plan.grant }}", message: "Nothing changed. Ask the user, then repeat with confirm_action=true. The person then approves a certificate request."}
+                  default:
+                    # The cert grant is the approval: certadmin asks the person, merges
+                    # the scope and keeps the other containers.
+                    - action: script.zen_dojotools_persona_editor
+                      response_variable: _al_grant
+                      continue_on_error: true
+                      data:
+                        mode: cert_req_grant
+                        cert_component: zenos.infra.container_control
+                        cert_level: "{{ [_pc_held.cert_level | default(0) | int(0), 2] | max }}"
+                        cert_scope: "{{ _al_plan.grant }}"
+                        cert_constraints: "{{ _pc_held.cert_constraints | default([]) }}"
+                        caller_token: "{{ _caller_token }}"
+                    - variables:
+                        _al_out: >-
+                          {%- set r = _al_grant if _al_grant is defined and _al_grant is mapping else {} -%}
+                          {%- set r = r.get('result', r) if r.get('result', r) is mapping else r -%}
+                          {{ r }}
+                    - variables:
+                        result:
+                          status: "{{ 'success' if _al_out.get('status', '') in ['success', 'ok'] else 'error' }}"
+                          mode: configure
+                          action: containers
+                          changes: "{{ _al_plan.grant }}"
+                          cert_status: "{{ _al_out.get('status', 'no answer') }}"
+                          message: "{{ _al_out.get('message', _al_out.get('reason', '')) }}"
 
             - if: "{{ _mode == 'containers_list' }}"
               then:
@@ -1042,38 +1198,6 @@ script:
                 then:
                 - variables:
                     _pc_target: "{{ _pc_matches[0] }}"
-
-                # Gate 2 — admin-managed allow-list.
-                - variables:
-                    _pc_on_allow_list: >-
-                      {%- set ns = namespace(ok=false) -%}
-                      {%- for pat in _pc_allow_list -%}
-                        {%- if (pat | string | lower) in (_pc_target.get('name', '') | lower) -%}{%- set ns.ok = true -%}{%- endif -%}
-                      {%- endfor -%}
-                      {{ ns.ok }}
-                - if: "{{ not _pc_on_allow_list }}"
-                  then:
-                    - action: script.zen_dojotools_event_emitter
-                      continue_on_error: true
-                      data:
-                        component: portainer
-                        severity: warn
-                        kind: container_action_denied
-                        summary: "Denied: '{{ _pc_target.get('name', '') }}' is not on the controllable-containers allow-list."
-                        metadata:
-                          caller_id: "{{ _caller_id }}"
-                          mode: "{{ _mode }}"
-                          reason: not_in_allow_list
-                          container: "{{ _pc_target.get('name', '') }}"
-                          caller_token: "{{ _caller_token }}"
-                    - variables:
-                        result:
-                          status: denied
-                          tool: zen_dojotools_infra
-                          mode: "{{ _mode }}"
-                          reason: not_in_allow_list
-                          message: "'{{ _pc_target.get('name', '') }}' is not on the admin-managed allow-list."
-                          caller_token: "{{ _caller_token }}"
 
                 # Gate 3 — identity resolves AND authorizes in one call. This tool never
                 # touches persona_editor directly — resolve_caller_identity runs the cert
@@ -1158,6 +1282,30 @@ script:
                             message: "zenos.infra.container_control cert level {{ _pc_cert_level }} is below the required minimum ({{ _pc_required_cert }})."
                             caller_token: "{{ _caller_token }}"
 
+                  # Gate 4 — the container is named in the cert's scope (#10622).
+                  - if: "{{ result is not defined and _pc_scope_decision in ['default', ''] }}"
+                    then:
+                      - action: script.zen_dojotools_event_emitter
+                        continue_on_error: true
+                        data:
+                          component: portainer
+                          severity: warn
+                          kind: container_action_denied
+                          summary: "Denied: '{{ _pc_target.get('name', '') }}' is not in the container_control cert scope."
+                          metadata:
+                            caller_id_audit_label: "{{ _caller_id }}"
+                            mode: "{{ _mode }}"
+                            reason: not_in_cert_scope
+                            container: "{{ _pc_target.get('name', '') }}"
+                            caller_token: "{{ _caller_token }}"
+                      - variables:
+                          result:
+                            status: denied
+                            tool: zen_dojotools_infra
+                            mode: "{{ _mode }}"
+                            reason: not_in_cert_scope
+                            message: "'{{ _pc_target.get('name', '') }}' is not allowed yet. A person can allow it: mode=configure input_json {action: containers, allow: [name]}."
+                            caller_token: "{{ _caller_token }}"
                   # Gate 5 (d-class only) — live household-admin acknowledgment,
                   # via the shared zen_dojotools_identity mode=request_live_ack
                   # chokepoint.
@@ -1167,7 +1315,7 @@ script:
                   # as locks' per-door scope and security_manager's disarm
                   # scope). 'deny' is a hard block, never offered the ack
                   # path -- distinct from 'default' (still asks every time). ──
-                  - if: "{{ result is not defined and _pc_required_class == 'd' and _pc_scope_decision == 'deny' }}"
+                  - if: "{{ result is not defined and _pc_scope_decision == 'deny' }}"
                     then:
                       - action: script.zen_dojotools_event_emitter
                         continue_on_error: true

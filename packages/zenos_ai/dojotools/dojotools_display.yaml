@@ -1,6 +1,9 @@
 ###############################################################################
 # DojoTools — Zen Display Surface
-# zen_dojotools_display (v0.12.10, beta)
+# zen_dojotools_display (v0.13.0, beta)
+# v0.13.0 (#101292): show picks screens the way announce picks speakers: several rooms or every
+#   screen in a room, the person home by postman_profile display_surface (or their voice mode),
+#   all screens at urgency 9+, else the screen labelled zen_display_default.
 # v0.12.9 (#10300): shorter field descriptions; numbered past 0.12.8, which the release branch already uses.
 # v0.12.8 (#10635): expire_sessions reports a session cleared only when the write was verified; the others are listed in failed.
 # v0.12.8: tool_manifest names the level and modes of each cert it declares.
@@ -230,16 +233,24 @@ script:
             domain: media_player
       room:
         name: Room
-        description: 'Area or room label. show needs it to resolve to exactly one display (with label if given).'
+        description: 'Area or room label, or a comma list. show casts to every display screen there.'
         required: false
         selector:
           text:
       label:
         name: Label
-        description: 'Label, alone for the whole house or with room. show needs exactly one display.'
+        description: 'Label, alone for the whole house or with room. show casts to every match.'
         required: false
         selector:
           text:
+      urgency:
+        name: Urgency
+        description: 'show with no screen named: 9 and up casts to every display screen.'
+        required: false
+        selector:
+          number:
+            min: 1
+            max: 10
       dashboard_path:
         name: Dashboard url_path
         description: Required for mode=show. Lovelace dashboard url_path (e.g. room-state).
@@ -741,7 +752,7 @@ script:
                     summary='List, preview and publish readouts on household displays',
                     display_name='Display Surface',
                     tier='dojotools',
-                    version='0.12.10',
+                    version='0.13.0',
                     dependencies=[
                         {'tool': 'zen_sutra_filecabinet', 'required': true,
                          'uses': 'Keeps Display sessions, panels and targets in the household cabinet (get, update, list); without it nothing can be shown or updated.'},
@@ -976,9 +987,19 @@ script:
       # ── Normalize room/label resolution against the union of all three
       # families up front — every branch below reads _resolved. ──
       - variables:
+          # room= takes one room or a comma separated list.
           _resolved_raw: >-
             {%- import 'zenos_ai/zen_target_resolve.jinja' as TARGET -%}
-            {{ TARGET.resolve_targets(_entity_id, _room, _label, 'media_player\\.') }}
+            {%- set rooms = (room | default('', true) | string).split(',') | map('trim') | reject('equalto', '') | map('slugify') | list -%}
+            {%- if _entity_id != '' or rooms | count < 2 -%}
+              {{ TARGET.resolve_targets(_entity_id, _room, _label, 'media_player\\.') }}
+            {%- else -%}
+              {%- set ns = namespace(l=[]) -%}
+              {%- for r in rooms -%}
+                {%- set ns.l = ns.l + (TARGET.resolve_targets('', r, _label, 'media_player\\.') | from_json) -%}
+              {%- endfor -%}
+              {{ ns.l | unique | list | to_json }}
+            {%- endif -%}
       - variables:
           _resolved: >-
             {%- set ns = namespace(items=[]) -%}
@@ -1279,24 +1300,91 @@ script:
 
           - conditions: "{{ _mode == 'show' }}"
             sequence:
+              # ── Station (#101292), the order announce uses for speakers
+              # (#101274): what the caller named; else urgency 9+ every screen;
+              # else the one person home by postman_profile display_surface (or
+              # their voice mode); else the screen labelled zen_display_default.
+              # Unnamed calls only ever use screens labelled zen_display_target.
+              - variables:
+                  _show_named: "{{ _entity_id != '' or (room | default('', true) | string | trim) != '' or _label != '' }}"
+                  _show_designated: "{{ _all_targets | select('in', label_entities('zen_display_target')) | list }}"
+                  _show_home: "{{ states.person | selectattr('state', 'eq', 'home') | map(attribute='entity_id') | list }}"
+              - variables:
+                  _show_all: "{{ (urgency | default(1, true) | int(1)) >= 9 and not _show_named }}"
+                  _show_one: "{{ _show_home | first if _show_home | count == 1 else '' }}"
+                  _show_pref: {}
+              - if: "{{ _show_one != '' and not _show_named and not _show_all }}"
+                then:
+                  - action: script.zen_sutra_filecabinet
+                    continue_on_error: true
+                    response_variable: _show_pm_raw
+                    data:
+                      mode: get
+                      show_hidden_volumes: false
+                      volume_entity_id:
+                        - >-
+                          {{ label_entities(_show_one.split('.')[1]) | select('match', 'sensor\\..*cabinet.*resolved') | list
+                             | first | default(states('sensor.zen_default_user_cabinet_resolved'), true) }}
+                      key: postman_profile
+                      caller_token: "{{ _caller_token }}"
+                  - variables:
+                      _show_pref: >-
+                        {%- set r = _show_pm_raw.get('value') if _show_pm_raw is defined and _show_pm_raw is mapping else {} -%}
+                        {%- set r = r if r is mapping else (r | from_json({}) if r is string else {}) -%}
+                        {%- set r = r.get('value', r) if r is mapping else {} -%}
+                        {%- set d = r.get('display_surface', {}) if r is mapping else {} -%}
+                        {%- set v = r.get('tts_satellite', {}) if r is mapping else {} -%}
+                        {%- if d is mapping and d -%}
+                          {{ d }}
+                        {%- elif v is mapping and v.get('mode') in ['follow_me', 'handset'] -%}
+                          {{ {'mode': v.get('mode')} }}
+                        {%- else -%}
+                          {{ {} }}
+                        {%- endif -%}
+              - variables:
+                  _show_pref_mode: "{{ _show_pref.get('mode') or ('fixed' if _show_pref.get('preferred') else '') }}"
+              - variables:
+                  _show_handset: "{{ _show_pref_mode == 'handset' and not _show_named and not _show_all }}"
+                  _show_first: >-
+                    {%- from 'zenos_ai/zen_target_resolve.jinja' import person_room -%}
+                    {%- if _show_named -%}
+                      {%- set d = _resolved | select('in', _show_designated) | list -%}
+                      {{ d if _resolved | count > 1 and _label == '' else _resolved }}
+                    {%- elif _show_all -%}
+                      {{ _show_designated }}
+                    {%- elif _show_pref_mode == 'fixed' -%}
+                      {{ [_show_pref.get('preferred', '')] | select('in', _show_designated) | list }}
+                    {%- elif _show_pref_mode == 'follow_me' -%}
+                      {%- set r = person_room(_show_one) | from_json -%}
+                      {{ area_entities(r.area_id) | select('in', _show_designated) | list if r.status == 'ok' else [] }}
+                    {%- else -%}
+                      {{ [] }}
+                    {%- endif -%}
+                  _show_default: "{{ label_entities('zen_display_default') | select('in', _all_targets) | list }}"
+              - variables:
+                  # A screen is skipped when it is unavailable, in use by
+                  # something else, or needs a base_url there is none of.
+                  _show_skipped: >-
+                    {%- set ns = namespace(l=[]) -%}
+                    {%- for e in (_show_first + _show_default) | unique -%}
+                      {%- set own = (e in _cast_entities and state_attr(e, 'app_name') == 'Home Assistant Lovelace')
+                                    or (e in _adb_entities and state_attr(e, 'app_id') == 'com.amazon.cloud9')
+                                    or (e in _webos_entities and state_attr(e, 'source') == 'Web Browser') -%}
+                      {%- if states(e) == 'unavailable' -%}
+                        {%- set ns.l = ns.l + [{'entity_id': e, 'why': 'unavailable'}] -%}
+                      {%- elif states(e) == 'playing' and not own and not (override_active_use | default(false) | bool(false)) -%}
+                        {%- set ns.l = ns.l + [{'entity_id': e, 'why': 'target_active_use'}] -%}
+                      {%- elif e not in _cast_entities and _base_url == '' -%}
+                        {%- set ns.l = ns.l + [{'entity_id': e, 'why': 'base_url_missing'}] -%}
+                      {%- endif -%}
+                    {%- endfor -%}
+                    {{ ns.l }}
+              - variables:
+                  _show_list: >-
+                    {%- set bad = _show_skipped | map(attribute='entity_id') | list -%}
+                    {%- set f = _show_first | reject('in', bad) | list -%}
+                    {{ [] if _show_handset else (f if f else _show_default | reject('in', bad) | list) }}
               - choose:
-                  - conditions: "{{ _resolved | length == 0 }}"
-                    sequence:
-                      - variables:
-                          result:
-                            status: error
-                            error: no_match
-                            detail: >-
-                              entity_id=, room=, and/or label= resolved to
-                              zero castable displays. Run mode=discover.
-                  - conditions: "{{ _resolved | length > 1 }}"
-                    sequence:
-                      - variables:
-                          result:
-                            status: error
-                            error: ambiguous
-                            detail: "Resolved to more than one display — narrow with entity_id= for mode=show."
-                            candidates: "{{ _resolved }}"
                   - conditions: "{{ _dash == '' or _view == '' }}"
                     sequence:
                       - variables:
@@ -1304,68 +1392,28 @@ script:
                             status: error
                             error: missing_fields
                             detail: "dashboard_path and view_path are both required."
+                  - conditions: "{{ _show_handset }}"
+                    sequence:
+                      - variables:
+                          result:
+                            status: handset
+                            mode: show
+                            dispatched: false
+                            person: "{{ _show_one }}"
+                            detail: "Their preference is their handset. Send a Postman notification."
+                  - conditions: "{{ _show_list | count == 0 }}"
+                    sequence:
+                      - variables:
+                          result:
+                            status: error
+                            error: "{{ _show_skipped[0].why if _show_skipped | count > 0 else 'no_match' }}"
+                            detail: >-
+                              No screen could take this. Name one with entity_id= or room=,
+                              label one zen_display_default, or run mode=discover.
+                              target_active_use: override_active_use=true interrupts it.
+                              base_url_missing: that screen needs base_url.
+                            skipped: "{{ _show_skipped }}"
                 default:
-                  - variables:
-                      _show_entity: "{{ _resolved[0] }}"
-                      _show_family: >-
-                        {{ 'cast' if _resolved[0] in _cast_entities else
-                           ('adb' if _resolved[0] in _adb_entities else 'webos') }}
-                  # ── Active-use guard -- a cast can interrupt real,
-                  # in-progress media on the target, so this is
-                  # tool-enforced rather than left to caller discipline.
-                  # An earlier version checked the session DRAWER for a
-                  # pre-existing record and skipped the guard if one
-                  # existed -- wrong: a stale record from an earlier show
-                  # (never dismissed, superseded by someone manually
-                  # switching the display back) can trust itself right
-                  # through a second real interruption later. Checks the
-                  # LIVE foreground app/source against known "this is our
-                  # own display" signatures instead of trusting anything
-                  # written earlier -- reflects reality at the moment of
-                  # the call, not possibly-stale bookkeeping. Pass
-                  # override_active_use=true to interrupt real content
-                  # anyway. ──
-                  - variables:
-                      _show_override_active: "{{ override_active_use | default(false) | bool(false) }}"
-                      _show_target_state: "{{ states(_resolved[0]) }}"
-                      _show_is_own_app: >-
-                        {%- if _show_family == 'cast' -%}
-                          {{ state_attr(_resolved[0], 'app_name') == 'Home Assistant Lovelace' }}
-                        {%- elif _show_family == 'adb' -%}
-                          {{ state_attr(_resolved[0], 'app_id') == 'com.amazon.cloud9' }}
-                        {%- else -%}
-                          {{ state_attr(_resolved[0], 'source') == 'Web Browser' }}
-                        {%- endif -%}
-                  - choose:
-                      - conditions: >-
-                          {{ _show_target_state == 'playing'
-                             and not (_show_is_own_app | bool(false))
-                             and not _show_override_active }}
-                        sequence:
-                          - variables:
-                              result:
-                                status: error
-                                error: target_active_use
-                                detail: >-
-                                  {{ _show_entity }} is currently playing
-                                  something, and its foreground app/source
-                                  isn't already this tool's own display --
-                                  likely someone's actually using it. Pass
-                                  override_active_use=true to interrupt it
-                                  anyway.
-                                entity_id: "{{ _show_entity }}"
-                                current_state: "{{ _show_target_state }}"
-                                current_app_id: "{{ state_attr(_show_entity, 'app_id') }}"
-                                current_source: "{{ state_attr(_show_entity, 'source') }}"
-                      - conditions: "{{ _show_family in ['adb', 'webos'] and _base_url == '' }}"
-                        sequence:
-                          - variables:
-                              result:
-                                status: error
-                                error: missing_fields
-                                detail: "base_url is required for {{ _show_family }} targets."
-                                entity_id: "{{ _show_entity }}"
-                    default:
                       # ── Identity/cert gate, resolved before dry_run so
                       # both paths see the same real cert_level — same
                       # precedent as locks' mode=set. Read (discover/help)
@@ -1396,11 +1444,10 @@ script:
                                     mode: show
                                     dry_run: true
                                     dispatched: false
-                                    family: "{{ _show_family }}"
+                                    entity_ids: "{{ _show_list }}"
+                                    skipped: "{{ _show_skipped }}"
                                     would_dispatch: >-
-                                      {{ {'entity_id': _show_entity, 'dashboard_path': _dash, 'view_path': _view}
-                                         if _show_family == 'cast' else
-                                         {'entity_id': _show_entity, 'intent_url': _show_intent_url} }}
+                                      {{ {'entity_ids': _show_list, 'dashboard_path': _dash, 'view_path': _view} }}
                                     would_be_authorized: "{{ _show_policy_status == 'allowed' and _show_authorized }}"
                           - conditions: "{{ _show_policy_status != 'allowed' or not _show_authorized }}"
                             sequence:
@@ -1413,7 +1460,7 @@ script:
                                       {%- if _show_policy_status != 'allowed' -%}
                                         resolve_caller_identity did not return an allowed identity -- action denied.
                                       {%- else -%}
-                                        zenos.actuation.display_control cert level {{ _show_cert_level }} is below the required minimum (1) to cast to {{ _show_entity }}.
+                                        zenos.actuation.display_control cert level {{ _show_cert_level }} is below the required minimum (1) to cast to {{ _show_list | join(', ') }}.
                                       {%- endif -%}
                                     can_request: "{{ _show_policy_status == 'allowed' }}"
                                     request_via:
@@ -1427,7 +1474,7 @@ script:
                               _show_session_id: >-
                                 {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
                                 {{- CABS.cabinet_guid_new() -}}
-                              _show_area_id: "{{ area_id(_show_entity) | default('', true) }}"
+                              _show_area_id: "{{ area_id(_show_list[0]) | default('', true) }}"
                           - variables:
                               _show_room: "{{ area_name(_show_area_id) if _show_area_id != '' else '' }}"
                               _show_audio_status: none
@@ -1452,134 +1499,145 @@ script:
                             then:
                               - variables:
                                   _show_audio_status: no_room
-                          - if: "{{ _show_family == 'cast' }}"
-                            then:
-                              # ── HA's own media_player state can show
-                              # playing/correct app_name/media_title while
-                              # the physical panel stays asleep -- the
-                              # Chromecast-built-in module and the TV's own
-                              # display panel wake separately on at least
-                              # some models. cast.show_lovelace_view alone
-                              # doesn't wake the panel; turn_on does
-                              # (TURN_ON bit set in this entity's
-                              # supported_features). No delay needed here
-                              # unlike adb/webos -- this is a
-                              # same-integration call, not a
-                              # wake-then-separate-protocol handoff. ──
-                              - action: media_player.turn_on
-                                continue_on_error: true
-                                target:
-                                  entity_id: "{{ _show_entity }}"
-                              - action: cast.show_lovelace_view
-                                data:
-                                  entity_id: "{{ _show_entity }}"
-                                  dashboard_path: "{{ _dash }}"
-                                  view_path: "{{ _view }}"
-                          - if: "{{ _show_family == 'adb' }}"
-                            then:
-                              - action: media_player.turn_on
-                                target:
-                                  entity_id: "{{ _show_entity }}"
-                              - delay:
-                                  seconds: 3
-                              - action: androidtv.adb_command
-                                target:
-                                  entity_id: "{{ _show_entity }}"
-                                data:
-                                  command: >-
-                                    am start -a android.intent.action.VIEW -d "{{ _show_intent_url }}"
-                                    -p com.amazon.cloud9
-                          - if: "{{ _show_family == 'webos' }}"
-                            then:
-                              - action: media_player.turn_on
-                                target:
-                                  entity_id: "{{ _show_entity }}"
-                              - delay:
-                                  seconds: 3
-                              - action: webostv.command
-                                target:
-                                  entity_id: "{{ _show_entity }}"
-                                data:
-                                  command: system.launcher/open
-                                  payload:
-                                    target: "{{ _show_intent_url }}"
-                          # ── Persist the session drawer -- status/update/
-                          # dismiss all read this. Household cabinet,
-                          # same read-combine-write pattern used everywhere
-                          # else in this codebase (no new storage). ──
-                          - variables:
-                              _show_key: "display_session_{{ _show_entity | replace('.', '_') }}"
-                              _show_session:
-                                session_id: "{{ _show_session_id }}"
-                                entity_id: "{{ _show_entity }}"
-                                family: "{{ _show_family }}"
-                                dashboard_path: "{{ _dash }}"
-                                view_path: "{{ _view }}"
-                                with_audio: "{{ _with_audio }}"
-                                view_type: "{{ _view_type if _view_type != '' else none }}"
-                                title: "{{ _title if _title != '' else none }}"
-                                body_markdown: "{{ _body_markdown if _body_markdown != '' else none }}"
-                                readout: "{{ _display_readout | default({}) }}"
-                                image_entity: "{{ _image_entity if _image_entity != '' else none }}"
-                                image_bound: false
-                                alert_severity: "{{ _alert_severity if _alert_severity != '' else none }}"
-                                alert_text: "{{ _alert_text if _alert_text != '' else none }}"
-                                progress: "{{ _progress }}"
-                                response_type: "{{ _response_type if _response_type != '' else none }}"
-                                ack_owner: "{{ _ack_owner if _ack_owner != '' else none }}"
-                                ack_context: "{{ _ack_context if _ack_context != '' else none }}"
-                                created_at: "{{ now().isoformat() }}"
-                          - action: script.zen_sutra_filecabinet
-                            continue_on_error: true
-                            data:
-                              mode: update
-                              write_mode: replace
-                              force_action: true
-                              key: "{{ _show_key }}"
-                              volume_entity_id: "{{ _hh_cabinet }}"
-                              value: "{{ _show_session | tojson }}"
-                          # ── Shared single-view pointer -- explicit design
-                          # call, v1 assumes ONE active display at a time, no
-                          # concurrency handling. The one shared Lovelace
-                          # view/sensor reads ONLY this fixed key, not the
-                          # per-entity one above (that one stays for
-                          # status/dismiss's per-target correctness). ──
-                          - action: script.zen_sutra_filecabinet
-                            continue_on_error: true
-                            data:
-                              mode: update
-                              write_mode: replace
-                              force_action: true
-                              key: display_session_current
-                              volume_entity_id: "{{ _hh_cabinet }}"
-                              value: "{{ _show_session | tojson }}"
-                          - action: script.zen_dojotools_event_emitter
-                            continue_on_error: true
-                            data:
-                              mode: emit
-                              component: display
-                              kind: display_shown
-                              severity: info
-                              summary: >-
-                                {{ _dash }}/{{ _view }} cast to
-                                {{ _show_entity }} ({{ _show_family }}) via
-                                zen_dojotools_display.
-                              metadata:
-                                entity_id: "{{ _show_entity }}"
-                                family: "{{ _show_family }}"
-                                dashboard_path: "{{ _dash }}"
-                                view_path: "{{ _view }}"
-                                session_id: "{{ _show_session_id }}"
-                                prior_state: "{{ states(_show_entity) }}"
-                                prior_app_id: "{{ state_attr(_show_entity, 'app_id') }}"
-                                caller_token: "{{ _caller_token }}"
+                          - repeat:
+                              for_each: "{{ _show_list }}"
+                              sequence:
+                                - variables:
+                                    _show_entity: "{{ repeat.item }}"
+                                - variables:
+                                    _show_family: >-
+                                      {{ 'cast' if _show_entity in _cast_entities else
+                                         ('adb' if _show_entity in _adb_entities else 'webos') }}
+                                - if: "{{ _show_family == 'cast' }}"
+                                  then:
+                                    # ── HA's own media_player state can show
+                                    # playing/correct app_name/media_title while
+                                    # the physical panel stays asleep -- the
+                                    # Chromecast-built-in module and the TV's own
+                                    # display panel wake separately on at least
+                                    # some models. cast.show_lovelace_view alone
+                                    # doesn't wake the panel; turn_on does
+                                    # (TURN_ON bit set in this entity's
+                                    # supported_features). No delay needed here
+                                    # unlike adb/webos -- this is a
+                                    # same-integration call, not a
+                                    # wake-then-separate-protocol handoff. ──
+                                    - action: media_player.turn_on
+                                      continue_on_error: true
+                                      target:
+                                        entity_id: "{{ _show_entity }}"
+                                    - action: cast.show_lovelace_view
+                                      data:
+                                        entity_id: "{{ _show_entity }}"
+                                        dashboard_path: "{{ _dash }}"
+                                        view_path: "{{ _view }}"
+                                - if: "{{ _show_family == 'adb' }}"
+                                  then:
+                                    - action: media_player.turn_on
+                                      target:
+                                        entity_id: "{{ _show_entity }}"
+                                    - delay:
+                                        seconds: 3
+                                    - action: androidtv.adb_command
+                                      target:
+                                        entity_id: "{{ _show_entity }}"
+                                      data:
+                                        command: >-
+                                          am start -a android.intent.action.VIEW -d "{{ _show_intent_url }}"
+                                          -p com.amazon.cloud9
+                                - if: "{{ _show_family == 'webos' }}"
+                                  then:
+                                    - action: media_player.turn_on
+                                      target:
+                                        entity_id: "{{ _show_entity }}"
+                                    - delay:
+                                        seconds: 3
+                                    - action: webostv.command
+                                      target:
+                                        entity_id: "{{ _show_entity }}"
+                                      data:
+                                        command: system.launcher/open
+                                        payload:
+                                          target: "{{ _show_intent_url }}"
+                                # ── Persist the session drawer -- status/update/
+                                # dismiss all read this. Household cabinet,
+                                # same read-combine-write pattern used everywhere
+                                # else in this codebase (no new storage). ──
+                                - variables:
+                                    _show_key: "display_session_{{ _show_entity | replace('.', '_') }}"
+                                    _show_session:
+                                      session_id: "{{ _show_session_id }}"
+                                      entity_id: "{{ _show_entity }}"
+                                      family: "{{ _show_family }}"
+                                      dashboard_path: "{{ _dash }}"
+                                      view_path: "{{ _view }}"
+                                      with_audio: "{{ _with_audio }}"
+                                      view_type: "{{ _view_type if _view_type != '' else none }}"
+                                      title: "{{ _title if _title != '' else none }}"
+                                      body_markdown: "{{ _body_markdown if _body_markdown != '' else none }}"
+                                      readout: "{{ _display_readout | default({}) }}"
+                                      image_entity: "{{ _image_entity if _image_entity != '' else none }}"
+                                      image_bound: false
+                                      alert_severity: "{{ _alert_severity if _alert_severity != '' else none }}"
+                                      alert_text: "{{ _alert_text if _alert_text != '' else none }}"
+                                      progress: "{{ _progress }}"
+                                      response_type: "{{ _response_type if _response_type != '' else none }}"
+                                      ack_owner: "{{ _ack_owner if _ack_owner != '' else none }}"
+                                      ack_context: "{{ _ack_context if _ack_context != '' else none }}"
+                                      created_at: "{{ now().isoformat() }}"
+                                - action: script.zen_sutra_filecabinet
+                                  continue_on_error: true
+                                  data:
+                                    mode: update
+                                    write_mode: replace
+                                    force_action: true
+                                    key: "{{ _show_key }}"
+                                    volume_entity_id: "{{ _hh_cabinet }}"
+                                    value: "{{ _show_session | tojson }}"
+                                # ── Shared single-view pointer -- explicit design
+                                # call, v1 assumes ONE active display at a time, no
+                                # concurrency handling. The one shared Lovelace
+                                # view/sensor reads ONLY this fixed key, not the
+                                # per-entity one above (that one stays for
+                                # status/dismiss's per-target correctness). ──
+                                - action: script.zen_sutra_filecabinet
+                                  continue_on_error: true
+                                  data:
+                                    mode: update
+                                    write_mode: replace
+                                    force_action: true
+                                    key: display_session_current
+                                    volume_entity_id: "{{ _hh_cabinet }}"
+                                    value: "{{ _show_session | tojson }}"
+                                - action: script.zen_dojotools_event_emitter
+                                  continue_on_error: true
+                                  data:
+                                    mode: emit
+                                    component: display
+                                    kind: display_shown
+                                    severity: info
+                                    summary: >-
+                                      {{ _dash }}/{{ _view }} cast to
+                                      {{ _show_entity }} ({{ _show_family }}) via
+                                      zen_dojotools_display.
+                                    metadata:
+                                      entity_id: "{{ _show_entity }}"
+                                      family: "{{ _show_family }}"
+                                      dashboard_path: "{{ _dash }}"
+                                      view_path: "{{ _view }}"
+                                      session_id: "{{ _show_session_id }}"
+                                      prior_state: "{{ states(_show_entity) }}"
+                                      prior_app_id: "{{ state_attr(_show_entity, 'app_id') }}"
+                                      caller_token: "{{ _caller_token }}"
                           - variables:
                               result:
                                 status: ok
                                 mode: show
                                 dispatched: true
-                                family: "{{ _show_family }}"
-                                entity_id: "{{ _show_entity }}"
+                                family: "{{ 'cast' if _show_list[0] in _cast_entities else ('adb' if _show_list[0] in _adb_entities else 'webos') }}"
+                                entity_id: "{{ _show_list[0] }}"
+                                entity_ids: "{{ _show_list }}"
+                                skipped: "{{ _show_skipped }}"
                                 dashboard_path: "{{ _dash }}"
                                 view_path: "{{ _view }}"
                                 session_id: "{{ _show_session_id }}"

@@ -156,7 +156,7 @@ Portainer demonstrates the separation:
 - `zen_dojotools_infra` is the agent-facing capability;
 - its container-control Codex evaluates scoped authority and action class;
 - `zen_root_portainer` performs internal transport;
-- `zen_admintools_portainer_acl` configures the allow-list and policy and remains outside MCP.
+- `zen_admintools_portainer_acl` configures the policy levels and remains outside MCP.
 
 #### AdminTool best practices
 
@@ -357,7 +357,7 @@ The current pattern is RBAC-like, but it is not full role-based access control. 
 | Capability | The resolved identity carries the named `zenos.infra.container_control` certification |
 | Capability strength | The certification has a numeric level compared with the action's configured minimum |
 | Action class | `rwxda`; current container writes use `x` or `d` |
-| Resource scope | Target container must match the admin-managed `controllable_containers` allow-list |
+| Resource scope | Target container must be named in the certificate's scope |
 | Contextual approval | `d` actions require a live household-admin acknowledgement |
 | System policy | Simulated identity is allowed or blocked centrally by the SP1 policy switch |
 | Audit evidence | Denials and executions emit events with their specific reason |
@@ -382,11 +382,11 @@ Portainer container control is the reference example:
 - `container_restart` and `container_start` are `x` actions and default to certification level 2;
 - `container_stop` and `container_remove` are `d` actions and default to certification level 3;
 - every `x` or `d` target must resolve to exactly one live container;
-- every `x` or `d` target must match the admin-managed resource allow-list;
+- every `x` or `d` target must be named in the certificate's scope;
 - `d` actions additionally require a live household-admin acknowledgement;
 - ambiguity, absent configuration, disallowed target, blocked identity policy, insufficient certification, failed acknowledgement dispatch, decline, and timeout all deny the action;
 - every denial carries a machine-readable reason and emits an audit event;
-- configuration and allow-list changes remain in the non-exposed AdminTool;
+- a scope change is a certificate request a person approves; cert levels remain in the non-exposed AdminTool;
 - raw Portainer transport remains in the non-exposed Root.
 
 #### Current implementation boundary

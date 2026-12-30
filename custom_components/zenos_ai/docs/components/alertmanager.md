@@ -149,7 +149,7 @@ Only `error`-severity alerts are auto-wired to the Room Manager priority inject 
 | `persistent` (default) | Creates HA persistent notification |
 | `mobile` | Sends via HA mobile app notify service |
 | `postman` | Routes via `zen_dojotools_postman` with authority-stack routing. Household/family `postman_profile` policy applied. |
-| `zen_display` | Casts to a room's display surface instead of (or alongside) a push. Requires `display_room` — resolves to that room's `zen_display_target`. Silent by itself (no push); a status-board use case. |
+| `zen_display` | Casts to a screen instead of (or alongside) a push. `display_room` takes a room or a comma list; omit it and [Display picks the screen](../scripts/zen_dojotools_display_readme.md#which-screen-modeshow). No screen means the phone. Silent by itself (no push). |
 
 Use `persistent` for first tests and `postman` when profile-based routing is configured.
 
@@ -159,7 +159,7 @@ Use `persistent` for first tests and `postman` when profile-based routing is con
 
 - The push becomes tap-to-open only — `response_type` is dropped from the Postman leg (buttons live on the display instead), and the push opens the dashboard (`open_dashboard: true`, routed to the cast room/view).
 - Pass `also_notify_buttons: true` to additionally fire a second, independent push carrying the real response buttons — for the case where you want both a tap-to-open push and a normal actionable one.
-- `display_room` is required whenever `zen_display` is present in the composed list; a `zen_display` fire with no `display_room` returns a warning field reminding you it's silent (nothing was cast).
+- `display_room` is optional. When no screen can take the question, the alert goes to the phone with its buttons instead.
 
 This is a rendering destination, not a response source — `zen_display`'s on-screen button row and Postman's push buttons render the same underlying `response_type` choice, whichever channel(s) were composed.
 
@@ -353,7 +353,7 @@ Agent-accessible CRUD interface for AlertManager. Friday can query active alerts
 | `channel_hint` | `fire` (postman) | string | `push` \| `tts` \| `teams` — used when `notify_target: postman`. |
 | `image_entity` | `fire` (postman) | string | Camera or image entity to attach a snapshot. Used when `notify_target: postman`. |
 | `response_type` | `fire` (postman) | string | Actionable button preset: `none` \| `yes_no` \| `yes_no_ignore` \| `ok_cancel` \| `acknowledge`. Default: `none`. Used when `notify_target: postman`. Response cached to kata cabinet and emitted as `zen_event(kind: alert_response)`. |
-| `display_room` | `fire` (`zen_display` in `notify_target`) | string | Required when `zen_display` is composed. Room/area to cast the ask to — resolves to that room's `zen_display_target`. |
+| `display_room` | `fire` (`zen_display` in `notify_target`) | string | Optional. Room or comma list. Omit to follow the person home, else the default screen. |
 | `also_notify_buttons` | `fire` (postman + `zen_display` composed) | boolean | Default `false`. When both `postman` and `zen_display` are composed, fires a second, independent push carrying real response buttons in addition to the tap-to-open push. |
 | `label` | `get_policy`, `set_policy` | string | HA label slug. Targets all entities returned by `label_entities()`. |
 | `target_entity` | `get_policy`, `set_policy` | string | Single entity ID. Overrides `label`. |

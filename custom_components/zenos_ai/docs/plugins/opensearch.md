@@ -32,7 +32,7 @@ ZenOS only reads.
 | `opensearch_authorization` in `secrets.yaml` | the reader's header. Add it before the package: Home Assistant will not load without it |
 | `opensearch_sync_authorization` in `secrets.yaml` | the writer's header. Without it nothing is uploaded, and searching finds only what something else put there |
 | `opensearch.yaml` and `opensearch_push.sh` in `/config/packages/zenos_ai/plugins/opensearch/` | the script keeps its Unix line endings |
-| An agent holding `zenos.knowledge.stacks_edit` level 2 | to store the address through Library. You can run the script by hand instead |
+| An agent holding `zenos.system.home_config_write` (plus a person's approval for a new address) | to store the address through Library. You can run the script by hand instead |
 
 **Optional**
 
@@ -101,7 +101,7 @@ $c = Get-Credential
    Assistant. Add the secret first: Home Assistant will not load without the key.
 2. Have your agent set it up: Library `mode: stacks_configure`, `stack: opensearch`, with `input_json`
    `{"action":"set","url":"https://your-opensearch-host","aliases":"zenos-hyperindex-read"}`. It needs
-   the `zenos.knowledge.stacks_edit` certificate at level 2 and an `https` address. `action: inspect`
+   the `zenos.system.home_config_write` certificate, a person's approval for a new address, and an `https` address. `action: inspect`
    reports the state. By hand, run `script.zen_root_opensearch` instead:
 
 ```yaml
@@ -177,3 +177,8 @@ opensearch_sync_authorization: "Basic <base64 of writer user:password>"
 
 Keep `opensearch_push.sh` beside `opensearch.yaml` in `/config/packages/zenos_ai/plugins/opensearch/`, with
 its Unix line endings, then run `preview` and `sync_test` before anything else.
+
+## Corpus catalog
+
+A server can also offer a menu of corpora. See
+[OpenSearch corpus security](opensearch_corpus_security.md).

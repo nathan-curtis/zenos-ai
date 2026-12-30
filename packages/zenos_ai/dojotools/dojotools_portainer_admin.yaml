@@ -1,5 +1,6 @@
 ###############################################################################
 # ZenOS-AI — zen_admintools_portainer_acl
+# v2.2.0 (#10622): mode=configure takes the same input_json as every service.
 # v2.1.1 (#101068): tool_manifest reports health.
 # v2.1.0: cert names moved to the zenos.* namespace (2026.11). An old flat
 #   grant still satisfies the new name for one release (reissue pending).
@@ -38,15 +39,27 @@ script:
     fields:
       mode:
         name: Mode
-        description: "help | config_get | config_set"
+        description: "help | configure | config_get | config_set"
         default: help
         selector:
           select:
             options:
               - help
+              - configure
               - config_get
               - config_set
               - tool_manifest
+      input_json:
+        name: Input JSON
+        description: 'configure: {"action":"inspect|set|reset","url":"https://host:9443"}'
+        selector:
+          object:
+      confirm_action:
+        name: Confirm Action
+        description: 'configure: required true for set and reset.'
+        default: false
+        selector:
+          boolean:
       url:
         name: Portainer URL
         description: 'config_set: Portainer URL, e.g. https://portainer.<domain>:9443/'
@@ -55,7 +68,7 @@ script:
           text:
       controllable_containers:
         name: Controllable Containers
-        description: 'config_set: real list of container name patterns; replaces the allow list.'
+        description: 'Ignored by Infra since #10622: the container_control cert scope says which containers.'
         default: []
         selector:
           object:
@@ -98,6 +111,7 @@ script:
                     status: info
                     tool: zen_admintools_portainer_acl
                     modes:
+                      configure: 'input_json {"action":"inspect|set|reset","url":"https://host:9443"}; set and reset need confirm_action=true. Same payload as every other service.'
                       config_get: "Read current url, controllable_containers allow-list, and min_cert_level."
                       config_set: "Set url and/or replace controllable_containers and/or min_cert_level. confirm=true required."
                     identity_model: "No per-caller_id ACL. Every gated action in zen_dojotools_infra is checked against the default agent's own zenos.infra.container_control certification — there is no way to grant a different identity broader access than the default agent has."
@@ -116,7 +130,9 @@ script:
             path: integrations_config
         - variables:
             _ic: >-
-              {%- set r = _cfg_raw.get('value', {}) if _cfg_raw is mapping and _cfg_raw.get('status') == 'success' else {} -%}
+              {#- Read the drawer itself: a failed get must not turn a write into a wipe. -#}
+              {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+              {%- set r = CABS.cabinet_drawer_value(_hh, 'integrations_config', {}) | from_json({}) -%}
               {{ r if r is mapping else {} }}
             _pcfg: "{{ _ic.get('portainer', {}) if _ic is mapping else {} }}"
 
@@ -128,7 +144,7 @@ script:
                     status: ok
                     tool: zen_admintools_portainer_acl
                     tier: admintools
-                    version: "2.1.1"
+                    version: "2.2.0"
                     risk_class: infra_control_admin
                     mcp_exposed: false
                     health: >-
@@ -141,6 +157,98 @@ script:
                       {%- endif -%}
                     writes: [integrations_config.portainer]
                     caller_token: "{{ caller_token | default('') }}"
+
+      # mode=configure (#10622): the same inspect/set/reset payload every other
+      # service takes. Same drawer and same confirm as config_set.
+      - if: "{{ final_response is not defined and _mode == 'configure' }}"
+        then:
+        - variables:
+            _in: >-
+              {%- set v = input_json if input_json is defined and input_json is not none else {} -%}
+              {%- set v = (v | from_json(none)) if v is string else v -%}
+              {{ v if v is mapping else {} }}
+        - variables:
+            _action: "{{ _in.get('action', 'set' if _in.get('url', '') | string | trim != '' else 'inspect') | string | trim | lower }}"
+            _url_new: "{{ _in.get('url', '') | string | trim | regex_replace('/+$', '') }}"
+            _url_before: "{{ _pcfg.get('url', '') if _pcfg is mapping else '' }}"
+            _ok_to_write: "{{ (confirm_action | default(false) | bool(false)) or _confirm }}"
+        - choose:
+          - conditions: "{{ _action not in ['inspect', 'set', 'reset'] }}"
+            sequence:
+            - variables:
+                final_response:
+                  status: error
+                  tool: zen_admintools_portainer_acl
+                  result: error
+                  message: "guarded: action is inspect, set or reset."
+          - conditions: "{{ _action == 'set' and not (_url_new.startswith('http://') or _url_new.startswith('https://')) }}"
+            sequence:
+            - variables:
+                final_response:
+                  status: error
+                  tool: zen_admintools_portainer_acl
+                  result: error
+                  message: "guarded: url must start with http:// or https://."
+          - conditions: "{{ _action == 'inspect' }}"
+            sequence:
+            - variables:
+                final_response:
+                  status: info
+                  tool: zen_admintools_portainer_acl
+                  result: ok
+                  action: inspect
+                  integration: portainer
+                  url: "{{ _url_before }}"
+                  secret: portainer_token
+          - conditions: "{{ not (_ok_to_write | bool(false)) }}"
+            sequence:
+            - variables:
+                final_response:
+                  status: confirmation_required
+                  tool: zen_admintools_portainer_acl
+                  result: ok
+                  action: "{{ _action }}"
+                  integration: portainer
+                  url_now: "{{ _url_before }}"
+                  url_new: "{{ _url_new if _action == 'set' else '' }}"
+                  message: "Nothing changed. Repeat with confirm_action=true."
+          default:
+          - action: script.zen_sutra_filecabinet
+            response_variable: _cw
+            continue_on_error: true
+            data:
+              action_type: upsert
+              mode: replace
+              force_action: true
+              set_timestamp: true
+              volume_entity_id:
+              - "{{ _hh }}"
+              key: integrations_config
+              value: >-
+                {%- set e = _pcfg if _pcfg is mapping else {} -%}
+                {{ dict(_ic, portainer=dict(e, url=_url_new if _action == 'set' else '')) | tojson }}
+          - variables:
+              _saved: "{{ _cw is defined and _cw is mapping and _cw.get('status', '') in ['success', 'ok'] }}"
+          - action: script.zen_dojotools_event_emitter
+            continue_on_error: true
+            data:
+              mode: emit
+              component: portainer
+              severity: info
+              kind: config_set
+              summary: "Portainer address {{ _action }} (saved: {{ _saved }})."
+              metadata:
+                caller_token: "{{ caller_token | default('') }}"
+          - variables:
+              final_response:
+                status: "{{ 'success' if _saved | bool(false) else 'error' }}"
+                tool: zen_admintools_portainer_acl
+                result: "{{ 'ok' if _saved | bool(false) else 'error' }}"
+                action: "{{ _action }}"
+                integration: portainer
+                saved: "{{ _saved }}"
+                url: "{{ (_url_new if _action == 'set' else '') if _saved | bool(false) else _url_before }}"
+                url_before: "{{ _url_before }}"
 
       - if: "{{ final_response is not defined }}"
         then:

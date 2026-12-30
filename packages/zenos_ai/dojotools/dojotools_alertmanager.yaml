@@ -1,6 +1,12 @@
 ###############################################################################
 # ZenOS-AI Alert Manager
-# Version: 5.8.1
+# Version: 5.11.0
+# v5.11.0 (#101292): display_room is optional and takes several rooms. When Display has no screen
+#   for the question, it goes to the phone.
+# v5.10.0: get_response reports `asked`, a hash of the message the answer was given to, and each
+#   ask's push carries a random tag.
+# v5.9.0: a display ask records the question in alert_response_ask_<key> (internal write only), so a
+#   tap counts only while the screen still shows it.
 # v5.8.1 (#101062): Postman disabled or absent skips the push instead of raising into the caller.
 # v5.8.0: mode=alert_scan (read only) checks every alert_manager entity and
 #   answers only what is in an alert state, and seeds the Alert Manager KFC
@@ -273,6 +279,10 @@ automation:
                   _urgency:       >-
                     {{ 8 if _severity == 'error' else
                        5 if _severity == 'warn' else 3 }}
+                  # v5.10.0: what was asked travels with the answer, and an ask's push
+                  # tag cannot be guessed, so another send cannot answer it.
+                  _asked:         "h{{ _message | string | trim | md5 }}"
+                  _ask_tag:       "ask_{{ range(10000, 99999) | random }}{{ range(10000, 99999) | random }}{{ range(10000, 99999) | random }}"
                   _expires_at:    >-
                     {%- set cam = _ev.clear_after_minutes | default(1440, true) | int -%}
                     {%- if cam > 0 -%}
@@ -285,6 +295,29 @@ automation:
               # chime/badge, so composing it WITH postman (or another real
               # notify channel) is on the caller, not bundled automatically.
               # Each channel dispatches independently in the loop below.
+              # #101292: ask Display which screen would take this. None (nobody to
+              # follow and no default, a busy screen, or a handset preference) means
+              # the phone instead, so the question still arrives, with its buttons.
+              - if: "{{ 'zen_display' in _notify_targets and states('script.zen_dojotools_display') in ['on', 'off'] }}"
+                then:
+                  - action: script.zen_dojotools_display
+                    continue_on_error: true
+                    response_variable: _disp_dry
+                    data:
+                      mode: show
+                      dry_run: true
+                      room: "{{ _display_room }}"
+                      urgency: "{{ _urgency }}"
+                      dashboard_path: "{{ _zd_dashboard_path }}"
+                      view_path: "{{ _zd_view_path }}"
+                  - variables:
+                      _notify_targets: >-
+                        {%- set r = _disp_dry.get('result', {}) if _disp_dry is defined and _disp_dry is mapping else {} -%}
+                        {%- if r.get('status') == 'ok' -%}
+                          {{ _notify_targets }}
+                        {%- else -%}
+                          {{ ((_notify_targets | reject('equalto', 'zen_display') | list) + ['postman']) | unique | list }}
+                        {%- endif -%}
               - repeat:
                   for_each: "{{ _notify_targets }}"
                   sequence:
@@ -331,6 +364,7 @@ automation:
                                 channel_hint: "{{ _channel_hint }}"
                                 image_entity: "{{ _image_entity }}"
                                 response_type: "{{ _pm_response_type }}"
+                                tag: "{{ _ask_tag if _pm_response_type not in ['', 'none'] else '' }}"
                                 breakthrough: "{{ _breakthrough }}"
                                 open_dashboard: "{{ 'zen_display' in _notify_targets }}"
                                 dashboard_path_override: "{{ ('/' ~ _zd_dashboard_path ~ '/' ~ _zd_view_path) if 'zen_display' in _notify_targets else '' }}"
@@ -361,6 +395,7 @@ automation:
                                       {{
                                         {
                                           'alert_key':     _key,
+                                          'asked':         _asked,
                                           'ack_action':    (_pm_res.get('ack_action', '') if _pm_res is mapping else ''),
                                           'ack_timed_out': (_pm_res.get('ack_timed_out', true) if _pm_res is mapping else true),
                                           'ack_device_id': (_pm_res.get('ack_device_id', '') if _pm_res is mapping else '')
@@ -396,7 +431,7 @@ automation:
                                     channel_hint: "{{ _channel_hint }}"
                                     response_type: "{{ _response_type }}"
                                     breakthrough: "{{ _breakthrough }}"
-                                    tag: "zen_alert_{{ _key }}_buttons"
+                                    tag: "{{ _ask_tag }}_b"
                                     caller_token: "zen_alert_manager/{{ _key }}/buttons"
                                   response_variable: _pm_res2
                                 - variables:
@@ -419,6 +454,7 @@ automation:
                                           {{
                                             {
                                               'alert_key':     _key,
+                                              'asked':         _asked,
                                               'ack_action':    (_pm_res2.get('ack_action', '') if _pm_res2 is mapping else ''),
                                               'ack_timed_out': (_pm_res2.get('ack_timed_out', true) if _pm_res2 is mapping else true),
                                               'ack_device_id': (_pm_res2.get('ack_device_id', '') if _pm_res2 is mapping else '')
@@ -453,11 +489,28 @@ automation:
                         # you need the human to actually notice.
                         - conditions: "{{ _nt == 'zen_display' }}"
                           sequence:
+                            # What was asked, in a drawer no agent can write. A tap
+                            # counts only while the screen still shows this.
+                            - if: "{{ _response_type not in ['', 'none'] and _kata_cab not in ['', 'unavailable', 'unknown'] }}"
+                              then:
+                                - action: script.zen_sutra_filecabinet
+                                  continue_on_error: true
+                                  data:
+                                    mode: create
+                                    force_action: true
+                                    volume_entity_id: "{{ _kata_cab }}"
+                                    key: "alert_response_ask_{{ _key }}"
+                                    set_timestamp: true
+                                    expires_after: >-
+                                      {{ (now() + timedelta(hours=24)).isoformat() }}
+                                    value: >-
+                                      {{ {'title': _title | string, 'body': _message | string, 'response_type': _response_type} | tojson }}
                             - action: script.zen_dojotools_display
                               continue_on_error: true
                               data:
                                 mode: show
                                 room: "{{ _display_room }}"
+                                urgency: "{{ _urgency }}"
                                 dashboard_path: "{{ _zd_dashboard_path }}"
                                 view_path: "{{ _zd_view_path }}"
                                 title: "{{ _title }}"
@@ -838,7 +891,7 @@ script:
         selector:
           text:
       display_room:
-        description: 'Room for zen_display; needs exactly one display there (display mode=discover lists them).'
+        description: 'Room or comma list for zen_display. Omit to follow the person home, else the default screen.'
         selector:
           text:
       also_notify_buttons:
@@ -938,7 +991,7 @@ script:
                     summary='Fire, list, clear, and route household alerts',
                     display_name='Alert Manager',
                     tier='dojotools',
-                    version='5.8.1',
+                    version='5.11.0',
                     dependencies=[
                         {'tool': 'zen_sutra_filecabinet', 'required': true,
                          'uses': 'Keeps alert records, acknowledgements and policy in the household cabinet (get, update, create); without it alerts cannot be stored or answered.'},
@@ -1351,24 +1404,6 @@ script:
                 - variables:
                     _fire_ntgt_list: "{{ _ntgt.split(',') | map('trim') | reject('equalto', '') | list }}"
 
-                # Guardrail: zen_display composed with no display_room silently
-                # no-ops (zen_dojotools_display's room= resolves to zero
-                # targets, continue_on_error swallows it, nothing ever
-                # dispatches, no error anywhere). Caught here instead, before
-                # the event even fires, with a direct fix.
-                - if: "{{ result is not defined and 'zen_display' in _fire_ntgt_list and _droom == '' }}"
-                  then:
-                    - variables:
-                        result:
-                          success: false
-                          error: display_room_required
-                          detail: >-
-                            notify_target includes zen_display but display_room is empty --
-                            this would silently dispatch nothing. Add display_room=<room>
-                            (the happy path: notify_target=postman,zen_display
-                            display_room=<room>).
-                          caller_token: "{{ _caller_token }}"
-
                 # Guardrail: display_room given, but does that room actually
                 # HAVE a zen_display_target? "Is this room display-equipped"
                 # is exactly what zen_dojotools_display mode=discover room=X
@@ -1745,6 +1780,7 @@ script:
                               'ack_action':    v.get('ack_action', ''),
                               'ack_timed_out': v.get('ack_timed_out', true),
                               'ack_device_id': v.get('ack_device_id', ''),
+                              'asked':         v.get('asked', ''),
                               'caller_token':  _caller_token} | tojson }}
                         {%- endif -%}
 
