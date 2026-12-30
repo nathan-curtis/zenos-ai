@@ -90,6 +90,14 @@ Time machines apparently have a luggage allowance, so our tool descriptions went
 
 Shared conventions live in Cortex, detailed instructions are there when asked for, long lists are read in pages, and the household overview is about a seventh of its old size. The house can spend more of its attention on the work at hand, with the detail still there when it needs it.
 
+### And the machines.
+
+It would have been irresponsible to ship something called a Time Machine without any machines.
+
+Ours wash, dry and do the dishes. None of them travel through time. What they can do now is tell the house when they started, when they actually finished (not merely stopped for a nice long think), that there's a load waiting, and what it cost in detergent.
+
+No flux capacitor required. A power sensor and a threshold helper will do.
+
 ### Meanwhile, back at the lodge...
 
 We also picked up a House Phone, gained Z-Wave mesh repair and added lighting snapshots.
