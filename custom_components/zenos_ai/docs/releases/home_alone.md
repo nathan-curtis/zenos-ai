@@ -704,3 +704,47 @@ The Weather tool grows out of TheFes' Weather Forecast tool, which ZenOS ran as 
 ---
 
 Keep the change, ya filthy animals.
+
+---
+
+## 2026.12.1 — Patch
+
+**Status:** Released 2026-12-30 (patch on 2026.12.0, `feat/2026.12.1`)
+
+### Fixed
+
+- **A new install no longer stops at "needs manual init".** The scheduler wrote its trigger registry into the blank system cabinet before Flynn had set it up, and he then left it alone. Flynn now waits, and an install already stuck this way recovers on upgrade.
+- **The admin writer refuses to write into a cabinet that has not been set up.**
+- **`reset_all` answers before Home Assistant restarts**, and the restart no longer cuts a cabinet stamp in half.
+- **A certificate index that fails to save now says so.** A full `cert_audit` reads the saved index back and answers `index_saved` and `index_error`, and a failure is logged as an error. A grant refused for a missing index says to run `cert_audit` and read `index_error`. This shows the failure; it does not remove whatever blocks the save.
+- **The storage repair tool can set up a cabinet that grants depend on.** CabinetAdmin asked for a certificate, and a certificate needs the cert index saved on the scratchpad cabinet, so an install whose scratchpad was never set up could not fix it.
+- **A cabinet that reads `unknown` with no contents is named in a notice** and is never initialized automatically. If it held data before, restore from a backup.
+- **A dispatched CabinetAdmin call now reaches the cabinet it names.** The dispatcher sent the wrong field, so the tool saw no target.
+- **Tool help no longer shows examples that a small model could repeat as real data.**
+
+### Added
+
+- **The summary run limit is a setting.** `run_timeout_seconds` in the household `zen_ninja_config` drawer (default 120, 60 to 1800). Raise it for a slow model.
+- **A separate limit for the household rollup.** `super_run_timeout_seconds` (60 to 3600) applies to SuperSummary alone; unset, it follows `run_timeout_seconds`. If rollups are being stopped on a small GPU, try 900.
+- **`zen_dojotools_systemtools tool=pipeline_tuning`** lists nine summary pipeline settings, previews a change and applies it with `confirm_action=true`. See [SystemTools](../components/systemtools.md#pipeline_tuning).
+
+### Changed
+
+- **CabinetAdmin has no certificate or approval gates.** `hammer_ok`, `confirm` and `confirm_action` stay. Do not expose it to an agent. `mode: reset` with no `target_cabinet` wipes every Ring-0 cabinet at once, so name the cabinet and back up first.
+
+### Read this before upgrading
+
+Reload templates, scripts and automations, then run Manifest `mode=cert_audit` once and check `index_saved`.
+
+If `index_saved` is false because the scratchpad cabinet was never set up, run this from Developer Tools, Actions, then run `cert_audit` again and retry the grant:
+
+```yaml
+action: script.zen_admintools_cabinetadmin
+data:
+  mode: init
+  target_cabinet: sensor.zenos_scratchpad_cabinet
+  cab_type: Index Cabinet
+  confirm_action: true
+```
+
+Do not use `hammer` on a cabinet whose state is `unknown`.

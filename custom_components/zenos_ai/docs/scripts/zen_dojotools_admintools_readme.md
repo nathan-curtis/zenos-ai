@@ -123,11 +123,11 @@ Ring-2 cabinet maintenance tool. Provisions new expansion cabinets, inspects cab
 | `init` | Conditional | Stamp a virgin cabinet with VolumeInfo + GUID. Refuses if already initialized (`good`) or has residue (`potentially_bad` — hammer first). Requires `confirm_action: true` when state is `unknown` |
 | `hammer` | **Yes** | Clear all drawers + stamp `_hammered` marker. Set `confirm_init: true` to re-stamp immediately. Requires `hammer_ok: true` |
 | `restore` | No | Attempt recovery of a cabinet that lost VolumeInfo after HA restart |
-| `reset` | **Yes** | Clear all drawers with no audit marker. Asks for the same per-call live household-admin acknowledgement as `hammer` |
+| `reset` | **Yes** | Clear all drawers with no audit marker. Nothing asks for confirmation |
 | `mount_status` | No | Return mounted/unmounted state for all `zen_cabinet` entities. No target needed |
 | `repair_mount` | No | Force `meta.mounted: true` on a stuck cabinet. Does not touch drawer content |
 | `repair_dismount` | No | Force `meta.mounted: false` on a stuck cabinet. Mirror of `repair_mount` |
-| `reset_all` | **NUCLEAR** | A true fresh start (`scope: all`, the default) or the Ring-0 cabinets only (`scope: core`), then Flynn rebuilds. `confirm: true` and a live household-admin ack required; `scope: all` also needs the label delete cert. See [reset_all](#reset_all-scope-and-dry-run) |
+| `reset_all` | **NUCLEAR** | A true fresh start (`scope: all`, the default) or the Ring-0 cabinets only (`scope: core`), then Flynn rebuilds. `confirm: true` required. |
 | `flip_schema_version` | No | Toggle `cab_schema_version` in syscab (0=legacy, 1+=mount-aware). Controls Flynn operating mode |
 | `repair_volumeinfo` | No | Targeted repair for a cabinet whose `VolumeInfo` is a JSON string instead of a mapping — parses and rewrites as a proper dict. Also self-heals the missing-header case (cabinet in `init` state with no VolumeInfo at all): stamps a fresh header via `cabinetadmin_factory`, no `hammer`/rearm needed. Skips silently if VolumeInfo is already a valid mapping |
 
