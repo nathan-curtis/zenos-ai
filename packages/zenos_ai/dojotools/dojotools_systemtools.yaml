@@ -2,6 +2,8 @@
 # ZenOS-AI DojoTools: SystemTools Package
 # 2027.1.0: cabinet cap 196,608 and soft warning 163,840, defined once in zenos_cabinets.jinja (#101170).
 # Version: 5.17.0
+# v5.21.0 (#101295): integration_configure takes display: the dashboard, view and address screens
+#   open, with the home settings cert and a person's approval.
 # v5.20.0 (#10622): the URL helpers are deprecated (removed in 2027.2); replies say so and the move is logged, not notified.
 # v5.19.0 (#10622): integration_configure asks a person before a login is sent to a new address.
 # v5.18.0 (#10622): mode=integration_configure inspects, sets and resets the address of every connected service one way.
@@ -953,7 +955,7 @@ script:
                 summary='Health, reloads, notifications, repairs, home settings',
                 display_name='SystemTools - ZenOS Platform Kernel',
                 tier='dojotools',
-                version='5.20.0',
+                version='5.21.0',
                 dependencies=[
                     {'tool': 'zen_sutra_ha_api', 'required': true,
                      'uses': 'check_config and service calls go through the HA API sutra; without it config check, reload and restart do nothing.'},
@@ -4233,10 +4235,11 @@ script:
             _ig_installed: "{{ _ig_svc != {} and states(_ig_svc.installed) not in ['unknown', 'unavailable'] }}"
             _ig_refusal: >-
               {%- if _ig_action not in ['inspect', 'set', 'reset', 'migrate'] -%}guarded: action is inspect, set, reset or migrate.
-              {%- elif _ig_name != '' and _ig_svc == {} -%}guarded: unknown integration. One of {{ _ig_reg.keys() | list | join(', ') }}.
+              {%- elif _ig_name not in ['', 'display'] and _ig_svc == {} -%}guarded: unknown integration. One of {{ _ig_reg.keys() | list | join(', ') }}, display.
+              {%- elif _ig_name == 'display' and _ig_action == 'migrate' -%}guarded: display has nothing to migrate.
               {%- elif _ig_action in ['set', 'reset'] and _ig_name == '' -%}guarded: name the integration. One of {{ _ig_reg.keys() | list | join(', ') }}.
-              {%- elif _ig_action in ['set', 'reset'] and not _ig_installed -%}guarded: that plugin is not installed or its tool is turned off.
-              {%- elif _ig_action == 'set' and not (_ig_url.startswith('http://') or _ig_url.startswith('https://')) -%}guarded: url must start with http:// or https://.
+              {%- elif _ig_action in ['set', 'reset'] and _ig_name != 'display' and not _ig_installed -%}guarded: that plugin is not installed or its tool is turned off.
+              {%- elif _ig_action == 'set' and _ig_name != 'display' and not (_ig_url.startswith('http://') or _ig_url.startswith('https://')) -%}guarded: url must start with http:// or https://.
               {%- elif _ig_action == 'set' and _ig_name == 'opensearch' and not _ig_url.startswith('https://') -%}guarded: OpenSearch needs an https:// address.
               {%- endif -%}
         - if: "{{ _ig_refusal | trim != '' }}"
@@ -4246,6 +4249,31 @@ script:
                 tool: integration_configure
                 result: error
                 message: "{{ _ig_refusal | trim }}"
+        # display: the screen settings in integrations_config.display (#101295). No
+        # login and no probe; screens open what these name, so a change takes the
+        # same cert and a person's approval.
+        - if: "{{ response is not defined and _ig_name == 'display' }}"
+          then:
+          - variables:
+              _ig_dstored: >-
+                {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+                {%- set ic = CABS.cabinet_drawer_value(states('sensor.zen_default_household_cabinet_resolved'), 'integrations_config', {}) | from_json({}) -%}
+                {%- set d = ic.get('display', {}) if ic is mapping else {} -%}
+                {{ d if d is mapping else {} }}
+          - if: "{{ _ig_action == 'inspect' }}"
+            then:
+            - variables:
+                response:
+                  tool: integration_configure
+                  result: ok
+                  action: inspect
+                  integration: display
+                  stored: "{{ _ig_dstored }}"
+                  in_use:
+                    dashboard_path: "{{ _ig_dstored.get('dashboard_path') or 'zenos-ai-display' }}"
+                    view_path: "{{ _ig_dstored.get('view_path') or 'panel' }}"
+                    base_url: "{{ _ig_dstored.get('base_url', '') }}"
+                  how: 'input_json={"action":"set","dashboard_path":"...","view_path":"...","base_url":"https://host"} (any of them) or {"action":"reset"} for the shipped panel, with confirm_action=true.'
         # migrate: an address still in an old input_text helper is tested and, only
         # when the server answers with the stored login, copied into the drawer.
         # It points nowhere new, so it needs no cert. Flynn runs it after a start.
@@ -4371,6 +4399,95 @@ script:
                   error: cert_insufficient
                   message: Changing a service address needs zenos.system.home_config_write level 1. Nothing was changed.
                   request_via: {tool: zen_dojotools_persona_editor, mode: cert_req_grant, cert_component: zenos.system.home_config_write, cert_level: 1}
+        - if: "{{ response is not defined and _ig_name == 'display' }}"
+          then:
+          - variables:
+              _ig_dkeys: >-
+                {%- set known = ['dashboard_path', 'view_path', 'base_url'] -%}
+                {%- if _ig_action == 'set' -%}
+                  {{ known | select('in', _ig_in.keys() | list) | list }}
+                {%- else -%}
+                  {%- set k = _ig_in.get('keys', ['dashboard_path', 'view_path']) -%}
+                  {%- set k = k.split(',') | map('trim') | list if k is string else k -%}
+                  {{ k | list }}
+                {%- endif -%}
+          - variables:
+              _ig_dnew: >-
+                {%- set ns = namespace(d={}) -%}
+                {%- for k, v in _ig_dstored.items() if not (_ig_action == 'reset' and k in _ig_dkeys) -%}
+                  {%- set ns.d = dict(ns.d, **{k: v}) -%}
+                {%- endfor -%}
+                {%- if _ig_action == 'set' -%}
+                  {%- for k in _ig_dkeys -%}
+                    {%- set ns.d = dict(ns.d, **{k: _ig_in[k] | string | trim | regex_replace('/+$', '')}) -%}
+                  {%- endfor -%}
+                {%- endif -%}
+                {{ ns.d }}
+          - variables:
+              _ig_dbad: >-
+                {%- if _ig_dkeys | count == 0 or _ig_dkeys | reject('in', ['dashboard_path', 'view_path', 'base_url']) | list | count > 0 -%}guarded: the display settings are dashboard_path, view_path and base_url.
+                {%- elif _ig_action == 'set' and 'base_url' in _ig_dkeys and not (_ig_dnew.base_url.startswith('http://') or _ig_dnew.base_url.startswith('https://')) -%}guarded: base_url must start with http:// or https://.
+                {%- elif _ig_action == 'set' and ((_ig_dnew.get('dashboard_path', 'ok') | regex_match('^[A-Za-z0-9_-]+$')) == false or (_ig_dnew.get('view_path', 'ok') | regex_match('^[A-Za-z0-9_-]+$')) == false) -%}guarded: dashboard_path and view_path are single path names, such as zenos-ai-display and panel.
+                {%- endif -%}
+              _ig_dchange: >-
+                {%- set ns = namespace(l=[]) -%}
+                {%- for k in _ig_dkeys if _ig_dstored.get(k, '') != _ig_dnew.get(k, '') -%}
+                  {%- set ns.l = ns.l + [k ~ ': ' ~ (_ig_dstored.get(k) or 'default') ~ ' -> ' ~ (_ig_dnew.get(k) or 'default')] -%}
+                {%- endfor -%}
+                {{ ns.l | join('; ') }}
+          - if: "{{ _ig_dbad | trim != '' }}"
+            then:
+            - variables:
+                response: {tool: integration_configure, result: error, integration: display, message: "{{ _ig_dbad | trim }}"}
+          - if: "{{ response is not defined and _ig_dchange | trim == '' }}"
+            then:
+            - variables:
+                response: {tool: integration_configure, result: ok, integration: display, status: unchanged, stored: "{{ _ig_dstored }}"}
+          - if: "{{ response is not defined and not (confirm | bool(false)) }}"
+            then:
+            - variables:
+                response: {tool: integration_configure, result: ok, integration: display, status: preview, would: "{{ _ig_dchange | trim }}", message: "Nothing changed. Ask the user, then repeat with confirm_action=true."}
+          - if: "{{ response is not defined }}"
+            then:
+            - action: script.zen_dojotools_identity
+              response_variable: _ig_dack
+              continue_on_error: true
+              data:
+                mode: request_live_ack
+                ack_message: "Change the Display settings? {{ _ig_dchange | trim }}. Screens open what these name."
+                caller_token: "{{ caller_token | default('') }}"
+            - if: "{{ not (_ig_dack is defined and _ig_dack is mapping and _ig_dack.get('approved', false)) }}"
+              then:
+              - variables:
+                  response: {tool: integration_configure, result: error, error: change_not_approved, integration: display, message: A person did not approve it. Nothing was changed.}
+          - if: "{{ response is not defined }}"
+            then:
+            # Read again: the approval wait can be long and other settings share the drawer.
+            - variables:
+                _ig_dall: >-
+                  {%- import 'zenos_ai/zenos_cabinets.jinja' as CABS -%}
+                  {%- set ic = CABS.cabinet_drawer_value(states('sensor.zen_default_household_cabinet_resolved'), 'integrations_config', {}) | from_json({}) -%}
+                  {{ ic if ic is mapping else {} }}
+            - action: script.zen_sutra_filecabinet
+              response_variable: _ig_dwrite
+              continue_on_error: true
+              data:
+                action_type: upsert
+                mode: replace
+                force_action: true
+                set_timestamp: true
+                volume_entity_id:
+                - "{{ states('sensor.zen_default_household_cabinet_resolved') }}"
+                key: integrations_config
+                value: "{{ dict(_ig_dall, display=_ig_dnew) | tojson }}"
+            - variables:
+                response:
+                  tool: integration_configure
+                  result: "{{ 'ok' if (_ig_dwrite | default({})).get('status', '') in ['success', 'ok'] else 'error' }}"
+                  integration: display
+                  action: "{{ _ig_action }}"
+                  changed: "{{ _ig_dchange | trim }}"
+                  stored: "{{ _ig_dnew }}"
         - if: "{{ response is not defined }}"
           then:
           - variables:
@@ -4713,13 +4830,13 @@ script:
         description: "Alias for mode: accepted for backward compatibility"
       integration:
         name: Integration
-        description: 'integration_configure only: grocy, mealie, firefly, twenty, zammad, paperless, wikijs, webdav, portainer or opensearch. Empty inspects all installed.'
+        description: 'integration_configure only: grocy, mealie, firefly, twenty, zammad, paperless, wikijs, webdav, portainer, opensearch or display. Empty inspects all installed services.'
         required: false
         selector:
           text:
       input_json:
         name: Input JSON
-        description: 'integration_configure only: {"action":"inspect|set|reset","url":"https://host"}. set and reset need confirm_action=true.'
+        description: 'integration_configure only: {"action":"inspect|set|reset","url":"https://host"}; display takes dashboard_path, view_path, base_url. set and reset need confirm_action=true.'
         required: false
         selector:
           object:

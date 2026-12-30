@@ -1,6 +1,10 @@
 #####################################################################
 # zen_dojotool_dispatcher — Event-driven dojotool dispatch layer
-# Version: 5.6.24
+# Version: 5.6.26
+# v5.6.27 (#101297): each provider entry says whether it answered, so a caller can fall back to another source.
+# v5.6.26 (#101289): lens dispatch 1.4.0 takes text anchors, and honours a household preference between a corpus and the provider it indexes.
+# v5.6.25 (#101289): the lens bus carries entity_id and location anchors, and tells a provider
+#   which registry entry it is answering for.
 # v5.6.24: the CabinetAdmin route passes target_cabinet, the field the tool reads.
 # v5.6.23 (#101072): a lens provider whose script is missing or disabled is reported unavailable (provider_no_tool) instead of failing the whole request.
 # v5.6.22: reads the run records (zen_ninja_last_run_*, zen_last_emission_*) from the scratchpad cabinet.
@@ -1685,7 +1689,7 @@ script:
     alias: Zen DojoTools Lens Dispatch
     description: >-
       Generic lens provider dispatcher. Consumers pass typed anchors
-      (label/person/area_id/zone/transaction/product/tool); registered providers return
+      (label/person/area_id/zone/transaction/product/tool/entity_id/location, or text); registered providers return
       optional enrichment. Provider failures are soft.
     mode: parallel
     max: 10
@@ -1752,7 +1756,7 @@ script:
                     summary='Route a lens request to the registered providers',
                     display_name='Lens Dispatch',
                     tier='dojotools',
-                    version='1.2.2',
+                    version='1.4.0',
                     health={'configured': true, 'status': 'ok', 'notes': []},
                     required_labels=['sutra'],
                     optional_labels=[],
@@ -1891,6 +1895,29 @@ script:
                   {%- if x != '' -%}{%- set ns.ids = ns.ids + [x] -%}{%- endif -%}
                 {%- endfor -%}
                 {{ ns.ids | unique | list }}
+              _entity_ids: >-
+                {%- set ns = namespace(ids=[]) -%}
+                {%- for a in _anchors if a is mapping and a.get('type', '') == 'entity_id' -%}
+                  {%- set x = a.get('id', '') | string | trim | lower -%}
+                  {%- if x != '' -%}{%- set ns.ids = ns.ids + [x] -%}{%- endif -%}
+                {%- endfor -%}
+                {{ ns.ids | unique | list }}
+              _location_ids: >-
+                {%- set ns = namespace(ids=[]) -%}
+                {%- for a in _anchors if a is mapping and a.get('type', '') == 'location' -%}
+                  {%- set x = a.get('id', '') | string | trim -%}
+                  {%- if x != '' -%}{%- set ns.ids = ns.ids + [x] -%}{%- endif -%}
+                {%- endfor -%}
+                {{ ns.ids | unique | list }}
+              # Words to search for, not an id: case is kept.
+              _text_ids: >-
+                {%- set ns = namespace(ids=[]) -%}
+                {%- for a in _anchors if a is mapping and a.get('type', '') == 'text' -%}
+                  {%- set x = a.get('id', '') | string | trim -%}
+                  {%- if x != '' -%}{%- set ns.ids = ns.ids + [x] -%}{%- endif -%}
+                {%- endfor -%}
+                {{ ns.ids | unique | list }}
+
           - variables:
               _anchor_groups:
                 - anchor_type: label
@@ -1913,6 +1940,12 @@ script:
                   anchor_ids: "{{ _product_ids }}"
                 - anchor_type: tool
                   anchor_ids: "{{ _tool_ids }}"
+                - anchor_type: entity_id
+                  anchor_ids: "{{ _entity_ids }}"
+                - anchor_type: location
+                  anchor_ids: "{{ _location_ids }}"
+                - anchor_type: text
+                  anchor_ids: "{{ _text_ids }}"
 
           - action: script.zen_sutra_filecabinet
             continue_on_error: true
@@ -1985,6 +2018,8 @@ script:
                                       action: "{{ _provider_mode }}"
                                       anchor_type: "{{ _group_type }}"
                                       anchor_ids: "{{ _group_ids | tojson }}"
+                                      # Which registry entry is asking: one tool can serve several.
+                                      lens_provider: "{{ _provider_key }}"
                                       caller_token: "{{ caller_token | default('') }}"
                                   - variables:
                                       _provider_raw: "{{ _provider_raw.get('result', _provider_raw) if _provider_raw is mapping else _provider_raw }}"
@@ -2044,6 +2079,7 @@ script:
                     'consumes': pdecl.get('consumes', []),
                     'returns': pdecl.get('returns', []),
                     'count': doc_ns.docs | length,
+                    'answered': _provider_outputs | selectattr('provider', 'equalto', pkey) | selectattr('reply_status', 'in', ['success', 'ok', 'matched', 'empty', 'warning']) | list | count > 0,
                     'documents': doc_ns.docs,
                     'debug': {
                       'parsed_anchor_counts': {
@@ -2062,6 +2098,22 @@ script:
                   {%- set ns.providers = ns.providers | combine({pkey: _prov_entry}, recursive=true) -%}
                 {%- endfor -%}
                 {{ ns.providers }}
+          # One source per pair (#101289). A corpus may say which provider it indexes, and the
+          # household may prefer one of the two. The preferred one answers alone; the other is
+          # used only when the preferred one did not answer. No preference set: both, as before.
+          - variables:
+              _providers_response: >-
+                {%- set ns = namespace(p=_providers_response) -%}
+                {%- for ck, cd in _registered_providers.items() if cd is mapping and cd.get('prefer') in ['index', 'builtin'] and cd.get('indexes') and cd.get('indexes') != ck and ck in ns.p and cd.get('indexes') in ns.p -%}
+                  {%- set tk = cd.get('indexes') | string -%}
+                  {%- set win = tk if cd.get('prefer') == 'builtin' else ck -%}
+                  {%- set lose = ck if win == tk else tk -%}
+                  {%- set said = _provider_outputs | selectattr('provider', 'equalto', win) | selectattr('reply_status', 'in', ['success', 'ok', 'matched', 'empty', 'warning']) | list -%}
+                  {%- if said | count > 0 -%}
+                    {%- set ns.p = dict(ns.p, **{lose: dict(ns.p[lose], documents=[], count=0, miss_reason='preferred_source_answered', preferred=win)}) -%}
+                  {%- endif -%}
+                {%- endfor -%}
+                {{ ns.p }}
           - variables:
               _all_documents: >-
                 {%- set ns = namespace(docs=[], seen=[]) -%}

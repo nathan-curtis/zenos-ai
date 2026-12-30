@@ -25,6 +25,38 @@ For a browser-only rehearsal, use `preview` with a `presentation` JSON string, t
 
 ---
 
+## Set up the dashboard (once)
+
+Display has one address, `/zenos-ai-display/panel`. Add it to `configuration.yaml` and restart:
+
+```yaml
+lovelace:
+  dashboards:
+    zenos-ai-display:
+      mode: yaml
+      filename: lovelace/zenos-display.yaml
+      title: ZenOS Display
+      icon: mdi:message-text-outline
+      show_in_sidebar: true
+```
+
+Alerts and approvals sent to a screen open this view, with their answer buttons.
+
+While nothing is being presented the panel shows a standby view: the ZenOS version and
+agent name, then weather, home mode, how many people are home, active rooms, doors and
+locks, and the number of active alerts. A row appears only when your home has something
+behind it. Anyone in the room can read it, so it shows counts, not names.
+
+`mode=configure` reads the screen settings: the dashboard and view alerts open, and
+the `base_url` browser-based screens use. Changing them needs
+`zenos.system.home_config_write` and your approval:
+
+```yaml
+mode: configure
+input_json: {action: reset}     # back to the shipped panel
+confirm_action: true
+```
+
 ## Open a readout on a phone
 
 1. Use Display mode=templates to find the readout, then use mode=preview with the readout subject.

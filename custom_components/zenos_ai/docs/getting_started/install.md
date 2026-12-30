@@ -80,6 +80,8 @@ recorder:
 
 ---
 
+Want messages on screens? Also [add the Display dashboard](../scripts/zen_dojotools_display_readme.md#set-up-the-dashboard-once).
+
 ## Step 3 — Add Required Secrets
 
 ZenOS-AI requires a HA long-lived access token for its system tools. Add this to your `secrets.yaml`:

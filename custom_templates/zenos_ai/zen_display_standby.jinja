@@ -1,0 +1,92 @@
+{#- The Display panel's standby view (#101295): what the home looks like while nothing is being
+    presented. Reads live states only, the same ones Room Manager's home overview reads. A row
+    appears only when the home has something behind it. Household-visible: counts, not names. -#}
+{%- macro standby() -%}
+  {%- from 'zenos_ai/zen_os_1.jinja' import os_version -%}
+  {%- from 'zenos_ai/flynn_onboarding.jinja' import resolve_agent_name -%}
+  {%- import 'zenos_ai/room_manager_helpers.jinja' as RM -%}
+  {%- set gone = ['unknown', 'unavailable'] -%}
+  {%- set ns = namespace(rows=[], rooms=[], has_rooms=false, open=0, unlocked=0, silent=0, openings=0, locks=0) -%}
+
+  {%- set v = os_version() | from_json -%}
+  {%- set ai = states('sensor.zen_default_ai_user_cabinet_resolved') -%}
+  {%- set ai_vars = state_attr(ai, 'variables') if ai not in gone + [''] else none -%}
+  {%- set agent = resolve_agent_name(ai_vars if ai_vars is mapping else {}) | trim -%}
+
+  {%- set wx = (label_entities('main_weather') + label_entities('zen_weather')) | select('match', '^weather\\.') | list | first
+        | default(states.weather | map(attribute='entity_id') | sort | list | first | default(''), true) -%}
+  {%- if wx and states(wx) not in gone -%}
+    {%- set sky = {'partlycloudy': 'partly cloudy', 'clear-night': 'clear', 'lightning-rainy': 'thunderstorms', 'snowy-rainy': 'sleet', 'windy-variant': 'windy'}.get(states(wx), states(wx) | replace('-', ' ')) -%}
+    {%- set t = state_attr(wx, 'temperature') -%}
+    {%- set ns.rows = ns.rows + [['Weather', (((t | round(0) | int) ~ (state_attr(wx, 'temperature_unit') or '') ~ ', ') if t is number else '') ~ sky]] -%}
+  {%- endif -%}
+
+  {%- set mode_ent = label_entities('zen_home_mode') | select('match', '^(sensor|input_select)\\.') | list | first | default('') -%}
+  {%- set home = [] -%}
+  {%- set home = home + [states(mode_ent) | replace('_', ' ')] if mode_ent and states(mode_ent) not in gone else home -%}
+  {%- set quiet = states('binary_sensor.zen_quiet_hours') -%}
+  {%- set home = home + ['quiet hours ' ~ quiet] if quiet in ['on', 'off'] else home -%}
+  {%- if home -%}{%- set ns.rows = ns.rows + [['Home', home | join(' · ')]] -%}{%- endif -%}
+
+  {%- if states.person | count > 0 -%}
+    {%- set n = states.person | selectattr('state', 'eq', 'home') | list | count -%}
+    {%- set ns.rows = ns.rows + [['People', (n ~ ' home') if n else 'Nobody home']] -%}
+  {%- endif -%}
+
+  {%- set skip = label_areas('zen_rm_ignore') | list -%}
+  {%- for aid in areas() if aid not in skip -%}
+    {%- set ents = area_entities(aid) -%}
+    {%- set room = label_entities('zen_room_state') | intersect(label_entities(aid)) | list | first | default('') -%}
+    {%- set lit = expand(ents | select('match', '^light\\.') | list) | selectattr('state', 'eq', 'on') | list | count -%}
+    {%- set held = room and (state_attr(room, 'occupied_active') or state_attr(room, 'engaged_active') or state_attr(room, 'wasp_flag_active')
+          or state_attr(room, 'entertaining_hold_active') or state_attr(room, 'guest_hold_active')) -%}
+    {%- if room or ents | select('match', '^light\\.') | list -%}{%- set ns.has_rooms = true -%}{%- endif -%}
+    {%- if lit or held -%}{%- set ns.rooms = ns.rooms + [area_name(aid)] -%}{%- endif -%}
+    {%- for e in ents | select('match', '^binary_sensor\\.') if state_attr(e, 'device_class') in ['door', 'window', 'garage_door', 'opening'] -%}
+      {%- set ns.openings = ns.openings + 1 -%}
+      {%- if states(e) == 'on' -%}{%- set ns.open = ns.open + 1 -%}{%- elif states(e) in gone -%}{%- set ns.silent = ns.silent + 1 -%}{%- endif -%}
+    {%- endfor -%}
+    {%- for e in ents | select('match', '^cover\\.') if state_attr(e, 'device_class') in ['garage', 'door', 'gate'] -%}
+      {%- set ns.openings = ns.openings + 1 -%}
+      {%- if states(e) in gone -%}{%- set ns.silent = ns.silent + 1 -%}{%- elif states(e) != 'closed' -%}{%- set ns.open = ns.open + 1 -%}{%- endif -%}
+    {%- endfor -%}
+  {%- endfor -%}
+  {%- if ns.has_rooms -%}
+    {%- set c = ns.rooms | count -%}
+    {%- set ns.rows = ns.rows + [['Rooms', (c ~ ' active: ' ~ (ns.rooms[:4] | join(', ')) ~ (' +' ~ (c - 4) if c > 4 else '')) if c else 'All quiet']] -%}
+  {%- endif -%}
+
+  {%- for l in states.lock -%}
+    {%- set ns.locks = ns.locks + 1 -%}
+    {%- if l.state in gone -%}{%- set ns.silent = ns.silent + 1 -%}{%- elif l.state != 'locked' -%}{%- set ns.unlocked = ns.unlocked + 1 -%}{%- endif -%}
+  {%- endfor -%}
+  {%- if ns.openings or ns.locks -%}
+    {%- set sec = [] -%}
+    {%- set sec = sec + [ns.open ~ ' open'] if ns.open else sec -%}
+    {%- set sec = sec + [ns.unlocked ~ ' unlocked'] if ns.unlocked else sec -%}
+    {%- set sec = sec + [ns.silent ~ ' not reporting'] if ns.silent else sec -%}
+    {%- set calm = 'All closed and locked' if ns.openings and ns.locks else ('All closed' if ns.openings else 'All locked') -%}
+    {%- set ns.rows = ns.rows + [['Security', sec | join(' · ') if sec else calm]] -%}
+  {%- endif -%}
+
+  {%- set hh = states('sensor.zen_default_household_cabinet_resolved') -%}
+  {%- set hh_vars = state_attr(hh, 'variables') if hh not in gone + [''] else none -%}
+  {%- set alerts = RM.rm_overview_alert_entries(hh_vars) | from_json(none) if hh_vars is mapping else none -%}
+  {%- if alerts is mapping -%}
+    {%- set live = alerts.values() | select('mapping') | list -%}
+    {%- set sevs = live | map(attribute='severity') | list -%}
+    {%- set top = 'error' if 'error' in sevs else ('warning' if 'warn' in sevs else 'info') -%}
+    {%- set ns.rows = ns.rows + [['Alerts', (live | count ~ ' active · highest ' ~ top) if live else 'None']] -%}
+  {%- endif -%}
+<p class="zen-kicker"><ha-icon icon="mdi:monitor"></ha-icon> ZENOS-AI / STANDBY</p>
+
+<h1>ZenOS-AI</h1>
+
+<p class="zen-meta">ZenOS {{ v.version }}{% if v.tag %} {{ v.tag }}{% endif %}{% if agent != 'your agent' %} &middot; Agent: {{ agent | e }}{% endif %}</p>
+
+{% if ns.rows %}
+<table class="zen-readout-table"><tbody>
+{% for label, value in ns.rows %}<tr><th scope="row">{{ label }}</th><td><strong>{{ value | e }}</strong></td></tr>
+{% endfor %}</tbody></table>
+{% endif %}
+{%- endmacro -%}

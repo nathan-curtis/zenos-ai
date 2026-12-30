@@ -1,7 +1,8 @@
 ###############################################################################
 # ZenOS-AI Plugin: Zammad — Fulfillment (Service Desk / Help Tickets)
 # Codename: Radar
-# Version: 0.25.0
+# Version: 0.26.0
+# v0.26.0 (#101297): the radar stack provider answers text on the lens bus.
 # v0.25.0 (#10622): configure writes need zenos.system.home_config_write, like every service.
 # v0.24.5: ticket_search past 25 rows returns lean rows too (100 full tickets overflowed).
 # v0.24.4: ticket_list caps a page at 100 rows; 200 overflowed the template. It says has_more and
@@ -6935,6 +6936,51 @@ script:
         _mode_norm: '{{ mode | default("help") | string | trim | lower }}'
         _hh: '{{ states("sensor.zen_default_household_cabinet_resolved") }}'
 
+    # Text on the lens bus (#101297): the service desk's own ticket search.
+    - if:
+      - condition: template
+        value_template: "{{ mode | default('') | lower | trim == 'by_anchor' and anchor_type | default('') | lower | trim == 'text' }}"
+      then:
+        - variables:
+            _words: >-
+              {%- set v = anchor_ids | default([], true) -%}
+              {%- set v = (v | from_json([])) if v is string else v -%}
+              {{ (v if v is list else []) | join(' ') | trim }}
+            _guest: >-
+              {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+              {{ OS.guest_context() | trim == 'yes' }}
+        - if: "{{ _guest | bool(false) or _words == '' }}"
+          then:
+          - variables:
+              _text_reply: {status: not_configured, evidence: [], count: 0, provider: radar}
+          - stop: text refused
+            response_variable: _text_reply
+        - action: script.zen_dojotools_servicedesk
+          continue_on_error: true
+          response_variable: _text_raw
+          data:
+            mode: ticket_search
+            input_json: "{{ {'query': _words, 'per_page': 5} | tojson }}"
+            caller_token: "{{ caller_token | default('') }}"
+        - variables:
+            _text_reply: >-
+              {%- set w = namespace(b=_text_raw if _text_raw is defined and _text_raw is mapping else {}) -%}
+              {%- for i in range(3) if w.b is mapping and w.b.get('tickets') is not list and w.b.get('status', 'success') == 'success' -%}
+                {%- set w.b = w.b.get('result', {}) -%}
+              {%- endfor -%}
+              {%- if w.b is mapping and w.b.get('tickets') is list -%}
+                {%- set ns = namespace(e=[]) -%}
+                {%- for d in w.b.tickets[:5] -%}
+                  {%- set ns.e = ns.e + [{'evidence_id': 'servicedesk:ticket:' ~ d.get('id'), 'id': d.get('id'), 'title': d.get('title', '') | string | truncate(120),
+                      'as_of': d.get('updated_at'), 'anchor_contexts': [{'type': 'text', 'id': _words, 'confidence': 'text_match'}], 'content_redacted': true}] -%}
+                {%- endfor -%}
+                {{ {'status': 'success', 'provider': 'radar', 'evidence': ns.e, 'count': ns.e | count} }}
+              {%- else -%}
+                {{ {'status': 'error', 'provider': 'radar', 'evidence': [], 'count': 0} }}
+              {%- endif -%}
+        - stop: radar text answered
+          response_variable: _text_reply
+
     - choose:
       - conditions:
         - condition: template
@@ -6968,7 +7014,7 @@ script:
                 health=_health,
                 required_labels=["zammad"],
                 optional_labels=["service_desk", "tickets", "radar"],
-                consumes=["label", "person", "area_id", "ticket"],
+                consumes=["label", "person", "area_id", "ticket", "text"],
                 returns=["ticket_evidence"],
                 failure_policy="soft",
                 content_policy="redacted_by_default",
@@ -7007,7 +7053,7 @@ script:
               status: available
               tool: zen_stack_radar
               mode: by_anchor
-              consumes: [label, person, area_id, ticket]
+              consumes: [label, person, area_id, ticket, text]
               returns: [ticket_evidence]
               failure_policy: soft
               content_policy: redacted_by_default
