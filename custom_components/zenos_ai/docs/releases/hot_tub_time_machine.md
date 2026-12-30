@@ -165,6 +165,8 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 - **A new tool.** It finds the house phone, reports its state, calls approved people, answers, speaks and can hold a voice conversation. It does nothing until you set up a line, and inbound is off by default. Needs the SIP integration. A desk extension call is proven; outside-line calls and answering are not yet. See [House Phone](../scripts/zen_dojotools_telephony_readme.md).
 - **A person's room:** Media Manager takes `room=person.<name>`. A person with a presence sensor is placed by it. See [Media Manager](../components/media_manager.md).
 - **Media Manager** `ump_check` checks a room's Universal Media Player.
+- **Screens work like speakers.** Display can cast to several rooms or screens, or follow the person home; alerts that find no screen go to the phone. Label a fallback screen `zen_display_default`. The announcement and display labels are guarded: you tag them as usual, and the agent needs your approval to change one. See [which screen](../scripts/zen_dojotools_display_readme.md#which-screen-modeshow).
+- **A Display dashboard.** One address, `/zenos-ai-display/panel`, for wall screens and browsers. With nothing to show it stands by with counts, not names: weather, home mode, who is home, active rooms, locks and alerts. You add it once in `configuration.yaml`. See [set up the dashboard](../scripts/zen_dojotools_display_readme.md#set-up-the-dashboard-once).
 
 ### Rooms, lighting and infrastructure
 
@@ -175,8 +177,8 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 
 ### Search
 
-- **Screens work like speakers.** Display can cast to several rooms or screens, or follow the person home; alerts that find no screen go to the phone. Label a fallback screen `zen_display_default`. The announcement and display labels are guarded: you tag them as usual, and the agent needs your approval to change one. See [which screen](../scripts/zen_dojotools_display_readme.md#which-screen-modeshow).
 - **Optional OpenSearch provider.** Index accepts optional `text` and adds matching records. Upload is off until you add the writer secret `opensearch_sync_authorization`; then it runs at midnight, after registry changes, or on `sync_now`. It sends names, ids, types, maker, model and label descriptions, never states or locations, and leaves out people and trackers without location consent. Results are ranked and paged, can include wiki pages, and can also rank by meaning when your server has an embedding model. See [OpenSearch](../plugins/opensearch.md#live-sync).
+- **Search your own collections.** With OpenSearch, the assistant can offer collections your server publishes, and an admin approves each mount. A collection that indexes one of your systems, such as your documents or tickets, can answer that search first, with the system's own search as the backup where it has one (Paperless and Radar today). You can turn the order round. The fallback itself has not been tested yet. See [mounting a corpus](../plugins/opensearch_corpus_security.md#mounting-a-corpus).
 - **Index names the decisions a tool offers**, so they can be found without knowing the host. See [Index](../scripts/zen_dojotools_index_readme.md#tool-decisions).
 
 ### Household
@@ -332,6 +334,7 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 
 - **Remove `packages/zenos_ai/dojotools/dojotools_admintools.yaml`.** Six `dojotools_admintools_<tool>.yaml` files replace it. Leaving it beside them defines every script twice. Check that your way of updating actually deletes it.
 - **The documentation folder moved** from `zenos_ai/` to `custom_components/zenos_ai/`. Delete the old `/config/zenos_ai`. `packages/` and `custom_templates/` stay where they are. It is not an integration yet, so there is nothing to add in Home Assistant.
+- **For screens, copy `lovelace/zenos-display.yaml` to `/config/lovelace/`** and [add the dashboard](../scripts/zen_dojotools_display_readme.md#set-up-the-dashboard-once). The new `zen_display_*.jinja` templates it imports come with `custom_templates/`. The files under `lovelace/zenos/` are an optional UIX Foundry.
 
 ### Restart and initialize
 

@@ -180,5 +180,5 @@ its Unix line endings, then run `preview` and `sync_test` before anything else.
 
 ## Corpus catalog
 
-A server can also offer a menu of corpora. See
-[OpenSearch corpus security](opensearch_corpus_security.md).
+A server can also offer a menu of corpora. A mounted one can answer a system's search first, with that
+system's own search as the backup. See [OpenSearch corpus security](opensearch_corpus_security.md).
