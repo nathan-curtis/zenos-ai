@@ -166,7 +166,7 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 - **A person's room:** Media Manager takes `room=person.<name>`. A person with a presence sensor is placed by it. See [Media Manager](../components/media_manager.md).
 - **Media Manager** `ump_check` checks a room's Universal Media Player.
 - **Screens work like speakers.** Display can cast to several rooms or screens, or follow the person home; alerts that find no screen go to the phone. Label a fallback screen `zen_display_default`. The announcement and display labels are guarded: you tag them as usual, and the agent needs your approval to change one. See [which screen](../scripts/zen_dojotools_display_readme.md#which-screen-modeshow).
-- **A Display dashboard.** One address, `/zenos-ai-display/panel`, for wall screens and browsers. With nothing to show it stands by with counts, not names: weather, home mode, who is home, active rooms, locks and alerts. You add it once in `configuration.yaml`. See [set up the dashboard](../scripts/zen_dojotools_display_readme.md#set-up-the-dashboard-once).
+- **A Display dashboard.** One address, `/zenos-ai-display/panel`, for wall screens and browsers. With nothing to show it stands by with counts, not names: weather, home mode, who is home, active rooms, locks and alerts. A question sent to a screen can be answered there with a tap. Approvals are answered on your phone only, because anyone in the room can tap a screen. You add it once in `configuration.yaml`. See [set up the dashboard](../scripts/zen_dojotools_display_readme.md#set-up-the-dashboard-once).
 
 ### Rooms, lighting and infrastructure
 

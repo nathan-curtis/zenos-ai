@@ -52,7 +52,7 @@ Every other certification in this manual guards one kind of action. `zenos.agent
 | `zen_flynn_oobe`, `zen_dojotools_help` | Onboarding itself, and finding its way around |
 | Identity `whoami`, `resolve_caller_identity`, `request_live_ack` | Knowing who it is, and the live ack every approval travels through. `whoami` shows only the agent until the pass is granted |
 | Persona Editor `cert_req_grant`, `cert_list` | Asking for the pass |
-| AlertManager `fire`, `get_response`, `clear`; Postman `resolve_and_dispatch`; Display `show`, `discover` | Carrying the approval request to your phone or a display |
+| AlertManager `fire`, `get_response`, `clear`; Postman `resolve_and_dispatch`; Display `show`, `discover` | Carrying the approval request to your phone |
 | Manifest `cert_audit` | The plain descriptions the approval prompt reads |
 | SystemTools `zen_health_report` | Telling you what is wrong. Before approval it covers only the approval path: cabinets, Flynn, the internal API, and Postman, AlertManager, Display and Identity |
 

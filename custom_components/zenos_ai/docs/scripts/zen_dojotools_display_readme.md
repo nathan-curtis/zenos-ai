@@ -40,7 +40,8 @@ lovelace:
       show_in_sidebar: true
 ```
 
-Alerts and approvals sent to a screen open this view, with their answer buttons.
+Alerts and questions sent to a screen open this view, with their answer buttons.
+Approvals are answered on a phone only: anyone in the room can tap a screen.
 
 While nothing is being presented the panel shows a standby view: the ZenOS version and
 agent name, then weather, home mode, how many people are home, active rooms, doors and

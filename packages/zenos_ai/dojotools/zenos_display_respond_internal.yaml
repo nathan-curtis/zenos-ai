@@ -1,0 +1,139 @@
+###############################################################################
+# ZenOS Display Surface: respond (internal only)
+# The answer buttons on the Display panel call this script. It is not a tool: the
+# name is not zen_dojotools_*, it carries no tools/dojotools label and it is not a
+# mode on zen_dojotools_display, so an agent cannot supply its own answer. Keep it
+# unexposed. A tap counts only while the screen still shows the question Alert
+# Manager asked. Anyone at the screen can tap, so the answer is marked
+# via: screen and never counts as an approval (request_live_ack).
+###############################################################################
+script:
+  zenos_display_respond_internal:
+    alias: "ZenOS Display Surface — Respond (internal)"
+    mode: queued
+    fields:
+      response:
+        name: Response
+        description: "The button label tapped (yes/no/ok/cancel/ack/ignore)."
+        required: true
+        selector:
+          text:
+    sequence:
+      - variables:
+          _hh_cabinet: "{{ label_entities('Zen Household Cabinet') | select('match', 'sensor\\.') | list | first | default('') }}"
+          _kata_cab: "{{ states('sensor.zen_kata_cabinet_resolved') }}"
+          _response: "{{ response | default('', true) | string | trim | lower }}"
+      - action: script.zen_dojotools_filecabinet
+        continue_on_error: true
+        data:
+          action_type: get
+          path: display_session_current
+          volume_entity_id: "{{ _hh_cabinet }}"
+        response_variable: _rsp_read_raw
+      - variables:
+          _rsp_session: >-
+            {%- set v = _rsp_read_raw.get('value', {}) if _rsp_read_raw is mapping else {} -%}
+            {%- set v = v if v is mapping else (v | from_json({}) if v is string else {}) -%}
+            {{ v if v is mapping else {} }}
+          _rsp_alert_key: "{{ _rsp_session.get('ack_context', '') if _rsp_session is mapping else '' }}"
+      # Every handler hears a tap the way it hears a phone answer: postman_ack
+      # naming the ack_owner. An Alert Manager ask (approvals) also gets its
+      # answer cache, which only internal calls can write.
+      - variables:
+          _rsp_owner: "{{ (_rsp_session.get('ack_owner') or '') | string }}"
+          _rsp_type: "{{ (_rsp_session.get('response_type') or '') | string }}"
+      - variables:
+          # The dashboard's Yes and No also answer an ok_cancel question.
+          _rsp_action: "{{ {'yes': 'ok', 'no': 'cancel'}.get(_response, _response) if _rsp_type == 'ok_cancel' else _response }}"
+          _rsp_is_alert: "{{ _rsp_owner in ['', 'zen_dojotools_alertmanager'] }}"
+      - if: "{{ _rsp_alert_key not in ['', none] and _rsp_is_alert and _kata_cab not in ['', 'unavailable', 'unknown'] }}"
+        then:
+          - action: script.zen_sutra_filecabinet
+            continue_on_error: true
+            data:
+              mode: get
+              volume_entity_id: "{{ _kata_cab }}"
+              key: "alert_response_ask_{{ _rsp_alert_key }}"
+            response_variable: _rsp_ask_raw
+      - variables:
+          # The screen must still show the question that was asked, with nothing
+          # laid over it: an agent can rewrite a display session.
+          _rsp_genuine: >-
+            {%- set a = _rsp_ask_raw.get('value', {}) if _rsp_ask_raw is defined and _rsp_ask_raw is mapping else {} -%}
+            {%- set a = a if a is mapping else (a | from_json({}) if a is string else {}) -%}
+            {%- set s = _rsp_session -%}
+            {{ a is mapping and a.get('title') is not none
+               and (s.get('title') or '') | string | trim == a.get('title') | string | trim
+               and (s.get('body_markdown') or '') | string | trim == a.get('body') | string | trim
+               and _rsp_type == a.get('response_type')
+               and not s.get('alert_text') and not s.get('readout') and not s.get('image_entity') }}
+      - if: "{{ _rsp_alert_key not in ['', none] and _rsp_is_alert and not (_rsp_genuine | bool(false)) }}"
+        then:
+          - action: system_log.write
+            data:
+              level: warning
+              logger: zen_display_respond
+              message: "Tap on '{{ _rsp_alert_key }}' not counted: the screen does not show the question Alert Manager asked."
+          - stop: not the asked question
+      - if: "{{ _rsp_alert_key not in ['', none] and _rsp_is_alert and _kata_cab not in ['', 'unavailable', 'unknown'] }}"
+        then:
+          - action: script.zen_sutra_filecabinet
+            continue_on_error: true
+            data:
+              mode: create
+              force_action: true
+              volume_entity_id: "{{ _kata_cab }}"
+              key: "alert_response_{{ _rsp_alert_key }}"
+              set_timestamp: true
+              expires_after: >-
+                {{ (now() + timedelta(hours=24)).isoformat() }}
+              value: >-
+                {{
+                  {
+                    'alert_key':     _rsp_alert_key,
+                    'asked':         'h' ~ ((_rsp_session.get('body_markdown') or '') | string | trim | md5),
+                    'ack_action':    _rsp_action,
+                    'ack_timed_out': false,
+                    'via':           'screen',
+                    'ack_device_id': (_rsp_session.get('entity_id', '') if _rsp_session is mapping else '')
+                  } | tojson
+                }}
+              caller_token: "zenos_display_respond_internal/{{ _rsp_alert_key }}"
+          - event: zen_event
+            event_data:
+              event:
+                kind:          alert_response
+                alert_key:     "{{ _rsp_alert_key }}"
+                ack_action:    "{{ _rsp_action }}"
+                ack_timed_out: false
+                ack_device_id: "{{ _rsp_session.get('entity_id', '') if _rsp_session is mapping else '' }}"
+      - if: "{{ _rsp_owner != '' and _rsp_alert_key not in ['', none] }}"
+        then:
+          - event: zen_event
+            event_data:
+              event:
+                kind:          postman_ack
+                pm_tag:        ""
+                ack_action:    "{{ _rsp_action }}"
+                ack_timed_out: false
+                no_channel:    false
+                ack_owner:     "{{ _rsp_owner }}"
+                ack_context:   "{{ _rsp_alert_key }}"
+                ack_depth:     0
+                caller_token:  "zenos_display_respond_internal"
+                ack_device_id: "{{ _rsp_session.get('entity_id', '') }}"
+      - if: "{{ _rsp_session | length > 0 }}"
+        then:
+          - action: script.zen_dojotools_filecabinet
+            continue_on_error: true
+            data:
+              action_type: update
+              force_action: true
+              key: display_session_current
+              volume_entity_id: "{{ _hh_cabinet }}"
+              value: "{}"
+
+# No self-label companion on purpose -- this entity must never be
+# discoverable via label_entities('tools')/('dojotools') or any AI
+# tool-manifest scan. If you ever add labels to this file for another
+# reason, do not add 'tools' or 'dojotools'.

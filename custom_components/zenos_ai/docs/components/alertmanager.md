@@ -158,6 +158,7 @@ Use `persistent` for first tests and `postman` when profile-based routing is con
 `notify_target` accepts a comma-separated list to fire to more than one channel at once, e.g. `notify_target: postman,zen_display`. Composing `postman` with `zen_display`:
 
 - The push becomes tap-to-open only — `response_type` is dropped from the Postman leg (buttons live on the display instead), and the push opens the dashboard (`open_dashboard: true`, routed to the cast room/view).
+- A screen tap answers an ordinary question, never an approval: `zen_dojotools_identity mode=request_live_ack` goes to a phone only.
 - Pass `also_notify_buttons: true` to additionally fire a second, independent push carrying the real response buttons — for the case where you want both a tap-to-open push and a normal actionable one.
 - `display_room` is optional. When no screen can take the question, the alert goes to the phone with its buttons instead.
 
