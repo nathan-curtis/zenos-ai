@@ -1,5 +1,10 @@
 ###############################################################################
-# FLYNN: UNIFIED ENGINE (v5.6.0)
+# FLYNN: UNIFIED ENGINE (v5.6.2)
+# v5.6.2 (12.1, #101244): cabinet setup waits 90 seconds before it touches anything, so the startup jobs and a
+#   restart on its way (reset_all) finish first. A cabinet holding only the trigger registry counts as blank.
+# v5.6.1 (12.1, GitHub #137): a cabinet that reads unknown with no contents raises one notice naming it and how to
+#   initialize it by hand. The init step refuses to stamp an unknown or unavailable cabinet (the vault's first
+#   write excepted).
 # v5.6.0 (#101012): the Stepgate Sentinel asks certadmin for certificate maintenance (cert_maintenance) once per boot census (the start pass clears the marker; the first pass outside warmup runs it), after each new cert index build, and at least daily. It always applies (there is no plan-only case, and an equivalent rename or a cap does not change what a grant authorizes); the result is saved in the scratchpad cabinet key _cert_maint_report. No new automation.
 # v5.5.1 (#10787): a reset or restored install registers its components on its own. Step 0 creates zen_kfc_provider with the
 #   other labels (it was never created, so after a reset nothing could label a component provider and the provider
@@ -619,6 +624,48 @@ automation:
             data:
               variables:
                 mode: cert_cache_refresh
+      # A cabinet that reads unknown with no contents is never stamped here: a
+      # failed restore looks the same as a blank cabinet. Name it and leave it to
+      # the operator. The vault keeps its own first-write rule.
+      - if: "{{ not _early_in_warmup and trigger.id != 'ha_start' }}"
+        then:
+          - variables:
+              _unk_cabs: >-
+                {%- set _sde = state_attr('sensor.zen_cabinet_health', 'slot_to_default_entity') | default({}) -%}
+                {%- set _sde = _sde if _sde is mapping else (_sde | from_json if _sde is string else {}) -%}
+                {%- set _types = {'system': 'System Cabinet', 'dojo': 'Dojo Cabinet', 'kata': 'Kata Cabinet',
+                                  'default_household': 'Household Cabinet', 'default_family': 'Family Cabinet',
+                                  'default_user': 'User Cabinet', 'default_ai_user': 'AI User Cabinet',
+                                  'index': 'Index Cabinet'} -%}
+                {%- set ns = namespace(lines=[]) -%}
+                {%- for slot, eid in _sde.items() if slot != 'vault' -%}
+                  {%- if states[eid] is not none and states(eid) == 'unknown' and state_attr(eid, 'variables') is none -%}
+                    {%- set _t = _types.get(slot, 'History Cabinet' if 'history' in slot else 'Expansion Cabinet') -%}
+                    {%- set ns.lines = ns.lines + ['- `' ~ eid ~ '` (cab_type: `' ~ _t ~ '`)'] -%}
+                  {%- endif -%}
+                {%- endfor -%}
+                {{ ns.lines | join('\n') }}
+          - if: "{{ _unk_cabs != '' }}"
+            then:
+              - action: persistent_notification.create
+                continue_on_error: true
+                data:
+                  notification_id: flynn_cab_unknown
+                  title: "Flynn: Cabinets waiting for manual init"
+                  message: |-
+                    These cabinets have never reported any contents, so Flynn will not touch them:
+
+                    {{ _unk_cabs }}
+
+                    **If one held data before, do not initialize it. Restore from a backup.**
+
+                    For a new, empty cabinet: Developer Tools → Actions →
+                    `script.zen_admintools_cabinetadmin` → mode: `init`, target_cabinet and cab_type as listed, confirm_action: `true`
+            else:
+              - action: persistent_notification.dismiss
+                continue_on_error: true
+                data:
+                  notification_id: flynn_cab_unknown
       # Certificate maintenance (#101012): once per cert index build (so on boot and
       # after an upgrade), never in warmup or the ha_start pass, and only once the
       # saved cert index carries the declared maximum levels. It always applies (there is
@@ -1714,6 +1761,9 @@ script:
     alias: "Flynn: Initialize Required Cabinets"
     mode: single
     sequence:
+      # Let a restart that is on its way (reset_all wipes, then restarts) land
+      # before anything is written; it ends this run with nothing half done.
+      - delay: "00:01:30"
       - variables:
           raw_missing: "{{ state_attr('sensor.zen_cabinet_health', 'missing_cabinets') }}"
           missing_list: >-
@@ -1813,13 +1863,21 @@ script:
                 # else. Residue is never stamped; it raises the manual-init notice.
                 - variables:
                     _non_sys: >-
-                      {%- set sys = ['AI_Cabinet_VolumeInfo', '_label_index', '_context', '_restored_marker', '_hammered'] -%}
+                      {#- The last is a machine ledger the scheduler once wrote into a blank system cabinet (#101244). -#}
+                      {%- set sys = ['AI_Cabinet_VolumeInfo', '_label_index', '_context', '_restored_marker', '_hammered',
+                                     'zen_trigger_registry'] -%}
                       {{- ((_cab_vars.keys() | list) if _cab_vars is mapping else []) | reject('in', sys) | list -}}
                     _is_virgin: >-
                       {{- not _has_volumeinfo and (_cab_vars is not mapping
                           or ('_label_index' not in _cab_vars and '_context' not in _cab_vars)) -}}
+                # unknown or unavailable means the contents are not known: never
+                # stamp it (the vault's first write is the one exception).
                 - variables:
-                    _is_virgin: "{{ _is_virgin | bool and _non_sys | count == 0 }}"
+                    _refuse_unknown: >-
+                      {{- states(entity_id) in ['unknown', 'unavailable']
+                          and not (slot == 'vault' and states(entity_id) == 'unknown' and _cab_vars is none) -}}
+                - variables:
+                    _is_virgin: "{{ _is_virgin | bool and _non_sys | count == 0 and not (_refuse_unknown | bool) }}"
                 - if: "{{ _is_virgin }}"
                   then:
                     - action: script.zen_admintools_cabinetadmin_factory
@@ -1833,7 +1891,8 @@ script:
                 # The factory answers in its envelope; its own answer is under result.
                 - variables:
                     _init_reason: >-
-                      {%- if not _is_virgin -%}rearm_required
+                      {%- if _refuse_unknown | bool -%}unknown_state
+                      {%- elif not _is_virgin -%}rearm_required
                       {%- else -%}
                         {%- set _r = _init_result | default({}) -%}
                         {%- set _r = _r.get('result', _r) if _r is mapping else {} -%}

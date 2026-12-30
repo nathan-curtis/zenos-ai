@@ -10,7 +10,13 @@ ZenOS-AI is a cabinet-centric AI framework for deterministic, inspectable househ
 
 > **Versioning:** Public ZenOS releases follow Home Assistant's `YYYY.M.patch` convention. Each new month starts at `.0`. Internal architecture versioning (`4.5.x` series) is retained in commit history and internal tooling.
 
-**2026.12.0 'Home Alone' — Shipped 2026-12-19, current Stable**
+**2026.12.1 'Home Alone' patch — Shipped 2026-12-30, current Stable**
+
+New-install setup and certificate index fixes, and the summary run limit is now a setting. See [the patch notes](releases/home_alone.md#2026121--patch).
+
+---
+
+**2026.12.0 'Home Alone' — Shipped 2026-12-19**
 
 The house left home alone: Security Manager becomes the house's security (readiness, coverage, a night arm that checks first, arming that locks the doors, temporary overrides with a record, vacuum sync, dusk and arrival lighting, exterior covers, the appliance sentry), the Oracle decision service with decisions and plans you author, Autovac decisions, Climate's envelope offer, a new Weather tool, and every tool brought up to caps with a scored summary and a read cert of its own. Each new behavior is off until you turn it on.
 

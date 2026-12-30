@@ -1,4 +1,6 @@
-# Zen DojoTools SystemTools — v5.9.0
+# Zen DojoTools SystemTools — v5.9.2
+
+> **2026.12.1 (5.9.1):** `tool=pipeline_tuning` lists, previews and sets the summary pipeline settings. See [the settings](../components/systemtools.md#pipeline_tuning).
 
 > **2026.12.0 (5.7.0 to 5.9.0):** `ha_log_viewer` answers what it found (`match_state`, `returned_count`, `match_count`, `match_range`, and a `coverage` block for `search`), and reads a log line with no timezone offset. `zen_health_report` carries advisory `log_findings` for known recurring log noise. The event emitter reserves the kind `room_state_changed`. See the [component page](../components/systemtools.md) for the detail. `ha_log_viewer` `mode=search` honors `lines=N` and sends the first N matching lines in file order; `match_count` counts the whole buffer, `returned_count` and `line_count` count the rows sent, and `truncated` is true when more matched than were sent.
 
