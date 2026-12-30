@@ -12,7 +12,11 @@ Index works as before and `records.status` says `not_installed` or `unavailable`
 | A graph read alias and a graph write alias (`zenos-hyperindex-read`, `zenos-hyperindex-write`) | your devices and entities |
 | Optional wiki read alias (`zenos-wiki-read`), filled by your own indexer | wiki pages. Its name must contain `wiki` |
 | A reader login: search on the read aliases | searching |
-| A writer login: bulk write, `indices:data/read/mget*`, `indices:data/write/update` on the write alias | loading. Without the last two, every record is sent whole each time |
+| A writer login, on the write alias: index and bulk writes, `indices:data/write/delete/byquery`, `indices:data/read/search`, `indices:data/read/scroll` | loading and removing stale records |
+| The same writer: `indices:data/read/mget*`, `indices:data/write/update` | sending only what changed. Without them every record is sent whole each time |
+
+One account can be both reader and writer: give it both sets of permissions and use its header in both
+`secrets.yaml` lines. Two accounts are safer. The writer line is what turns upload on.
 
 Meaning search is optional on top. It needs:
 

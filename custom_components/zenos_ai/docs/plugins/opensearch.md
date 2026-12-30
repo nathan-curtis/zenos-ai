@@ -6,6 +6,39 @@ Without it Index works as before and `records.status` says `not_installed` or `u
 Permissions, settings and a failure table for operators are in the
 [provider README](../../../../packages/zenos_ai/plugins/opensearch/README.md).
 
+## What you need before you connect
+
+ZenOS connects to an OpenSearch server you already run. It does not install one, and it does not create indices,
+aliases, accounts or pipelines. Set those up first.
+
+**On the server**
+
+| Need | Notes |
+|---|---|
+| HTTPS that Home Assistant can reach | the certificate must be trusted; a private CA needs the Additional CA step below. Plain `http` is refused |
+| The backing index, its mapping, and the `zenos-hyperindex-read` and `zenos-hyperindex-write` aliases | from the [graph contract](opensearch_graph_contract.md). The read alias must exist before you configure |
+| A reader account | `indices:data/read/*` on the read aliases. No cluster permission |
+| A writer account, only to load your devices and entities | on the write alias: index and bulk writes, `indices:data/write/update`, `indices:data/write/delete/byquery`, `indices:data/read/search`, `indices:data/read/scroll`, `indices:data/read/mget*` |
+
+**One account or two?** One account works: give it both sets of permissions and put its header in both
+`secrets.yaml` lines. Two is safer: searching uses its password constantly, and a read-only account cannot
+change or delete what your agent reads. Either way the writer line is the upload switch: leave it out and
+ZenOS only reads.
+
+**In Home Assistant**
+
+| Need | Notes |
+|---|---|
+| `opensearch_authorization` in `secrets.yaml` | the reader's header. Add it before the package: Home Assistant will not load without it |
+| `opensearch_sync_authorization` in `secrets.yaml` | the writer's header. Without it nothing is uploaded, and searching finds only what something else put there |
+| `opensearch.yaml` and `opensearch_push.sh` in `/config/packages/zenos_ai/plugins/opensearch/` | the script keeps its Unix line endings |
+| An agent holding `zenos.knowledge.stacks_edit` level 2 | to store the address through Library. You can run the script by hand instead |
+
+**Optional**
+
+- Wiki pages in results: a read alias with `wiki` in its name, filled by your own indexer. ZenOS does not fill it.
+- Ranking by meaning: an embedding model, an ingest pipeline and a search pipeline ([below](#meaning-search-optional)).
+
 ## Quick start: paste and replace
 
 Replace everything in `<angle brackets>`.
@@ -132,9 +165,9 @@ ids, types, maker, model and label descriptions are sent; no states or locations
 are sent whole. Cleanup removes only ZenOS's own registry records, so another writer's documents in the same
 index are left alone. Without the writer line nothing is uploaded.
 
-The writer needs a second account. Create the index and the `zenos-hyperindex-read` and
-`zenos-hyperindex-write` aliases from [the graph contract](opensearch_graph_contract.md), and give that
-account, on the write alias: index and bulk writes, `indices:data/write/delete/byquery`,
+Uploading needs write permissions, on the same account or a separate writer (safer). Create the index and the `zenos-hyperindex-read` and
+`zenos-hyperindex-write` aliases from [the graph contract](opensearch_graph_contract.md), and give the
+writing account, on the write alias: index and bulk writes, `indices:data/write/delete/byquery`,
 `indices:data/write/update`, `indices:data/read/search`, `indices:data/read/scroll` and
 `indices:data/read/mget*`. Put it in `secrets.yaml` as `opensearch_sync_authorization`:
 
