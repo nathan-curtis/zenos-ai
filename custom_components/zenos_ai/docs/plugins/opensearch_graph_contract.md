@@ -1,4 +1,4 @@
-# OpenSearch graph projection contract (schema 1, draft)
+# OpenSearch graph projection contract (schema 1)
 
 What ZenOS writes for the HyperIndex graph, and what the receiving side must provide. HyperIndex and
 the Home Assistant registries stay the source; OpenSearch holds a copy that can be thrown away and

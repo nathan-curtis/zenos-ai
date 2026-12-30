@@ -116,7 +116,7 @@ aliases: zenos-hyperindex-read
    means the secret or account is wrong; `transport_unavailable_or_timeout` means the
    host is unreachable.
 
-What ZenOS will write there: [graph projection contract](opensearch_graph_contract.md) (draft).
+What ZenOS will write there: [graph projection contract](opensearch_graph_contract.md).
 
 ## Searching
 
