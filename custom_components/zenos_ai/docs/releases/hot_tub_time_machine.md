@@ -2,7 +2,7 @@
 
 **Status:** In development
 **Branch:** `feat/2027.1.0`
-**Base:** 2026.12.0 'Home Alone'
+**Base:** 2026.12.1 'Home Alone'. Coming from 2026.12.0? Read the [2026.12.1 patch notes](home_alone.md#2026121--patch) too.
 
 ---
 
@@ -124,8 +124,6 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 
 ### Summaries
 
-- **A separate time limit for SuperSummary.** SystemTools `mode: pipeline_tuning` takes `super_run_timeout_seconds` (60 to 3600) for the whole-home rollup, which reads far more than a single summary. Left unset it follows `run_timeout_seconds`. It is doubled the same way.
-- **The summary pipeline can be tuned by name.** `zen_dojotools_systemtools mode=pipeline_tuning` lists nine settings, previews a change and applies it with `confirm_action=true`. It includes `run_timeout_seconds` (60 to 1800, default 120). A model call still running after **twice** that is treated as hung, so by default after 240 seconds. See [SystemTools](../components/systemtools.md#pipeline_tuning).
 - **The summarizer can check its own forecasts.** Off by default. A listed component makes a short forecast and is scored once the window closes, from recorded History where a claim can be checked. It can also forecast the whole home after SuperSummary. The newest scoring has had little live use. See [Summarizers](../scripts/zen_dojotools_summarizers_readme.md).
 
 ### History and run receipts
@@ -220,6 +218,7 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 - **Cortex 51** is Cortex 50 plus shared tool conventions.
 - **A summary asked while another runs answers `queued`** to an agent, and tool help no longer waits behind summaries.
 - **Summary components are off until you turn them on.** A newly added component starts disabled; turn it on with Scribe (`mode=enable`). Components you already have keep their on or off setting. One that has nothing set up answers `not_configured` and no model is called.
+- **The summary time limit now times one model call.** On 2026.12.1, `run_timeout_seconds` and `super_run_timeout_seconds` limit the whole run. Here they limit one model call, treated as hung after **twice** the setting, so a value you raised now allows twice as long. See [SystemTools](../components/systemtools.md#pipeline_tuning).
 - **Cabinets hold more.** The cap is 196,608 bytes, with a soft warning at 163,840.
 - **Long lists are paged.** Library browse, find and search answer 100 at a time, and so do the battery, unit audit and area volatile reads (250 at most). Inventory `chores_list` and large `ticket_search` pages answer short rows. A caller that relied on getting everything must page.
 - **Index refuses a command it does not understand**: an unknown `index_command` key or a negative limit.
@@ -255,11 +254,6 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 
 ### Setup, cabinets and certificates
 
-- **A new install no longer stops at "needs manual init".** Startup jobs wrote into the blank system cabinet before Flynn had set it up, and he then left it alone. They now wait, and an install already stuck this way recovers on upgrade. `reset_all` no longer races Flynn either.
-- **A cabinet that reads `unknown` with no contents is named in a notice** and is never initialized automatically. If it held data before, restore from a backup.
-- **A dispatched CabinetAdmin call now reaches the cabinet it names.**
-- **A cabinet that grants depend on can be set up again** without a grant.
-- **A certificate index that fails to save now says so**, in the `cert_audit` answer and in the log.
 - **A new install no longer logs errors for integrations it has not set up**, such as Twenty, and the cert index is no longer refused at startup.
 - **The FileCabinet tool icon** was not a Material Design icon and raised an unknown-icon repair.
 
@@ -269,7 +263,6 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 - **The household summary is sent less.** Bookkeeping fields and empty values are left out of what the model reads.
 - **An unchanged forecast no longer makes the weather summary refresh.**
 - **The summary backlog warning** says how many summaries are running and waiting.
-- **Tool help no longer shows examples that a small model could repeat as real data.**
 - **Tool directory summaries are no longer cut off.**
 - **A missing or disabled optional tool is skipped or refused cleanly**, instead of ending the run.
 - **Summary run records** no longer take up space in the Kata cabinet.
