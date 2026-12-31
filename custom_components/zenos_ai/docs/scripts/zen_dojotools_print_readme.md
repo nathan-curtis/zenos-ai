@@ -76,6 +76,12 @@ Without all four steps, most modes will either no-op or fail against an unconfig
 
 ---
 
+## Filament spools
+
+The `spool_*` modes track each physical spool through the optional [Spoolman plugin](../plugins/spoolman.md).
+
+---
+
 ## Key Fields
 
 | Field | Modes | Description |

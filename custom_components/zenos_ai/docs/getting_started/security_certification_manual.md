@@ -120,7 +120,7 @@ Every certification has a short plain `description`, written for the phone appro
 | `zenos.comms.todo_control` | Add and edit to-do items; level 2 also deletes |
 | `zenos.finance.account_control` | Delete finance accounts |
 | `zenos.finance.transaction_delete` | Delete a finance transaction (level 2) |
-| `zenos.finance.read` | Read your budget, bills and net worth for the background summary |
+| `zenos.finance.read` | Read your finances: balances, transactions, budget, bills and net worth, when asked and for the background summary |
 | `zenos.finance.transaction_write` | Add, change and transfer finance transactions for real (previews stay open) |
 | `zenos.health.read` | Read your medication reminders for the background summary |
 | `zenos.helper.boolean_edit` | Flip on/off switches and toggles |
@@ -380,10 +380,17 @@ A `deny` scope entry (Section 6) short-circuits before the live-ack step ever ru
 | `zenos.spa.read` | Spa Master's `summary`: water temperature against its range, chlorine, pH, ORP and salt against the profile, the cartridge, the cover |
 | `zenos.rolodex.read` | Rolodex's `summary`: stays now, arrivals and departures in the next 24 hours, stays past checkout never released; rooms and dates, no names |
 | `zenos.library.read` | Library's `summary`: the Paperless inbox count and imports that failed and nobody acknowledged; counts and file names, never content |
-| `zenos.finance.read` | Finance summaries: budget, bills, net worth, rollup |
+| `zenos.finance.read` | Every Finance read, the background summaries included (stages `is`) |
 | `zenos.health.read` | The medication summary (`taskmaster_meds`) |
 | `zenos.presence.read` | Room Manager's `summary` and `home_overview` (the room_manager background summary; Security Manager seeds from its own `summary` since 5.26.0) |
 | `zenos.weather.read` | Weather's `summary`: current conditions and the next day or two scored for freeze, heat, storm and wind |
+
+**Two reads are checked when asked, not only for summaries (2027.1).** Every Finance read needs
+`zenos.finance.read` and is closed in guest mode, whatever `seed_cert_mode` says. An OpenSearch collection can
+require its own certificate; without it, or in guest mode, it returns nothing: no titles, no counts and no
+backup search. See [OpenSearch corpus security](../plugins/opensearch_corpus_security.md#collections-that-require-a-certificate).
+Until identity binding arrives, a caller with no identity counts as your default agent and carries its
+certificates, so this does not yet tell one person or agent from another.
 
 **The switch is `seed_cert_mode`,** read from the system cabinet and set from a console session, like the FileCabinet lock:
 

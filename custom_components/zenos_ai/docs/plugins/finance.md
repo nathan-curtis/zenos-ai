@@ -34,7 +34,7 @@ The codices read Grocy only through `zen_dojotools_inventory`, never the Grocy R
 | `zenos.finance.account_control` | 2 | `account_delete` (level 2, plus `confirm=true`) |
 | `zenos.finance.transaction_delete` | 2 | `transaction_delete`: permanently removes any transaction the user asks to delete (every split), after a preview and `confirm=true`. Needs a call a user started. No undo in Firefly; use `compensate` to correct history and keep the record |
 | `zenos.finance.cogs_control` | 1 | `cogs_configure` with an account (listing the accounts stays open). Automatic COGS posting from a stock consume is not gated. Never part of a default grant. |
-| `zenos.finance.read` | 1 | The four seed reads (`budget_summary`, `bills_list`, `net_worth_snapshot`, `finance_rollup`) for the background summary, granted with the Ninja seed stage `s`. Asking in conversation does not need it. |
+| `zenos.finance.read` | 1 | Every Finance read (2027.1). Grant stages `is`: `i` to answer when asked, `s` for the background summary (`budget_summary`, `bills_list`, `net_worth_snapshot`, `finance_rollup`). `health` stays open. In guest mode all reads are closed, certificate or not. A call no user started, such as from your own automation, is not checked. |
 
 Finance also sits behind the onboarding gate: an agent without `zenos.agent.basic` gets `help`, `tool_manifest` and `kfc_manifest`, and anything else answers `onboarding_required`.
 

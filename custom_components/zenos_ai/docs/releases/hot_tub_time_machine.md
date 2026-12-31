@@ -178,7 +178,7 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 ### Search
 
 - **Optional OpenSearch provider.** Index accepts optional `text` and adds matching records. Upload is off until you add the writer secret `opensearch_sync_authorization`; then it runs at midnight, after registry changes, or on `sync_now`. It sends names, ids, types, maker, model and label descriptions, never states or locations, and leaves out people and trackers without location consent. Results are ranked and paged, can include wiki pages, and can also rank by meaning when your server has an embedding model. See [OpenSearch](../plugins/opensearch.md#live-sync).
-- **Search your own collections.** With OpenSearch, the assistant can offer collections your server publishes, and an admin approves each mount. A collection that indexes one of your systems, such as your documents or tickets, can answer that search first, with the system's own search as the backup where it has one (Paperless and Radar today). You can turn the order round. The fallback itself has not been tested yet. See [mounting a corpus](../plugins/opensearch_corpus_security.md#mounting-a-corpus).
+- **Search your own collections.** With OpenSearch, the assistant can offer collections your server publishes, and an admin approves each mount. A collection that indexes one of your systems, such as your documents or tickets, can answer that search first, with the system's own search as the backup where it has one (Paperless, Radar, Firefly and the CRM today). You can turn the order round. The fallback itself has not been tested yet. See [mounting a corpus](../plugins/opensearch_corpus_security.md#mounting-a-corpus). A collection can also require a certificate, and then returns nothing without it or in guest mode.
 - **Index names the decisions a tool offers**, so they can be found without knowing the host. See [Index](../scripts/zen_dojotools_index_readme.md#tool-decisions).
 
 ### Household
@@ -188,6 +188,8 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 - **Inventory:** correct a stock entry's amount and location, with a preview and a stale-data guard.
 - **To Do:** move an item up or down within its list. Needs Spook. See [ToDo](../scripts/zen_dojotools_todo_readme.md).
 - **Finance:** a guarded transaction delete.
+- **Filament spools, with Spoolman (optional).** Print Shop can add spools from their labels, record what is used and left, and find loaded trays with no spool on file. It can also take a print's grams off the right spools and set a tray to match, though those two and the RFID fill have not been run live. See [Spoolman](../plugins/spoolman.md).
+- **Inventory:** turn a parts list into a recipe with `recipes_from_bom`.
 - **Print Shop** says whether filament tracking is ready, and reads the eufyMake E1 UV printer.
 - **Shelf-life profiles** (schema 1.6.0). See [Inventory](../plugins/grocy.md).
 - **Stock dates say where they came from** (verified, recorded, estimated, default or unknown). A waste run throws out an unverified date only when you also list it in `verified_ids`.
@@ -199,6 +201,7 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 
 ### Security and privacy
 
+- **Every Finance read needs `zenos.finance.read`,** not only the background summary, and guest mode closes all of them. `health` stays open. See [Finance](../plugins/finance.md).
 - **Allow your containers again after upgrading.** The agent may control a container only when its certificate names it. The old `controllable_containers` list is no longer read, so nothing is controllable until you approve it. Run `zen_dojotools_infra mode=configure` with `input_json` `{"action": "containers"}` to see every container your Portainer key can see, then allow the ones you want by exact name; you approve each request. Allowing gives start and restart, and stop or remove asks every time and needs level 3 of `zenos.infra.container_control`. See [Portainer](../plugins/connecting_services.md#portainer).
 - **Connecting a service needs `zenos.system.home_config_write`**, on every setup path, and you approve a new address. Library `stacks_configure` and the service desk `configure` used other certificates before.
 - **CabinetAdmin has no certificate or approval gates.** It is the repair tool; do not expose it to an agent. Its own flags (`hammer_ok`, `confirm`, `confirm_action`) stay.
@@ -327,6 +330,7 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 - **Long lists are paged.** A caller that relied on getting everything must page.
 - **Grant what moved, and what you use.** Disarm needs `zenos.actuation.security_disarm`, and log reads need `zenos.system.log_read`; neither is in a bundle. Add `zenos.comms.mail_read`, `zenos.comms.teams_read` and `zenos.security.read` for lock reads if you want them. None of this happens by itself.
 - **Night close is now opt-in.** With `cover_night_close_enabled` off, turning to Night closes nothing.
+- **Grant `zenos.finance.read` to the agent that handles money,** with stages `is`: `persona_editor mode=cert_req_grant cert_component=zenos.finance.read cert_stages=is`. Without it that agent is refused, and without stage `s` the background finance summary stops.
 - **Allow your containers again.** The old `controllable_containers` list is no longer read, so the agent can control none until you approve them. See [Connecting a service](../plugins/connecting_services.md#portainer).
 - **Connecting or changing a service address needs `zenos.system.home_config_write`** for an agent, and you approve a new address.
 
@@ -335,6 +339,7 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 - **Remove `packages/zenos_ai/dojotools/dojotools_admintools.yaml`.** Six `dojotools_admintools_<tool>.yaml` files replace it. Leaving it beside them defines every script twice. Check that your way of updating actually deletes it.
 - **The documentation folder moved** from `zenos_ai/` to `custom_components/zenos_ai/`. Delete the old `/config/zenos_ai`. `packages/` and `custom_templates/` stay where they are. It is not an integration yet, so there is nothing to add in Home Assistant.
 - **For screens, copy `lovelace/zenos-display.yaml` to `/config/lovelace/`** and [add the dashboard](../scripts/zen_dojotools_display_readme.md#set-up-the-dashboard-once). The new `zen_display_*.jinja` templates it imports come with `custom_templates/`. The files under `lovelace/zenos/` are an optional UIX Foundry.
+- **Spools are a new optional plugin.** Copy `packages/zenos_ai/plugins/spoolman/` (two files) if you run Spoolman, and restart.
 
 ### Restart and initialize
 

@@ -24,6 +24,7 @@ document per corpus, the document ID equal to `key`:
 | `search_pipeline`, `min_score` | hybrid pipeline name and similarity floor; empty pipeline means words only |
 | `updated_at` | when the row was published, not how fresh the data is |
 | `lens` | optional, see [Collections that answer lookups](#collections-that-answer-lookups) |
+| `requires_cert`, `requires_level` | optional, see [Collections that require a certificate](#collections-that-require-a-certificate) |
 
 The catalog describes choices and grants nothing. ZenOS takes no address or
 permission from it and turns nothing on because a row exists. No secrets,
@@ -61,6 +62,13 @@ A mountable corpus has these fields: `title`, `body`, `native_id`,
 `passage_vector`. Its results are marked `agent_only`: the agent may find them,
 and must not show them to a person until the check in `recipient_check` passes.
 
+## Collections that require a certificate
+
+A catalog row may name a certificate and level (`requires_cert`, `requires_level`). The mount approval says
+which one, or that there is none. Without it, or in guest mode, the collection returns nothing, and no backup
+search runs in its place. A stricter level, or a first requirement, applies at the next catalog check.
+Loosening it or changing the certificate takes an unmount and a new mount.
+
 ## Collections that answer lookups
 
 A catalog row may say its collection can also be asked through ZenOS's lookups:
@@ -82,8 +90,9 @@ in your index that holds each one. A mounted lens also answers plain text, from 
 nothing to a guest, or when the collection has no audience labels.
 
 `indexes` is optional. It names the system the collection indexes, and its ids must be that system's ids. The
-collection then answers that search first, and the system's own search is the backup. Paperless (`paperless_ngx`)
-and Radar have that backup today. A backup result is marked `source: builtin`. After a mount or an update, the
+collection then answers that search first, and the system's own search is the backup. Paperless (`paperless_ngx`),
+Radar (`radar`), Firefly III (`firefly_iii`) and the CRM (`crm`) have that backup today. Firefly answers up to 5
+matches without amounts. A backup result is marked `source: builtin`. After a mount or an update, the
 built-in providers pick up text search at the next start of Home Assistant or the nightly run.
 
 An admin can turn the order round for one mounted collection, with the same certificate and approval as

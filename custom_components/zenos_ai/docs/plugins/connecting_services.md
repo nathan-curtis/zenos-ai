@@ -1,7 +1,7 @@
 # Connecting a service
 
-Grocy, Mealie, Firefly III, Twenty, Zammad, Paperless-ngx, Wiki.js and
-OpenSearch are all connected the same way (from 2027.1).
+Grocy, Mealie, Firefly III, Twenty, Zammad, Paperless-ngx, Wiki.js,
+OpenSearch and [Spoolman](spoolman.md) are all connected the same way (from 2027.1).
 
 ## Two steps
 
@@ -36,6 +36,7 @@ asks a person to approve it before anything is sent.
 | `wikijs` | `wikijs_token_bearer` |
 | `opensearch` | `opensearch_authorization` |
 | `portainer` | `portainer_token` |
+| `spoolman` | none: Spoolman has no login |
 
 - `mode: integration_configure` with nothing else lists every installed service:
   its address, where the address comes from, the last test result and the secret
