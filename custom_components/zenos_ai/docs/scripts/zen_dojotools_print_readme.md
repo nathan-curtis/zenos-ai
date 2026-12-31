@@ -188,6 +188,7 @@ zen_dojotools_print_shop:
 | Version | Change |
 |---|---|
 | 1.9.1 (2027.1.0) | `spool_list` pages with `limit` and `offset`. |
+| 1.10.0 (2027.1.0) | `status`, `readiness` and `brief` return `access`: the printer mode and what Home Assistant can and cannot do with it. `spool_set_tray` sends nothing to a read-only printer. |
 | 1.9.0 (2027.1.0) | `spool_set_tray` sets an AMS tray on the printer to match the spool filed there. |
 | 1.8.0 (2027.1.0) | `spool_log_job` takes a finished print's grams per tray off the spools. |
 | 1.7.0 to 1.7.3 (2027.1.0) | `spool_unmatched` lists loaded trays with no spool on file; tray rows carry their entity and RFID details; help says how to load filament. |

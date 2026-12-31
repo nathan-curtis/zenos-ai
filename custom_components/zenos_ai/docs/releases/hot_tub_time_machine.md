@@ -219,7 +219,7 @@ The goal was never a smarter house. It was a free evening.
 - **Inventory:** turn a parts list into a recipe with `recipes_from_bom`.
 - **To Do:** move an item up or down within its list. Needs Spook. See [ToDo](../scripts/zen_dojotools_todo_readme.md).
 - **Finance:** a guarded transaction delete.
-- **Filament spools, with Spoolman (optional).** Print Shop can add spools from their labels, record what is used and left, and find loaded trays with no spool on file. It can also take a print's grams off the right spools and set a tray to match, though those two and the RFID fill have not been run live. See [Spoolman](../plugins/spoolman.md).
+- **Filament spools, with Spoolman (optional).** Print Shop can add spools from their labels, record what is used and left, and find loaded trays with no spool on file. It can also take a print's grams off the right spools and set a tray to match, though confirming a print's charge, setting a tray and the RFID fill have not been run live. On a printer Home Assistant can only read, it gives you the values to enter instead. See [Spoolman](../plugins/spoolman.md).
 - **Print Shop** says whether filament tracking is ready, and reads the eufyMake E1 UV printer.
 - **Shelf-life profiles.** Give a kind of food one rule for how long it keeps, and every way of buying it gets the right date. The tool sets itself up. See [Inventory](../plugins/grocy.md).
 - **Stock dates say where they came from** (verified, recorded, estimated, default or unknown). A waste run throws out an unverified date only when you also list it in `verified_ids`.

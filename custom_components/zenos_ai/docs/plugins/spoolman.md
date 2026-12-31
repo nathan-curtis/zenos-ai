@@ -34,10 +34,19 @@ All are modes of `zen_dojotools_print_shop`. Reading is open. A confirmed write 
 | `spool_update`, `spool_use`, `spool_weigh` | Change a spool, record grams used, or set what is left from a scale reading with the reel |
 | `spool_archive` | Put away a finished spool. Nothing is deleted |
 | `spool_unmatched` | Loaded AMS trays with no spool on file, each with a ready intake line |
-| `spool_log_job` | After a finished print, take each tray's grams off the spool filed there, once per job |
-| `spool_set_tray` | Set an AMS tray on the printer to match the spool filed there. Not for RFID trays or during a print |
+| `spool_log_job` | After a finished print, take each tray's grams off the spool filed there, once per job. A tray that reads empty is not charged |
+| `spool_set_tray` | Set an AMS tray on the printer to match the spool filed there. Not for RFID trays or during a print. Needs a printer Home Assistant can control |
 
 The last three need a Bambu Lab printer with AMS trays, from the `ha-bambulab` integration.
+
+**Empty trays.** The printer files all of a job's grams under the tray it started on. If that tray now reads
+empty, the spool may have run out and the AMS switched to another, or it was unloaded. `spool_log_job`
+leaves it out, lists it in `tray_empty` and does not charge it. Say what happened, then log each spool with
+`spool_use`.
+
+**Read-only printers.** A Bambu with MQTT encryption on and Developer LAN mode off can be read but not set.
+`spool_set_tray` sends nothing and returns `would_set`, the values to enter on the printer or in Bambu
+Studio. `status`, `readiness` and `brief` say which you have in `access`. Spool tracking works either way.
 
 ## Telling ZenOS which spool is in which tray
 
@@ -46,5 +55,6 @@ A spool's `location` names its tray: `AMS 1 slot 3`, or the name of the Grocy lo
 
 ## Proven, and not
 
-Adding spools and listing unmatched trays have run live. Taking grams off a real print, filling a spool from
-an RFID tag and setting a tray on the printer have not.
+Adding spools and listing unmatched trays have run live, and `spool_log_job` has read a real print's grams per tray in preview.
+Confirming that charge, the empty-tray warning, filling a spool from an RFID tag and sending a tray to a
+printer have not.

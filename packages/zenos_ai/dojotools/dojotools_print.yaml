@@ -1,6 +1,7 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Print Shop
-# Version: 1.9.2
+# Version: 1.10.0
+# v1.10.0 (#101279): status and readiness say the printer mode and what Home Assistant can and cannot do with it; spool_set_tray on a read-only printer gives the values to enter by hand.
 # v1.9.2 (#101279): spool_log_job reads the grams per AMS tray; it looked the print weight sensor up by the wrong key.
 # v1.9.1 (#101282): spool_list pages: limit and offset reach Spoolman, so more than 20 records can be read.
 # v1.9.0 (#101279): spool_set_tray sets an AMS tray on the printer to match the spool filed there.
@@ -402,7 +403,7 @@ script:
             status: ok
             tool: zen_dojotools_print_shop
             display_name: Print Shop
-            version: 1.9.2
+            version: 1.10.0
             tier: dojotools
             required_labels: ['dojotools']
             optional_labels: ['printer']
@@ -671,6 +672,12 @@ script:
               'Control state is unknown (a sensor is missing or unavailable), so this printer is treated as read-only.' if not known else (
               'MQTT encryption is on and Developer LAN mode is off, so Home Assistant can only read this printer.' if (enc == 'on' and dl != 'on') else
               'The printer connection mode blocks control from Home Assistant.')) -%}
+            {%- set access = {
+              'mode': v.get('connection_mode'), 'developer_lan_mode': dl,
+              'level': 'control' if ctrl else ('read_only' if known else 'unknown'),
+              'can': ['read status and job', 'read AMS trays', 'track spools in Spoolman'] + (['set an AMS tray', 'control the printer'] if ctrl else []),
+              'cannot': [] if ctrl else ['set an AMS tray', 'control the printer'],
+              'reason': reason } -%}
             {%- set st = v.get('state') -%}
             {# A slot the printer cannot identify (type "?") is not counted as loaded. #}
             {%- set filled = ams.trays | rejectattr('empty') | rejectattr('unknown') | list | length -%}
@@ -717,6 +724,7 @@ script:
                 'total_print_hours': v.get('total_usage_h') | float(none),
                 'connection': {'mode': v.get('connection_mode'), 'developer_lan_mode': dl, 'mqtt_encryption': enc, 'hybrid_blocked': hy},
                 'control': {'available': ctrl, 'reason': reason},
+                'access': access,
                 'camera': cam_state,
                 'state_age_h': (((now() - states[ns.ids.get('state')].last_changed).total_seconds() / 3600) | round(1)) if (ns.ids.get('state') and states[ns.ids.get('state')] is not none) else none,
                 'camera_entity': ns.cam,
@@ -728,6 +736,7 @@ script:
                 'ready_for_a_job': ready,
                 'checks': checks,
                 'control_available': ctrl,
+                'access': access,
                 'control_reason': reason,
                 'can_start_remotely': false,
                 'remote_start_note': 'This tool only reads 3D printers; it cannot start a job, and the human checks below always remain.',
@@ -1159,13 +1168,19 @@ script:
                     mode: tray
                     id: "{{ spool_id | default(0, true) | int(0) }}"
                     trays: "{{ _bl.digest.filament.ams_trays }}"
-                    confirm_action: "{{ confirm_action | default(false) | bool(false) }}"
+                    confirm_action: "{{ confirm_action | default(false) | bool(false) and _bl.digest.access.level == 'control' }}"
                     caller_token: "{{ caller_token | default('') }}"
             - variables:
                 final_response: >-
-                  {{ _spt if _spt | count > 0 else
-                     {'status': 'error', 'error_code': 'printer_busy' if _busy else 'no_ams',
-                      'message': 'The printer is working; set the tray when the job ends.' if _busy else 'No Bambu Lab printer with AMS trays was found, or spool tracking is not installed.'} }}
+                  {%- if _spt | count == 0 -%}
+                    {{ {'status': 'error', 'error_code': 'printer_busy' if _busy else 'no_ams',
+                        'message': 'The printer is working; set the tray when the job ends.' if _busy else 'No Bambu Lab printer with AMS trays was found, or spool tracking is not installed.'} }}
+                  {%- elif _spt.get('status') == 'preview' and _bl.digest.access.level != 'control' -%}
+                    {{ dict(_spt, status='read_only', access=_bl.digest.access,
+                            message='Nothing was sent: Home Assistant cannot set this printer. Enter the would_set values on the printer screen or in Bambu Studio.') }}
+                  {%- else -%}
+                    {{ dict(_spt, access=_bl.digest.access) }}
+                  {%- endif -%}
 
         # ── configure ────────────────────────────────────────────────────────────
         - conditions:
@@ -1345,6 +1360,7 @@ script:
                   total_print_hours: "{{ _bl.digest.total_print_hours }}"
                   connection: "{{ _bl.digest.connection }}"
                   control: "{{ _bl.digest.control }}"
+                  access: "{{ _bl.digest.access }}"
                   camera: "{{ _bl.digest.camera }}"
                   job_end_steps:
                     camera_look: "{{ _look_on }}"
@@ -1366,6 +1382,7 @@ script:
                   checks: "{{ _bl.readiness.checks }}"
                   control_available: "{{ _bl.readiness.control_available }}"
                   control_reason: "{{ _bl.readiness.control_reason }}"
+                  access: "{{ _bl.readiness.access }}"
                   can_start_remotely: "{{ _bl.readiness.can_start_remotely }}"
                   transport_control_available: "{{ _bl.readiness.transport_control_available }}"
                   human_checks_always_needed: "{{ _bl.readiness.human_checks_always_needed }}"
@@ -1494,6 +1511,7 @@ script:
                       door_closed: "{{ _bl.digest.door_closed }}"
                       firmware_update_available: "{{ _bl.digest.firmware_update_available }}"
                       control: "{{ _bl.digest.control }}"
+                      access: "{{ _bl.digest.access }}"
                       camera_last_seen:
                         found: "{{ _bf_cam.get('found', false) if _bf_cam is mapping else false }}"
                         analysis: "{{ _bf_cam.get('analysis') if _bf_cam is mapping else none }}"
@@ -2138,7 +2156,7 @@ script:
                   spool_archive: "Archive a finished spool. Fields: spool_id, confirm_action. Nothing is deleted."
                   spool_unmatched: "Loaded AMS trays with no Spoolman spool filed at that slot, each with a ready intake line. Read-only."
                   spool_log_job: "After a finished print, take the grams each AMS tray used off the spool filed there. Previews; confirm_action logs it, once per job."
-                  spool_set_tray: "Set an AMS tray on the printer to match the spool filed there. Fields: spool_id, confirm_action. Not for RFID trays or during a print."
+                  spool_set_tray: "Set an AMS tray on the printer to match the spool filed there. Fields: spool_id, confirm_action. On a read-only printer (see access in status) it gives the values to enter by hand. Not for RFID trays or during a print."
                   help: "This help response."
             - variables:
                 _ps_help_message: >-
@@ -2152,7 +2170,7 @@ script:
                   status: help
                   message: "{{ _ps_help_message }}"
                   mode: help
-                  version: "1.9.2"
+                  version: "1.10.0"
                   modes: "{{ _ps_modes }}"
                   modes_full:
                     configure: "Seed print_shop cabinet. Fields: epson_ip, epson_entity, and the 3D job-end steps, each off by default: job_end_camera_look (one vision call), job_end_summary (one summarizer call), notify_on_job_end (a Postman push)."

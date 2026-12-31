@@ -1,6 +1,8 @@
 ###############################################################################
 # ZenOS-AI Print Shop Codex: filament spools (#101279)
-# Version: 1.5.0
+# Version: 1.5.2
+# v1.5.2 (#101279): a silk or matte spool no longer counts as differing from its PLA tray.
+# v1.5.1 (#101279): mode=job does not charge a tray that reads empty; the spool may have run out mid-print.
 # v1.5.0 (#101279): mode=tray sets an AMS tray on the printer to match the spool filed there.
 # v1.4.0 (#101279): mode=job takes the grams each AMS tray used on a print off the spool filed there, once per job.
 # v1.3.0 (#101279): a tray with an RFID tag fills vendor, colour name, weight, amount left and spool id.
@@ -107,7 +109,7 @@ script:
           text:
     sequence:
       - variables:
-          _version: '1.5.0'
+          _version: '1.5.2'
           _op: "{{ mode | default('help', true) | string | trim | lower }}"
           _record: "{{ record | default('spool', true) | string | trim | lower }}"
           _confirm: "{{ confirm_action | default(false) | bool(false) }}"
@@ -322,7 +324,7 @@ script:
                                   {{ dict(_hits, **{k: {'spool_id': _hit.id, 'location': _loc, 'remaining_g': _hit.get('remaining_g'), 'comment': _hit.get('comment') or ''}}) }}
                                 _matched: >-
                                   {{ _matched + [{'location': _loc, 'spool_id': _hit.id, 'spool_material': _hit.material, 'tray_type': _t.type,
-                                                  'material_differs': (_hit.material or '') | upper | replace('+', '') != (_t.type or '') | upper | replace('+', '')}] }}
+                                                  'material_differs': (_hit.material or '') | upper | replace('SILK', '') | replace('MATTE', '') | replace('+', '') | trim != (_t.type or '') | upper | replace('SILK', '') | replace('MATTE', '') | replace('+', '') | trim}] }}
                           else:
                             - variables:
                                 _open: >-
@@ -346,14 +348,34 @@ script:
             then:
               - variables:
                   _mark: "[zen:job:{{ job_id | default('', true) }}]"
+              # The printer files a job's grams under the tray it started on. A tray that now reads
+              # empty may have run out and been taken over by another spool, so it is not charged.
+              - variables:
+                  _gone: >-
+                    {%- set ns = namespace(l=[]) -%}
+                    {%- for t in (trays | default([], true)) if t.empty -%}
+                      {%- set a = (t.ams | string).split('_')[-1] | int(0) -%}
+                      {%- set ns.l = ns.l + ['AMS HT ' ~ (a - 127) if a >= 128 else 'AMS ' ~ a ~ ' Tray ' ~ t.slot] -%}
+                    {%- endfor -%}
+                    {{ ns.l }}
               - variables:
                   _rows: >-
                     {%- set ns = namespace(l=[]) -%}
                     {%- for tray, g in (used | default({}, true)).items() -%}
                       {%- set h = _hits.get(tray) -%}
-                      {%- if h and g | float(0) > 0 -%}
+                      {%- if h and g | float(0) > 0 and tray not in _gone -%}
                         {%- set ns.l = ns.l + [{'tray': tray, 'location': h.location, 'spool_id': h.spool_id, 'grams': g | float | round(2),
                                                 'remaining_g_now': h.remaining_g, 'already_logged': _mark in h.comment}] -%}
+                      {%- endif -%}
+                    {%- endfor -%}
+                    {{ ns.l }}
+                  _ran_out: >-
+                    {%- set ns = namespace(l=[]) -%}
+                    {%- for tray, g in (used | default({}, true)).items() -%}
+                      {%- set h = _hits.get(tray) -%}
+                      {%- if h and g | float(0) > 0 and tray in _gone and _mark not in h.comment -%}
+                        {%- set ns.l = ns.l + [{'tray': tray, 'spool_id': h.spool_id, 'job_grams': g | float | round(2), 'remaining_g_now': h.remaining_g,
+                                                'why': 'the tray reads empty, so this spool may have run out mid-print or been unloaded. Ask what happened, then log each spool with spool_use.'}] -%}
                       {%- endif -%}
                     {%- endfor -%}
                     {{ ns.l }}
@@ -370,7 +392,10 @@ script:
                         status: preview
                         would_log: "{{ _rows }}"
                         not_matched: "{{ _lost }}"
-                        message: Nothing changed. Show this to the person, then repeat with confirm_action=true.
+                        tray_empty: "{{ _ran_out }}"
+                        message: >-
+                          {{ 'Nothing changed. A tray used by this print reads empty, so it is not in would_log: see tray_empty.' if _ran_out | count > 0
+                             else 'Nothing changed. Show this to the person, then repeat with confirm_action=true.' }}
                   - stop: Job preview
                     response_variable: response
               - variables:
@@ -406,6 +431,7 @@ script:
                     logged: "{{ _done }}"
                     already_logged: "{{ _rows | selectattr('already_logged') | list }}"
                     not_matched: "{{ _lost }}"
+                    tray_empty: "{{ _ran_out }}"
                     failed: "{{ _failed }}"
               - stop: Job logged
                 response_variable: response
