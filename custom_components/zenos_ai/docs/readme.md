@@ -155,7 +155,6 @@ Defines how ZenOS-AI stores identity, memory, context, and structured state.
 Key files:
 
 * [`cabinet_spec.md`](cabinets/cabinet_spec.md) – The cabinet standard
-* [`hypergraph_model.md`](cabinets/hypergraph_model.md) – How cabinets form a recursive graph
 * [`zen_redirector_spec.md`](cabinets/zen_redirector_spec.md) – Volume Redirector v3
 * [`readme.md`](cabinets/readme.md) – Overview of cabinet classes and mounts
 

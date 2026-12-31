@@ -1,6 +1,7 @@
 # ZenOS Knowledge Enrichment Layer — Frozen Contracts
 
-**Version:** 0.2.0  
+**Version:** 0.3.0  
+**Changed in 0.3.0:** the anchor type list now matches the dispatcher. Additions only, so providers need no change.  
 **Status:** BLESSED — do not change without version bump and migration note  
 **Owner:** Zen DojoTools Library  
 **Companion:** `lenses.md` (provider admission rules, registry, event contract)
@@ -23,11 +24,13 @@ Typed reference handed by a consumer to the dispatcher.
 
 | Field | Required | Notes |
 |-------|----------|-------|
-| `type` | yes | `label` `person` `area_id` `zone` `product` `ticket` `document` `company` `concept` `household` |
+| `type` | yes | `label` `person` `area_id` `zone` `product` `ticket` `document` `company` `concept` `household` `family` `transaction` `tool` `entity_id` `location` `text` |
 | `id` | yes | Stable ID within that type's namespace |
 | `label` | no | Human-readable display name. Never used for routing. |
 | `source` | no | Who produced this anchor: `ha_label_registry`, `ha_person_entity`, `ha_area_registry`, `grocy`, `radar`, `rolodex`, etc. |
 | `confidence` | no | `explicit` (directly observed) or `inferred` (derived). Default `explicit`. |
+
+The dispatcher routes every type above except `ticket`, `document` and `concept`.
 
 Rules:
 - `type` is the namespace authority. A label named `office` is `type: label`, never `type: area_id`.

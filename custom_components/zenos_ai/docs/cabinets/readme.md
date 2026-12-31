@@ -394,9 +394,6 @@ zen_redirector_spec.md
 Cabinet Spec (VolumeInfo format)
 cabinet_spec.md
 
-Hypergraph Model
-hypergraph_model.md
-
 Kung Fu / Dojo Components
 ../kung_fu/readme.md
 

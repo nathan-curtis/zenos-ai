@@ -44,6 +44,9 @@ zen_stack_alarms         → alarm_evidence
 | `entity_id` | A Home Assistant entity | mounted corpora that declare it |
 | `text` | Plain search words | paperless_ngx, radar, firefly_iii, crm, mounted corpora |
 
+The dispatcher does not yet fan out `concept`, `mood` or `activity` anchors: a provider that declares them is
+not reached through it by those types.
+
 ---
 
 ## Calling the Dispatcher

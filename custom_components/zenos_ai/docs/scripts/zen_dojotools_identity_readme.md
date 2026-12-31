@@ -720,7 +720,7 @@ The membership graph is valid when:
 - household VolumeInfo `acls.prime` holds the prime AI's GUID
 - `zen_identity_manifest` has been rebuilt after membership changes
 
-See [Cabinet Specification](../cabinets/cabinet_spec.md#101-valid-identity-cabinet-shapes) for the drawer-level shapes and [Profile Editor](zen_dojotools_profile_readme.md#valid-profile-structures) for the profile writer.
+See [Cabinet Specification](../cabinets/cabinet_spec.md#8-valid-identity-cabinet-shapes) for the drawer-level shapes and [Profile Editor](zen_dojotools_profile_readme.md#valid-profile-structures) for the profile writer.
 
 ---
 

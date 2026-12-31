@@ -1,26 +1,15 @@
-# **ZenOS-AI Cabinet Specification (v1.1)**
+# **ZenOS-AI Cabinet Specification (v2.0)**
 
-*The authoritative structure & validation rules for all Cabinet Volumes in ZenOS-AI.*
+*The structure and access rules of a Cabinet in ZenOS-AI.*
 
 ---
 
 ## **1. Overview**
 
-A **Cabinet** is a structured data volume stored inside a Home Assistant sensor entity.
-The sensor’s `attributes.variables` dictionary contains all drawers, metadata, labels, ACLs, and control information that Friday and the Monastery use for reasoning.
-
-The Cabinet is the fundamental unit of storage in ZenOS-AI.
-
-A valid Cabinet is composed of:
-
-* **Metadata VolumeInfo block**
-* **Drawers (user- or system-defined)**
-* **Label Index**
-* **Context block**
-* **ACLs**
-* **Timestamps and flags**
-
-Everything is managed and normalized by DojoTools.
+A **Cabinet** is a structured data volume stored in a Home Assistant sensor. The sensor's
+`attributes.variables` mapping holds the volume header and every drawer. It is the basic unit of storage in
+ZenOS-AI. Read and write it through [FileCabinet](../scripts/zen_dojotools_filecabinet_readme.md); the admin
+tools create and repair it.
 
 ```mermaid
 flowchart TD
@@ -46,259 +35,164 @@ flowchart TD
 
 # **2. Top-Level Anatomy**
 
-A Cabinet lives in:
-
 ```
 states(sensor_id).attributes.variables
 ```
 
-This `variables` block must be a **mapping** and contains:
+| Key | What it holds |
+|---|---|
+| `AI_Cabinet_VolumeInfo` | The volume header: identity, class, flags, access list |
+| `_label_index` | Which drawers carry which label |
+| `_zen_relationships` | Mounts into and out of this cabinet |
+| `meta` | Volume state such as mounted |
+| any other key | A drawer |
 
-| Key                     | Required | Description                                              |
-| ----------------------- | -------- | -------------------------------------------------------- |
-| `AI_Cabinet_VolumeInfo` | ✅        | Defines the volume identity, validation, schema, flags   |
-| `_label_index`          | ✅        | Internal mapping of label → drawers                      |
-| `_context`              | ✅        | System-level context produced by summarizers / Monastery |
-| *drawer_name*           | optional | Any number of drawers defined by user or system          |
-| other `_`-prefixed keys | optional | System internals, timestamps, etc.                       |
+The first four are protected: FileCabinet will not write, delete, move or copy them. Use the admin tools.
+Other keys starting with `_` are reserved, and need `force_action`.
+
+One cabinet holds at most 196,608 characters. A write that would pass that is refused and logged.
 
 ---
 
-# **3. AI_Cabinet_VolumeInfo (Required)**
-
-The authoritative metadata block describing a Volume.
+# **3. AI_Cabinet_VolumeInfo**
 
 ```yaml
 AI_Cabinet_VolumeInfo:
   value:
-    id: "<GUID>"                    # required unique identifier
-    schema_version: 1.0             # participates in writeability rules
+    id: "<GUID>"                  # required, unique
+    friendly_name: "Example Household"
+    type: "Household Cabinet"
+    class: household              # picks the default access rules
+    schema_version: 1
     validation: "ALLYOURBASEAREBELONGTOUS"
+    created: "<ISO 8601>"
+    updated: "<ISO 8601>"
     flags:
-      user: true/false
-      system: true/false
-      family: true/false
-      read_only: true/false
+      system: false
+      hidden: false
+      read_only: false
+      secure_mode: false
+      gc_eligible: false
     acls:
-      owners: [...]
-      readers: [...]
+      v: 2
+      owner: "<cabinet GUID>"
+      prime: ""
+      partners: []
+      ops: {}                     # empty: class defaults apply
 ```
 
-### **Required fields**
-
-* `value` must exist and be a mapping
-* `value.id` must be a non-empty identifier
-* `validation` must equal:
-
-  ```
-  ALLYOURBASEAREBELONGTOUS
-  ```
-
-Without this, the Cabinet is considered invalid and non-operational.
+* `id` is the cabinet's identity. Access lists and membership refer to it.
+* `class` is one of `system`, `vault`, `dojo`, `kata`, `history`, `household`, `family`, `user`, `ai_user`,
+  `scratchpad`, or empty. It is stored in the header and never read from a label.
+* `validation` is a signature string. The Index and Manifest treat a sensor as a cabinet only when it
+  matches.
+* An expansion cabinet also has `cabinet_class: expansion` and `hosted_by`. It takes its host's access list.
 
 ---
 
 # **4. The Label Index (`_label_index`)**
-
-Maintained by the Label Indexer script.
-
-The structure:
 
 ```yaml
 _label_index:
   value:
     label_slug:
       - drawer_name
-      - drawer_name2
-    other_label:
-      - drawer_name
+      - another_drawer
 ```
 
-### Rules:
-
-* Top-level key must be `_label_index`
-* `.value` **must** be a mapping
-* Keys must be **lowercase slugified labels**
-* Values must be **lists of drawer names**
-* Drawer names must correspond to real drawers in the Cabinet
-* Duplicates are pruned automatically
-
-If malformed, read-by-label mode returns `{}`.
+FileCabinet keeps it as drawers are written and relabelled. Keys are label slugs, values are lists of drawer
+keys in this cabinet.
 
 ---
 
 # **5. Drawers**
 
-A “drawer” is any key in `variables` that:
-
-* does **not** start with `_` or `.`
-* is **not** `AI_Cabinet_VolumeInfo`
-* is not declared hidden by system rules
-* is a mapping containing a `value` field
-
-### Valid Drawer Format:
-
-```yaml
-my_drawer:
-  value:
-    <arbitrary nested object>
-  description: "optional"
-  mount_point: false/true          # mount drawers have special behavior
-  target_entity_id: "optional"
-  target_volume_id: "optional"
-  timestamp: "ISO 8601"
-```
-
-### Drawer Rules:
-
-* Drawer name must be string-safe
-* Drawer must be a mapping with a `value` field
-* `value` may be a mapping, list, string, number, boolean, or null; profile and identity drawers have stricter mapping shapes
-* Drawer can represent settings, lists, user preferences, or mounted references
-* `always_hide_drawers` (e.g., VolumeInfo) cannot be read or listed
-
-FileCabinet v4.7+ normalizes writes into drawer wrappers. Treat the wrapper as the storage envelope and the nested `value` as the application payload:
+A drawer is an envelope around a payload:
 
 ```json
 {
   "value": {},
   "timestamp": "2026-05-23T12:00:00-05:00",
-  "meta": {
-    "entity_labels": []
-  }
+  "meta": {},
+  "acl": {"ops": {}}
 }
 ```
 
----
+| Field | Notes |
+|---|---|
+| `value` | The payload: mapping, list, string, number, boolean or null. Profile and identity drawers have stricter shapes (section 8) |
+| `timestamp` | Set when the write asks for one |
+| `meta` | Drawer settings. `meta.ro` makes the drawer read-only |
+| `acl` | Optional. Overrides the cabinet's rules for this drawer |
 
-# **6. Context Block (`_context`)**
-
-System-managed structure used by Friday, the Monastery, and all summarization layers.
-
-Example:
-
-```yaml
-_context:
-  last_summarized: "2025-11-08T21:15:04.155Z"
-  source: "Monastery"
-  tags:
-    - kitchen
-    - energy
-```
-
-### Rules:
-
-* Must exist
-* Must be a mapping
-* Represents high-level “state of the cabinet” and summarizer memory
+A drawer whose `value` is `{mount_point: true, target_entity_id: ...}` points into another cabinet. Reads and
+writes follow it, along with every key beneath it; delete, move and copy act on the pointer itself.
 
 ---
 
-# **7. ACL Structure**
+# **6. Access Control (ACL v2)**
 
-Found here:
+Each cabinet has one access record. **Principals are cabinet GUIDs**, not names or entity ids.
 
-```
-AI_Cabinet_VolumeInfo.value.acls
-```
+| Field | Meaning |
+|---|---|
+| `owner` | The one owning principal |
+| `prime` | The prime AI for this cabinet; empty means the household's |
+| `partners` | Delegated principals |
+| `ops` | Rules that differ from the class default |
 
-Format:
+There are four operations: `r` read, `w` write, `d` delete, `a` administer. Each rule is
+`{cert, ack, who}`: the certificate a caller must hold (`capability:level`), whether a live acknowledgement is
+needed, and who may ask.
 
-```yaml
-acls:
-  owners:
-    - <entity_guid>
-    - { entity_guid: "<guid>" }
-  readers:
-    - <family_guid>
-    - { household_guid: "<guid>" }
-```
+| `who` token | Matches |
+|---|---|
+| `*` | Any caller |
+| `@internal` | ZenOS's own calls, not an agent's |
+| `@tool:<script>` | That one tool, which then needs no cert or ack |
+| `@owner` `@prime` `@partner` `@self` | The matching principal; `@self` is the cabinet's own GUID |
+| *(empty list)* | Admin tools only |
 
-The automation normalizes this shape to:
+## Class defaults
 
-```json
-{
-  "owners": ["guid1", "guid2"],
-  "readers": ["guid3"]
-}
-```
+| Class | Read | Write | Delete | Administer |
+|---|---|---|---|---|
+| `system` | any | admin | admin | admin |
+| `vault` | admin | Identity | Identity, ack | admin |
+| `dojo` | any | internal | internal | admin |
+| `kata` | any | owner, internal | internal | admin |
+| `history` | owner, prime, internal | internal | internal, ack | admin |
+| `household`, `family` | any | prime, internal | prime, ack | any with `cabinet_admin:1`, ack |
+| `user` | self, partner, prime, internal | same | partner, prime, ack | owner with `cabinet_admin:1`, ack |
+| `ai_user` | self, prime, internal | self, internal | self, ack | self with `acl_take_ownership:1`, ack |
+| `scratchpad` | any | any | any | prime |
+| *(none)* | any | prime, internal | prime | admin |
 
-### ACL Purpose:
+The mount, dismount and provisioning tools may administer every class except the vault.
 
-* Access control
-* Routing
-* Authority chains
+## Which rule wins
 
-Access rights are evaluated by the Monastery and Identity Engine.
+For each operation: a built-in lock, else the drawer's `acl.ops`, else the cabinet's `acls.ops`, else the
+class default. Built-in locks cannot be overridden. They keep `zen_ai_certs`, `integrations_config` and the
+`alert_response_` drawers to ZenOS's own tools, and `fc_acl_mode` and `cert_admin_console_bypass` to the
+admin tools.
 
----
+## Audit and enforce
 
-# **8. Labels & Label Behavior**
-
-Labels applied to the Home Assistant entity via the HA UI flow into:
-
-```
-metadata.labels
-```
-
-Special labels cause volumes to be excluded unless explicitly requested:
-
-### Hidden labels:
-
-```
-hidden_volume
-hidden_cabinet
-system_volume
-system_cabinet
-read_only_volume
-read_only_cabinet
-```
-
-### Exempt labels (always visible):
-
-```
-internal
-hidden
-system
-```
-
-These labels also populate the keyspace for `_label_index`.
+The system cabinet's `fc_acl_mode` drawer sets the FileCabinet gate. `{mode: enforce}` refuses; anything
+else, or no drawer, only logs.
 
 ---
 
-# **9. Hidden & Normalization Logic**
+# **7. Flags**
 
-### A drawer is **hidden** if:
-
-* name begins with `_`
-* name begins with `.`
-* name is in `always_hide_drawers`
-* parent volume has unsafe labels and hidden mode is active
-
-### A drawer is **shown** if:
-
-* allowed by visibility rules
-* has valid structure
-* is not suppressed by skip rules
+The factory sets `flags` when it creates a cabinet. They are not the access list: who may do what is
+section 6. The system cabinet is read-only to FileCabinet, and `gc_eligible` marks Kata cabinets for
+cleanup.
 
 ---
 
-# **10. Valid Cabinet Conditions**
-
-A Cabinet is considered **valid** when:
-
-* `variables` is a mapping
-* VolumeInfo block is present and correct
-* Validation key matches
-* `_label_index.value` exists and is a mapping
-* `_context` exists and is a mapping
-* Drawers have correct structure
-* Schema version is <= controller_schema
-* No fatal shape breaks occur
-
----
-
-# **10.1 Valid Identity Cabinet Shapes**
+# **8. Valid Identity Cabinet Shapes**
 
 Identity cabinets are normal cabinets plus role-specific drawers and membership edges. These are the minimum shapes other tools expect.
 
@@ -402,54 +296,43 @@ See [Profile Editor](../scripts/zen_dojotools_profile_readme.md) for the canonic
 
 ---
 
-# **11. Invalid Cabinet Conditions**
+# **9. What Makes a Cabinet Usable**
 
-A Cabinet is **invalid** if:
+* `variables` is a mapping.
+* `AI_Cabinet_VolumeInfo.value` is a mapping with a non-empty `id` and the validation string.
+* `_label_index.value` is a mapping.
 
-* Missing VolumeInfo
-* Missing VolumeInfo.value.id
-* Wrong validation string
-* `_label_index` missing or malformed
-* Drawer `.value` is not a mapping
-* Critical shapes break JSON parsing
-* Schema version too high
-* Hidden labels + no override
+CabinetAdmin's health check reports cabinets that fall short, and `repair_volumeinfo` fixes a header stored
+as a string.
 
 ---
 
-# **12. Example Minimal Valid Cabinet**
+# **10. Minimal Example**
 
 ```yaml
 variables:
   AI_Cabinet_VolumeInfo:
     value:
       id: "cab-123"
-      schema_version: 1.0
+      class: user
+      schema_version: 1
       validation: "ALLYOURBASEAREBELONGTOUS"
       flags:
-        user: true
         read_only: false
-
-  _context:
-    last_summarized: "2025-11-09T21:16:14Z"
-    source: "Monastery"
+      acls:
+        v: 2
+        owner: "cab-123"
+        prime: ""
+        partners: []
+        ops: {}
 
   _label_index:
     value:
-      primary_user:
+      preference:
         - user_prefs
-      system:
-        - device_state
 
   user_prefs:
     value:
       theme: dark
       notifications: true
-
-  device_state:
-    value:
-      mode: "active"
-      timestamp: "2025-11-09T21:10:03Z"
 ```
-
----

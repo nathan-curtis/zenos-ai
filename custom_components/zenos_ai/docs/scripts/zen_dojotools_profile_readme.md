@@ -376,7 +376,7 @@ flowchart TD
   Manifest --> Valid
 ```
 
-For full structural requirements, see [Cabinet Specification](../cabinets/cabinet_spec.md#101-valid-identity-cabinet-shapes).
+For full structural requirements, see [Cabinet Specification](../cabinets/cabinet_spec.md#8-valid-identity-cabinet-shapes).
 
 ---
 
