@@ -1,6 +1,15 @@
 ###############################################################################
 # ZenOS-AI Plugin: Grocy ERP Integration
-# Version: 5.35.1
+# Version: 5.37.3
+# v5.37.3 (#101279): locations_delete_safe never deleted anything and said it had; it now deletes and checks.
+# v5.37.2 (#101279): locations_get_by_area reads the locations compactly; on a large house it overflowed.
+# v5.37.1 (#101279): managed_snapshot reads products a kept-fields page at a time (about four times
+#   quicker) and carries the locations, so Plant no longer pages them.
+# v5.37.0 (#101279): provision_bom requires best_before_days (-1 = never) and refuses before writing;
+#   it sets the product default and dates seeded stock from it. A part with no unit error no longer reads partial.
+# v5.36.1 (#101279): provision_bom takes exact_name_only and seed_best_before_date.
+# v5.36.0 (#101279): room_brief lists printed parts waiting for keep or recycle; link_field_set can link a location
+# to its Home Assistant entity (inventory_schema_edit).
 # v5.35.1: the API docs sensor no longer logs an error every few minutes while Grocy is not set up.
 # v5.35.0 (#101279): recipes_from_bom makes a recipe from a parts list; help says how to load a list.
 # v5.34.1 (#101279): locations_metadata_set writes homeassistant_entity_id, so a place can be linked to its sensor.
@@ -315,6 +324,11 @@ input_text:
     max: 255
     mode: text
     icon: mdi:fridge-outline
+
+shell_command:
+  # A product picture is a file upload, which rest_command cannot send (#101279).
+  zen_grocy_product_picture: >-
+    sh /config/packages/zenos_ai/plugins/grocy/grocy_picture_push.sh {{ url }} {{ product_id }} {{ job }}
 
 rest_command:
   zen_probe_grocy:
@@ -1749,7 +1763,7 @@ script:
     # early on every path, so the gate is the first step and stops here.
     # Automations, the scheduler and Flynn's lens registration (no user) pass.
     - variables:
-        tool_version: '5.35.1'
+        tool_version: '5.37.3'
         _inv_gate: >-
           {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
           {{ OS.entry_gate((context.user_id if context is defined else '') or '', 'zen_dojotools_inventory', (mode | default('', true) | string | trim | lower) or 'help') | from_json({'pass': false, 'reason': 'guarded: the onboarding gate could not be read'}) }}
@@ -2095,12 +2109,14 @@ script:
             intent: Idempotent BOM provisioner — catalog + meta + labels + chores + stock seed for a set of parts.
             needs:
             - bom (JSON string with parts array)
+            - best_before_days on every part, or once at the BOM root (days it keeps; -1 never expires)
             - confirm_action=true
             optional:
             - bom.robot_name, bom.storage_location_id, bom.ha_labels, bom.chore_ha_labels, bom.reseed
+            - bom.exact_name_only (true: never reuse a product by place and label)
             - bom.parts[].product_id — pin to existing Grocy product ID; skips name-lookup entirely (for programmatic callers only — never hardcode in preset files)
             does: Per-part — unit resolve, resolve product (caller-pin → exact name → same-location+ha_labels-root fallback), create/reuse, update meta, tag, find/create chore, tag, seed stock. ha_labels in BOM root is REQUIRED for products to appear in zen_dojotools_plant mode=managed — omitting it makes the machine invisible.
-            example: "{'mode':'provision_bom','bom':'{\"parts\":[{\"key\":\"main_brush\",\"name\":\"Roborock S7 MaxV Ultra - Main Brush\",\"unit\":\"each\",\"product_id\":548,\"storage_location_id\":451,\"consume_location_id\":387,\"chore_name\":\"Vacuum - Replace Main Brush\",\"chore_period_days\":180}]}','confirm_action':true}"
+            example: "{'mode':'provision_bom','bom':'{\"best_before_days\":-1,\"parts\":[{\"key\":\"main_brush\",\"name\":\"Roborock S7 MaxV Ultra - Main Brush\",\"unit\":\"each\",\"product_id\":548,\"storage_location_id\":451,\"consume_location_id\":387,\"chore_name\":\"Vacuum - Replace Main Brush\",\"chore_period_days\":180}]}','confirm_action':true}"
           catalog_import_bom:
             intent: Bulk-import a list of products (books, tools, any catalog items) — idempotent create + userfield tag in one call. No chores, no stock. Use for bulk cataloguing from visual scans or structured lists.
             needs:
@@ -3155,7 +3171,7 @@ script:
             cert: none (read)
           link_field_set:
             intent: Store one integration link id on a Grocy record and read it back. Closed list - products ha_entity_id (needs zenos.autovac.setup), products mealie_ingredient_id (needs zenos.knowledge.kitchen_catalog_edit), shopping_lists or shopping_locations crm_company_id (needs zenos.knowledge.inventory_asset_edit). Callers that already hold their own cert need nothing extra.
-            needs: [entity, field_name, link_value, 'product_id OR list_id OR shopping_location_id (by entity)']
+            needs: [entity, field_name, link_value, 'product_id, location_id, list_id OR shopping_location_id (by entity)']
             writes: "PUT /userfields/{entity}/{id}"
             example: "{'mode':'link_field_set','entity':'products','field_name':'mealie_ingredient_id','product_id':366,'link_value':'<mealie-food-id>'}"
           stock_log_list:
@@ -3870,7 +3886,8 @@ script:
             {{ {'products|ha_entity_id': 'zenos.autovac.setup',
                 'products|mealie_ingredient_id': 'zenos.knowledge.kitchen_catalog_edit',
                 'shopping_lists|crm_company_id': 'zenos.knowledge.inventory_asset_edit',
-                'shopping_locations|crm_company_id': 'zenos.knowledge.inventory_asset_edit'}.get(_lk_entity ~ '|' ~ _lk_field, '') }}
+                'shopping_locations|crm_company_id': 'zenos.knowledge.inventory_asset_edit',
+                'locations|homeassistant_entity_id': 'zenos.knowledge.inventory_schema_edit'}.get(_lk_entity ~ '|' ~ _lk_field, '') }}
       - if: "{{ _lk_cert | trim == '' }}"
         then:
         - variables:
@@ -3879,7 +3896,7 @@ script:
               case: link_field_set
               tool: zen_dojotools_inventory
               mode: link_field_set
-              message: "link_field_set writes only products ha_entity_id or mealie_ingredient_id, and shopping_lists or shopping_locations crm_company_id. Nothing was written."
+              message: "link_field_set writes only products ha_entity_id or mealie_ingredient_id, locations homeassistant_entity_id, and shopping_lists or shopping_locations crm_company_id. Nothing was written."
               caller_token: "{{ caller_token | default('') }}"
         - stop: Link field not allowed
           response_variable: final_response
@@ -6200,8 +6217,10 @@ script:
                 _lkh_entity: "{{ (entity | default('', true)) | string | trim | lower }}"
                 _lkh_field: "{{ (field_name | default('', true)) | string | trim | lower }}"
                 _lkh_id: >-
-                  {{ (product_id if _lkh_entity == 'products'
-                      else (list_id if _lkh_entity == 'shopping_lists' else shopping_location_id)) | default(none) }}
+                  {{ (product_id | default(none)) if _lkh_entity == 'products'
+                     else ((list_id | default(none)) if _lkh_entity == 'shopping_lists'
+                     else ((location_id | default(none)) if _lkh_entity == 'locations'
+                     else (shopping_location_id | default(none)))) }}
                 _lkh_value: "{{ (link_value | default('', true)) | string | trim }}"
             - if: "{{ _lkh_id is none or (_lkh_id | int(0)) < 1 or _lkh_value == '' or (_lkh_value | length) > 255 }}"
               then:
@@ -6883,7 +6902,7 @@ script:
           \     'update_product_meta',\n      'set_default_location_for_product'\n    ]\n
           \   and product_id_resolved %}\n  /objects/products/{{ product_id_resolved
           }}     \n{% elif mode_norm == 'locations_list' %}\n  /objects/locations?limit={{ per_page_in }}&offset={{ (page_in - 1) * per_page_in }}\n{%
-          elif mode_norm == 'locations_find' %}\n  {% if location_id_resolved is not none %}\n  /objects/locations?query%5B%5D=id={{ location_id_resolved }}&limit=1\n  {% elif item_norm | default('', true) | string | trim != '' %}\n  /objects/locations?query%5B%5D=name~{{ item_norm | string | trim }}&limit=500\n  {% else %}\n  /objects/locations?limit=10000&offset=0\n  {% endif %}\n{% elif mode_norm == 'locations_get_by_area' %}\n  /objects/locations?limit=10000&offset=0\n{% elif mode_norm
+          elif mode_norm == 'locations_find' %}\n  {% if location_id_resolved is not none %}\n  /objects/locations?query%5B%5D=id={{ location_id_resolved }}&limit=1\n  {% elif item_norm | default('', true) | string | trim != '' %}\n  /objects/locations?query%5B%5D=name~{{ item_norm | string | trim }}&limit=500\n  {% else %}\n  /objects/locations?limit=500&offset=0\n  {% endif %}\n{% elif mode_norm == 'locations_get_by_area' %}\n  /objects/locations?limit=500&offset=0\n{% elif mode_norm
           == 'locations_add' %}\n  /objects/locations\n{% elif mode_norm == 'locations_metadata_set'\n
           \     and location_id_resolved %}\n  /userfields/locations/{{ location_id_resolved
           }}\n{% elif mode_norm == 'locations_rename'\n      and location_id_resolved
@@ -11475,7 +11494,24 @@ script:
           data:
             action_type: delete
             endpoint: /objects/locations/{{ location_id_resolved }}
-            payload: "{{ {} }}"
+            # Literal text: a template that renders an empty object is refused as "no payload".
+            payload: "{}"
+        # Never report a delete Grocy did not confirm.
+        - if: "{{ _ds_del_raw is not defined or _ds_del_raw is not mapping or _ds_del_raw.get('status') != 'success' }}"
+          then:
+            - variables:
+                final_response:
+                  status: error
+                  tool: '{{ tool_name }}'
+                  version: '{{ tool_version }}'
+                  mode: locations_delete_safe
+                  message: >-
+                    The location was not deleted. {{ 'Its stock had already been moved.' if _ds_has_stock else '' }}
+                    {{ _ds_del_raw.get('message', '') if _ds_del_raw is defined and _ds_del_raw is mapping else '' }}
+                  location_id: '{{ location_id_resolved }}'
+                  deleted: false
+            - stop: Delete Safe failed
+              response_variable: final_response
         - choose:
           - conditions:
             - condition: template
@@ -12704,7 +12740,11 @@ script:
               continue_on_error: true
               data:
                 action_type: read
-                endpoint: "/objects/products?limit=500&offset={{ _ms_offset }}"
+                endpoint: /objects/products
+                # A kept-fields page is about four times quicker than the plain read.
+                read_page: "{{ (_ms_offset | int // 500) + 1 }}"
+                read_per_page: 500
+                keep: ['id', 'name', 'active', 'location_id', 'tags', 'userfields.ha_labels', 'userfields.zen_service_status', 'userfields.zen_service_reason', 'userfields.zen_asset_type', 'userfields.zen_safety_type', 'userfields.homeassistant_area']
             - variables:
                 _ms_scan: >-
                   {%- set ok = _ms_raw is defined and _ms_raw is mapping and _ms_raw.get('status') == 'success'
@@ -12762,17 +12802,27 @@ script:
             endpoint: /objects/stock
             read_all: true
             keep: ['product_id', 'amount']
+        # Plant places machines by location area; one read here saves it paging every location.
+        - action: script.zen_sutra_grocy
+          response_variable: _ms_locs_raw
+          continue_on_error: true
+          data:
+            action_type: read
+            endpoint: /objects/locations
+            read_all: true
+            keep: ['id', 'parent_id', 'userfields.homeassistant_area']
         - if: >-
             {{ _ms_failed
                or _ms_chores_raw is not defined or _ms_chores_raw.get('status') != 'success'
                or _ms_state_raw is not defined or _ms_state_raw.get('status') != 'success'
-               or _ms_stock_raw is not defined or _ms_stock_raw.get('status') != 'success' }}
+               or _ms_stock_raw is not defined or _ms_stock_raw.get('status') != 'success'
+               or _ms_locs_raw is not defined or _ms_locs_raw.get('status') != 'success' }}
           then:
           - variables:
               final_response:
                 status: error
                 mode: managed_snapshot
-                message: "A Grocy read failed (products, chores, chore state or stock). Nothing is reported, so a machine never looks empty because a read was missed."
+                message: "A Grocy read failed (products, chores, chore state, stock or locations). Nothing is reported, so a machine never looks empty because a read was missed."
           - stop: managed_snapshot read failed
             response_variable: final_response
         - variables:
@@ -12833,6 +12883,7 @@ script:
               mode: managed_snapshot
               machines: "{{ _ms_out['machines'] }}"
               unlinked_chores: "{{ _ms_out['unlinked_chores'] }}"
+              locations: "{{ _ms_locs_raw['result']['content'] }}"
               roots_total: "{{ _ms_out['roots_total'] }}"
               unlabelled_products: "{{ _ms_acc['unlabelled'] }}"
               out_of_service: "{{ _ms_acc['oos'][:25] }}"
@@ -13005,6 +13056,16 @@ script:
               stock_total_items: "{{ _rb_stock_in_area | map(attribute='amount') | sum }}"
               stock_unique_products: "{{ _rb_stock_in_area | map(attribute='product_id') | unique | list | length }}"
               stocked_location_ids: "{{ _rb_stock_in_area | map(attribute='location_id') | unique | list }}"
+              # Printed parts still waiting for keep or recycle (#101279).
+              prints_waiting: >-
+                {%- set ns = namespace(out=[], spot={}) -%}
+                {%- for l in _rb_locs_raw['result']['content'] | default([], true) -%}
+                  {%- if l.name.endswith(' - Print Bed') or l.name.endswith(' - Print Holding') -%}{%- set ns.spot = ns.spot | combine({l.id | string: l.name}) -%}{%- endif -%}
+                {%- endfor -%}
+                {%- for s in _rb_stock_in_area if (s.location_id | string) in ns.spot and '[zen:print:' in (s.get('note') or '') -%}
+                  {%- set ns.out = ns.out + [{'product_id': s.product_id | int, 'title': s.note.split(' | ')[0], 'where': ns.spot[s.location_id | string], 'ask': 'keep or recycle (print_shop mode=output_dispo)'}] -%}
+                {%- endfor -%}
+                {{ ns.out }}
               tool: "{{ tool_name }}"
               version: "{{ tool_version }}"
         - stop: Room Brief
@@ -16392,6 +16453,33 @@ script:
                   message: bom.parts is required and must not be empty.
             - stop: BOM Parts Required
               response_variable: final_response
+        # Every part states how long it keeps: days, or -1 for never. Nothing is written until all do.
+        - variables:
+            _bom_no_expiry: >-
+              {%- set ns = namespace(l=[]) -%}
+              {%- for p in _bom_parts -%}
+                {%- set v = p.get('best_before_days', _bom.get('best_before_days')) -%}
+                {%- set n = v | int(none) -%}
+                {%- if n is none or n == 0 or n < -1 or v is boolean -%}
+                  {%- set ns.l = ns.l + [p.get('key', p.get('name', 'part')) | string] -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ ns.l }}
+        - choose:
+          - conditions:
+            - condition: template
+              value_template: "{{ _bom_no_expiry | length > 0 }}"
+            sequence:
+            - variables:
+                final_response:
+                  status: error
+                  mode: provision_bom
+                  message: >-
+                    Nothing was written. Every part needs best_before_days: the days it keeps, or -1 if it
+                    never expires. Set it on the part, or once at the BOM root for all of them.
+                  parts_missing_expiry: "{{ _bom_no_expiry }}"
+            - stop: BOM Expiry Required
+              response_variable: final_response
         - action: script.zen_sutra_grocy
           response_variable: _pbom_units_raw
           data:
@@ -16463,7 +16551,8 @@ script:
                       {{ (_dl | map(attribute='id') | sort | first | int(none)) if _dl | length > 0 else none }}
             # Secondary: if name missed, find product at same location with same ha_labels root
             # Prevents duplicate creation when BOM name differs from existing product name
-            - if: "{{ _bp_pid is none and _bp_storage_lid is not none and _bp_ha_labels != '' }}"
+            # A BOM whose parts share a place and a label root says exact_name_only, so one is never taken for another.
+            - if: "{{ _bp_pid is none and _bp_storage_lid is not none and _bp_ha_labels != '' and not (_bom.get('exact_name_only', false) | bool(false)) }}"
               then:
                 - action: script.zen_sutra_grocy
                   response_variable: _bp_loc_prods_raw
@@ -16559,6 +16648,10 @@ script:
                       {%- endif -%}
                       {%- set ns.p = ns.p | combine({'min_stock_amount': _bp.get('min_stock', 1) | int(1)}) -%}
                       {%- set ns.p = ns.p | combine({'default_best_before_days_after_open': _bp.get('chore_period_days', 90) | int(90)}) -%}
+                      {#- A shelf life a person already set on an existing product is left alone. -#}
+                      {%- if _bp_is_new or (_bp_prod_obj.get('default_best_before_days') | int(0)) == 0 -%}
+                        {%- set ns.p = ns.p | combine({'default_best_before_days': _bp.get('best_before_days', _bom.get('best_before_days')) | int}) -%}
+                      {%- endif -%}
                       {%- set _bp_uf_base = _bp_prod_obj['userfields'] | default({}, true) if _bp_prod_obj['userfields'] | default(none, true) is mapping else {} -%}
                       {%- set _bp_uf = _bp_uf_base -%}
                       {%- if _bp_ha_labels | length > 0 -%}{%- set _bp_uf = _bp_uf | combine({'ha_labels': _bp_ha_labels}) -%}{%- endif -%}
@@ -16657,7 +16750,8 @@ script:
                       'chore_name':          _bp.get('chore_name', none),
                       'ha_labels':           _bp_ha_labels,
                       'is_new':              _bp_is_new,
-                      'unit_error':          _bp_unit_error | default(none)
+                      'best_before_days':    _bp.get('best_before_days', _bom.get('best_before_days')) | int,
+                      'unit_error':          _bp_unit_error if _bp_unit_error not in [none, 'none', 'None', ''] else none
                     }
                   }) }}
         - repeat:
@@ -16679,7 +16773,8 @@ script:
                         'amount': 1,
                         'transaction_type': 'purchase',
                         'location_id': repeat.item.consume_location_id | int
-                      } | tojson }}
+                      } | combine({'best_before_date': '2999-12-31' if (repeat.item.best_before_days | int) < 0
+                                   else (now() + timedelta(days=repeat.item.best_before_days | int)).strftime('%Y-%m-%d')}) | tojson }}
         - variables:
             _pbom_integrity: >-
               {%- set ns = namespace(ok=[], failed=[], missing_chore=[], missing_labels=[]) -%}
@@ -17649,7 +17744,7 @@ script:
           is defined and product_matches | length > 0 %}\n    {{ product_matches }}\n
           \ {% elif grocy_product is not none %}\n    {{ [ grocy_product ] }}\n  {%
           else %}\n    []\n  {% endif %}\n{% elif mode_norm == 'tasks_find' and has_item_name %}\n  {{ content | selectattr('name','search','(?i)'
-          ~ item_norm) | list }}\n{% elif mode_norm == 'locations_find' %}\n  {% if location_id_resolved is not none %}\n    {{ content | selectattr('id','equalto', location_id_resolved | int) | list }}\n  {% elif has_loc_name and parent_lid_resolved is not none %}\n    {{ content | selectattr('name','search','(?i)' ~ loc_norm) | list | selectattr('userfields.grocy_parent_location_id','equalto', parent_lid_resolved | string) | list }}\n  {% elif has_loc_name %}\n    {{ content | selectattr('name','search','(?i)' ~ loc_norm) | list }}\n  {% elif has_item_name and parent_lid_resolved is not none %}\n    {{ content | selectattr('name','search','(?i)' ~ item_norm) | list | selectattr('userfields.grocy_parent_location_id','equalto', parent_lid_resolved | string) | list }}\n  {% elif has_item_name %}\n    {{ content | selectattr('name','search','(?i)' ~ item_norm) | list }}\n  {% elif parent_lid_resolved is not none %}\n    {{ content | selectattr('userfields.grocy_parent_location_id','equalto', parent_lid_resolved | string) | list }}\n  {% else %}\n    {{ [] }}\n  {% endif %}\n{% elif mode_norm == 'locations_get_by_area' %}\n  {{ content | selectattr('userfields.homeassistant_area','search','(?i)^' ~ area_id_norm ~ '$') | list }}\n{% elif mode_norm == 'units_find' and
+          ~ item_norm) | list }}\n{% elif mode_norm == 'locations_find' %}\n  {% if location_id_resolved is not none %}\n    {{ content | selectattr('id','equalto', location_id_resolved | int) | list }}\n  {% elif has_loc_name and parent_lid_resolved is not none %}\n    {{ content | selectattr('name','search','(?i)' ~ loc_norm) | list | selectattr('userfields.grocy_parent_location_id','equalto', parent_lid_resolved | string) | list }}\n  {% elif has_loc_name %}\n    {{ content | selectattr('name','search','(?i)' ~ loc_norm) | list }}\n  {% elif has_item_name and parent_lid_resolved is not none %}\n    {{ content | selectattr('name','search','(?i)' ~ item_norm) | list | selectattr('userfields.grocy_parent_location_id','equalto', parent_lid_resolved | string) | list }}\n  {% elif has_item_name %}\n    {{ content | selectattr('name','search','(?i)' ~ item_norm) | list }}\n  {% elif parent_lid_resolved is not none %}\n    {{ content | selectattr('userfields.grocy_parent_location_id','equalto', parent_lid_resolved | string) | list }}\n  {% else %}\n    {{ [] }}\n  {% endif %}\n{% elif mode_norm == 'locations_get_by_area' %}\n  {% set ns = namespace(l=[]) %}{% for x in content %}{% if (x.get('userfields') or {}).get('homeassistant_area', '') | string | lower == area_id_norm | string | lower %}{% set ns.l = ns.l + [x] %}{% endif %}{% endfor %}{{ ns.l }}\n{% elif mode_norm == 'units_find' and
           has_unit_name %}\n  {{ content | selectattr('name','equalto', unit_norm) |
           list }}
 {% elif mode_norm == 'product_groups_find' and has_item_name %}\n  {{ content | selectattr('name','search','(?i)' ~ item_norm) | list }}

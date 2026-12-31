@@ -1,6 +1,10 @@
 ###############################################################################
 # ZenOS-AI DojoTools: Library
-# Version: 6.29.2
+# Version: 6.30.0
+# v6.30.0 (#101306): include_content=true needs zenos.library.read, any certificate the mounted paperless
+#   collection declares, and no guest mode. stacks_document_lens returns its stack block filled in.
+# v6.29.3 (#101306, #101307): a redacted stacks_document_get says how to ask for the text; a correspondent that
+#   answers 404 is reported as not visible or gone, and stacks_document_lens no longer suggests looking it up again.
 # v6.29.2 (#101289): the mount approval says which certificate the collection requires, or that it requires none.
 # v6.29.1 (#101298): stacks_search stack=radar forwards per_page, limit, page and expand; 10 lean rows by default.
 # v6.29.0 (#101297): the mount approval says which domain the collection claims.
@@ -660,6 +664,11 @@ script:
     # unregister (Lens Bus bootstrap) also left ungated -- no platform
     # precedent for gating Lens registration.
     # ─────────────────────────────────────────────────────────────────────
+    # #101306: include_content=true hands out document text, so it is gated.
+    - variables:
+        _lib_reads_text: >-
+          {{ section_norm == 'stacks' and mode_norm.startswith('stacks_')
+             and input_data is mapping and input_data.get('include_content', false) | bool(false) }}
     - variables:
         _lib_required_cert: >-
           {%- if mode_norm in ['stacks_correspondent_update', 'stacks_bulk_edit', 'stacks_flag_for_review',
@@ -673,6 +682,8 @@ script:
             zenos.knowledge.stacks_edit
           {%- elif (mode_norm in ['add', 'update', 'loan', 'return', 'move', 'configure'] and section_norm == 'catalog') or mode_norm in ['catalog_configure', 'catalog_add', 'catalog_update', 'catalog_loan', 'catalog_return'] -%}
             zenos.knowledge.catalog_edit
+          {%- elif _lib_reads_text | bool -%}
+            zenos.library.read
           {%- else -%}
           {%- endif -%}
         _lib_required_level: >-
@@ -734,6 +745,44 @@ script:
         - variables:
             result: >-
               {{ ((_lib_cd_raw | from_json) if _lib_cd_raw is string else _lib_cd_raw) | combine({'mode': mode_norm, 'section': section_norm, 'caller_token': caller_token_norm}) }}
+
+    # #101306: text also stays closed in guest mode, and behind any certificate
+    # the mounted paperless collection declares (the OpenSearch plugin checks
+    # it). Without an answer from an installed plugin the text is not handed out.
+    - if: "{{ result is not defined and _lib_reads_text | bool }}"
+      then:
+        - variables:
+            _lib_corpus: {}
+        - if: "{{ states('script.zen_root_opensearch') in ['on', 'off'] }}"
+          then:
+            - action: script.zen_root_opensearch
+              continue_on_error: true
+              response_variable: _lib_corpus
+              data:
+                action_type: corpus_access
+                corpus: paperless
+                caller_token: "{{ caller_token_norm }}"
+        - variables:
+            _lib_text_block: >-
+              {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+              {%- set st = _lib_corpus.get('status', '') if _lib_corpus is mapping else '' -%}
+              {%- if OS.guest_context() | trim == 'yes' -%}
+                Document text is closed in guest mode.
+              {%- elif states('script.zen_root_opensearch') in ['on', 'off'] and st not in ['ok', 'not_configured'] -%}
+                {{ 'The paperless search collection requires a certificate this caller does not hold.' if st == 'cert_refused'
+                   else 'The certificate requirement of the paperless collection could not be checked.' }}
+              {%- endif -%}
+        - if: "{{ _lib_text_block | trim != '' }}"
+          then:
+            - variables:
+                result:
+                  status: error
+                  error: content_refused
+                  tool: Zen DojoTools Library
+                  section: "{{ section_norm }}"
+                  mode: "{{ mode_norm }}"
+                  message: "{{ _lib_text_block | trim }}"
+                  caller_token: "{{ caller_token_norm }}"
 
     # #101239: the stacks_ modes are Paperless operations. With stack=wiki,
     # stacks_search goes to the wiki search (FileCabinet, which keeps unpublished
@@ -1076,10 +1125,10 @@ script:
                   'kfc_components': ['library'],
                   'certs_required': [
                     {'cert': 'zenos.library.read', 'display_name': 'Library Read',
-                     'description': "Read what is waiting in the document inbox for the background summary",
-                     'detail': 'The library summary seeds through mode=summary (the Paperless inbox count and imports that failed and nobody acknowledged: counts and file names, never document content). Granted with the Ninja seed stage (s), the background summary may read it; without it the summary stops and its last kata leaves the prompt. Asking in conversation does not need it.',
+                     'description': "Read document text, and what is waiting in the inbox for the summary",
+                     'detail': 'The library summary seeds through mode=summary (the Paperless inbox count and imports that failed and nobody acknowledged: counts and file names, never document content). Granted with the Ninja seed stage (s), the background summary may read it; without it the summary stops and its last kata leaves the prompt. Asking in conversation does not need it. Reading document text (include_content=true) does need it.',
                      'max_level': 1, 'level': 1, 'modes': ['summary'], 'st_ok': 'isl',
-                     'gates': ['mode=summary (interactive, stage i)', 'the Ninja seed of the library component (stage s)', 'a live drawer mounted on mode=summary (stage l)'],
+                     'gates': ['include_content=true on a stacks_ read (level 1, closed in guest mode)', 'mode=summary (interactive, stage i)', 'the Ninja seed of the library component (stage s)', 'a live drawer mounted on mode=summary (stage l)'],
                      'live_ack_required_for': [],
                      'grant_via': 'persona_editor mode=cert_req_grant cert_component=zenos.library.read cert_stages=isl'},
                     {'cert': 'zenos.knowledge.stacks_edit', 'level': 1, 'resolve_modes': ['stacks_document_update', 'stacks_document_tag', 'stacks_document_delete', 'stacks_document_restore', 'stacks_note_add', 'stacks_bulk_edit', 'stacks_correspondent_create', 'stacks_correspondent_update', 'stacks_tag_create', 'stacks_document_type_create', 'stacks_storage_path_create', 'stacks_flag_for_review'], 'display_name': 'Library Stacks Edit',
@@ -1124,7 +1173,8 @@ script:
                     soft — missing or misconfigured provider returns status=error, never raises.
                     Callers must check status and degrade gracefully.
                   redaction_default: >-
-                    Document content is redacted unless include_content=true is passed.
+                    Document content is redacted unless include_content=true is passed, which needs
+                    zenos.library.read and is closed in guest mode.
                     Consumers should not rely on content being present by default.
                   consumers: >-
                     Inspect, Index, Query, and Room Manager consume article_evidence leaves via
@@ -1891,6 +1941,14 @@ script:
                       {%- set ns.rows = ns.rows + [{'id': t.get('id'), 'name': _name, 'slug': t.get('slug', _name | slugify(separator='_')) | string | trim}] -%}
                     {%- endfor -%}
                     {{ ns.rows }}
+                  # #101306/#101307: a redacted or hidden answer says what to do next.
+                  _content_hint: >-
+                    Text is redacted by default. To read it, call stacks_document_get again with
+                    input_json {"document_id": {{ _document_id }}, "include_content": true}.
+                    That needs zenos.library.read and is closed in guest mode.
+                  _hidden_correspondent: >-
+                    This correspondent is not visible to Home Assistant's Paperless account, or it no longer
+                    exists. Check its owner and view permissions in Paperless.
                   _safe_content: >-
                     {%- if mode_norm not in ['stacks_search', 'stacks_similar', 'stacks_document_get', 'stacks_document_lens'] -%}
                       {{ _content }}
@@ -1971,7 +2029,12 @@ script:
                         'corrected_query': _content.get('corrected_query', none)
                       } }}
                     {%- elif _content is mapping and _content.get('id', none) is not none -%}
-                      {{ safe_doc(_content) | from_json | default({}) }}
+                      {%- set _doc = safe_doc(_content) | from_json | default({}) -%}
+                      {%- if mode_norm == 'stacks_document_get' and not _include_content -%}
+                        {{ _doc | combine({'content_hint': _content_hint}) }}
+                      {%- else -%}
+                        {{ _doc }}
+                      {%- endif -%}
                     {%- else -%}
                       {{ _content }}
                     {%- endif -%}
@@ -2013,6 +2076,7 @@ script:
               - variables:
                   _corr_content: "{{ _corr_raw.get('result', {}).get('content', {}) if _corr_raw is mapping else {} }}"
                   _corr_fetch_ok: "{{ _corr_raw is mapping and _corr_raw.get('status') == 'success' }}"
+                  _corr_hidden: "{{ _corr_raw is mapping and _corr_raw.get('http_status', 0) | int(0) == 404 }}"
                   _corr_name: "{{ _corr_content.get('name', '') | string | trim if _corr_content is mapping else '' }}"
               - choose:
                 - conditions:
@@ -2085,7 +2149,7 @@ script:
                         _base_response | combine({
                           'status': 'ok' if _stacks_raw is mapping and _stacks_raw.get('status') == 'success' else _base_response.status,
                           'lens': {'type': 'document', 'focus': _content.get('title', _document_id)},
-                          'stack': _safe_content.get('stack', {}) if _safe_content is mapping else {
+                          'stack': {
                             'provider': 'paperless_ngx',
                             'source': 'paperless_ngx',
                             'object_type': 'document',
@@ -2144,6 +2208,10 @@ script:
                               'all_docs': {'section': 'stacks', 'mode': 'stacks_by_company', 'input_json': {'correspondent_id': _content.get('correspondent')}}
                             } if _corr_fetch_ok else {
                               'paperless_correspondent_id': _content.get('correspondent'),
+                              'visible': false,
+                              'note': _hidden_correspondent
+                            } if _corr_hidden else {
+                              'paperless_correspondent_id': _content.get('correspondent'),
                               'resolve_name': {'section': 'stacks', 'mode': 'stacks_correspondent_get', 'input_json': {'correspondent_id': _content.get('correspondent')}},
                               'rolodex': {'case': 'company_find', 'note': 'Correspondent name lookup failed — call resolve_name first, then use name as item'},
                               'all_docs': {'section': 'stacks', 'mode': 'stacks_by_company', 'input_json': {'correspondent_id': _content.get('correspondent')}}
@@ -2172,6 +2240,8 @@ script:
                           ]
                         }, recursive=true)
                       }}
+                    {%- elif mode_norm == 'stacks_correspondent_get' and _stacks_raw is mapping and _stacks_raw.get('http_status', 0) | int(0) == 404 -%}
+                      {{ _base_response | combine({'message': _hidden_correspondent}) }}
                     {%- else -%}
                       {{ _base_response }}
                     {%- endif -%}

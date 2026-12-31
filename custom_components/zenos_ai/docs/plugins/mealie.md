@@ -14,7 +14,7 @@
 
 > **2026.12.0 (Kitchen 5.24.5, 5.24.6):** `recipes_create` saves every field (the name first, then a verified update) and returns the recipe id. `recipes_update` refuses an ingredient food it can't resolve (`unresolved_ingredient`; free text is fine) and reads the recipe back, answering `partial` with the problems when Mealie holds something else. `recipes_find` answers `search_failed` when Mealie can't be searched, instead of finding nothing.
 
-**Version:** 5.27.1
+**Version:** 5.39.0
 **Package:** `packages/zenos_ai/plugins/mealie/mealie.yaml`
 **Primary script:** `zen_dojotools_kitchen`
 **Internal REST dispatcher:** `zen_sutra_mealie`
@@ -135,6 +135,9 @@ The bridge between "what's in a recipe" and "what's actually in the pantry." All
 | `shopping_list_get` | List all shopping lists (raw API). |
 | `shopping_list_get_items` | Get all items in a list. Requires `shopping_list_id`. |
 | `shopping_list_add_item` | Add an item to a shopping list. Requires `item`. Optional: `quantity`, `unit`. |
+| `shopping_labels_list` | The shopping labels (departments); with `shopping_list_id`, also that list's label order. |
+| `shopping_list_update_item` | Edit one row in place. `payload` holds only the changes (label, quantity, unit, food, note, checked); null clears label, unit or food. Needs `shopping_list_id` and `item_id`. Answers `partial` when not all of it applied. |
+| `shopping_list_label_batch` | Set or clear the department on up to 50 rows. Previews unless `sync_confirmation=true`; one bad row writes nothing. Applying needs `zenos.knowledge.kitchen_catalog_edit`. |
 | `shopping_list_remove_item` | Remove an item by `item_id`. Destructive. |
 | `shopping_list_clear_completed` | Remove all completed items from shopping lists. Bulk destructive. |
 | `shopping_list_generate_from_recipe` | Generate shopping list items from a recipe. Requires `recipe_id`. |
@@ -181,8 +184,8 @@ The bridge between "what's in a recipe" and "what's actually in the pantry." All
 | `sync_now` | Trigger Mealie→Grocy food catalog sync. Delegates to `zen_admintools_kitchen_sync`. Preview first (default), then apply with `sync_confirmation=true`. Use `foods_audit` first to see coverage. Set `skip_linked=false` to force re-evaluation of already-linked foods (FK repair). |
 | `qty_sync` | Grocy→Mealie stock quantity sync. For each Mealie food with a `grocy_product_id` FK, fetches current Grocy stock and writes `grocy_stock_qty` and `grocy_stock_updated_at` into food extras. Grocy is authoritative — Mealie value is overwritten. Default mode `apply`. |
 | `ambiguous_review` | Read the `kitchen_sync_ambiguous_queue` from the household cabinet — foods where `sync_now` found multiple Grocy candidates but no exact match. Returns `food_name`, `food_id`, and candidates list. Resolve by calling `foods_tag` (pick a candidate) or `zen_dojotools_inventory mode=products_merge` (collapse duplicates first). Use `sync_limit` to page. |
-| `notes_resolve` | Resolve note-only shopping list items by linking them to Mealie foods and setting `grocy_product_id`. Single-item mode: requires `item` + `grocy_product_id`. Bulk mode: pass `payload` as a JSON list of `{name, grocy_product_id}` objects. Creates the food if it does not exist in Mealie. |
-| `notes_promote` | Promote note-only list items to food-linked items after `notes_resolve`. Finds the matching Mealie food (must have `grocy_product_id`) and writes `foodId` back to the list item, making it ready for `shopping_list_sync`. Workflow: `notes_resolve` → `notes_promote` → `shopping_list_sync`. Requires `item` (list name) or `shopping_list_id`. |
+| `notes_resolve` | Resolve note-only shopping list items by linking them to Mealie foods and setting `grocy_product_id`. Single-item mode: requires `item` + `grocy_product_id`. Bulk mode: pass `payload` as a JSON list of `{name, grocy_product_id}` objects. Creates the food if it does not exist in Mealie. A failed item no longer answers success. |
+| `notes_promote` | Promote note-only list items to food-linked items after `notes_resolve`. Finds the matching Mealie food (must have `grocy_product_id`) and writes `foodId` back to the list item, making it ready for `shopping_list_sync`. Workflow: `notes_resolve` → `notes_promote` → `shopping_list_sync`. Names match whatever the capitals, then by plural and alias. Two matches are reported, never guessed, and rows left over answer `partial` with the reasons. A note that includes a quantity, brand or cut matches only if that text is a food alias. Requires `item` (list name) or `shopping_list_id`. |
 
 ---
 

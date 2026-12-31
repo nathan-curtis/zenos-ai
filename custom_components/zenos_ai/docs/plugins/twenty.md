@@ -2,7 +2,7 @@
 
 > **2027.1.0:** (1.16.9) creating or updating a contact or company with a phone number works again.
 
-**Version:** 1.17.1
+**Version:** 1.17.2
 
 > **2026.12.0 (1.16.6, 1.16.7):** the hot tub update time is read from the Spa Master kata drawer. `vendor_link` writes the Grocy `crm_company_id` link through Inventory `link_field_set` and answers `linked` only when the stored value reads back; the Grocy side needs `zenos.knowledge.inventory_asset_edit` level 1.
 
@@ -135,6 +135,10 @@ These modes route to HA calendar and todo entities discovered at call time by la
 ## Structured Guest Stays
 
 `stay_*` modes operate on Twenty's native `stay` object — a real record with lifecycle state, not just a calendar entry. This is the path to use for anything that should drive downstream automation (turnover chores, allergen-aware housekeeping, room occupancy checks).
+
+A stay whose check-in is in the future is `RESERVED`, including a time with a UTC offset. Once that time passes
+it counts as in the house for the active list, departing-soon and the checkout nudge; the stored status is not
+changed. A stay with no checkout counts as overlapping only when the new window contains its check-in.
 
 | Mode | Description | Required |
 |------|-------------|----------|

@@ -220,6 +220,8 @@ The goal was never a smarter house. It was a free evening.
 - **To Do:** move an item up or down within its list. Needs Spook. See [ToDo](../scripts/zen_dojotools_todo_readme.md).
 - **Finance:** a guarded transaction delete.
 - **Filament spools, with Spoolman (optional).** Print Shop can add spools from their labels, record what is used and left, and find loaded trays with no spool on file. It can also take a print's grams off the right spools and set a tray to match, though confirming a print's charge, setting a tray and the RFID fill have not been run live. On a printer Home Assistant can only read, it gives you the values to enter instead. See [Spoolman](../plugins/spoolman.md).
+- **Printed parts go into Inventory.** A finished plate becomes one item on the printer's Print Bed, with material, weight and the cover picture, and waits for you to keep or recycle it. `printer_setup` builds the printer's locations and parts. Off by default, and the automatic steps need your own job-end automation. See [Print Shop](../scripts/zen_dojotools_print_readme.md#printed-parts).
+- **Shopping rows can be edited in place**, and a batch of rows can be given departments after a preview. See [Mealie](../plugins/mealie.md#shopping-lists).
 - **Print Shop** says whether filament tracking is ready, and reads the eufyMake E1 UV printer.
 - **Shelf-life profiles.** Give a kind of food one rule for how long it keeps, and every way of buying it gets the right date. The tool sets itself up. See [Inventory](../plugins/grocy.md).
 - **Stock dates say where they came from** (verified, recorded, estimated, default or unknown). A waste run throws out an unverified date only when you also list it in `verified_ids`.
@@ -325,6 +327,12 @@ The goal was never a smarter house. It was a free evening.
 ### Household, spa and infrastructure
 
 - **No more Grocy errors in the log on a house without Grocy.** A default install is now quiet; an HTTPS-only install, or one not on port 8123, still logs the error.
+- **Deleting a location safely now deletes it.** `locations_delete_safe` never deleted anything and always said it had.
+- **Large houses and catalogs:** Inventory's by-area location lookup and Plant's managed view no longer overflow.
+- **Promoting shopping notes matches food names whatever the capitals**, and says `partial` when rows are left. Bulk resolve takes a list, and a failed item no longer answers success.
+- **`provision_bom` no longer answers `partial`** when no part had a unit error.
+- **A future guest stay with a UTC offset is reserved**, not active. A stay with no checkout no longer breaks the stay lists and checks.
+- **Paperless says more when it holds back:** how to ask for redacted text, and when a correspondent is hidden from Home Assistant or gone. The document lens fills its `stack` block.
 - **A tool whose add-on is off says so.** Room Manager `get` no longer fails without Inventory, and consumables and Library searches name what is missing instead of failing or answering an empty success.
 - **Compound Index commands with a true or false filter work**, and an empty result stays empty.
 - **A `filter_json` on its own searches with it.** It answered with the label roots instead.
@@ -365,6 +373,8 @@ The goal was never a smarter house. It was a free evening.
 - **Grant `zenos.finance.read` to the agent that handles money,** with stages `is`: `persona_editor mode=cert_req_grant cert_component=zenos.finance.read cert_stages=is`. Without it that agent is refused, and without stage `s` the background finance summary stops.
 - **Allow your containers again.** The old `controllable_containers` list is no longer read, so the agent can control none until you approve them. See [Connecting a service](../plugins/connecting_services.md#portainer).
 - **Connecting or changing a service address needs `zenos.system.home_config_write`** for an agent, and you approve a new address.
+- **Reading a Paperless document's text now needs `zenos.library.read`.** `include_content: true` had no check before. It also needs any certificate the mounted Paperless search declares, and is refused in guest mode. An agent without the cert loses text reads until you grant it. This gates the full text only: search results can still carry matching snippets.
+- **`provision_bom` needs `best_before_days`** on every part, or once at the top of the parts list: the days it keeps, or `-1` for never. Without it nothing is written. Spa chemicals default to 730 days.
 
 ### Files and configuration
 
@@ -377,7 +387,7 @@ The goal was never a smarter house. It was a free evening.
 
 In this order:
 
-1. **Restart Home Assistant once.** Reloads are not enough: Supervisor calls moved to `shell_command`, which only loads at startup, and the snapshot cleanup, the new cabinet cap, the new summarizer script and `input_boolean.zen_meditate` need it too. This clears the "Deprecated use of the Supervisor API token" warning. Do not reload the scheduler without the new script.
+1. **Restart Home Assistant once.** Reloads are not enough: Supervisor calls and the product picture upload use `shell_command`, which only loads at startup, and the snapshot cleanup, the new cabinet cap, the new summarizer script and `input_boolean.zen_meditate` need it too. This clears the "Deprecated use of the Supervisor API token" warning. Do not reload the scheduler without the new script.
 2. **Create the labels `timeline_ignore` and `zen_exposed`.**
 3. **Run Manifest `mode=cert_audit` once.** It saves the default timeline hints and builds the list `component_certs` reads.
 4. **Load Cortex.** It loads itself on a reload if `input_boolean.zen_cortex_auto_upgrade` is on. Otherwise run the Prompt Loader with `mode=load`.

@@ -20,6 +20,10 @@ The Library is **MCP-exposed**. Consumers — Inspect, Index, Query, Room Manage
 
 Content is **redacted by default**. Pass `include_content=true` in `input_json` to opt in to full document body.
 
+Full text on a `stacks_` read needs `zenos.library.read`, plus any certificate the mounted Paperless search
+collection declares, and is refused in guest mode (`content_refused` or a cert denial). Search results are not
+covered by these checks and can still carry matching snippets.
+
 ---
 
 ## Lens Bus — `stack=` Routing
@@ -295,6 +299,7 @@ The MCP-facing script is `zen_dojotools_library`. Consumers and agents call this
 
 | Version | Change |
 |---------|--------|
+| v6.30.0 | `include_content=true` needs `zenos.library.read`, the mounted search collection's certificates and no guest mode. |
 | v6.16.1 | A failed import is action-required (`failed_imports`, 3) for 7 days, then `old_failed_import` (1), still listed by file name. `summary` carries `failed[]` with each file, when, and Paperless's reason. |
 | v6.16.0 | `summary`: one scored, read-only answer about the documents (KF6, #10702): the Paperless inbox count and imports that failed and nobody acknowledged. `urgency` 0 to 5: `failed_imports` 3, `paperless_unreachable` 2, `inbox_backlog` 2 at 25 or more, `inbox_waiting` 1, `not_configured` 0 when Paperless is not set up; counts and failed file names, never content. It seeds the first `library` KFC (ambient, hourly) through `kfc_manifest`. New read cert `zenos.library.read` (level 1, stages i, s, l; in no bundle, since file names can be personal). |
 | v6.15.5 | `stacks_configure inspect` no longer writes. An inspect, or a bad-url error, rewrote the stored Paperless entry with an empty url; the write steps now run only for `set`, `update` and `reset`. |

@@ -148,7 +148,7 @@ Every certification has a short plain `description`, written for the phone appro
 | `zenos.knowledge.kitchen_stock_edit` | Book cooked, wasted or bought food into the pantry stock |
 | `zenos.knowledge.kfc_publish` | Update what the assistant knows how to do |
 | `zenos.knowledge.stacks_edit` | Edit and file your scanned documents and wiki pages; level 2 also changes the Stacks configuration and deletes wiki pages |
-| `zenos.library.read` | Read what is waiting in the document inbox (counts and file names) for the background summary |
+| `zenos.library.read` | Read what is waiting in the document inbox (counts and file names) for the background summary, and read a document's full text |
 | `zenos.media.generate` | Create AI images (costs money each time) |
 | `zenos.media.playback_control` | Play music and control the TVs and speakers |
 | `zenos.media.prefs_edit` | Change audio and TV preferences |
@@ -379,7 +379,7 @@ A `deny` scope entry (Section 6) short-circuits before the live-ack step ever ru
 | `zenos.service.read` | Service Desk's `summary`: how many tickets are open and new, which are past their escalation time, high-priority ones nobody owns, reminders come due; numbers and titles, no message bodies |
 | `zenos.spa.read` | Spa Master's `summary`: water temperature against its range, chlorine, pH, ORP and salt against the profile, the cartridge, the cover |
 | `zenos.rolodex.read` | Rolodex's `summary`: stays now, arrivals and departures in the next 24 hours, stays past checkout never released; rooms and dates, no names |
-| `zenos.library.read` | Library's `summary`: the Paperless inbox count and imports that failed and nobody acknowledged; counts and file names, never content |
+| `zenos.library.read` | Library's `summary`: the Paperless inbox count and imports that failed and nobody acknowledged; counts and file names, never content. Also gates `include_content=true` document text reads (closed in guest mode) |
 | `zenos.finance.read` | Every Finance read, the background summaries included (stages `is`) |
 | `zenos.health.read` | The medication summary (`taskmaster_meds`) |
 | `zenos.presence.read` | Room Manager's `summary` and `home_overview` (the room_manager background summary; Security Manager seeds from its own `summary` since 5.26.0) |

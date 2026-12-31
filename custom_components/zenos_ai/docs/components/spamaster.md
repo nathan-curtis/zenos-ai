@@ -84,7 +84,7 @@ To commission a model that has no preset, use `mode=setup config_json=...` (see 
 | `jets` | Free-form pump and seat names. |
 | `temp` | `min_f`, `max_f`, `default_hold`, with `min_f` below `max_f`. |
 | `chem` | Per profile: `tds_min`, `tds_max`, `tds_target`, `nacl_min`, `nacl_max`, `nacl_target`, `chlorine_min`, `chlorine_max`, `ph_min`, `ph_max`, `alk_min`, `alk_max`, `hard_min`, `hard_max`, `orp_min`, `monitor_sensor_hours_warn`. Numbers, 0 or more, a minimum not above its maximum, pH 14 or less. Owner values only: the manufacturer reference is not stored here. |
-| `parts` | OEM parts the household replaces, by key: `name_suffix`, `sku`, `category`, `min_stock`, `chore_period_days`, `chore_name_suffix`, `chore_note`, `wear_sensor_key`, `wear_threshold`, `compatible_models`, `quantity`, `uom`, `source`. |
+| `parts` | OEM parts the household replaces, by key: `name_suffix`, `sku`, `category`, `min_stock`, `chore_period_days`, `chore_name_suffix`, `chore_note`, `wear_sensor_key`, `wear_threshold`, `best_before_days` (-1 never; unstated, parts never expire and chemicals keep 730 days), `compatible_models`, `quantity`, `uom`, `source`. |
 | `chem_supplies` | The same shape as `parts`, for consumables (`unit`, `doses_per_container`). |
 | other | `chem_profile_active`, `mps_strength_pct` (0 to 100). |
 

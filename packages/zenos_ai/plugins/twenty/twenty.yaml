@@ -1,6 +1,8 @@
 ###############################################################################
 # ZenOS-AI Plugin: Twenty CRM
-# Version: 1.17.1
+# Version: 1.17.2
+# v1.17.2 (#101303): a check-in that carries a UTC offset keeps it, so a future stay is RESERVED;
+#   a RESERVED stay whose check-in has passed counts for departing-soon and checkout nudges.
 # v1.17.1 (#101297): company and person lookups through the lens bus work: the anchor is read from the
 #   bus fields, Rolodex is called by its mode, and the evidence comes back where the bus reads it.
 # v1.17.0 (#101297): the CRM provider answers a text anchor with up to 5 company names that contain the words.
@@ -3141,7 +3143,7 @@ script:
         - variables:
             _stc_status: >-
               {%- set _utc_tz = utcnow().tzinfo -%}
-              {%- set _start_ts = (start_date_norm | as_datetime).replace(tzinfo=_utc_tz) | as_timestamp if start_date_norm != '' else none -%}
+              {%- set _start_ts = ((start_date_norm | as_datetime) if (start_date_norm | as_datetime).tzinfo or start_date_norm | length <= 10 else (start_date_norm | as_datetime).replace(tzinfo=_utc_tz)) | as_timestamp if start_date_norm != '' else none -%}
               {{ 'RESERVED' if _start_ts is not none and _start_ts > now().timestamp() else 'ACTIVE' }}
 
         # ── soft check: overlapping stay in the same room — warn, don't block.
@@ -3178,8 +3180,8 @@ script:
         - variables:
             _stc_overlaps: >-
               {%- set _utc_tz = utcnow().tzinfo -%}
-              {%- set _new_start = (start_date_norm | as_datetime).replace(tzinfo=_utc_tz) | as_timestamp -%}
-              {%- set _new_end_raw = ((end_date_norm | as_datetime).replace(tzinfo=_utc_tz) | as_timestamp) if end_date_norm != "" else none -%}
+              {%- set _new_start = ((start_date_norm | as_datetime) if (start_date_norm | as_datetime).tzinfo else (start_date_norm | as_datetime).replace(tzinfo=_utc_tz)) | as_timestamp -%}
+              {%- set _new_end_raw = (((end_date_norm | as_datetime) if (end_date_norm | as_datetime).tzinfo else (end_date_norm | as_datetime).replace(tzinfo=_utc_tz)) | as_timestamp) if end_date_norm != "" else none -%}
               {%- set _new_end_eff = _new_end_raw if _new_end_raw is not none else _new_start -%}
               {%- set ns = namespace(out=[]) -%}
               {%- for s in _stc_overlap_candidates if s is mapping -%}
@@ -3343,10 +3345,10 @@ script:
             _sal_filtered: >-
               {%- set ns = namespace(out=[]) -%}
               {%- for s in _sal_all if s is mapping -%}
-                {%- set _co = s.get('checkOut','') -%}
+                {%- set _co = s.get('checkOut') or '' -%}
                 {%- set _not_expired = (_co == '') or (as_datetime(_co) is not none and as_datetime(_co) >= now()) -%}
                 {%- if s.get('status','') != 'RELEASED' and _not_expired and (area_id_norm == '' or s.get('roomAreaId','') == area_id_norm) -%}
-                  {%- set ns.out = ns.out + [{'id': s.get('id',''), 'guest_contact_id': s.get('guestContactId',''), 'area_id': s.get('roomAreaId',''), 'check_in': s.get('checkIn',''), 'check_out': s.get('checkOut',''), 'status': s.get('status',''), 'occupant_names': s.get('occupantNames',''), 'reservation_id': s.get('reservationId','')}] -%}
+                  {%- set ns.out = ns.out + [{'id': s.get('id',''), 'guest_contact_id': s.get('guestContactId',''), 'area_id': s.get('roomAreaId',''), 'check_in': s.get('checkIn',''), 'check_out': s.get('checkOut',''), 'status': ('ACTIVE' if s.get('status','') == 'RESERVED' and (s.get('checkIn','') | as_datetime(none)) is not none and (s.get('checkIn','') | as_datetime) <= now() else s.get('status','')), 'occupant_names': s.get('occupantNames',''), 'reservation_id': s.get('reservationId','')}] -%}
                 {%- endif -%}
               {%- endfor -%}
               {{ ns.out }}
@@ -3698,7 +3700,7 @@ script:
               {%- set _now = now() -%}
               {%- set _horizon = _now + timedelta(hours=_spc_lookahead_h) -%}
               {%- for s in _spc_all if s is mapping -%}
-                {%- set _ci = s.get('checkIn','') | as_datetime -%}
+                {%- set _ci = s.get('checkIn') | as_datetime(none) -%}
                 {%- if s.get('status','') == 'RESERVED'
                     and not (s.get('prepSpawned', false) | bool(false))
                     and _ci is not none and _now <= _ci <= _horizon -%}
@@ -3854,8 +3856,9 @@ script:
               {%- set _now = now() -%}
               {%- set _horizon = _now + timedelta(hours=_cos_lookahead_h) -%}
               {%- for s in _cos_all if s is mapping -%}
-                {%- set _co = s.get('checkOut','') | as_datetime -%}
-                {%- if s.get('status','') == 'ACTIVE'
+                {%- set _co = s.get('checkOut') | as_datetime(none) -%}
+                {%- set _ci = s.get('checkIn') | as_datetime(none) -%}
+                {%- if (s.get('status','') == 'ACTIVE' or (s.get('status','') == 'RESERVED' and _ci is not none and _ci <= _now))
                     and (area_id_norm == '' or s.get('roomAreaId','') == area_id_norm)
                     and _co is not none and _now <= _co <= _horizon -%}
                   {%- set _hrs_left = ((_co - _now).total_seconds() / 3600) | round(1) -%}
@@ -3921,8 +3924,9 @@ script:
               {%- set _now = now() -%}
               {%- set _horizon = _now + timedelta(hours=_scc_lookahead_h) -%}
               {%- for s in _scc_all if s is mapping -%}
-                {%- set _co = s.get('checkOut','') | as_datetime -%}
-                {%- if s.get('status','') == 'ACTIVE'
+                {%- set _co = s.get('checkOut') | as_datetime(none) -%}
+                {%- set _ci = s.get('checkIn') | as_datetime(none) -%}
+                {%- if (s.get('status','') == 'ACTIVE' or (s.get('status','') == 'RESERVED' and _ci is not none and _ci <= _now))
                     and not (s.get('checkoutNudgeSpawned', false) | bool(false))
                     and _co is not none and _now <= _co <= _horizon -%}
                   {%- set ns.out = ns.out + [s] -%}
@@ -4076,7 +4080,8 @@ script:
         - variables:
             _rc_status: >-
               {%- set _first_start = (rooms_json_norm | first).get('start_date', '') -%}
-              {%- set _start_ts = _first_start | as_datetime | as_timestamp if _first_start != '' else none -%}
+              {%- set _utc_tz = utcnow().tzinfo -%}
+              {%- set _start_ts = ((_first_start | as_datetime) if (_first_start | as_datetime).tzinfo or _first_start | length <= 10 else (_first_start | as_datetime).replace(tzinfo=_utc_tz)) | as_timestamp if _first_start != '' else none -%}
               {{ 'CHECKED_IN' if _start_ts is not none and _start_ts <= now().timestamp() else 'RESERVED' }}
             _rc_payload: >-
               {{ {'primaryGuestContactId': item_id_norm, 'partyLabel': party_label_norm, 'status': _rc_status, 'notes': note_body_norm} | tojson }}
@@ -4160,13 +4165,13 @@ script:
             - variables:
                 _rcr_status: >-
                   {%- set _utc_tz = utcnow().tzinfo -%}
-                  {%- set _rts = (_rcr_start | as_datetime).replace(tzinfo=_utc_tz) | as_timestamp if _rcr_start != '' else none -%}
+                  {%- set _rts = ((_rcr_start | as_datetime) if (_rcr_start | as_datetime).tzinfo or _rcr_start | length <= 10 else (_rcr_start | as_datetime).replace(tzinfo=_utc_tz)) | as_timestamp if _rcr_start != '' else none -%}
                   {{ 'RESERVED' if _rts is not none and _rts > now().timestamp() else 'ACTIVE' }}
                 _rcr_overlaps: >-
                   {%- set _utc_tz = utcnow().tzinfo -%}
                   {%- set ns = namespace(out=[]) -%}
-                  {%- set _new_start = (_rcr_start | as_datetime).replace(tzinfo=_utc_tz) | as_timestamp if _rcr_start != '' else none -%}
-                  {%- set _new_end_raw = ((_rcr_end | as_datetime).replace(tzinfo=_utc_tz) | as_timestamp) if _rcr_end != '' else none -%}
+                  {%- set _new_start = ((_rcr_start | as_datetime) if (_rcr_start | as_datetime).tzinfo else (_rcr_start | as_datetime).replace(tzinfo=_utc_tz)) | as_timestamp if _rcr_start != '' else none -%}
+                  {%- set _new_end_raw = (((_rcr_end | as_datetime) if (_rcr_end | as_datetime).tzinfo else (_rcr_end | as_datetime).replace(tzinfo=_utc_tz)) | as_timestamp) if _rcr_end != '' else none -%}
                   {%- set _new_end_eff = _new_end_raw if _new_end_raw is not none else _new_start -%}
                   {%- for s in _rc_overlap_all if s is mapping and s.get('status','') != 'RELEASED' and s.get('roomAreaId','') == _rcr_area -%}
                     {%- set _os = s.get('checkIn','') | as_datetime | as_timestamp if s.get('checkIn','') else none -%}
@@ -4876,8 +4881,8 @@ script:
         - variables:
             _apc_overlaps: >-
               {%- set _utc_tz = utcnow().tzinfo -%}
-              {%- set _new_start = (start_date_norm | as_datetime).replace(tzinfo=_utc_tz) | as_timestamp -%}
-              {%- set _new_end_raw = ((end_date_norm | as_datetime).replace(tzinfo=_utc_tz) | as_timestamp) if end_date_norm != "" else none -%}
+              {%- set _new_start = ((start_date_norm | as_datetime) if (start_date_norm | as_datetime).tzinfo else (start_date_norm | as_datetime).replace(tzinfo=_utc_tz)) | as_timestamp -%}
+              {%- set _new_end_raw = (((end_date_norm | as_datetime) if (end_date_norm | as_datetime).tzinfo else (end_date_norm | as_datetime).replace(tzinfo=_utc_tz)) | as_timestamp) if end_date_norm != "" else none -%}
               {%- set _new_end_eff = _new_end_raw if _new_end_raw is not none else _new_start -%}
               {%- set ns = namespace(out=[]) -%}
               {%- for a in _apc_overlap_candidates if a is mapping -%}

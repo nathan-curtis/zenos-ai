@@ -1,4 +1,4 @@
-# Zen DojoTools Print Shop — v1.9.1
+# Zen DojoTools Print Shop — v1.12.2
 
 > **2027.1.0:** (1.4.0, 1.5.0) three [decisions](#decisions-kf65), and the eufyMake E1 UV printer is read in `printers`, `status`, `brief`, `readiness` and `summary` through the `eufymake_e1` integration. Read only, no control.
 
@@ -79,6 +79,31 @@ Without all four steps, most modes will either no-op or fail against an unconfig
 ## Filament spools
 
 The `spool_*` modes track each physical spool through the optional [Spoolman plugin](../plugins/spoolman.md).
+
+---
+
+## Printed parts
+
+A finished plate becomes one item (amount 1) on the printer's Print Bed in Inventory: job title, material,
+grams, date and the slicer's cover picture. The same title again adds stock to it.
+
+| Mode | What it does |
+|---|---|
+| `printer_setup` | Builds the printer in Inventory: Print Bed, Print Holding, toolheads and AMS trays or external spool, plus installed parts. `input_json={area, name, preset: fdm_open or fdm_enclosed, toolheads, ams_units, ams_slots, parts, nozzle_mm, nozzle_type, plate}`. With `printer_entity`, a Bambu supplies its model and tray sensors. Sets the device's area if it has none. Previews; `confirm_action` creates. Safe to repeat |
+| `output_add` | Puts the finished plate on the Print Bed, once per job |
+| `output_clear` | Moves what is on the bed to Print Holding, when a new print starts |
+| `output_list` | Lists what is waiting. Ask the person to keep or recycle each |
+| `output_dispo` | `input_json={product_id, action: keep or recycle, to_location}`. Previews first. Recycle marks the stock spoiled; the product stays in the catalog |
+
+What is waiting also shows in `status`, `brief`, `summary` and Inventory `room_brief`.
+
+**Setup.** Run `printer_setup`; `area` is the Home Assistant area id (`office`), not the display name. The
+picture upload is a `shell_command`, so restart Home Assistant once, and it reads `grocy_api_key` from
+`secrets.yaml`. Turn on `configure job_end_inventory: true` (off by default). ZenOS ships no hook for the
+automatic steps: your own automation calls `output_add` when a job finishes and `output_clear` when one starts.
+
+`output_add` and `output_list` have run live. `output_clear`, `output_dispo`, the `printer_setup` writes and
+the automation steps have not.
 
 ---
 
@@ -187,8 +212,10 @@ zen_dojotools_print_shop:
 
 | Version | Change |
 |---|---|
-| 1.9.1 (2027.1.0) | `spool_list` pages with `limit` and `offset`. |
+| 1.12.0 to 1.12.2 (2027.1.0) | `printer_setup`. |
+| 1.11.0 (2027.1.0) | Printed parts: `output_add`, `output_clear`, `output_list`, `output_dispo`. |
 | 1.10.0 (2027.1.0) | `status`, `readiness` and `brief` return `access`: the printer mode and what Home Assistant can and cannot do with it. `spool_set_tray` sends nothing to a read-only printer. |
+| 1.9.1 (2027.1.0) | `spool_list` pages with `limit` and `offset`. |
 | 1.9.0 (2027.1.0) | `spool_set_tray` sets an AMS tray on the printer to match the spool filed there. |
 | 1.8.0 (2027.1.0) | `spool_log_job` takes a finished print's grams per tray off the spools. |
 | 1.7.0 to 1.7.3 (2027.1.0) | `spool_unmatched` lists loaded trays with no spool on file; tray rows carry their entity and RFID details; help says how to load filament. |
