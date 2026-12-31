@@ -14,6 +14,8 @@ Spinal Tap established the boundaries of an agent's authority. Home Alone explor
 
 Apparently, building an intelligent house eventually requires messing with the space-time continuum.
 
+All for a simple reason. Let the things that do the work get on with it, so the rest of us can have a party.
+
 ### It started in the tub.
 
 Stubborn chemistry, a perfectly sensible-looking reading, and no good answer to the questions that actually mattered: when was that sampled, and what has happened since?
@@ -84,6 +86,16 @@ The house is learning to recognize these as persistent activities unfolding over
 
 That is the real Time Machine.
 
+### And the machines.
+
+It would have been irresponsible to ship something called a Time Machine without any machines.
+
+Ours wash, dry and do the dishes. None of them travel through time. What they can do now is tell the house when they started, when they actually finished (not merely stopped for a nice long think), that there's a load waiting, and what it cost in detergent.
+
+No flux capacitor required. A power sensor and a threshold helper will do.
+
+Look closely, though, and that's a work order. Something ran, it used something up, and somebody owes it a follow-up. The spa, the pantry, the print shop and the Service Desk are learning to keep the same kind of books. Without anyone having to say it at the dinner table, the house is growing an ERP, and the next machine can plug into it.
+
 ### One question, more than one timeline.
 
 Say hello to the federated hybrid index.
@@ -94,7 +106,8 @@ by meaning as well as by spelling. That's the hybrid.
 
 The federated part: your server can offer collections of its own, such as your documents or your tickets, and an
 admin decides which ones to mount. A mounted collection can answer for its system first, with the system's own
-search as the backup where there is one. Each source stays where it lives. See
+search as the backup where there is one. Each source stays where it lives, and what she knows no longer has to
+live on the box she runs on. See
 [OpenSearch](../plugins/opensearch.md) and [mounting a corpus](../plugins/opensearch_corpus_security.md#mounting-a-corpus).
 
 ### The house got a face.
@@ -113,21 +126,15 @@ Time machines apparently have a luggage allowance, so our tool descriptions went
 
 Shared conventions live in Cortex, detailed instructions are there when asked for, long lists are read in pages, and the household overview is about a seventh of its old size. The house can spend more of its attention on the work at hand, with the detail still there when it needs it.
 
-### And the machines.
-
-It would have been irresponsible to ship something called a Time Machine without any machines.
-
-Ours wash, dry and do the dishes. None of them travel through time. What they can do now is tell the house when they started, when they actually finished (not merely stopped for a nice long think), that there's a load waiting, and what it cost in detergent.
-
-No flux capacitor required. A power sensor and a threshold helper will do.
-
 ### Meanwhile, back at the lodge...
 
 We also picked up a House Phone, gained Z-Wave mesh repair and added lighting snapshots.
 
 Apparently nobody packed light for this trip.
 
-Hot Tub Time Machine remains a work in progress. Some capabilities described here are implemented but awaiting live operational validation. Items appear below as they are built.
+Hot Tub Time Machine remains a work in progress. Some capabilities described here are implemented but awaiting live operational validation, and the notes below say which.
+
+The goal was never a smarter house. It was a free evening.
 
 *The water is warm. The timeline is mostly intact. Please enjoy your stay.*
 
@@ -185,7 +192,7 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 
 ### Communications and media
 
-- **A new tool.** It finds the house phone, reports its state, calls approved people, answers, speaks and can hold a voice conversation. It does nothing until you set up a line, and inbound is off by default. Needs the SIP integration. A desk extension call is proven; outside-line calls and answering are not yet. See [House Phone](../scripts/zen_dojotools_telephony_readme.md).
+- **House Phone**, a new tool. It finds the house phone, reports its state, calls approved people, answers, speaks and can hold a voice conversation. It does nothing until you set up a line, and inbound is off by default. Needs the SIP integration. A desk extension call is proven; outside-line calls and answering are not yet. See [House Phone](../scripts/zen_dojotools_telephony_readme.md).
 - **A person's room:** Media Manager takes `room=person.<name>`. A person with a presence sensor is placed by it. See [Media Manager](../components/media_manager.md).
 - **Media Manager** `ump_check` checks a room's Universal Media Player.
 - **Screens work like speakers.** Display can cast to several rooms or screens, or follow the person home; alerts that find no screen go to the phone. Label a fallback screen `zen_display_default`. The announcement and display labels are guarded: you tag them as usual, and the agent needs your approval to change one. See [which screen](../scripts/zen_dojotools_display_readme.md#which-screen-modeshow).
@@ -209,14 +216,13 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 - **SpaMaster consumables** can list, without writing, the rows that need fixing (`action=reconcile`), and `add_to_shopping` says what it added.
 - **Inventory:** mark an asset in or out of service, link vendors, and set up a durable asset in one call.
 - **Inventory:** correct a stock entry's amount and location, with a preview and a stale-data guard.
+- **Inventory:** turn a parts list into a recipe with `recipes_from_bom`.
 - **To Do:** move an item up or down within its list. Needs Spook. See [ToDo](../scripts/zen_dojotools_todo_readme.md).
 - **Finance:** a guarded transaction delete.
 - **Filament spools, with Spoolman (optional).** Print Shop can add spools from their labels, record what is used and left, and find loaded trays with no spool on file. It can also take a print's grams off the right spools and set a tray to match, though those two and the RFID fill have not been run live. See [Spoolman](../plugins/spoolman.md).
-- **Inventory:** turn a parts list into a recipe with `recipes_from_bom`.
 - **Print Shop** says whether filament tracking is ready, and reads the eufyMake E1 UV printer.
-- **Shelf-life profiles** (schema 1.6.0). See [Inventory](../plugins/grocy.md).
+- **Shelf-life profiles.** Give a kind of food one rule for how long it keeps, and every way of buying it gets the right date. The tool sets itself up. See [Inventory](../plugins/grocy.md).
 - **Stock dates say where they came from** (verified, recorded, estimated, default or unknown). A waste run throws out an unverified date only when you also list it in `verified_ids`.
-- **Due-soon and expired stock is counted by entry**, with locations. The old lists were likely always empty.
 
 ---
 
@@ -328,10 +334,10 @@ Hot Tub Time Machine remains a work in progress. Some capabilities described her
 - **Alert Manager checks every labeled entity**, not only the first 25. It may report alerts it was missing.
 - **Rolodex saves phone numbers again.**
 - **Chores report due again.**
-- **Product merge refuses a source that still holds stock.**
+- **Product merges work.** Grocy was refusing the empty request. A source that still holds stock is now refused.
+- **Due-soon and expired stock lists fill in**, counted by entry with locations. They were likely always empty.
 - **Intake skips stock already at the intake location.**
 - **CRM tasks** are completed and listed on the right list.
-- **Product merges work.** Grocy was refusing the empty request.
 - **Hot tub chores no longer repeat** when a reading moves, and sensor pH and chlorine are rounded to two places.
 - **SpaMaster consumables** no longer reorders a maintenance action, or a stock it cannot read or compare.
 - **Z-Wave tickets can close on recovery**, and expired Display sessions are reported cleared only when the write worked.
