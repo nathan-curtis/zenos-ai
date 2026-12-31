@@ -15,7 +15,47 @@ Welcome to the **Home Monastery**.
 
 > **Versioning:** releases follow Home Assistant's `YYYY.M.patch` convention, so you already know this clock.
 
-> Found a bug? Report it in the **[Friday's Party community thread](https://community.home-assistant.io/t/fridays-party-creating-a-private-agentic-ai-using-voice-assistant-tools/855862/)** or open a **[GitHub issue](../../issues)**. Include your HA version, the relevant tool name, and what you expected vs. what happened.
+> Found a bug? Report it in the **[ZenOS-AI community thread](https://community.home-assistant.io/t/zenos-ai-a-modular-context-aware-ai-home-automation-framework-for-home-assistant/1015337)** or open a **[GitHub issue](../../issues)**. Include your HA version, the relevant tool name, and what you expected vs. what happened.
+
+---
+
+## Why Would I Want This?
+
+Home Assistant already knows a remarkable amount about your house: whether a light is on, a door is open, how warm a room is, maybe whether someone is home. Connect a capable model through Assist or MCP and it can see much of that. Now ask it something harder.
+
+* "Is the house ready for us to leave?"
+* "What needs my attention this morning?"
+* "Where did I put the spare filters, and do we need more?"
+* "Why has the guest bedroom been cold all afternoon?"
+* "What happened while we were away?"
+
+Good answers need relationships between things, an understanding of your household, the right tools and sometimes knowledge from outside Home Assistant. Doing something about the answer needs one more thing: **authority**. ZenOS provides that operational environment, and you decide how much responsibility it gets.
+
+MCP, Assist and tool calling connect a model to capabilities. ZenOS organizes those capabilities into a household assistant.
+
+| Capability | What ZenOS adds |
+|---|---|
+| Tool access | Specialist tools with defined operations, discovery, target resolution and permission checks |
+| Memory | Structured household knowledge that lives outside the model's conversation history |
+| Context | How rooms, devices, people, equipment and responsibilities relate |
+| Awareness | Background summaries that keep an ongoing picture of the house |
+| Reasoning | Deterministic queries, and bounded model-assisted judgments from your house's evidence |
+| Authority | Capability grants, approvals on your phone, access rules and limits on what may run unattended |
+
+The model matters. The harness around it provides the continuity, the reliability and most of the usefulness, so you can change models and keep what your house knows.
+
+### Why is this different from a weekend vibe-coded app?
+
+Fair question. 😎 🔥
+
+* **AI helped build it, and we say so.** Its output is draft work until it has been reviewed, tested on a live house and edited by a person.
+* **It has a standard.** ZenOS holds itself to [HALMark](https://github.com/nathan-curtis/HALMark), a public catalog of the ways model-written Home Assistant code goes wrong.
+* **The reasons are written down.** [The Book of Friday, Volume 2](custom_components/zenos_ai/docs/architecture/00_preface.md) records how it works and why, including what went wrong on the way.
+* **"No" is a feature.** Risky actions need a grant you approved. New unattended behavior is off until you turn it on.
+* **It says what it can't do.** This is not a safety system. It does not replace alarms, emergency services or your judgment, and release notes mark what hasn't been proven live.
+* **You live in it.** It grew in public, in [Friday's Party](https://community.home-assistant.io/t/fridays-party-creating-a-private-agentic-ai-using-voice-assistant-tools/855862/), one real household problem at a time.
+
+For releases, installation help and bug reports, see the [ZenOS-AI thread](https://community.home-assistant.io/t/zenos-ai-a-modular-context-aware-ai-home-automation-framework-for-home-assistant/1015337). New to all of this? Start with [So You Want to AI in Home Assistant](https://community.home-assistant.io/t/so-you-want-to-ai-in-home-assistant/1021777).
 
 ---
 
@@ -32,7 +72,7 @@ Welcome to the **Home Monastery**.
 
 ---
 
-## What Is ZenOS-AI?
+## How It Works
 
 ZenOS-AI turns Home Assistant into a home your AI agent can understand and act in, safely. It is built entirely from Home Assistant's own parts (packages, scripts, templates and labels), with no custom integration.
 
