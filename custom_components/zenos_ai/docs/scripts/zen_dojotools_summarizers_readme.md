@@ -385,7 +385,6 @@ Components subscribe to triggers via `trigger_subscriptions` in their Dojo drawe
 - [Zen Summarizer Overview](../zen_summarizer/readme.md) — conceptual pipeline from Dojo to prompt
 - [DojoTools Scheduler](zen_dojotools_scheduler_readme.md) — trigger IDs, component subscriptions, and force events
 - [DojoTools Index](zen_dojotools_index_readme.md) — default Ninja context resolver
-- [Index](../scripts/zen_dojotools_index_readme.md): label traversal and set logic
 - [DojoTools FileCabinet](zen_dojotools_filecabinet_readme.md) — Kata and status drawer writes
 - [Script Modules](readme.md) — return path to the internal tool map
 

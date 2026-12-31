@@ -259,53 +259,22 @@ Gets everything labeled `hot_tub_manager` OR `weather`, then strips the camera i
 
 ---
 
-## 11. The Hint — What If History Fed Into Inspect?
+## 11. Add History to the Same Call
 
-*Thinking out loud here. No promises. But the plumbing is interesting.*
-
-Inspect currently returns a snapshot — what IS, right now. HA's history API already speaks
-the same entity language. What if you could tack a history feed onto the index pipe, so
-when Inspect expands an entity it also gets the last N hours of state changes as a
-`history[]` array?
+Ask Index to expand the result and add a history block:
 
 ```json
 {
   "label_1": "security",
   "filter_json": { "domain": "binary_sensor" },
   "expand_entities": true,
-  "include_history": true,
-  "history_hours": 4
+  "output_fields": "+timeline"
 }
 ```
 
-Each entity goes from:
-```json
-{ "entity_id": "binary_sensor.front_door", "state": "on" }
-```
-
-To:
-```json
-{
-  "entity_id": "binary_sensor.front_door",
-  "state": "on",
-  "history": [
-    {"state": "off", "ts": "15:42"},
-    {"state": "on",  "ts": "15:47"},
-    {"state": "off", "ts": "16:10"},
-    {"state": "on",  "ts": "18:33"}
-  ]
-}
-```
-
-**Why it matters:** A door toggled 4 times in 2 hours is not the same as one that's been
-open since 3pm. Friday can't tell the difference today. With history in the pipe, she can.
-That's the jump from status awareness to temporal reasoning — arriving in the same call,
-scoped by the same labels, filtered by the same ZQ-1.
-
-The index already does the narrowing. Inspect already handles arbitrary keys. The history
-feed is the missing third leg.
-
-*Watch this space.*
+`+timeline` gives recorded state changes over the last 15 minutes, so a door that moved four times reads
+differently from one left open. `+history` gives 24 hours of hourly statistics, for entities that record them.
+For longer spans, use the [History tool](../scripts/zen_dojotools_history_readme.md).
 
 ---
 

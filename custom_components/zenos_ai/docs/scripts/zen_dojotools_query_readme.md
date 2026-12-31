@@ -2,7 +2,7 @@
 
 ### **Deterministic Entity Selector for Home Assistant**
 
-**Version:** 5.2.0
+**Ships in:** `dojotools_index.yaml`, with the Index tool
 **Namespace:** `script.zen_dojotools_query`
 **Icon:** `mdi:filter-cog`
 
@@ -32,7 +32,7 @@ Every filtering step is:
 
 This makes ZQ-1 the “primitive” that higher-level DojoTools rely on, including:
 
-* **HyperIndex**
+* **Index**
 * **Summarizers**
 * **Fusion models**
 * **Drift detection**
@@ -90,7 +90,9 @@ log_result:        # boolean — write filter + baselist + result to logbook
 emit_event:        # boolean — emit structured zen_event
 target_entities:   # optional list of entity_ids
 filter_json:       # required JSON dict describing ZQ-1 filters
-output_fields:     # reserved — no-op in 4.2.1 (field shaping planned for future release)
+output_fields:     # reserved, does nothing: Query returns entity ids only
+dry_run:           # count and size estimate, without the list
+consent_enforced:  # apply location consent to calls no user started (user calls always do)
 ```
 
 ### Mode Behavior

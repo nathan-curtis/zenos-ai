@@ -1096,6 +1096,5 @@ Tapestry is how you build a composed knowledge surface from multiple live drawer
 ## Cross-References
 
 - [Cabinet Specification](../cabinets/cabinet_spec.md) — valid cabinet, drawer, person, family, household, and AI-user shapes
-- [Index](../scripts/zen_dojotools_index_readme.md): label traversal and set logic
 - [DojoTools Index](zen_dojotools_index_readme.md) — search/correlation layer that can request drawer blurbs through Inspect
 - [DojoTools Inspect](zen_dojotools_inspect_readme.md) — expansion layer that asks FileCabinet for label-targeted drawer context

@@ -1,4 +1,4 @@
-# Zen Home Mode — 4.5.6
+# Zen Home Mode
 
 *Eight-state home presence and time-of-day state machine*
 
@@ -149,7 +149,9 @@ Subscribe via `trigger_subscriptions` in a component's Dojo drawer. See [Schedul
 
 ## Vacation Mode
 
-Apply the `zen_vacation_mode` label to your calendar entity. The system resolves vacation context from that label at runtime — no hardcoded entity IDs required.
+Apply the `zen_vacation_mode` label to your calendar entity and turn on
+`input_boolean.zen_vacation_wake_shift_enabled` (off by default). While that calendar is on, the wake anchor
+moves one hour later, morning two hours and daytime one hour.
 
 ---
 

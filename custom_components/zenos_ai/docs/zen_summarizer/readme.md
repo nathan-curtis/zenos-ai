@@ -78,25 +78,8 @@ When triggered by the Scheduler The Ninja Summarizer:
 - Generates a **Kata**  
 - Writes it to the File Cabinet
 
-A **Kata** is a structured packet with fields like:
-
-```json
-{
-  "timestamp": "...",
-  "domain": "...",
-  "entity_id": "...",
-  "state": "...",
-  "attributes": {...},
-  "context": {...},
-  "notes": "..."
-}
-````
-
-Think of it as:
-
-> “A snapshot of something important that just happened.”
-
-Ninjas act quickly, leave no mess, and don’t interpret — they simply *capture*.
+A **Kata** is the component's short written summary: the Ninja gathers the context the component asks for,
+a background model interprets it, and the result is stored in that component's Kata drawer.
 
 ---
 
@@ -289,15 +272,15 @@ Use cases:
 - Disable SuperSummary to reduce inference load while debugging Ninja output
 - Kill the full pipeline during a cabinet reset/rebuild sequence
 
-Toggle from **Settings → Helpers** or any dashboard card.
+Toggle from **Settings → Helpers** or any dashboard card. The switches are yours: from 2027.1 an agent
+needs `zenos.system.pipeline_switch` at level 4 to turn one, and no bundle grants it.
 
 ---
 
 # Related Docs
 
 - [DojoTools Summarizers](../scripts/zen_dojotools_summarizers_readme.md) — current script contract, kill switches, the responsible agent and its seed and emit certs, run governor, and Scheduler integration
-- [DojoTools Index](../scripts/zen_dojotools_index_readme.md) — HyperIndex operational surface used by Ninja
-- [Index](../scripts/zen_dojotools_index_readme.md): label traversal and set logic
+- [DojoTools Index](../scripts/zen_dojotools_index_readme.md) — label traversal and set logic, used by the Ninja
 - [DojoTools FileCabinet](../scripts/zen_dojotools_filecabinet_readme.md) — where Kata and `ZEN_SUMMARY` writes land
 - [Script Modules](../scripts/readme.md) — return path to the internal tool map
 

@@ -41,6 +41,8 @@ zen_stack_alarms         → alarm_evidence
 | `transaction` | Firefly III transaction ID | firefly_iii |
 | `product` | Grocy product ID | depreciation_assets |
 | `company` / `family` / `household` | Organizational anchors | (future providers) |
+| `entity_id` | A Home Assistant entity | mounted corpora that declare it |
+| `text` | Plain search words | paperless_ngx, radar, firefly_iii, crm, mounted corpora |
 
 ---
 
@@ -115,6 +117,10 @@ provider_key:
 | `wiki_js` | `zen_sutra_wikijs` | label, concept, area_id, zone, person | article_evidence |
 | `timer` | `zen_stack_timer` | label (room-slug) | timer_evidence — every `timer.*` entity carrying that room's label, with purpose (`room_timer`/`nightlight_timer`/`control_burnout`/etc), state, remaining, duration |
 | `alarms` | `zen_stack_alarms` | area_id | alarm_evidence — every `sensor.*_next_alarm` entity assigned to that area (Alexa/Echo, fire tablets, far-field-voice TVs), next-alarm time + seconds_until. Personal devices with no area assigned (most phones/watches) don't surface here — see `zen_dojotools_timekeeper mode=alarms` for the full house-wide list including those. |
+
+Also registered when installed: `radar` (tickets), `crm` (contacts and companies), `inventory`,
+`battery_notes`, and one `corpus_<key>` for each mounted OpenSearch collection that is a lens. The household
+cabinet's `lens_registry` drawer is the live list.
 
 ---
 

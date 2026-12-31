@@ -23,23 +23,14 @@ Auto-registration eliminates both steps for standard stack providers. Any `zen_s
 1. Scans the entity registry for all `zen_stack_*` and `zen_sutra_*` scripts
 2. Calls `mode=tool_manifest` on each one
 3. For each script that returns a `register_mode` field:
-   - Checks if `provider_key` is already in `lens_registry` → skips (idempotent)
+   - If `provider_key` is already in `lens_registry`, registers it again, so its entry follows the current manifest
    - Checks if `provider_key` is in the `lens_bootstrap_skip` cabinet key → skips if listed
    - Otherwise calls `mode={{ register_mode }}` on the script to self-register
 4. Returns: `registered`, `already_registered`, `skipped`, `no_register_mode`, `errors`
 
 Providers write their entry through one central writer (`zen_admintools_prompt_loader mode=lens_registry`). It keeps the registry flat, replaces an existing entry whole, and takes the entry as a mapping or as JSON text. Taskmaster, Inventory, Media and Wiki.js register this way.
 
-> **Gotcha:** the idempotent skip in step 3 means **changing an
-> already-registered provider's `tool_manifest`** (e.g. adding a new
-> entry to `consumes`) does **not** auto-propagate on the next
-> `bootstrap_stacks` call — the provider key is already present, so it's
-> skipped, and `lens_registry` keeps the stale declaration. There is no
-> "force re-register" mode today. To pick up a manifest change, call
-> `zen_dojotools_filecabinet mode=unregister` on the provider (or
-> have the provider's own `mode=unregister` write the removal) *before*
-> the next `bootstrap_stacks` call, or manually re-run the provider's own
-> `mode=register` directly. Worth a real `force_reregister` mode someday.
+A changed `tool_manifest`, such as a new anchor type in `consumes`, therefore takes effect at the next bootstrap.
 
 ### When It Runs
 
@@ -82,12 +73,14 @@ This separation is intentional: **registration confirms capability, not reachabi
 
 ## Providers (as of 2026.7.0)
 
+More register today. The [Lens Bus](../library/lens_bus.md) page lists them.
+
 | Provider key | Script | First registered by | Consumes | Returns |
 |---|---|---|---|---|
 | `firefly_iii` | `zen_stack_firefly` | **Bootstrap (introduced this release)** | label, person | transaction_evidence |
 | `wiki_js` | `zen_sutra_wikijs` | Previously manual; now bootstrap | label, concept, area_id, zone, person | article_evidence |
 | `paperless_ngx` | `zen_stack_paperless` | Previously manual; now bootstrap | label, person, area_id, zone | document_evidence |
-| `battery_notes` | `zen_stack_battery` | Pulled 2026-07-04 — HALMark: PASS | area_id | battery_evidence |
+| `battery_notes` | `zen_stack_battery` | Bootstrap | area_id | battery_evidence |
 
 `zen_stack_firefly` introduced the pattern. WikiJS and Paperless-NGX adopted it in the same release. `battery_notes` is the first provider sourced from a third-party HACS integration rather than a self-hosted backend — see [Battery Notes Plugin](battery_notes.md).
 
