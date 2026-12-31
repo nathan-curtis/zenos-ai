@@ -93,11 +93,11 @@ An entity exists when HA has a state object for it. A missing entity reads `unkn
 ---
 
 ### 🗄 Cabinet Sensor Recognition (Header-Only)
-Inspect can detect Cabinet entities by signature:
+Inspect detects Cabinet entities by their header:
 
 ```
 
-AI_Cabinet_VolumeInfo -> validation == "ALLYOURBASEAREBELONGTOUS"
+AI_Cabinet_VolumeInfo -> has an id (or the older validation signature)
 
 ```
 

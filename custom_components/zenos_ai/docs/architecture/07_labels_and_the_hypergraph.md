@@ -79,7 +79,7 @@ ZQ-1 is the deterministic selector underneath targeting. It takes explicit `targ
 
 Inspect turns identifiers into safe, complete records. For an entity it returns state, timestamps, friendly name, domain, labels, a sanitized attribute map (values reduced to scalars, mappings, or sequences, with stringified structures rehydrated), and whether the entity is eligible for long-term statistics. It also answers area, floor, device, person, and integration questions directly.
 
-When the entity is a cabinet, Inspect returns only the cabinet's header: GUID, version, type flags, validation signature. Drawer contents stay behind FileCabinet (Chapter 8). Reading a cabinet's identity is harmless. Reading its memory is FileCabinet's job.
+When the entity is a cabinet, Inspect returns only the cabinet's header: GUID, version, type flags. Drawer contents stay behind FileCabinet (Chapter 8). Reading a cabinet's identity is harmless. Reading its memory is FileCabinet's job.
 
 Here is a question no single sensor can answer, asked of Friday:
 

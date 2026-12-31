@@ -64,7 +64,6 @@ AI_Cabinet_VolumeInfo:
     type: "Household Cabinet"
     class: household              # picks the default access rules
     schema_version: 1
-    validation: "ALLYOURBASEAREBELONGTOUS"
     created: "<ISO 8601>"
     updated: "<ISO 8601>"
     flags:
@@ -84,8 +83,8 @@ AI_Cabinet_VolumeInfo:
 * `id` is the cabinet's identity. Access lists and membership refer to it.
 * `class` is one of `system`, `vault`, `dojo`, `kata`, `history`, `household`, `family`, `user`, `ai_user`,
   `scratchpad`, or empty. It is stored in the header and never read from a label.
-* `validation` is a signature string. The Index and Manifest treat a sensor as a cabinet only when it
-  matches.
+* The Index and Manifest treat a sensor as a cabinet when its header carries an `id`. Older headers may
+  also hold a `validation` signature string, which is still accepted. A normal build does not write one.
 * An expansion cabinet also has `cabinet_class: expansion` and `hosted_by`. It takes its host's access list.
 
 ---
@@ -230,7 +229,7 @@ Minimal profile payload:
 | Requirement | Expected Shape |
 |---|---|
 | Type label | `zen_family` or family cabinet role label |
-| VolumeInfo | Stable GUID, validation string, family flag where present |
+| VolumeInfo | Stable GUID, family flag where present |
 | Profile drawer | `_family_profile.value` mapping when named metadata exists |
 | Members drawer | `members.value` mapping with `users`, `ai_users`, and `families` lists |
 | Principal slots | `AI_Cabinet_VolumeInfo.value.acls.owner` (primary user GUID) and optional `acls.prime` and `acls.partners` |
@@ -255,7 +254,7 @@ Minimal members payload:
 | Requirement | Expected Shape |
 |---|---|
 | Type label | `zen_household` plus `zen_default_household_cabinet` for the default |
-| VolumeInfo | Stable GUID, validation string, household/system flags where present |
+| VolumeInfo | Stable GUID, household/system flags where present |
 | Profile drawer | `_household_profile.value` mapping with household name/address fields as known |
 | Members drawer | `members.value.users`, `.ai_users`, `.families` lists |
 | Head of Household | `AI_Cabinet_VolumeInfo.value.acls.owner` holds the HoH user cabinet's GUID |
@@ -287,7 +286,7 @@ Minimal household profile:
 | Requirement | Expected Shape |
 |---|---|
 | Type label | `zen_ai_user` or `zen_ai_user_cabinet` role label |
-| VolumeInfo | Stable GUID, validation string, AI user flag where present |
+| VolumeInfo | Stable GUID, AI user flag where present |
 | Essence drawer | `zenai_essence.value` in three-layer `core / jacket / companion` shape |
 | Persona name | `zenai_essence.value.jacket.name` non-empty and not the placeholder |
 | Prime/partner links | `AI_Cabinet_VolumeInfo.value.acls.partners` (GUIDs) for delegation links |
@@ -299,7 +298,7 @@ See [Profile Editor](../scripts/zen_dojotools_profile_readme.md) for the canonic
 # **9. What Makes a Cabinet Usable**
 
 * `variables` is a mapping.
-* `AI_Cabinet_VolumeInfo.value` is a mapping with a non-empty `id` and the validation string.
+* `AI_Cabinet_VolumeInfo.value` is a mapping with a non-empty `id`.
 * `_label_index.value` is a mapping.
 
 CabinetAdmin's health check reports cabinets that fall short, and `repair_volumeinfo` fixes a header stored
@@ -316,7 +315,6 @@ variables:
       id: "cab-123"
       class: user
       schema_version: 1
-      validation: "ALLYOURBASEAREBELONGTOUS"
       flags:
         read_only: false
       acls:

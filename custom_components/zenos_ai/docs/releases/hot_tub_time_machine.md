@@ -292,6 +292,8 @@ The goal was never a smarter house. It was a free evening.
 
 ### Setup, cabinets and certificates
 
+- **Index and Inspect recognize your cabinets.** They looked for a signature that a normal build never writes, so the cabinet's ID, name and flags were left out. Expect longer results when you expand cabinets.
+- **Inspect finds a drawer whatever its letter case.** A mixed-case name answered "Drawer not found."
 - **A new install no longer logs errors for integrations it has not set up**, such as Twenty, and the cert index is no longer refused at startup.
 - **The FileCabinet tool icon** was not a Material Design icon and raised an unknown-icon repair.
 

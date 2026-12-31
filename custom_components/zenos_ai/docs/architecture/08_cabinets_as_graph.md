@@ -14,7 +14,7 @@ A cabinet is a Home Assistant template sensor whose `variables` attribute holds 
 { value: <anything: string, dict, list>, timestamp: <set automatically> }
 ```
 
-Every cabinet carries a header drawer, `AI_Cabinet_VolumeInfo`: the cabinet's GUID, version, type flags, and a validation signature that marks the sensor as a genuine cabinet rather than any template sensor that happens to have a `variables` attribute. The header is protected. No garbage collector, summarizer, or ordinary write touches it.
+Every cabinet carries a header drawer, `AI_Cabinet_VolumeInfo`: the cabinet's GUID, version, and type flags. The ID in that header marks the sensor as a cabinet rather than any template sensor that happens to have a `variables` attribute. The header is protected. No garbage collector, summarizer, or ordinary write touches it.
 
 Cabinets have types, and types are labels (Chapter 18): household, family, user, AI persona, plus system cabinets for the Dojo (component definitions), the Kata (summaries), and the system itself. Expansion cabinets provide overflow space.
 
