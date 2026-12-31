@@ -25,6 +25,24 @@ For a browser-only rehearsal, use `preview` with a `presentation` JSON string, t
 
 ---
 
+## Theme it
+
+The dashboard is a prototype, styled through UIX. Its colours and spacing come from variables you can set in any
+Home Assistant theme. Without UIX the native cards still work and follow your theme as usual.
+
+```yaml
+# themes.yaml
+zenos_night:
+  zenos-surface: "#141e2c"       # card background
+  zenos-ink: "#f0f2fa"           # main text
+  zenos-muted: "#b7c3d9"         # secondary text
+  zenos-accent: "#9dded7"
+  zenos-border: "rgba(155, 184, 215, .22)"
+  zenos-radius: "14px"
+  zenos-card-padding: "16px"
+  zenos-body-size: "18px"
+```
+
 ## Set up the dashboard (once)
 
 Display has one address, `/zenos-ai-display/panel`. Add it to `configuration.yaml` and restart:

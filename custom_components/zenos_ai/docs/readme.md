@@ -103,7 +103,7 @@ Reference docs for every major ZenOS-AI tool. Each covers modes, discovery, para
 * [`plugins/span_panel_codex.md`](plugins/span_panel_codex.md) — Plant Codex: SPAN Panel circuit-level energy monitoring
 * [`components/plant_manager.md`](components/plant_manager.md) — Plant Manager: electric, water, gas, HVAC, mechanical, circuits, managed, validate, label_suggest (SPAN/Emporia circuit labeling)
 * [`components/zen_machine_run_sensor.md`](components/zen_machine_run_sensor.md) — Machines: the running signal the machine watcher reads, and how to make one from a power sensor
-* [`components/media_manager.md`](components/media_manager.md) — Media Manager (NyxMau5): whole-home discovery, source management, intent routing
+* [`components/media_manager.md`](components/media_manager.md) — Media Manager (NyxMau5): whole-home discovery, source management, intent routing, queues, library browsing and speaker groups
 * [`components/autovac.md`](components/autovac.md) — AutoVac: room election, readiness gates, cleaning runs, and post-run analysis
 * [`components/spamaster.md`](components/spamaster.md) — SpaMaster: spa/hot tub management, ESPHome discovery, scene/chemistry/log
 * [`components/alertmanager.md`](components/alertmanager.md) — AlertManager: severity labels, priority inject, auto-expiry, GC sweep, Postman ack lifecycle
@@ -118,7 +118,7 @@ Reference docs for every major ZenOS-AI tool. Each covers modes, discovery, para
 * [`components/zenshade.md`](components/zenshade.md) — ZenShade: cover management, tilt support, barrier exclusion, ZenLux sync, `zenos.actuation.cover_control` identity gate (asymmetric barrier/non-barrier risk)
 * [`plugins/spoolman.md`](plugins/spoolman.md): filament spools for Print Shop (optional)
 * [`plugins/finance.md`](plugins/finance.md) — Finance: Firefly III budgeting/transactions, Lens Bus provider for label/person/transaction anchors
-* [`plugins/twenty.md`](plugins/twenty.md) — Rolodex (Twenty CRM): contact/company records, guest and occupant-prefs lookup shared with Room Manager
+* [`plugins/twenty.md`](plugins/twenty.md) — Rolodex (Twenty CRM): contact/company records, reservations, arrival and departure checks, guest and occupant-prefs lookup shared with Room Manager
 * [`plugins/zammad.md`](plugins/zammad.md) — Zammad (Radar): ticketing/servicedesk, Lens Bus provider for ticket anchors
 * [`plugins/project.md`](plugins/project.md) — Project Cost Tracker: early-stage cost/budget tracking component
 
@@ -239,7 +239,7 @@ Includes:
 * [`zen_dojotools_admintools_readme.md`](scripts/zen_dojotools_admintools_readme.md) — AdminTools: KungFu Writer, cabinet repair, template press, prompt loader, nuclear label reset, reset_all cabinet sequence
 * [`zen_dojotools_scheduler_readme.md`](scripts/zen_dojotools_scheduler_readme.md) — Scheduler: trigger IDs, Dojo-driven dispatch, component subscription, force events, hardware trigger pattern
 * [`zen_dojotools_summarizers_readme.md`](scripts/zen_dojotools_summarizers_readme.md) — Ninja Summarizer + SuperSummary: kill switches, active component selection, monk pipeline
-* [`zen_dojotools_library_readme.md`](scripts/zen_dojotools_library_readme.md) — Library v6.10.0: Lens Bus `stack=` routing, generic verbs, unified catalog (`section=catalog item_type=*`) with books/games/all works types, compounding capability tiers, hash_md5, slugify
+* [`zen_dojotools_library_readme.md`](scripts/zen_dojotools_library_readme.md) — Library: scanned documents, Lens Bus `stack=` routing, generic verbs, unified catalog (`section=catalog item_type=*`) with books/games/all works types, compounding capability tiers, hash_md5, slugify
 * [`zen_dojotools_zenzork_readme.md`](scripts/zen_dojotools_zenzork_readme.md) — ZenZork v1.7.0: text adventure on live RM topology, narrator styles (zork/dungeon/straight), DUNGEONMIND, item/interaction commands, character sheet, landmark survey wizard, "Chapter 1" content (weighted loot table, 15 quest markers, Diwatta/Valtay/Mongo book-lore sequence, Carl's Left Sock, Game Genie cheat codes, per-release-chapter publishing with engine-version gating); see also [devkit](scripts/zenzork_devkit.md) and [unofficial manual](getting_started/zenzork_manual_unofficial.md)
 * [`zen_home_mode_readme.md`](scripts/zen_home_mode_readme.md) — Home Mode: 8-state machine, schedule anchors, quiet/work hours, scheduler trigger IDs
 * [`zen_dojotools_filecabinet_readme.md`](scripts/zen_dojotools_filecabinet_readme.md) — Cabinet read/write controller, clone action, Highlander mode

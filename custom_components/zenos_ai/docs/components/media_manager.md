@@ -264,6 +264,21 @@ Apply to any entity that serves this purpose. Multiple tools (Postman, Dispatche
 | `queue_command` | `command=` one of `play`, `pause`, `stop`, `next`, `previous`, `seek`, `shuffle`, `repeat`, `crossfade`, `clear_queue`. As of 6.6.0, `play`, `pause`, `stop`, `next` and `previous` go to the player the room resolves to (the one `now_playing` and `volume_set` use, which prefers a player that is playing) with a plain `media_player` action, when that player isn't the Music Assistant one and you named it with `entity_id=`, it is playing, or it is paused. In a room with a universal player that is the UMP, which hands the command to its active child, so pausing the TV pauses the TV, not the receiver. The result says `routed: media_player`. `seek`, `shuffle`, `repeat`, `crossfade` and `clear_queue` always go to Music Assistant, and with nothing playing or paused, `play` resumes the room's music there. |
 | `play_media` | Play media via Music Assistant. When `media_id` is blank and `query` is provided, `query` is passed directly as `media_id` to MA — MA resolves by name. |
 
+### Queue, Library and Groups
+
+| Mode | Description |
+|------|-------------|
+| `queue_transfer` | Moves the whole queue to `target_entity_id`; `clear_source` empties the source. |
+| `queue_snapshot` | Returns the queue (up to 500 items) as data you can store in a cabinet. |
+| `queue_restore` | Puts a snapshot (`snapshot_data`) back on a player. |
+| `queue_sync` | Starts the current track on `target_entity_id` at about the same position, roughly 1.5 seconds behind. |
+| `get_library` | Browses the Music Assistant library by `media_type` and `query`, paged. |
+| `collection_album`, `collection_artist`, `collection_playlist`, `collection_podcast` | Tracks or episodes for a Music Assistant `uri`. An artist returns top tracks. |
+| `collection_recommendations` | The music provider's personalised suggestions. |
+| `group_volume_get`, `group_volume_set` | Reads or sets (0-100) the volume of a speaker group. |
+
+`queue_transfer`, `queue_restore`, `queue_sync` and `group_volume_set` need `zenos.media.playback_control`.
+
 ### Preferences
 
 | Mode | Description |

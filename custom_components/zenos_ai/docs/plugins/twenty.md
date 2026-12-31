@@ -2,7 +2,7 @@
 
 > **2027.1.0:** (1.16.9) creating or updating a contact or company with a phone number works again.
 
-**Version:** 1.16.8
+**Version:** 1.17.1
 
 > **2026.12.0 (1.16.6, 1.16.7):** the hot tub update time is read from the Spa Master kata drawer. `vendor_link` writes the Grocy `crm_company_id` link through Inventory `link_field_set` and answers `linked` only when the stored value reads back; the Grocy side needs `zenos.knowledge.inventory_asset_edit` level 1.
 
@@ -95,6 +95,8 @@ zen_dojotools_rolodex:
 | `contact_find` | Search people by name or email | `item` |
 | `contact_get` | Full contact record + recent notes. Enriches with HA presence if `haPersonId` is set. | `item_id` |
 | `contact_create` | Create a new contact | `first_name` (or `last_name`) |
+| `contact_update` | Change a contact. Only the fields you pass are sent. | `item_id` |
+| `contact_delete` | Delete a contact. Twenty moves it to the trash, recoverable for its retention window. | `item_id` |
 | `contact_note` | Add a note to a contact or company. Default target: person; set `note_target_type: company` for company notes. | `item_id`, `note_body` |
 | `contact_link` | Wire a contact to a company with optional `role` + note in one call. Replaces three separate API calls. | `item_id`, `company_id` |
 
@@ -106,6 +108,8 @@ zen_dojotools_rolodex:
 |------|-------------|----------|
 | `company_find` | Search companies by name | `item` |
 | `company_get` | Company record + people list | `item_id` |
+| `company_update` | Change a company. Only the fields you pass are sent (`item` renames it; `address`, `phone`). | `item_id` |
+| `company_delete` | Delete a company. Twenty moves it to the trash, recoverable for its retention window. | `item_id` |
 | `company_create` | Create a new company (optional `address`, `phone`) | `item` |
 | `vendor_history` | List notes for a vendor/company (service history) | `item_id` |
 
@@ -141,6 +145,30 @@ These modes route to HA calendar and todo entities discovered at call time by la
 | `stay_release` | Checkout. Idempotent — a stay already `RELEASED` with `turnoverSpawned: true` is a no-op, not a re-fire. Always dispatches a baseline turnover chore via Taskmaster (upgraded to a deep-clean variant on allergen-flagged guests or stays of 3+ nights); no Radar tickets are auto-created — humans escalate anything found. Also checks whether the hot tub was active during the stay window and, if so, dispatches a separate "hot tub recheck" chore. Does not touch the guest contact or any chores already spawned by a prior release. | `item_id` |
 | `stay_delete` | Delete a stay record. Twenty soft-deletes to trash (recoverable there for a retention window), not an immediate hard purge. | `item_id` |
 | `stay_amenity_add` | Mid-stay housekeeping task (e.g. "Fresh towels", "Welcome basket") — a dated, location-tied task distinct from the checkout turnover. Use `amenity` for the task title and `day_offset` (days after check-in, `0` = day of check-in) for timing. | `item_id`, `amenity` |
+
+---
+
+## Reservations
+
+A reservation is one booking across several rooms. Each room becomes its own stay.
+
+| Mode | Description | Required |
+|------|-------------|----------|
+| `reservation_create` | Book several rooms at once. Every `area_id` is checked before anything is created. | `rooms_json`: a list of `{area_id, item_id, start_date, end_date, occupant_names, note}` |
+| `reservation_get` | The booking record, not one room's stay. | `item_id` |
+| `reservations_active_list` | Who is here or arriving, by booking. A past checkout that was never released does not count. | — |
+| `reservation_checkout` | Releases every stay not yet released, one room at a time, with the same turnover as `stay_release`, then closes the booking. Safe to repeat. | `item_id` |
+| `reservation_cancel` | Cancels the booking record only. Its stays and any chores already created are left alone. A checked-out booking cannot be cancelled. | `item_id` |
+
+---
+
+## Arrivals and Departures
+
+| Mode | Description | Optional |
+|------|-------------|----------|
+| `checkout_status` | Read-only. Active stays checking out within `lookahead_hours` (default 24). | `area_id`, `lookahead_hours` |
+| `stay_prep_check` | For an automation. For each arrival within `lookahead_hours` (default 3) not yet prepared, creates a prep chore (guest, check-in time, allergen, music and spa notes) and sends a notice. Safe to repeat. | `lookahead_hours` |
+| `stay_checkout_check` | For an automation. For each departure within `lookahead_hours` (default 3) not yet noted, creates a one-off reminder and sends a notice. `stay_release` still does the turnover. | `lookahead_hours` |
 
 ---
 

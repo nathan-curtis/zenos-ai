@@ -705,3 +705,8 @@ Grant either via `zen_dojotools_persona_editor mode=cert_req_grant cert_componen
 ## Room wake (wake_arm)
 
 `mode=wake_arm area=<area_id>` arms a room for its next wake alarm; `wake_armed=false` disarms, and omitting it reads the state. Armed, the room fades into its `home_wake` scene, then disarms. An alarm on a device in the room needs no arming. The first arm creates `input_boolean.<area_id>_wake_armed` (labelled `zen_wake_armed`) through Ectoplasm, which needs Spook and its registry certificate on top of `zenos.room.behavior_control`. Full rules: the wake lights section of the Utilities readme.
+
+## Spatial Reads
+
+`mode=room_zones` lists a room's sub-zones. `mode=room_refresh area=` re-renders one room's sensor, for
+checking a change without refreshing the whole house.

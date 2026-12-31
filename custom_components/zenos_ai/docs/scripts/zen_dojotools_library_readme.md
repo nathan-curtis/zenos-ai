@@ -122,6 +122,36 @@ input_json: '{"query": "heating system"}'
 
 ---
 
+## Scanned Documents (Paperless)
+
+Call these with `section=stacks`; values go in `input_json`. Reads of document metadata need no write
+certificate. Every write below needs `zenos.knowledge.stacks_edit` level 1.
+
+| Mode | What it does | `input_json` |
+|---|---|---|
+| `stacks_similar` | Documents like one you name | `document_id` |
+| `stacks_tags_list` | Lists tags | |
+| `stacks_tag_audit` | Compares document tags with Home Assistant labels. Read-only | |
+| `stacks_document_types_list`, `stacks_storage_paths_list` | Lists document types and storage paths | |
+| `stacks_by_company` | A company's documents | `company_name` or `correspondent_id`; `ordering`, `page`, `page_size` |
+| `stacks_task_status` | Progress of an import | `task_id` |
+| `stacks_document_notes` | A document's notes | `document_id` |
+| `stacks_note_add` | Adds a note | `document_id`, `note` |
+| `stacks_document_update` | Sets title, correspondent, type, storage path or date | `document_id` and the fields to change |
+| `stacks_document_tag` | Adds, removes or replaces tags | `document_id` and the tag ids |
+| `stacks_tag_create`, `stacks_document_type_create`, `stacks_storage_path_create` | Creates one | `name` |
+| `stacks_document_delete` | Deletes a document, permanently. Without `confirm: true` it only warns | `document_id`, `confirm` |
+| `stacks_document_restore` | Restores a document from the trash | `document_id` |
+
+## Catalog Setup
+
+| Mode | What it does |
+|---|---|
+| `configure_status` | Shows which shelf classes are set up. Start here |
+| `intake_pending` | ISBN items at the intake shelf that are not in the catalog yet, ready for `add`. `input_json.location_id` picks another shelf |
+
+---
+
 ## Legacy `tool=` Surface
 
 The original utility surface still works and is still MCP-exposed. These are **not** Lens routes — they are standalone utility functions. Use `tool=` to invoke them, not `stack=`.

@@ -214,6 +214,23 @@ Dairy, frozen products, bread and non-leafy produce have no profile yet; they st
 
 **Migration and recovery.** Nothing is migrated automatically except the schema and the shipped profiles. To bring existing products in: `shelf_audit`, then `shelf_classify` (scope=catalog to size it), then `shelf_apply` in chunks per profile. To undo a product: `shelf_apply` it to another profile, or `bulk_product_meta_update` its defaults back (the receipt of every write lists the before-values). To remove a profile nobody uses, delete its user object (needs `inventory_asset_edit` level 2).
 
+### Catalog, Lists and Bulk Changes
+
+Every write here needs `confirm_action: true`. `bom` is a JSON list of products, resolved by name (exact,
+then close match).
+
+| Mode | Intent |
+|------|--------|
+| `catalog_search` | One search over product names and tags. Start here when you don't know which you have |
+| `catalog_import_bom` | Adds many products (books, tools) and fills their fields. A product that already exists is reused; no stock or chores |
+| `bulk_tag` | Sets fields (`ha_labels`, `asset_type`, area, book details) on a list of products |
+| `bulk_label_add`, `bulk_label_remove` | Adds or removes label slugs without touching the others |
+| `recipes_from_bom` | Makes a recipe from a parts list (a print job, a kit, a dish). Parts must already be products; up to 50. Without `confirm_action` it previews. Spoolman spools are not drawn down |
+| `shopping_locations_list` | Stores, with their ids and linked CRM company |
+| `managed_snapshot` | One page of managed machines with their products, chores and stock. Plant uses it |
+
+---
+
 ## Field Reference
 
 | Field | Type | Description |

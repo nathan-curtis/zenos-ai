@@ -84,6 +84,29 @@ The house is learning to recognize these as persistent activities unfolding over
 
 That is the real Time Machine.
 
+### One question, more than one timeline.
+
+Say hello to the federated hybrid index.
+
+Index has always known your house: entities, areas, labels and how they connect. Add the optional OpenSearch
+provider and it can also take plain words, search wiki pages, and, if your server has an embedding model, rank
+by meaning as well as by spelling. That's the hybrid.
+
+The federated part: your server can offer collections of its own, such as your documents or your tickets, and an
+admin decides which ones to mount. A mounted collection can answer for its system first, with the system's own
+search as the backup where there is one. Each source stays where it lives. See
+[OpenSearch](../plugins/opensearch.md) and [mounting a corpus](../plugins/opensearch_corpus_security.md#mounting-a-corpus).
+
+### The house got a face.
+
+Display now ships with an actual dashboard: a prototype, on your wall or in a browser.
+
+Yes, we know it can look better. We'll get to that.
+
+It's plain Home Assistant cards, with [UIX](../scripts/zen_dojotools_display_readme.md#theme-it) for the
+styling. Why bother with UIX? Because, oh hai, look: you can
+[theme it](../scripts/zen_dojotools_display_readme.md#theme-it). 😎
+
 ### Traveling light.
 
 Time machines apparently have a luggage allowance, so our tool descriptions went on a rather aggressive diet.
