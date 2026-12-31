@@ -148,7 +148,7 @@ Recorder statistics query engine. Time-bucketed historical data (5min/hour/day/w
 ## 11. Zen DojoTools Utilities — per-script versions (see readme)
 **File:** [`zen_dojotools_utilities_readme.md`](zen_dojotools_utilities_readme.md)
 
-General-purpose collection: `calculator`, `dice_roller`, `announce` (TTS by area label), `music_search`, `wait`, `volume_auditor`, `help` (system overview, help proxy, and a paged tool directory with one-line summaries). `notification_router` is deprecated — use `zen_dojotools_postman` instead.
+General-purpose collection: `calculator`, `dice_roller`, `announce` (TTS by area label), `wait`, `volume_auditor`, `help` (system overview, help proxy, and a paged tool directory with one-line summaries). `notification_router` is deprecated — use `zen_dojotools_postman` instead.
 
 ---
 

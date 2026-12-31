@@ -28,7 +28,6 @@ For KFC component registration (writing Dojo drawers), use `zen_dojotools_scribe
 | `zen_admintools_reset_labels` | 1.1.0 | No | Nuclear: delete all zen_ labels and assignments, trigger Flynn rebuild. Label delete cert and a live ack on every call |
 | `zen_admintools_cabinetadmin` | 5.0.0 | No | Inspect, restore, reset, hammer, init, repair_volumeinfo, or reset_all (every cabinet and label, or the Ring-0 cabinets) |
 | `zen_admintools_cabinetadmin_factory` | 1.x | No | Factory-stamp or repair a cabinet's VolumeInfo drawer |
-| `zen_admintools_kfc_migration_press` | 1.1.0 | No | One-time migration: seed scheduling fields into KFC drawers |
 | `zen_admintools_prompt_loader` | 50.0 | No (never exposed) | Load versioned Cortex, Directives, and Purpose (v50 = True North (default/latest), v49 and v48 = True North; v46 retired). Also manages `zen_summarizer_act_whitelist`, `zen_summarizer_seed_whitelist`, and `fc_mount_callout_whitelist` via `mode=whitelist`, the FileCabinet lock via `mode=fc_acl_mode`, and the read-cert switch via `mode=seed_cert_mode` (both console only). Declares `never_expose`: it is never exposed to the agent. |
 | `zen_admintools_run_repair` | 5.2.0 | **No** | Human-confirmed passthrough to identity `acl_migrate` (the one repair action) |
 
@@ -242,32 +241,6 @@ The factory stamps the ACL as v2 (`{v: 2, owner, prime, partners, ops}`) and the
 > **Backup first.** While cabinetadmin_factory is designed to preserve existing data (Repair/Restamp path preserves GUID and mounts), a full HA backup before any schema repair operation is strongly recommended. Cabinet data is not version-controlled — a bad stamp cannot be undone except from backup.
 
 > **RP2 note.** On a live RP2 installation, any write to `AI_Cabinet_VolumeInfo` triggers a full state re-derivation on the cabinet sensor — the state will briefly show `init` until the boot-touch event advances it. `cabinetadmin_factory` automatically fires `cabinet_boot_touch` after every write (both Init and Repair paths), so the cabinet will advance to `online_mounted` within seconds. No manual intervention needed.
-
----
-
-## zen_admintools_kfc_migration_press
-
-One-time migration tool. Seeds `trigger_subscriptions`, `delay_seconds`, and `kata_key` into the 12 existing KFC drawers that predated the Dojo-driven scheduler (KF4 RC2).
-
-This script has already been run on all production installs. It exists for reference and for fresh installs that import pre-KF4 drawer exports.
-
-**Not MCP-exposed.**
-
-### Input Fields
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `dry_run` | boolean | `true` | If true, logs intended writes without executing them |
-
-### Behavior
-
-- Iterates all 12 component drawers in the Dojo cabinet
-- Merges `trigger_subscriptions`, `delay_seconds`, and `kata_key` into each using `combine()` — **does not overwrite existing fields**
-- Idempotent — safe to re-run
-
-### When to Use
-
-Only needed if you are importing KFC drawers that were written before KF4 RC2. New installs and components written via `zen_dojotools_scribe` already include these fields.
 
 ---
 

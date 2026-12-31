@@ -60,7 +60,7 @@ Examples:
 
 - `zen_dojotools_taskmaster`
 - `zen_dojotools_room_manager`
-- `zen_dojotools_spa_manager`
+- `zen_dojotools_spamaster`
 - `zen_dojotools_inventory`
 - `zen_dojotools_library`
 - `zen_dojotools_filecabinet`

@@ -464,7 +464,7 @@ No phone? The console override stands in for the approval, the same as any other
 | `zen_dojotools_room_manager` | `zenos.room.behavior_control` | `room_status_set`, `roomstate_enable`, `reflex_enable`, `reflex_dry_run`, `wasp_enable`, `reflex_wire` area writes, `room_control_set` writes (except setting Paused, which stays open) | — |
 | `zen_dojotools_lights` (ZenLux) | `zenos.actuation.lighting_control` | All gated light/switch writes | — (no live-ack tier; lighting is not treated as a physical-security action) |
 | `zen_dojotools_climate` (also owns `fan.*`) | `zenos.actuation.climate_control` | All real setters on a `climate.*` or `fan.*` target | — |
-| `zen_dojotools_spa_manager` | `zenos.actuation.spa_control` | `scene`, `lights`, `jets`, `temperature`, `cover` | — |
+| `zen_dojotools_spamaster` | `zenos.actuation.spa_control` | `scene`, `lights`, `jets`, `temperature`, `cover` | — |
 | `zen_dojotools_display` | `zenos.actuation.display_control` | `mode=show` — cast a Lovelace view to a house display | — (no live-ack tier; an info surface, not a physical-security action) |
 | `zen_admintools_cabinetadmin` | none (admin plane) | Nothing is cert-gated; never expose it to an agent. `hammer_ok`, `confirm` and `confirm_action` are the only guards | — |
 | `zen_admintools_reset_labels` | `zenos.registry.label_lifecycle_control` (level 2) | Every call | Every call (deletes every `zen_` label) |
@@ -474,10 +474,10 @@ No phone? The console override stands in for the approval, the same as any other
 | `zen_dojotools_alertmanager` | `zenos.alerts.policy_edit` | `set_policy` | — |
 | `zen_dojotools_labels` | `zenos.registry.label_lifecycle_control` | `create`, `update` (level 1); `delete`, `reset` (level 2) | `reset` (untags all `zen_` labels house-wide — cert plus a mandatory live ack every time, no scope waiver available for this action) |
 | `zen_dojotools_labels` | `zenos.registry.lifecycle_control` (reused) | `area_assign`, `area_remove` (level 1) | — |
-| `zen_dojotools_office` (Mail) | `zenos.comms.pii_disclosure` | `create` (send, level 1) | — |
-| `zen_dojotools_office` (Mail) | `zenos.comms.pii_disclosure` (reused) | `whitelist_set` (level 2 — edits the household mail-whitelist cabinet drawer) | — |
-| `zen_dojotools_office` (Teams) | `zenos.comms.pii_disclosure` (reused) | `send` | — |
-| `zen_dojotools_office` (Teams) | `zenos.comms.teams_control` | `set` (Availability/Activity — how the user is represented to their org; level 1) | — |
+| `zen_dojotools_mail` | `zenos.comms.pii_disclosure` | `create` (send, level 1) | — |
+| `zen_dojotools_mail` | `zenos.comms.pii_disclosure` (reused) | `whitelist_set` (level 2 — edits the household mail-whitelist cabinet drawer) | — |
+| `zen_dojotools_teams` | `zenos.comms.pii_disclosure` (reused) | `send` | — |
+| `zen_dojotools_teams` | `zenos.comms.teams_control` | `set` (Availability/Activity — how the user is represented to their org; level 1) | — |
 | `zen_dojotools_taskmaster` | `zenos.comms.pii_disclosure` (reused) | `task_create` | — |
 | `zen_dojotools_todo` | `zenos.comms.todo_control` | `create`, `update` (level 1, in `zenos_agent_basic`) | — |
 | `zen_dojotools_todo` | `zenos.comms.todo_control` | `delete` (level 2 — irreversible item removal) | — |

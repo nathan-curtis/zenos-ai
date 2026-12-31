@@ -88,7 +88,7 @@ Every `stacks_by_anchor` response contains evidence leaves with `playback_hint` 
       "provider": "spotify",
       "confidence": 0.87,
       "playback_hint": {
-        "tool": "zen_dojotools_music_assistant",
+        "tool": "zen_dojotools_media_manager",
         "mode": "play_media",
         "media_id": "spotify:track:...",
         "media_type": "track"

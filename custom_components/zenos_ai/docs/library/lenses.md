@@ -162,9 +162,9 @@ A provider is eligible for registration only if it can:
 Providers SHOULD be internal stack tools where possible:
 
 * `zen_stack_paperless`
-* `zen_stack_wikijs`
+* `zen_sutra_wikijs`
 * `zen_stack_radar`
-* `zen_stack_grocy`
+* `zen_sutra_grocy`
 
 Public consumer-facing tools may exist, but the lens bus should route through a provider-owned stack surface so each knowledge source can manage its own health, audit, and setup.
 
@@ -639,7 +639,7 @@ Paperless lens output is sanitized:
 
 Before a new knowledge source is registered:
 
-* Create an internal provider surface, such as `zen_stack_wikijs`.
+* Create an internal provider surface, such as `zen_sutra_wikijs`.
 * Add a setup/config mode with `inspect`, `register`, `unregister`, `health`, `audit`, and `help`.
 * Register in `lens_registry`.
 * Declare `consumes`, `returns`, `risk_class`, `content_policy`, and `security_act`.

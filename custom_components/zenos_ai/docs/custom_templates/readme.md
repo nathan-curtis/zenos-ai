@@ -32,7 +32,7 @@ Key capabilities:
 * Flynn detection chain: `zen_flynn_override` → blank persona → explicit `flynn` label → resolver error → `prompt_system_flynn()`
 * `prompt_system_flynn()` — hardcoded fallback prompt, zero cabinet dependencies, always works
 
-**Used by:** `conversation_agent_prompt_template.yaml`, `zen_dojotools_supersummary`, `zen_dojotools_profile`, `zen_dojotools_identity`, `sensor.zen_prompt_health`, `sensor.zen_prompt_length`
+**Used by:** `conversation_agent_prompt_template.yaml`, `zen_dojotools_supersummary`, `zen_dojotools_profile_editor`, `zen_dojotools_identity`, `sensor.zen_prompt_health`, `sensor.zen_prompt_length`
 
 → **[Full reference](zen_os1_jinja.md)**
 

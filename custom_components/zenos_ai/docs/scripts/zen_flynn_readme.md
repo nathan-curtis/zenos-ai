@@ -235,7 +235,7 @@ If `zen_monastery_health` is `critical` **or** `disabled`, **or `flynn_bootstrap
 4. **Seeds household name** — write to `_household_name` drawer with `force_action: true`. This is a reserved (underscore-prefixed) FileCabinet key — those require `force_action: true` unconditionally; `force_action: false` doesn't mean "only write if empty," it means the write is rejected outright, every time. (This drawer had never once persisted on any install until this was corrected — `input_text.zenos_household_name` is the single source of truth, so writing it here on every gate cycle is idempotent sync, not an overwrite risk.)
 5. **Seeds AI persona essence** — writes default legacy-schema essence with `identity.name = 'your AI'` as placeholder (non-destructive — skips if drawer already exists). Three-layer cabinets already have a real name stamped at mint; this step is a no-op for them.
 6. **Seeds schema templates** — calls `reset_template` if either template drawer is missing.
-7. **Loads prompt substrate** — calls `zen_admintools_zenos_prompt_loader` (Cortex, Directives, Purpose).
+7. **Loads prompt substrate** — calls `zen_admintools_prompt_loader` (Cortex, Directives, Purpose).
 8. **Wires default family graph** *(4.5.6)* — calls `household_add_family` for the default family cabinet, then `family_add_member` for the default user and AI user. All three calls are guarded (skips if cabinet unavailable) and idempotent (no-op if already wired). Closes a gap where cold builds left the default family as an orphan in the identity graph. Every identity setup call passes `force_action`, so a household or family still on the old ACL schema is upgraded first instead of refused.
 9. **Migrates ACLs** — runs identity `acl_migrate` with `dry_run: false` after the VolumeInfo stamps: every cabinet's VolumeInfo to the ACL v2 record and its class, with bad identity data fixed. Skipped while the system cabinet's `acl_schema` stamp is current, so script reloads don't re-run it. The migration is mandatory (identity setup needs ACL v2), so an existing install migrates the next time this bootstrap runs.
 10. **Seeds home mode timers** *(4.5.6)* — each `input_datetime` schedule anchor and quiet/work bounds helper is individually checked and seeded to its default time if still bare (`''`, `unknown`, or `unavailable`). Each timer has its own guard — partially-configured installs are safe.
@@ -483,7 +483,7 @@ All four Flynn persistent notification messages are written in Flynn's voice and
 | `homeassistant.create_label` | Gate 0 and Step 0 label creation (direct, never the labels tool) |
 | `script.zen_admintools_cabinetadmin` | Gate 2 cabinet initialization |
 | `script.zen_admintools_reset_template` | Gate 3 schema seed |
-| `script.zen_admintools_zenos_prompt_loader` | Gate 3 prompt substrate |
+| `script.zen_admintools_prompt_loader` | Gate 3 prompt substrate |
 | `script.zen_dojotools_filecabinet` | All cabinet reads and writes |
 | `binary_sensor.flynn_system_ready` | Early exit gate |
 | `input_boolean.zen_flynn_override` | Forces Flynn mode regardless of persona |

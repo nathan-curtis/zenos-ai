@@ -646,9 +646,9 @@ Drawers support two GC fields set on write:
 
 These fields are stored in the drawer's `meta` by the Sutra and reported by `get`. GC runs independently; FC does not enforce expiry at read time.
 
-### GC Operator (`zen_dojotools_kata_gc`)
+### GC Operator (`zen_dojotools_filecabinet_gc`)
 
-`zen_dojotools_kata_gc` is a **MCP-exposed, destructive operator**. It is the only tool that permanently deletes or recycles kata drawers. It must not be called without operator intent.
+`zen_dojotools_filecabinet_gc` is a **MCP-exposed, destructive operator**. It is the only tool that permanently deletes or recycles kata drawers. It must not be called without operator intent.
 
 | Mode | What it does | Destructive? |
 |------|-------------|--------------|
@@ -665,7 +665,7 @@ These fields are stored in the drawer's `meta` by the Sutra and reported by `get
 - There is no undo for `gc`. Recycled drawers (`.recycle/<key>`) can be restored manually via FileCabinet `move`, but GC-evicted drawers are gone.
 - This tool is **operator-only**. Agents should not call it autonomously. If an agent needs to clean up its own session state, it should set `expires_after` on write and let the scheduler-driven GC handle eviction.
 
-**Scheduled GC:** The system scheduler calls `zen_dojotools_kata_gc mode=gc` daily (via `dojotools_core.yaml` automation). Manual invocation is for maintenance or emergency use only.
+**Scheduled GC:** The system scheduler calls `zen_dojotools_filecabinet_gc mode=gc` daily (via `dojotools_core.yaml` automation). Manual invocation is for maintenance or emergency use only.
 
 ---
 

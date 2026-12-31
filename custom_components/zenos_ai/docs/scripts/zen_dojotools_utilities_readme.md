@@ -29,7 +29,7 @@ The canonical domain tools (`select_control`, `number`, `text`, `climate`, `wate
 | `zen_dojotools_calculator` | Math operations and GUID generation |
 | `zen_dojotools_dice_roller` | D&D dice, coin flip, random numbers |
 | `zen_dojotools_announce` | TTS announcement router with urgency + dedup gates |
-| `zen_sutra_music_search` | Music Assistant search — **internal sutra, not MCP-exposed**. Use `zen_dojotools_media_manager` mode=search or mode=stacks_by_anchor. |
+| `zen_sutra_music_assistant` | Music Assistant connector, **internal, not MCP-exposed**. Use `zen_dojotools_media_manager` mode=search or mode=stacks_by_anchor. |
 | `zen_dojotools_help` | Global help front door — system overview, help-proxy to any tool, a paged tool directory with one-line summaries |
 | `zen_dojotools_wait` | Timed delay (1–120 seconds) |
 | `dojotools_volume_auditor` | Cabinet volume accessibility scanner |
@@ -131,18 +131,6 @@ TTS announcement router to HA areas. Enforces four gates before firing audio —
 TTS entity resolution: `label_entities(slugify(area))` intersected with `tts_output` label. If no TTS entity is found for an area, that area returns `"No TTS target available for area."` without failing the others.
 
 After a successful fire, an entry is written to `zen_announcement_log` in the Kata cabinet (capped at 50 entries).
-
----
-
-## zen_sutra_music_search (Internal Sutra)
-
-**Not MCP-exposed.** Internal Music Assistant search connector called by `zen_dojotools_media_manager`.
-
-For music discovery use `zen_dojotools_media_manager`:
-- `mode=stacks_by_anchor` — ranked evidence + playback hints + profile pref re-ranking
-- `mode=search` — lightweight raw MA results without Lens envelope
-
-Direct MA service wrapper. Fields: `query`, `artist`, `album`, `media_type`, `number`, `status` (library_only). Returns the MA grouped response `{tracks, albums, playlists, artists, radio, audiobooks, podcasts}`.
 
 ---
 

@@ -262,7 +262,7 @@ mode: cert_grant
 target_type: ai_user
 cert_component: grocy_manager
 cert_level: 2
-cert_tool: script.zen_dojotools_grocy
+cert_tool: script.zen_dojotools_inventory
 cert_scope: '["recommend", "log", "add_to_shopping"]'
 cert_constraints: '["purchase_without_confirmation"]'
 ```
