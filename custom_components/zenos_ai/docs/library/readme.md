@@ -140,7 +140,7 @@ The Library is part of the broader **ZenOS-AI core utility stack**:
 | Layer              | Component                                         | Description                                               |
 | ------------------ | ------------------------------------------------- | --------------------------------------------------------- |
 | **Storage**        | [Cabinets & Drawers](../cabinets/cabinet_spec.md) | Hierarchical JSON stores for entities, AI, and metadata   |
-| **Index**          | [Index System](index_system.md)        | Unified label/query engine with recursion and event logic |
+| **Index**          | [Index](../scripts/zen_dojotools_index_readme.md) | Label and query engine |
 | **Execution**      | **Library 2.0** *(this file)*                     | Structured dispatcher for lightweight utility functions   |
 | **Administration** | [CabinetAdmin Tools](../scripts/zen_dojotools_admintools_readme.md)  | Schema enforcement and maintenance                        |
 | **Summarization**  | [Zen Summarizer](../zen_summarizer/readme.md)     | Context reduction and Kata generation                     |
@@ -167,6 +167,6 @@ All future expansions will remain JSON-structured and DojoTools-compliant.
 **Author:** Veronica (assistant to the household)
 **License:** MIT
 **Last Updated:** 2025-11-11
-**Related Docs:** [Index System](index_system.md), [Cabinet Spec](../cabinets/cabinet_spec.md), [Zen Summarizer](../zen_summarizer/readme.md)
+**Related Docs:** [Index](../scripts/zen_dojotools_index_readme.md), [Cabinet Spec](../cabinets/cabinet_spec.md), [Zen Summarizer](../zen_summarizer/readme.md)
 
 ---

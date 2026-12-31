@@ -1,4 +1,4 @@
-# User and AI User Management — ZenOS-AI 2026.9.0 'Steel Magnolia'
+# User and AI User Management
 
 *Provisioning, deprovisioning, moving, and repairing identity cabinets for people and AI constructs*
 
@@ -65,12 +65,12 @@ script.zen_dojotools_provisioner:
   target_cabinet: sensor.<your_stacks_cabinet>
 ```
 
-After provisioning, write the AI persona profile:
+After provisioning, write the AI persona with the Persona Editor (an agent needs
+`zenos.identity.persona_write` for this):
 
 ```yaml
-script.zen_dojotools_profile_editor:
+script.zen_dojotools_persona_editor:
   mode: write
-  target_type: ai_user
   target: sensor.<your_newly_provisioned_cabinet>
   persona_name: Vera
   pronouns: she/her
@@ -78,7 +78,7 @@ script.zen_dojotools_profile_editor:
   voice_style: formal
 ```
 
-> **Note:** If this is a second AI construct, use `target_type: secondary_ai_user` and target the specific cabinet. The profile editor's `target` field overrides the default slot resolver.
+> **Note:** `target` picks which AI cabinet is written, so a second AI is set up the same way.
 
 ---
 
@@ -116,7 +116,7 @@ script.zen_dojotools_provisioner:
 
 `replace` deprovisions the current cabinet and provisions the new one with the same `cab_type`. The identity manifest rebuilds automatically.
 
-> **Profile data:** Profile drawers stay in the old (deprovisioned) cabinet. After the swap, write profile data to the new cabinet via the profile editor, or use FileCabinet to clone individual drawers from old to new.
+> **Profile data:** Profile drawers stay in the old (deprovisioned) cabinet. After the swap, write the persona to the new cabinet with the Persona Editor, or use FileCabinet to clone individual drawers from old to new.
 
 ---
 
@@ -188,18 +188,18 @@ If you're deprovisioning or replacing a cabinet that holds a `zen_default_*` lab
 ```yaml
 # Remove the default label from the outgoing cabinet
 script.zen_dojotools_labels:
-  action_type: untag
-  label: zen_default_user_cabinet  # or zen_default_ai_user_cabinet, etc.
-  entity: sensor.<outgoing_cabinet>
-  confirm: true
+  mode: untag
+  label_list: [zen_default_user_cabinet]  # or zen_default_ai_user_cabinet, etc.
+  target_entities: [sensor.<outgoing_cabinet>]
 
 # Apply it to the incoming cabinet
 script.zen_dojotools_labels:
-  action_type: tag
-  label: zen_default_user_cabinet
-  entity: sensor.<incoming_cabinet>
-  confirm: true
+  mode: tag
+  label_list: [zen_default_user_cabinet]
+  target_entities: [sensor.<incoming_cabinet>]
 ```
+
+An agent changing cabinet labels needs `zenos.system.cabinet_admin` at level 2.
 
 Fire `zen_resolver_refresh` after:
 
@@ -402,12 +402,12 @@ script.zen_dojotools_identity:
 # 3. Deprovision member cabinets (if applicable)
 script.zen_dojotools_provisioner:
   mode: deprovision
-  cabinet_entity: sensor.<member_cabinet>
+  target_cabinet: sensor.<member_cabinet>
 
 # 4. Deprovision the family cabinet
 script.zen_dojotools_provisioner:
   mode: deprovision
-  cabinet_entity: sensor.<family_cabinet>
+  target_cabinet: sensor.<family_cabinet>
 ```
 
 ---
@@ -484,8 +484,8 @@ If a cabinet is showing schema errors or a missing GUID in `sensor.zen_cabinet_h
 
 ```yaml
 script.zen_admintools_cabinetadmin_factory:
-  target_cabinet: sensor.<cabinet_entity>
-  cabinet_type: "AI Data Storage Cabinet"  # or relevant type
+  cabinet_entity: sensor.<cabinet_entity>
+  cabinet_type: "AI User Cabinet"  # match what the cabinet is
   confirm_action: true
 ```
 
@@ -493,7 +493,10 @@ script.zen_admintools_cabinetadmin_factory:
 
 ### Repair: Soft-Reset a Single Cabinet
 
-Wipes all drawers from one cabinet without touching labels or other cabinets:
+Wipes all drawers from one cabinet without touching labels or other cabinets.
+
+> ⚠️ **Destructive, and it does not ask.** Take a backup first. Without `target_cabinet`, `mode: reset` wipes every
+> Ring-0 cabinet. CabinetAdmin is a repair tool: do not expose it to an agent.
 
 ```yaml
 script.zen_admintools_cabinetadmin:
@@ -501,7 +504,7 @@ script.zen_admintools_cabinetadmin:
   target_cabinet: sensor.<cabinet_entity>
 ```
 
-After reset, re-run the provisioner (provision mode) to re-initialize it, or write profile data directly via the profile editor.
+After reset, re-run the provisioner (provision mode) to re-initialize it, or write its profile or persona again.
 
 ---
 
@@ -513,7 +516,7 @@ If a cabinet resolver shows `unavailable` and a `zen_resolver_refresh` didn't fi
 # Soft label reset — wipes entity assignments from all zen_ labels, labels survive
 # Flynn re-assigns via Gate 1 on the next health sensor change
 script.zen_dojotools_labels:
-  action_type: reset
+  mode: reset        # removes every entity from every zen_ label
   confirm: true
 ```
 
@@ -526,10 +529,9 @@ If the cabinet is still stuck after soft reset, try a targeted re-tag:
 
 ```yaml
 script.zen_dojotools_labels:
-  action_type: tag
-  label: zen_ai_user      # or zen_user, zen_family, etc.
-  entity: sensor.<cabinet_entity>
-  confirm: true
+  mode: tag
+  label_list: [zen_ai_user]   # or zen_user, zen_family, etc.
+  target_entities: [sensor.<cabinet_entity>]
 ```
 
 ---
@@ -557,7 +559,7 @@ For a complete teardown of the identity layer — all users, AI users, labels, a
 
 > **The default `scope: all` wipes user and AI user cabinets too,** along with every other cabinet and every `zen_` label. `scope: core` wipes only the Ring-0 cabinets (Dojo, Kata, System, Household, etc.) and keeps labels and user cabinets. To wipe one user or AI user cabinet, use `cabinetadmin mode: reset` against that cabinet.
 
-After the wipe, re-provision each identity cabinet via the provisioner and re-write profiles via the profile editor. Flynn handles label rebuild and schema seeding automatically.
+After the wipe, re-provision each identity cabinet via the provisioner and re-write profiles and personas via the Profile and Persona editors. Flynn handles label rebuild and schema seeding automatically.
 
 ---
 
@@ -568,7 +570,7 @@ After the wipe, re-provision each identity cabinet via the provisioner and re-wr
 | Add AI user | `zen_dojotools_provisioner` | `provision`, `cab_type: ai_user` |
 | Remove AI user | `zen_dojotools_provisioner` | `deprovision` |
 | Move AI user to new cabinet | `zen_dojotools_provisioner` | `replace` |
-| Write / update AI user profile | `zen_dojotools_profile_editor` | `write`, `target_type: ai_user` |
+| Write / update AI persona | `zen_dojotools_persona_editor` | `write` |
 | Add person (has HA account) | `zen_dojotools_provisioner` | `provision`, `cab_type: user` |
 | Add external family member (no HA account) | `zen_dojotools_identity` | `provision_member` |
 | Remove person | `zen_dojotools_provisioner` | `deprovision` |
@@ -595,7 +597,7 @@ After the wipe, re-provision each identity cabinet via the provisioner and re-wr
 ## Related Docs
 
 - [DojoTools Identity](../scripts/zen_dojotools_identity_readme.md) — mode reference and membership graph rules
-- [DojoTools Profile Editor](../scripts/zen_dojotools_profile_readme.md) — profile drawer writer
+- [DojoTools Profile and Persona Editor](../scripts/zen_dojotools_profile_readme.md): household, family, person and AI writes
 - [Cabinet Specification](../cabinets/cabinet_spec.md) — valid cabinet/person/family/household/AI-user shapes
 - [Troubleshooting](troubleshooting.md) — graduated repair sequence and nuclear reset path
 - [Getting Started Overview](readme.md) — return path to the first-run suite

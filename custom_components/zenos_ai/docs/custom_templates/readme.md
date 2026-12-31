@@ -1,10 +1,12 @@
-# Custom Templates — ZenOS-AI 2026.4.0 'Ectoplasm'
+# Custom Templates
 
 *Jinja templates powering prompt assembly, context construction, and query processing*
 
 ---
 
-ZenOS-AI's cognitive surface runs on three Jinja template libraries. These live in `custom_templates/zenos_ai/` and are loaded by Home Assistant at startup.
+ZenOS-AI's Jinja libraries live in `custom_templates/zenos_ai/` and are loaded by Home Assistant at startup.
+The four core libraries are described first; [every other file](#all-other-files) is listed after them.
+Copy the whole folder when you install or upgrade, because the files import each other.
 
 ---
 
@@ -40,7 +42,7 @@ Key capabilities:
 
 The ZQ-1 query language implementation. Provides deterministic, label-graph-driven entity filtering with forward (query) and reverse (redaction) modes.
 
-Used internally by HyperIndex and the Index tool for hypergraph traversal, adjacency expansion, and ACL-aware filtering.
+Used by the Index tool for hypergraph traversal, adjacency expansion, and ACL-aware filtering.
 
 → **[Full reference](zen_query_jinja.md)**
 
@@ -85,19 +87,49 @@ All macros return JSON strings, same convention as `zenos_cabinets.jinja` — ca
 1. HA's NativeEnvironment auto-coerces a template output of `"[]"` to a real Python empty list before `variables:` sees it — `| from_json` on that crashes with `invalid input '[]'`. Guard every crossing: `(_raw | from_json) if _raw is string else _raw`.
 2. `selector: area:` crashes MCP calls with a bare `list index out of range` whenever the caller's string doesn't cleanly fuzzy-match an existing HA area — confirmed it never even reaches the script's `sequence:`. Any field meant to accept both a native area and an RM label must use `selector: text:` instead and let the macro's own resolution validate it.
 
-**Used by:** `zen_dojotools_locks`
+**Used by:** most DojoTools that take an entity, room or label target.
 
 ---
 
-## Other Files in `custom_templates/zenos_ai/`
+## All other files
 
 | File | Purpose |
 |---|---|
-| `conversation_agent_prompt_template.yaml` | Paste this into your conversation agent's system prompt in HA. Three lines — imports `zen_os_1.jinja` and calls `render_prompt()`. |
-| `command_interpreter.jinja` | Library v1 command dispatch engine. Routes `~COMMANDS~` syntax to subsystem handlers. **Retiring at GA** — individual commands are migrating to index-supported constructs. No new commands should be added here. |
-| `library_index.jinja` | Library index — registered command domains and their handlers. |
-| `zenos_health.jinja` | Health sensor macro library — `required_labels()`, `slots_all()`, `slot_to_label()`, cabinet state helpers, `is_warmup()`. Imports `zenos_cabinets.jinja` for drawer reads. |
-| `flynn_onboarding.jinja` | Flynn onboarding macros including `active_notification()` — surfaces highest-priority Flynn persistent notification into the prompt. |
+| `conversation_agent_prompt_template.yaml` | Not a library. Paste its lines into your conversation agent's prompt in Home Assistant. |
+
+**Core and safety**
+
+| File | Purpose |
+|---|---|
+| `zen_identity.jinja` | Identity, membership, certificates and seed rules |
+| `zen_act.jinja` | The emit-certificate and declared-act check for background and decision-picked actions |
+| `zenos_manifest.jinja` | `tool_manifest()` and the dependency replies every tool uses ([reference](zenos_manifest_jinja.md)) |
+| `zenos_health.jinja` | Required labels, cabinet slots and warm-up checks for the health sensors |
+| `zen_integrations.jinja` | The table of connected services and where each address comes from |
+| `flynn_onboarding.jinja` | Flynn's gate status, notices and the agent's name |
+| `library_index.jinja` | Label index commands for the core package |
+
+**Tool helpers**
+
+| File | Purpose |
+|---|---|
+| `media_manager_helpers.jinja` | Who is in a room and what each player can do |
+| `room_manager_helpers.jinja` | Room toggles, sensors and coverage |
+| `zen_kitchen_probe.jinja` | Cooking probes and sessions |
+| `zen_meditate.jinja` | Forecast claims and their scoring for the summarizer |
+| `zen_shelf_life.jinja` | Inventory shelf-life profiles and classification |
+| `zen_spa_chem.jinja` | Spa water chemistry, timeline and salt generator |
+| `zen_scavio.jinja` | Projects a Scavio grocery search reply |
+| `zen_radar_articles.jinja`, `zen_radar_attr.jinja`, `zen_radar_release.jinja`, `zen_radar_work.jinja` | Service Desk: ticket articles, ticket fields, release tags and the work model |
+
+**Display**
+
+| File | Purpose |
+|---|---|
+| `zen_display_panel.jinja` | The Display dashboard |
+| `zen_display_standby.jinja` | Its standby view |
+| `zen_display_foundries.jinja` | Specialist layouts for readouts |
+| `zen_display_dev.jinja` | The switch for version labels on Display |
 
 ---
 

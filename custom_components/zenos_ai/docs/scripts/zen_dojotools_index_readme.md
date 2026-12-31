@@ -191,6 +191,11 @@ that offers Oracle decisions, and the next step shows how to ask one. See [Oracl
 
 ---
 
+## Hypergraph mode
+
+`mode: hypergraph` answers `result.hypergraph` with `nodes`, `edges` and `expanded`, for summarizers and
+other callers that need the shape of a result set, not only its members.
+
 ## Output Structure
 
 The Zen Index always returns a unified JSON envelope:

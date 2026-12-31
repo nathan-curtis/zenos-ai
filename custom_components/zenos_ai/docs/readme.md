@@ -208,7 +208,6 @@ Shared utilities and primitives for every DojoTool.
 Includes:
 
 * [`readme.md`](library/readme.md) – Overview
-* [`index_system.md`](library/index_system.md) – Recursive index system internals
 * [`contracts.md`](library/contracts.md) – Knowledge Enrichment Layer frozen contracts (BLESSED — versioned, migration-noted changes only)
 * [`lenses.md`](library/lenses.md) – Lens Provider contract (`+lenses` surface, `zen_dojotools_lens_dispatch`)
 
@@ -248,7 +247,6 @@ Includes:
 * [`zen_dojotools_manifest_readme.md`](scripts/zen_dojotools_manifest_readme.md)
 * [`zen_dojotools_inspect_readme.md`](scripts/zen_dojotools_inspect_readme.md)
 * [`zen_dojotools_index_readme.md`](scripts/zen_dojotools_index_readme.md)
-* [`zen_dojotools_hyperindex_readme.md`](scripts/zen_dojotools_hyperindex_readme.md)
 * [`zen_dojotools_query_readme.md`](scripts/zen_dojotools_query_readme.md)
 * [`zen_dojotools_camera_readme.md`](scripts/zen_dojotools_camera_readme.md) — Camera: ai_task gate, look/scan, dynamic cabinet routing, Security Manager lens pattern
 * [`zen_dojotools_postman_readme.md`](scripts/zen_dojotools_postman_readme.md) — Postman: ack loop, clear_tag consumer pattern, open_dashboard companion URI, actionable notifications, image support
@@ -283,7 +281,6 @@ Layered health monitoring stack — cabinet resolvers, cognition pipeline, agent
 
 Documentation for the recursive hypergraph-driven index system.
 
-* [`zen_hyperindex_overview.md`](zen_hyperindex/zen_hyperindex_overview.md)
 * [`zq1_patterns.md`](zen_hyperindex/zq1_patterns.md) — 10 real index call patterns: ghost hunt, drift detector, coverage gap analysis, power spike triage, KFC intelligence pull, access gate, full system graph, area slice, NOT query, and the history-in-inspect forward reference. Includes the full ZQ-1 filter key reference table.
 
 If Cabinets are the filesystem, HyperIndex is the search engine plus attention model.
