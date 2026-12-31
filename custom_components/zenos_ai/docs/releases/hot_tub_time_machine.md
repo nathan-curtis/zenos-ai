@@ -324,6 +324,7 @@ The goal was never a smarter house. It was a free evening.
 
 ### Household, spa and infrastructure
 
+- **No more Grocy errors in the log on a house without Grocy.** A default install is now quiet; an HTTPS-only install, or one not on port 8123, still logs the error.
 - **A tool whose add-on is off says so.** Room Manager `get` no longer fails without Inventory, and consumables and Library searches name what is missing instead of failing or answering an empty success.
 - **Compound Index commands with a true or false filter work**, and an empty result stays empty.
 - **A `filter_json` on its own searches with it.** It answered with the label roots instead.
@@ -385,7 +386,7 @@ For any later reload, go templates, template entities, automations, then scripts
 
 ### If you use these
 
-- **Spook 6.2** is needed for the forecast watch, dry windows, the History summaries and the machine watcher. Without it, Home Assistant disables the automations that use its triggers: Forecast Watch (logging `Invalid trigger 'spook.rain_expected'`) and Plant Machine Watch.
+- **Spook 6.2** is needed for the forecast watch, dry windows, the History summaries and the machine watcher. Without it, Home Assistant disables the automations that use its triggers: Forecast Watch (logging `Invalid trigger 'spook.rain_expected'`) and Plant Machine Watch. The health report now spots that log line and says to update Spook.
 - **For severe weather alerts**, create the label `zen_severe_weather` and put it on an official alert sensor.
 - **Spook 6.0.0 or later** is needed for Z-Wave mesh management and lighting snapshots. On older Spook each answers `spook_version_required`. Without it, make the nightlight scene in the Home Assistant UI and tag it `scene_nightlight` plus the room.
 - **Certs:** `zenos.infra.zwave_control` is now max level 3, and `zenos.lighting.scene_snapshot_control` is new (max level 2). See the [certification manual](../getting_started/security_certification_manual.md).
