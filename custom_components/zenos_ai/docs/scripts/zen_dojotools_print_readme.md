@@ -1,4 +1,4 @@
-# Zen DojoTools Print Shop — v1.5.0
+# Zen DojoTools Print Shop — v1.9.1
 
 > **2027.1.0:** (1.4.0, 1.5.0) three [decisions](#decisions-kf65), and the eufyMake E1 UV printer is read in `printers`, `status`, `brief`, `readiness` and `summary` through the `eufymake_e1` integration. Read only, no control.
 
@@ -187,6 +187,15 @@ zen_dojotools_print_shop:
 
 | Version | Change |
 |---|---|
+| 1.9.1 (2027.1.0) | `spool_list` pages with `limit` and `offset`. |
+| 1.9.0 (2027.1.0) | `spool_set_tray` sets an AMS tray on the printer to match the spool filed there. |
+| 1.8.0 (2027.1.0) | `spool_log_job` takes a finished print's grams per tray off the spools. |
+| 1.7.0 to 1.7.3 (2027.1.0) | `spool_unmatched` lists loaded trays with no spool on file; tray rows carry their entity and RFID details; help says how to load filament. |
+| 1.6.0 (2027.1.0) | Spool list, get, intake, update, use, weigh and archive over Spoolman. |
+| 1.5.0 (2027.1.0) | The eufyMake E1 UV printer, read only. |
+| 1.4.0 (2027.1.0) | Three advice-only decisions for job attention, visual refresh and filament reconciliation. |
+| 1.3.0 to 1.3.2 (2027.1.0) | Epson maintenance sensors join a printer only on a matching address or model; help examples are described in words; the summary component starts off. |
+| 1.2.0 (2027.1.0) | `status` and `filament` say whether filament tracking is ready. |
 | 1.1.0 (2027.1.0) | Target guard: an explicit `printer_entity` is validated before any provider call and refused with a typed `error_code` instead of falling to the default printer. `status` names its provider. |
 | 1.0.0 | Promoted out of experimental. No behavior change from 0.6.4. |
 | 0.6.4-experimental | The component subscribes to `print_done` while `job_end_summary` is on; Postman is suggested only when `notify_on_job_end` is on; a 3D `finish` counts as done for 12 hours. |
