@@ -4,7 +4,7 @@
 >
 > *Public releases follow Home Assistant's `YYYY.M.patch` convention: `2026.11.0` is the November release. A new month resets to `.0`.*
 
-→ [Project Overview](../../../README.md) · [2026 in Review](../../../README.md#2026-in-review) · [Install Guide](getting_started/install.md)
+→ [Project Overview](../../../README.md) · [The Road Here](../../../README.md#the-road-here) · [Install Guide](getting_started/install.md)
 
 → [The Book of Friday, Volume 2](architecture/00_preface.md): how ZenOS is built, and why ([contents](architecture/00_toc.md))
 

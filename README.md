@@ -6,11 +6,14 @@ ZenOS-AI blends structure, personality, and unapologetic over-engineering into a
 
 Welcome to the **Home Monastery**.
 
-**Current Stable: 2026.12.1 'Home Alone'** (patch on 2026.12.0, `feat/2026.12.1`; [what's fixed](custom_components/zenos_ai/docs/releases/home_alone.md#2026121--patch), [release notes](custom_components/zenos_ai/docs/releases/home_alone.md)) | Previous: 2026.12.0 'Home Alone' (`feat/2026.12.0`), 2026.11.2 'This Is Spinal Tap' (patch on 2026.11.0, `feat/2026.11.2`) | Legacy line: 2026.9.1 'Steel Magnolia' (patch on 2026.9.0) and 2026.8.1 (patch on 2026.8.0 'Chef'). See [release notes](custom_components/zenos_ai/docs/releases/spinal_tap.md).
+*The goal was never a smarter house. It was a free evening.*
 
-> **ZenOS Spook advisory (Home Assistant 2026.11):** update Spook to **[5.12.0](https://github.com/frenck/spook/releases/tag/v5.12.0)**, tested with ZenOS on Home Assistant 2026.11. Skip 5.6.0 to 5.11.1: 5.6.0 to 5.10.0 fail to load on 2026.11 (`cannot import name 'CONF_STOP_ACTIONS'`), and 5.11.0 and 5.11.1 freeze a ZenOS install for 30 to 40 seconds at a time ([frenck/spook#2005](https://github.com/frenck/spook/issues/2005)). If you parked on 5.5.1, update now: the Ectoplasm actions that need Spook 5.7.0 or later (repair and ghost lists, categories, entity icons and aliases, and helper create and delete) work again. In HACS open **Spook**, update to **5.12.0**, and restart Home Assistant. **2026.12.0 'Home Alone' (beta)** runs with every Spook feature on 5.12.0, including temporary overrides, vacuum sync and Autovac schedule editing.
+**Current stable: 2026.12.1 'Home Alone'** ([release notes](custom_components/zenos_ai/docs/releases/home_alone.md), [what's fixed](custom_components/zenos_ai/docs/releases/home_alone.md#2026121--patch))
+**Next: 2027.1.0 'Hot Tub Time Machine'**, in development ([draft release notes](custom_components/zenos_ai/docs/releases/hot_tub_time_machine.md))
 
-> **Versioning:** Public ZenOS releases follow Home Assistant's `YYYY.M.patch` convention — if you're already running HA, you already know this clock. Internal architecture versioning (`5.1.x` series) is retained in commit history and internal tooling.
+> **Spook on Home Assistant 2026.11:** use **[5.12.0](https://github.com/frenck/spook/releases/tag/v5.12.0)**, tested with ZenOS there. Skip 5.6.0 to 5.11.1: 5.6.0 to 5.10.0 fail to load, and 5.11.0 and 5.11.1 freeze a ZenOS install for 30 to 40 seconds at a time ([frenck/spook#2005](https://github.com/frenck/spook/issues/2005)).
+
+> **Versioning:** releases follow Home Assistant's `YYYY.M.patch` convention, so you already know this clock.
 
 > Found a bug? Report it in the **[Friday's Party community thread](https://community.home-assistant.io/t/fridays-party-creating-a-private-agentic-ai-using-voice-assistant-tools/855862/)** or open a **[GitHub issue](../../issues)**. Include your HA version, the relevant tool name, and what you expected vs. what happened.
 
@@ -34,6 +37,7 @@ Welcome to the **Home Monastery**.
 ZenOS-AI turns Home Assistant into a home your AI agent can understand and act in, safely. It is built entirely from Home Assistant's own parts (packages, scripts, templates and labels), with no custom integration.
 
 - **Tools, not entities.** The agent reaches the house through ZenOS tools that find what they need by label. You expose the tools and zero entities.
+- **One index, reaching past the house.** It knows your entities, areas and labels, and with OpenSearch it also searches by words and meaning, including the collections you choose to connect.
 - **Memory in cabinets.** Structured, typed drawers hold identity, configuration, components and what the house has learned.
 - **Summaries in the background.** Kung Fu components tell a summarizer what to watch; it writes compact summaries (Katas) the agent reads at the start of every conversation.
 - **Identity and certs.** Every agent is admitted, every risky action needs a cert a person approved on a real device, and every cabinet has access rules.
@@ -43,26 +47,24 @@ The full design record is [The Book of Friday, Volume 2](custom_components/zenos
 
 ---
 
-## What's in 2026.12.0 'Home Alone'
+## Coming in 2027.1.0 'Hot Tub Time Machine'
 
-*The house looks after itself.* Spinal Tap put locks on the cabinets and a pass in every agent's hand. Home Alone is where that pays off: the house does useful things while nobody's home, every one of them on grants you approved, through gates you can read.
+*Great Scott. Wrong franchise. Right problem.* Spinal Tap set the limits of an agent's authority. Home Alone let the house act inside them. Hot Tub Time Machine is about time: what the house is in the middle of, how it got there and what comes next.
 
-- **The house looks after itself.** Security Manager tells you whether the house is ready to arm and what's in the way, locks the doors before it arms, keeps a record of what it did on its own, and, once you turn them on, lights the house at dusk, watches the garage doors and steps the alarm aside for the vacuum. [More](custom_components/zenos_ai/docs/releases/home_alone.md#summary)
-- **A home has to be quick.** Room Manager does less work and does it sooner: faster room summaries, occupancy answered from your sensors, and lights the moment a door opens. [More](custom_components/zenos_ai/docs/releases/home_alone.md#summary)
-- **The gates get a lifecycle.** Certificates expire and are renewed on purpose, with your approval. Location is shared only with its owner's consent. [More](custom_components/zenos_ai/docs/releases/home_alone.md#summary)
-- **The tools come up to a baseline.** Each tool gets a scored summary, a read cert of its own and a background summary the agent can rely on. [More](custom_components/zenos_ai/docs/releases/home_alone.md#summary)
-- **Oracle lets the house think before it spends,** and judgment is not action: acting on a decision is a separate step behind a kill switch, a cert and your approval. [More](custom_components/zenos_ai/docs/releases/home_alone.md#summary)
-- **The Twelve Days of Home Alone.** Harry and Marv are back, and Friday has presents. [More](custom_components/zenos_ai/docs/releases/home_alone.md#the-twelve-days-of-home-alone)
+- **The house keeps track of work.** A spa treatment, a cook or a ticket has a history and a next step. A finished machine waits to be unloaded and takes its supplies from stock, and the Service Desk follows a problem through to its resolution. [More](custom_components/zenos_ai/docs/releases/hot_tub_time_machine.md#the-space-time-continuum)
+- **A federated hybrid index.** Plain words, meaning and your own collections, each staying where it lives. [More](custom_components/zenos_ai/docs/releases/hot_tub_time_machine.md#one-question-more-than-one-timeline)
+- **The house got a face.** A prototype Display dashboard for wall screens and browsers. Yes, it can look better. Oh hai, you can theme it. 😎 [More](custom_components/zenos_ai/docs/releases/hot_tub_time_machine.md#the-house-got-a-face)
+- **It knows yesterday from today.** A timeline of what changed, stale readings that are no longer trusted, certificates that warn before they expire, and forecasts that get scored. [More](custom_components/zenos_ai/docs/releases/hot_tub_time_machine.md#what-year-is-it-anyway)
+- **And more company.** A House Phone, Z-Wave mesh repair, lighting snapshots, cooking probes and filament spools. [More](custom_components/zenos_ai/docs/releases/hot_tub_time_machine.md#added)
+- **Tighter gates.** Disarm has its own cert, and Finance, mail and lock reads each need one. Containers have to be allowed again. [More](custom_components/zenos_ai/docs/releases/hot_tub_time_machine.md#changed)
 
-**Upgrading?** Read [Read this before upgrading](custom_components/zenos_ai/docs/releases/home_alone.md#read-this-before-upgrading) first.
-
-→ [Release Notes: Home Alone](custom_components/zenos_ai/docs/releases/home_alone.md)
+Not released yet, and some of it is still awaiting live validation. **Upgrading?** Read [Read this before upgrading](custom_components/zenos_ai/docs/releases/hot_tub_time_machine.md#read-this-before-upgrading) first.
 
 ---
 
-## 2026 in Review
+## The Road Here
 
-The year started with cabinets and a scheduler. It ends with a house that knows its rooms, admits its agents, and locks its own memory.
+2026 started with cabinets and a scheduler. It ended with a house that knows its rooms, admits its agents, locks its own memory and, under rules you turn on, looks after itself.
 
 | Release | What it delivered |
 |---|---|
@@ -78,17 +80,11 @@ The year started with cabinets and a scheduler. It ends with a house that knows 
 | [2026.11 'This Is Spinal Tap'](custom_components/zenos_ai/docs/releases/spinal_tap.md) | The backstage pass, locks on the cabinets, readable certs, and consent for background work. |
 | [2026.12 'Home Alone'](custom_components/zenos_ai/docs/releases/home_alone.md) | The house left home alone: Security Manager becomes the house's security, the envelope and the weather, and every tool comes up to caps. Each new behavior is off until you turn it on. |
 
-**2026.12.0 'Home Alone'** is the first release that lets the house act on its own, under rules you turn on: readiness to arm, the vacuum and the alarm working together, dusk and arrival lighting, garage doors, the HVAC and an open window, and a new Weather tool. Also in 12: an operator permission report, and the decision service, which lets you author decisions and plans of your own. See the [release notes](custom_components/zenos_ai/docs/releases/home_alone.md).
-
 **Staying on an older line?** 2026.8.1 is the last release without Steel Magnolia's identity gates; see [why that line exists](custom_components/zenos_ai/docs/releases/chef.md#202681--the-last-release-before-identity-gates).
 
 ---
 
-**In development: 2027.1.0 'Hot Tub Time Machine'.** So far it adds a House Phone tool, a Display dashboard for screens, filament spool tracking with Spoolman, optional search over your own collections, one setup call for connecting services, cooking probe tracking, a history timeline and wake lights. It gives disarm its own cert, holds and verifies unattended garage and gate closes, puts every Finance read, mail and lock state behind their own certs, answers approvals on a phone only, warns before certificates expire, lets the summarizer check its own forecasts, shortens tool descriptions and raises the cabinet size cap. Not released yet; see the [draft release notes](custom_components/zenos_ai/docs/releases/hot_tub_time_machine.md).
-
----
-
-## Where We're Heading in 2027
+## Where We're Heading
 
 2026 asked how far Home Assistant's built-in structure can go: packages, scripts, templates and labels, with no custom code. Pretty far, it turns out, and we're now hitting hard limits in the platform itself. 2027 is about what comes after that. These are directions, not promises.
 
@@ -103,7 +99,7 @@ The year started with cabinets and a scheduler. It ends with a house that knows 
 
 - **Home Assistant** with packages enabled. Home Assistant plus a local inference server is enough; a full homelab is optional.
 - **A conversation agent with tool calling** and a context window that holds the ZenOS prompt, the tool manifest and live state in one pass. Not recommended: models under about 4B parameters (or about 8B if released before November 2025). The target is a context of about 64K or smaller, so the whole system can run locally on a single 16 GB GPU.
-- **Spook** (from HACS). On Home Assistant 2026.11, use Spook 5.12.0; see the advisory above.
+- **Spook** (from HACS). On Home Assistant 2026.11, use Spook 5.12.0; see the note above. Some 2027.1 features need Spook 6.2.
 - **The Home Assistant Companion App** on a phone that can receive a push. Every cert, including your agent's backstage pass, is approved there.
 
 Install: follow the **[Install Guide](custom_components/zenos_ai/docs/getting_started/install.md)**. Plugins under `packages/zenos_ai/plugins/` are optional.
