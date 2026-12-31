@@ -1,5 +1,6 @@
 #####################################################################
 # OpenSearch provider for Index (#101235, epic #101234)  v0.18.0
+# v0.22.0 (#101289): a corpus may declare requires_cert + requires_level; refused before dispatch without it (and in guest mode).
 # v0.21.0 (#101297): the domain claim. A corpus lens with indexes is that domain's search; Index asks the
 #   provider's own text search on the lens bus as the backup (or first, with prefer=builtin). No system
 #   names in the routing. Ten mounted corpora, was five.
@@ -582,7 +583,11 @@ script:
       action_type:
         selector:
           select:
-            options: [probe, search, configure, paperless_count, corpus_list, corpus_mount, corpus_unmount, corpus_check, corpus_search, corpus_prefer]
+            options: [probe, search, configure, paperless_count, corpus_list, corpus_mount, corpus_unmount, corpus_check, corpus_search, corpus_prefer, corpus_access]
+      caller_token:
+        description: 'corpus_access, corpus_search, stacks_by_anchor: identity for a corpus that requires a certificate.'
+        selector:
+          text:
       mode:
         description: 'Lens bus only: stacks_by_anchor.'
         selector:
@@ -790,9 +795,12 @@ script:
                 {%- if ns.ok -%}
                   {%- for h in body.get('hits', {}).get('hits', []) -%}
                     {%- set s = h.get('_source', {}) -%}
-                    {%- if s.get('schema_version') | int(0) == 1
+                    {%- set rc = s.get('requires_cert') -%}
+                    {%- set rl = s.get('requires_level') -%}
+                    {%- set req_ok = (rc is none and rl is none) or (rc is string and rc is match('^zenos\\.[a-z0-9_.]{1,80}$') and rl is number and rl | int(0) in [1, 2, 3]) -%}
+                    {%- if s.get('schema_version') | int(0) == 1 and req_ok
                           and (s.get('key', '') | string) is match('^[a-z0-9_-]{1,40}$')
-                          and (s.get('read_alias', '') | string) is match('^zenos-[a-z0-9-]{1,40}-read$') -%}
+                          and (s.get('read_alias', '') | string) is match('^zenos-[a-z0-9_-]{1,40}-read$') -%}
                       {%- set au = s.get('audiences', []) -%}
                       {%- set au = (au if au is list else []) | select('match', '^[a-z0-9._-]{1,40}$') | list -%}
                       {%- set pl = s.get('search_pipeline', '') | string -%}
@@ -802,6 +810,7 @@ script:
                           'security_docs': s.get('security_reference', '') | string | truncate(200),
                           'recipient_check': s.get('recipient_check', '') | string | truncate(200),
                           'audiences': au,
+                          'requires': {'cert': rc, 'level': rl | int} if rc else none,
                           'pipeline': pl if pl is match('^[a-z0-9][a-z0-9_-]{0,60}$') else '',
                           'lens': none,
                           'min_score': s.get('min_score') | float(0.85),
@@ -838,6 +847,38 @@ script:
                   r: {status: error, reason: corpus_list_failed, tool: zen_root_opensearch}
               - stop: no list
                 response_variable: r
+          # A stricter requirement in the catalog applies at once, with no approval (#101289); a looser
+          # or different one never applies without an unmount and mount.
+          - variables:
+              _tight: >-
+                {%- set ns = namespace(m={}, hit=false) -%}
+                {%- for k, m in _mounts.items() -%}
+                  {%- set rq = (_rows.rows | default([]) | selectattr('key', 'equalto', k) | list | first | default({})).get('requires') -%}
+                  {%- set old = m.get('requires') -%}
+                  {%- if rq and (not old or (rq.cert == old.cert and rq.level > old.level)) -%}
+                    {%- set ns.m = dict(ns.m, **{k: dict(m, requires=rq)}) -%}{%- set ns.hit = true -%}
+                  {%- else -%}{%- set ns.m = dict(ns.m, **{k: m}) -%}{%- endif -%}
+                {%- endfor -%}
+                {{ {'hit': ns.hit, 'mounts': ns.m} }}
+          - if: "{{ _tight.hit }}"
+            then:
+              - variables:
+                  _mounts: "{{ _tight.mounts }}"
+                  _cfg: "{{ dict(_cfg, corpora=_tight.mounts) }}"
+              - action: script.zen_sutra_filecabinet
+                continue_on_error: true
+                data:
+                  action_type: upsert
+                  mode: replace
+                  force_action: true
+                  set_timestamp: true
+                  volume_entity_id: ["{{ _hh }}"]
+                  key: integrations_config
+                  value: >-
+                    {%- set ic = (state_attr(_hh, 'variables') or {}).get('integrations_config', {}) -%}
+                    {%- set ic = ic.get('value', ic) if ic is mapping else ic -%}
+                    {%- set ic = ic | from_json({}) if ic is string else ic -%}
+                    {{ dict(ic, opensearch=_cfg) | tojson }}
           - if: "{{ _action == 'corpus_list' }}"
             then:
               - variables:
@@ -847,7 +888,7 @@ script:
                       {%- set m = 'built_in' if c.alias in _aliases else ('yes' if c.key in _mounts else 'no') -%}
                       {%- set ns.l = ns.l + [{'key': c.key, 'title': c.title, 'description': c.description, 'mounted': m,
                           'access': c.access, 'security_docs': c.security_docs, 'recipient_check': c.recipient_check, 'updated_at': c.updated_at,
-                          'lens_anchors': c.lens.applies_to.keys() | list if c.lens else [],
+                          'lens_anchors': c.lens.applies_to.keys() | list if c.lens else [], 'requires': c.get('requires'),
                           'claims': c.lens.get('indexes', '') if c.lens else ''}] -%}
                       {%- if m == 'no' -%}{%- set ns.new = ns.new + [c.key] -%}{%- endif -%}
                     {%- endfor -%}
@@ -925,7 +966,8 @@ script:
                   {{ dict(_mounts, **{_key: dict(_mounts[_key], prefer=_prefer)}) | tojson }}
                 {%- elif _action == 'corpus_mount' -%}
                   {{ dict(_mounts, **{_key: {'alias': _row.alias, 'title': _row.title, 'audiences': _row.audiences, 'pipeline': _row.pipeline,
-                      'min_score': _row.min_score, 'recipient_check': _row.recipient_check, 'lens': _row.lens, 'prefer': _mounts.get(_key, {}).get('prefer') or ('index' if _row.lens is mapping and _row.lens.get('indexes') else ''), 'mounted_at': now().isoformat()}}) | tojson }}
+                      'min_score': _row.min_score, 'recipient_check': _row.recipient_check, 'lens': _row.lens,
+                      'requires': (_mounts.get(_key, {}).get('requires') if _mounts.get(_key, {}).get('requires') and (not _row.get('requires') or _row.requires.cert != _mounts[_key].requires.cert or _row.requires.level < _mounts[_key].requires.level) else _row.get('requires')), 'prefer': _mounts.get(_key, {}).get('prefer') or ('index' if _row.lens is mapping and _row.lens.get('indexes') else ''), 'mounted_at': now().isoformat()}}) | tojson }}
                 {%- else -%}
                   {%- set ns = namespace(d={}) -%}
                   {%- for k, v in _mounts.items() if k != _key -%}{%- set ns.d = dict(ns.d, **{k: v}) -%}{%- endfor -%}
@@ -979,6 +1021,50 @@ script:
                     'lens': ('registered' if (_lens_write | default({})).get('status') == 'success' else 'not_registered') if _lens_on | bool(false) else 'none'} }}
           - stop: mounts changed
             response_variable: r
+      # A corpus that requires a certificate (#101289): checked here, once, for every path into it.
+      - if: "{{ _action in ['corpus_access', 'corpus_search', 'stacks_by_anchor'] }}"
+        then:
+          - variables:
+              _cm: >-
+                {%- set k = (corpus | default('', true) or lens_provider | default('', true)) | string | trim | lower | regex_replace('^corpus_', '') -%}
+                {{ (_cfg.get('corpora', {}) if _cfg.get('corpora', {}) is mapping else {}).get(k, {}) }}
+          - variables:
+              _req: "{{ _cm.get('requires') if _cm is mapping and _cm.get('requires') is mapping else {} }}"
+              _cleared: true
+          - if: "{{ _req | count > 0 }}"
+            then:
+              - variables:
+                  _cid: {}
+              - action: script.zen_dojotools_identity
+                continue_on_error: true
+                response_variable: _cid
+                data:
+                  mode: resolve_caller_identity
+                  required_cert: "{{ _req.cert }}"
+                  required_cert_level: "{{ _req.level }}"
+                  caller_token: "{{ caller_token | default('', true) }}"
+              - variables:
+                  _cleared: >-
+                    {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+                    {%- set raw = OS.resolve_identity_fields(_cid | default({})) -%}
+                    {%- set f = (raw | from_json) if raw is string else raw -%}
+                    {%- set g = OS.guest_context() | trim == 'yes' -%}
+                    {{ not g and f.get('policy_status') == 'allowed' and f.get('authorized') | string | lower == 'true' }}
+          - if: "{{ _action == 'corpus_access' }}"
+            then:
+              - variables:
+                  r: "{{ {'status': 'ok' if _cleared | bool(false) else 'cert_refused', 'tool': 'zen_root_opensearch'} }}"
+              - stop: access answered
+                response_variable: r
+          - if: "{{ not (_cleared | bool(false)) }}"
+            then:
+              - variables:
+                  r: >-
+                    {{ {'status': 'cert_refused', 'evidence': [], 'count': 0, 'tool': 'zen_root_opensearch'} if _action == 'stacks_by_anchor'
+                       else {'status': 'error', 'reason': 'cert_insufficient', 'cert_component': _req.cert, 'cert_level': _req.level,
+                             'message': 'This collection needs ' ~ _req.cert ~ ' level ' ~ _req.level ~ ', and is closed in guest mode.', 'tool': 'zen_root_opensearch'} }}
+              - stop: certificate refused
+                response_variable: r
       # One mounted corpus (#101239). Same shape for every corpus: title, body, native_id,
       # updated_at, audience. The pair was fixed when an admin mounted it.
       - if: "{{ _action == 'corpus_search' }}"
@@ -1286,6 +1372,9 @@ script:
     max: 5
     icon: mdi:database-search-outline
     fields:
+      caller_token:
+        selector:
+          text:
       mode:
         selector:
           select:
@@ -1654,7 +1743,16 @@ script:
                       {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
                       {{ states('script.zen_dojotools_lens_dispatch') in ['on', 'off'] and OS.guest_context() | trim != 'yes' }}
                 - variables:
-                    _may_own: "{{ _may_own | bool(false) and _claim != '' }}"
+                    _access: {}
+                - action: script.zen_root_opensearch
+                  continue_on_error: true
+                  response_variable: _access
+                  data:
+                    action_type: corpus_access
+                    corpus: "{{ repeat.item }}"
+                    caller_token: "{{ caller_token | default('', true) }}"
+                - variables:
+                    _may_own: "{{ _may_own | bool(false) and _claim != '' and _access is mapping and _access.get('status') == 'ok' }}"
                 - if: "{{ _pref != 'builtin' or not (_may_own | bool(false)) }}"
                   then:
                     - action: script.zen_root_opensearch
@@ -1663,6 +1761,7 @@ script:
                         action_type: corpus_search
                         corpus: "{{ repeat.item }}"
                         query: "{{ _words }}"
+                        caller_token: "{{ caller_token | default('', true) }}"
                       response_variable: _one
                 - if: >-
                     {{ (_may_own | bool(false)) and (_pref == 'builtin' or _one is not mapping or _one.get('status') != 'ok') }}
@@ -1673,6 +1772,7 @@ script:
                         anchors_json: "{{ [{'type': 'text', 'id': _words | string}] | tojson }}"
                         provider: "{{ _claim }}"
                         consumer: index
+                        caller_token: "{{ caller_token | default('', true) }}"
                       response_variable: _own_raw
                     - variables:
                         _own: >-
@@ -1699,6 +1799,7 @@ script:
                                 action_type: corpus_search
                                 corpus: "{{ repeat.item }}"
                                 query: "{{ _words }}"
+                                caller_token: "{{ caller_token | default('', true) }}"
                               response_variable: _one
                 - if: >-
                     {{ _one is mapping and _one.get('status') == 'ok' and _one.get('source', '') != 'builtin' and _one.get('hits', []) | count == 0
@@ -1711,6 +1812,7 @@ script:
                         match: any
                         corpus: "{{ repeat.item }}"
                         query: "{{ _words }}"
+                        caller_token: "{{ caller_token | default('', true) }}"
                       response_variable: _one
                 - variables:
                     _collections: >-

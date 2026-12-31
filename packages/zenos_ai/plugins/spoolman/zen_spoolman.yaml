@@ -1,0 +1,481 @@
+###############################################################################
+# ZenOS-AI — Spoolman Plugin (#101282)
+#
+# zen_root_spoolman    <- internal REST broker: address, transport, failures (NOT MCP-exposed)
+# zen_sutra_spoolman   <- business rules: records, fields, preview, archive (NOT MCP-exposed)
+# Front ends call the sutra, the way Inventory sits on the Grocy sutra.
+#
+# Optional. The Spoolman Home Assistant integration can only update a spool that
+# already exists; this creates and updates vendors, filaments and spools.
+#
+# Setup: zen_dojotools_systemtools mode=integration_configure integration=spoolman
+#   input_json={"action":"set","url":"http://your-spoolman-host:7912"} confirm_action=true
+#   (needs a cert and a person's approval). Spoolman has no login.
+#
+# The server address comes from that setting only, never from a caller.
+# Writes return a preview until confirm_action is true. Nothing is deleted;
+# a finished spool is archived.
+#
+# The file is zen_spoolman.yaml because packages are keyed by file name and a
+# household may already have its own spoolman.yaml.
+###############################################################################
+
+rest_command:
+  zen_probe_spoolman:
+    url: "{{ base }}/api/v1/info"
+    method: GET
+    verify_ssl: false
+    timeout: 15
+  zen_spoolman_get:
+    url: "{{ base }}{{ path }}"
+    method: GET
+    verify_ssl: false
+    timeout: 20
+  zen_spoolman_post:
+    url: "{{ base }}{{ path }}"
+    method: POST
+    content_type: application/json
+    payload: "{{ body | tojson }}"
+    verify_ssl: false
+    timeout: 20
+  zen_spoolman_put:
+    url: "{{ base }}{{ path }}"
+    method: PUT
+    content_type: application/json
+    payload: "{{ body | tojson }}"
+    verify_ssl: false
+    timeout: 20
+  zen_spoolman_patch:
+    url: "{{ base }}{{ path }}"
+    method: PATCH
+    content_type: application/json
+    payload: "{{ body | tojson }}"
+    verify_ssl: false
+    timeout: 20
+
+script:
+  zen_root_spoolman:
+    alias: Zen Root — Spoolman REST Broker (Internal)
+    description: >-
+      Internal REST broker for Spoolman. Resolves the configured address, sends
+      one request and names the failure. No business rules.
+    mode: parallel
+    max: 10
+    fields:
+      action_type:
+        name: Action Type
+        selector:
+          select:
+            options: [get, post, patch, put]
+        default: get
+      endpoint:
+        name: Endpoint Path
+        description: Spoolman API path starting /api/v1/.
+        selector:
+          text:
+      body:
+        name: Body
+        selector:
+          object:
+      caller_token:
+        name: Caller Token
+        selector:
+          text:
+    sequence:
+      - variables:
+          _method: "{{ action_type | default('get', true) | string | lower }}"
+          _path: "{{ endpoint | default('', true) | string }}"
+          _base: >-
+            {%- import 'zenos_ai/zen_integrations.jinja' as INT -%}
+            {{ INT.url('spoolman') | trim }}
+          _raw: {}
+      - if: "{{ _base == '' }}"
+        then:
+          - variables:
+              response:
+                status: error
+                diagnostic: "{{ 'not_configured' if integration_entities('spoolman') | count > 0 else 'not_installed' }}"
+                message: >-
+                  {%- if integration_entities('spoolman') | count > 0 -%}
+                    Spoolman is in Home Assistant but ZenOS does not have its address. Set it with zen_dojotools_systemtools mode=integration_configure integration=spoolman.
+                  {%- else -%}
+                    Spoolman is not set up here. It is optional.
+                  {%- endif -%}
+          - stop: Spoolman not set up
+            response_variable: response
+      - if: "{{ _method not in ['get', 'post', 'patch', 'put'] or not _path.startswith('/api/v1/') }}"
+        then:
+          - variables:
+              response: {status: error, diagnostic: invalid_input, message: Method is get, post, patch or put and the path starts /api/v1/.}
+          - stop: Spoolman rejected request
+            response_variable: response
+      - choose:
+          - conditions: "{{ _method == 'post' }}"
+            sequence:
+              - action: rest_command.zen_spoolman_post
+                continue_on_error: true
+                response_variable: _raw
+                data:
+                  base: "{{ _base }}"
+                  path: "{{ _path }}"
+                  body: "{{ body | default({}) }}"
+          - conditions: "{{ _method == 'put' }}"
+            sequence:
+              - action: rest_command.zen_spoolman_put
+                continue_on_error: true
+                response_variable: _raw
+                data:
+                  base: "{{ _base }}"
+                  path: "{{ _path }}"
+                  body: "{{ body | default({}) }}"
+          - conditions: "{{ _method == 'patch' }}"
+            sequence:
+              - action: rest_command.zen_spoolman_patch
+                continue_on_error: true
+                response_variable: _raw
+                data:
+                  base: "{{ _base }}"
+                  path: "{{ _path }}"
+                  body: "{{ body | default({}) }}"
+        default:
+          - action: rest_command.zen_spoolman_get
+            continue_on_error: true
+            response_variable: _raw
+            data:
+              base: "{{ _base }}"
+              path: "{{ _path }}"
+      - variables:
+          _code: "{{ (_raw.status | default(0) | int(0)) if _raw is mapping else 0 }}"
+          _content: >-
+            {%- set c = _raw.content if _raw is mapping and _raw.content is defined else {} -%}
+            {%- set c = c | from_json({}) if c is string else c -%}
+            {{ c }}
+      - variables:
+          response: >-
+            {%- set h = _raw.headers if _raw is mapping and _raw.headers is defined else {} -%}
+            {%- set total = h.get('x-total-count', h.get('X-Total-Count', none)) if h is mapping else none -%}
+            {%- set ok = _code in [200, 201] -%}
+            {%- set why = (_content.get('message') or _content.get('detail') or '') if not ok and _content is mapping else '' -%}
+            {{ {'status': 'success' if ok else 'error',
+                'diagnostic': '' if ok else ('unreachable' if _code == 0 else ('not_found' if _code == 404 else ('rejected' if _code in [400, 409, 422] else 'server_error'))),
+                'http_status': _code, 'message': (why | string)[:300],
+                'total': total | int(0) if total is not none else none,
+                'content': _content if ok else none} }}
+      - stop: Spoolman broker done
+        response_variable: response
+
+  zen_sutra_spoolman:
+    alias: Zen Sutra Spoolman
+    description: >-
+      Internal Spoolman adapter for Print Shop and Inventory: find, get, create
+      and update vendors, filaments and spools; archive or move a spool. Writes
+      preview until confirmed.
+    mode: parallel
+    max: 5
+    fields:
+      mode:
+        name: Mode
+        selector:
+          select:
+            options: [help, tool_manifest, status, find, get, create, update, archive, restore, set_location, use, weigh]
+        default: help
+      record:
+        name: Record
+        description: vendor, filament or spool.
+        selector:
+          select:
+            options: [vendor, filament, spool]
+      id:
+        name: Id
+        description: Spoolman record id (get, update, archive, restore, set_location).
+        selector:
+          number:
+            min: 1
+            max: 999999999
+            mode: box
+      input_json:
+        name: Input
+        description: Object. find takes filters; create and update take the record's fields. See help.
+        selector:
+          object:
+      grams:
+        name: Grams
+        description: "use: filament consumed. weigh: scale reading with the reel."
+        selector:
+          number:
+            min: 0
+            max: 100000
+            step: 0.1
+            mode: box
+      location:
+        name: Location
+        description: "set_location: shelf, drybox or AMS slot."
+        selector:
+          text:
+      limit:
+        name: Limit
+        selector:
+          number:
+            min: 1
+            max: 50
+            mode: box
+      offset:
+        name: Offset
+        selector:
+          number:
+            min: 0
+            max: 100000
+            mode: box
+      confirm_action:
+        name: Confirm
+        description: false (default) previews a write.
+        selector:
+          boolean:
+      caller_token:
+        name: Caller Token
+        selector:
+          text:
+    sequence:
+      - variables:
+          _version: '1.1.1'
+          _op: "{{ mode | default('help', true) | string | trim | lower }}"
+          _record: "{{ record | default('', true) | string | trim | lower }}"
+          _id: "{{ id | default(0, true) | int(0) }}"
+          _limit: "{{ [[limit | default(20, true) | int(20), 1] | max, 50] | min }}"
+          _offset: "{{ [offset | default(0, true) | int(0), 0] | max }}"
+          _confirm: "{{ confirm_action | default(false) | bool(false) }}"
+          _in: >-
+            {%- set p = input_json | default({}, true) -%}
+            {%- set p = p | from_json(none) if p is string else p -%}
+            {{ p if p is mapping else 'invalid' }}
+          _spec:
+            vendor:
+              fields: [name, comment, empty_spool_weight, external_id]
+              required: [name]
+              filters: {name: name, external_id: external_id}
+            filament:
+              fields: [name, vendor_id, material, density, diameter, weight, spool_weight, price, article_number, comment,
+                       settings_extruder_temp, settings_bed_temp, color_hex, multi_color_hexes, multi_color_direction, external_id]
+              required: [density, diameter]
+              filters: {name: name, material: material, vendor: vendor.name, vendor_id: vendor.id, article_number: article_number, external_id: external_id}
+            spool:
+              fields: [filament_id, initial_weight, spool_weight, remaining_weight, used_weight, location, lot_nr, comment, price,
+                       first_used, last_used, archived]
+              required: [filament_id]
+              filters: {name: filament.name, material: filament.material, vendor: filament.vendor.name, filament_id: filament.id,
+                        location: location, lot_nr: lot_nr, allow_archived: allow_archived}
+          _r: {}
+          _cur: {}
+      - if: "{{ _op == 'tool_manifest' }}"
+        then:
+          - variables:
+              _url: >-
+                {%- import 'zenos_ai/zen_integrations.jinja' as INT -%}
+                {{ INT.url('spoolman') | trim }}
+          - variables:
+              _manifest: >-
+                {%- import 'zenos_ai/zenos_manifest.jinja' as MF -%}
+                {{- MF.tool_manifest(
+                    tool='zen_sutra_spoolman',
+                    display_name='Spoolman Sutra (Internal)',
+                    summary='Optional adapter for Spoolman vendors, filaments and spools',
+                    tier='sutra',
+                    version=_version,
+                    health={'configured': _url != '', 'status': 'ok' if _url != '' else 'unconfigured',
+                            'notes': ['The server has not been contacted by this manifest.']},
+                    consumes=['spool_lookup'],
+                    returns=['spool_record'],
+                    failure_policy='soft',
+                    stripe=2,
+                    impact='soft',
+                    mcp_exposed=false,
+                    caller_token=caller_token | default('')
+                ) | from_json -}}
+          - stop: Spoolman tool manifest
+            response_variable: _manifest
+      - if: "{{ _op == 'help' }}"
+        then:
+          - variables:
+              response:
+                status: help
+                version: "{{ _version }}"
+                modes:
+                  status: Is Spoolman set up and answering.
+                  find: "record, optional input_json filters, limit (1-50), offset."
+                  get: record and id.
+                  create: record and input_json. Preview until confirm_action=true.
+                  update: record, id and input_json (only the fields to change). Preview until confirm_action=true.
+                  archive: id of a spool. restore undoes it.
+                  set_location: id of a spool, and location.
+                  use: id of a spool and grams consumed.
+                  weigh: id of a spool and grams on the scale including the reel.
+                records: >-
+                  {%- set ns = namespace(d={}) -%}
+                  {%- for k, v in _spec.items() -%}
+                    {%- set ns.d = dict(ns.d, **{k: {'fields': v.fields, 'create_requires': v.required, 'find_filters': v.filters.keys() | list}}) -%}
+                  {%- endfor -%}
+                  {{ ns.d }}
+                setup: >-
+                  zen_dojotools_systemtools mode=integration_configure integration=spoolman
+                  input_json={"action":"set","url":"http://host:7912"} confirm_action=true
+          - stop: Spoolman help
+            response_variable: response
+      - if: "{{ _op == 'status' }}"
+        then:
+          - action: script.zen_root_spoolman
+            continue_on_error: true
+            response_variable: _r
+            data:
+              endpoint: /api/v1/info
+          - variables:
+              response:
+                status: "{{ _r.get('status', 'error') }}"
+                diagnostic: "{{ _r.get('diagnostic', 'unreachable') }}"
+                message: "{{ _r.get('message', '') }}"
+                server_version: "{{ _r.content.get('version', '') if _r.get('content') is mapping else '' }}"
+          - stop: Spoolman status
+            response_variable: response
+      # --- input checks ---
+      - variables:
+          _record_eff: "{{ 'spool' if _op in ['archive', 'restore', 'set_location', 'use', 'weigh'] else _record }}"
+          _grams: "{{ grams | default(-1) | float(-1) }}"
+      - variables:
+          _body: >-
+            {%- if _op == 'archive' -%}{{ {'archived': true} }}
+            {%- elif _op == 'restore' -%}{{ {'archived': false} }}
+            {%- elif _op == 'use' -%}{{ {'use_weight': grams | default(-1) | float(-1)} }}
+            {%- elif _op == 'weigh' -%}{{ {'weight': grams | default(-1) | float(-1)} }}
+            {%- elif _op == 'set_location' -%}{{ {'location': location | default('', true) | string | trim} }}
+            {%- else -%}{{ _in if _in is mapping else {} }}{%- endif -%}
+      # Home Assistant cannot hold a state over 255 characters, and the Spoolman integration
+      # makes one of each comment. Trim the text and keep our batch and job marks.
+      - variables:
+          _body: >-
+            {%- set c = _body.get('comment') -%}
+            {%- if c is string and c | length > 255 -%}
+              {%- set marks = c | regex_findall('\\[zen:[^\\]]*\\]') | join(' ') -%}
+              {%- set text = c | regex_replace('\\s*\\[zen:[^\\]]*\\]', '') | trim -%}
+              {%- set room = 250 - (marks | length) -%}
+              {{ dict(_body, comment=(text[:room].rsplit(' ', 1)[0] ~ '... ' ~ marks) | trim) }}
+            {%- else -%}{{ _body }}{%- endif -%}
+      - variables:
+          _bad: >-
+            {%- set r = _spec.get(_record_eff, none) -%}
+            {%- if _op not in ['find', 'get', 'create', 'update', 'archive', 'restore', 'set_location', 'use', 'weigh'] -%}unknown mode
+            {%- elif r is none -%}record is vendor, filament or spool
+            {%- elif _in is not mapping -%}input_json must be an object
+            {%- elif _op in ['get', 'update', 'archive', 'restore', 'set_location', 'use', 'weigh'] and _id < 1 -%}id is required
+            {%- elif _op in ['use', 'weigh'] and _grams <= 0 -%}grams is required and above zero
+            {%- elif _op == 'find' and _body.keys() | reject('in', r.filters.keys() | list) | list | count > 0 -%}
+              filters for {{ _record_eff }} are {{ r.filters.keys() | list | join(', ') }}
+            {%- elif _op in ['create', 'update'] and _body.keys() | reject('in', r.fields) | list | count > 0 -%}
+              unknown field {{ _body.keys() | reject('in', r.fields) | list | join(', ') }}; {{ _record_eff }} takes {{ r.fields | join(', ') }}
+            {%- elif _op in ['create', 'update'] and _body | count == 0 -%}input_json has no fields
+            {%- elif _op == 'create' and r.required | reject('in', _body.keys() | list) | list | count > 0 -%}
+              create {{ _record_eff }} requires {{ r.required | reject('in', _body.keys() | list) | list | join(', ') }}
+            {%- elif 'remaining_weight' in _body and 'used_weight' in _body -%}send remaining_weight or used_weight, not both
+            {%- elif _op == 'set_location' and not 1 <= _body.location | length <= 64 -%}location is 1 to 64 characters
+            {%- endif -%}
+      - if: "{{ _bad | trim != '' }}"
+        then:
+          - variables:
+              response:
+                status: error
+                diagnostic: invalid_input
+                message: "{{ _bad | trim }}"
+          - stop: Spoolman rejected inputs
+            response_variable: response
+      # --- reads; previews and changes also read the record first ---
+      - variables:
+          _write: "{{ _op in ['create', 'update', 'archive', 'restore', 'set_location', 'use', 'weigh'] }}"
+          _query: >-
+            {%- set ns = namespace(d={'limit': _limit, 'offset': _offset}) -%}
+            {%- if _op == 'find' -%}
+              {%- for k, v in _body.items() -%}
+                {%- set ns.d = dict(ns.d, **{_spec[_record_eff].filters[k]: (v | string | lower) if v is boolean else v}) -%}
+              {%- endfor -%}
+            {%- endif -%}
+            {{ ns.d }}
+          _first: >-
+            {%- if _op == 'find' -%}/api/v1/{{ _record_eff }}?{{ _query | urlencode }}
+            {%- elif _op == 'create' -%}/api/v1/info
+            {%- else -%}/api/v1/{{ _record_eff }}/{{ _id }}{%- endif -%}
+      # A create preview still asks the server, so an absent Spoolman says so.
+      - action: script.zen_root_spoolman
+        continue_on_error: true
+        response_variable: _r
+        data:
+          endpoint: "{{ _first | trim }}"
+      - if: "{{ _r.get('status') != 'success' }}"
+        then:
+          - variables:
+              response: "{{ _r }}"
+          - stop: Spoolman request failed
+            response_variable: response
+      - variables:
+          _cur: "{{ _r.content if _r.content is mapping else {} }}"
+      - if: "{{ _write and not _confirm }}"
+        then:
+          - variables:
+              response:
+                status: preview
+                record: "{{ _record_eff }}"
+                id: "{{ _id if _id > 0 else none }}"
+                would: "{{ 'create' if _op == 'create' else 'change' }}"
+                fields: >-
+                  {%- if _op == 'create' -%}{{ _body }}
+                  {%- elif _op == 'use' -%}{{ {'remaining_g_now': _cur.get('remaining_weight'), 'grams_used': _grams,
+                        'remaining_g_after': (_cur.get('remaining_weight') - _grams) | round(1) if _cur.get('remaining_weight') is number else none} }}
+                  {%- elif _op == 'weigh' -%}{{ {'remaining_g_now': _cur.get('remaining_weight'), 'scale_reading_g': _grams,
+                        'empty_reel_g': _cur.get('spool_weight')} }}
+                  {%- else -%}
+                    {%- set ns = namespace(d={}) -%}
+                    {%- for k, v in _body.items() -%}
+                      {%- set was = _cur.get('filament', {}).get('id') if k == 'filament_id' else (_cur.get('vendor', {}).get('id') if k == 'vendor_id' else _cur.get(k)) -%}
+                      {%- set ns.d = dict(ns.d, **{k: {'now': was, 'new': v}}) -%}
+                    {%- endfor -%}
+                    {{ ns.d }}
+                  {%- endif -%}
+                message: Nothing changed. Ask the user, then repeat with confirm_action=true.
+          - stop: Spoolman preview
+            response_variable: response
+      - if: "{{ _write }}"
+        then:
+          - action: script.zen_root_spoolman
+            continue_on_error: true
+            response_variable: _r
+            data:
+              action_type: "{{ 'post' if _op == 'create' else ('put' if _op in ['use', 'weigh'] else 'patch') }}"
+              endpoint: >-
+                {%- if _op == 'create' -%}/api/v1/{{ _record_eff }}
+                {%- else -%}/api/v1/{{ _record_eff }}/{{ _id }}{{ '/use' if _op == 'use' else ('/measure' if _op == 'weigh' else '') }}{%- endif -%}
+              body: "{{ _body }}"
+      - variables:
+          response: >-
+            {%- set c = _r.get('content') -%}
+            {%- if _r.get('status') != 'success' -%}
+              {{ _r }}
+            {%- elif _op == 'find' -%}
+              {%- set ns = namespace(l=[]) -%}
+              {%- for x in (c if c is sequence and c is not string and c is not mapping else []) -%}
+                {%- if _record_eff == 'spool' -%}
+                  {%- set f = x.get('filament', {}) -%}
+                  {%- set ns.l = ns.l + [{'id': x.id, 'filament_id': f.get('id'), 'filament': f.get('name'), 'material': f.get('material'),
+                        'vendor': f.get('vendor', {}).get('name'), 'remaining_g': x.get('remaining_weight'), 'location': x.get('location'),
+                        'archived': x.get('archived', false), 'comment': x.get('comment')}] -%}
+                {%- elif _record_eff == 'filament' -%}
+                  {%- set ns.l = ns.l + [{'id': x.id, 'name': x.get('name'), 'material': x.get('material'), 'vendor_id': x.get('vendor', {}).get('id'),
+                        'vendor': x.get('vendor', {}).get('name'), 'color_hex': x.get('color_hex'), 'diameter': x.get('diameter')}] -%}
+                {%- else -%}
+                  {%- set ns.l = ns.l + [{'id': x.id, 'name': x.get('name')}] -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {%- set total = _r.get('total') -%}
+              {%- set more = (_offset + ns.l | count < total) if total is not none else ns.l | count == _limit -%}
+              {{ {'status': 'success', 'record': _record_eff, 'count': ns.l | count, 'total': total,
+                  'next_offset': _offset + ns.l | count if more else none, 'results': ns.l} }}
+            {%- else -%}
+              {{ {'status': 'success', 'record': _record_eff, 'item': c} }}
+            {%- endif -%}
+      - stop: Spoolman done
+        response_variable: response

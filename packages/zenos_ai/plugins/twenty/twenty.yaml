@@ -1,6 +1,9 @@
 ###############################################################################
 # ZenOS-AI Plugin: Twenty CRM
-# Version: 1.16.12
+# Version: 1.17.1
+# v1.17.1 (#101297): company and person lookups through the lens bus work: the anchor is read from the
+#   bus fields, Rolodex is called by its mode, and the evidence comes back where the bus reads it.
+# v1.17.0 (#101297): the CRM provider answers a text anchor with up to 5 company names that contain the words.
 # v1.17.0 (#10622): mode=configure takes input_json like every service; input_text.twenty_url is the fallback.
 # v1.16.12: a URL helper that reads unknown or unavailable counts as not configured. A new install called
 #   unknown/rest/... every 15 minutes and logged an error each time.
@@ -469,6 +472,55 @@ script:
           {%- if raw is mapping -%}{{ raw }}
           {%- elif raw is string and raw | trim != '' -%}{{ raw | from_json({}) }}
           {%- else -%}{{ {} }}{%- endif -%}
+
+    # Text on the lens bus (#101297): the backup for a collection that claims this system.
+    # Agents only, never a guest.
+    - if:
+      - condition: template
+        value_template: "{{ mode | default('') | lower | trim == 'stacks_by_anchor' and anchor_type | default('') | lower | trim == 'text' }}"
+      then:
+        - variables:
+            _words: >-
+              {%- set v = anchor_ids | default([], true) -%}
+              {%- set v = (v | from_json([])) if v is string else v -%}
+              {{ (v if v is list else []) | join(' ') | regex_replace('[&#?=%+]', ' ') | trim }}
+            _guest: >-
+              {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+              {{ OS.guest_context() | trim == 'yes' }}
+        - if: "{{ _guest | bool(false) or _words == '' }}"
+          then:
+          - variables:
+              _text_reply: {status: not_configured, evidence: [], count: 0, provider: crm}
+          - stop: text refused
+            response_variable: _text_reply
+        - action: script.zen_dojotools_rolodex
+          continue_on_error: true
+          response_variable: _text_raw
+          data:
+            mode: company_find
+            item: "{{ _words }}"
+            limit: 5
+            caller_token: "{{ caller_token | default('') }}"
+        - variables:
+            _text_reply: >-
+              {%- set w = namespace(b=_text_raw if _text_raw is defined and _text_raw is mapping else {}) -%}
+              {%- for i in range(3) if w.b is mapping and w.b.get('companies') is not list and w.b.get('status', 'success') in ['success', 'ok'] -%}
+                {%- set w.b = w.b.get('result', {}) -%}
+              {%- endfor -%}
+              {%- if w.b is mapping and w.b.get('companies') is list -%}
+                {%- set ns = namespace(e=[]) -%}
+                {%- for d in w.b.get('companies')[:5] -%}
+                  {%- set ns.e = ns.e + [{'evidence_id': 'crm:company:' ~ d.get('id'), 'id': d.get('id'), 'title': d.get('name', '') | string | truncate(120),
+                      'as_of': d.get('created_at'),
+                      'anchor_contexts': [{'type': 'text', 'id': _words, 'confidence': 'text_match'}], 'content_redacted': true}] -%}
+                {%- endfor -%}
+                {{ {'status': 'success', 'provider': 'crm', 'evidence': ns.e, 'count': ns.e | count} }}
+              {%- else -%}
+                {{ {'status': 'error', 'provider': 'crm', 'evidence': [], 'count': 0} }}
+              {%- endif -%}
+        - stop: crm text answered
+          response_variable: _text_reply
+
     - choose:
       - conditions:
         - condition: template
@@ -502,7 +554,7 @@ script:
                 health=_health,
                 required_labels=['crm'],
                 optional_labels=['twenty'],
-                consumes=['company', 'person'],
+                consumes=['company', 'person', 'text'],
                 returns=['company_evidence', 'contact_evidence'],
                 failure_policy='soft',
                 content_policy='redacted_by_default',
@@ -540,7 +592,7 @@ script:
               status: available
               tool: zen_stack_crm
               mode: stacks_by_anchor
-              consumes: [company, person]
+              consumes: [company, person, text]
               returns: [company_evidence, contact_evidence]
               failure_policy: soft
               content_policy: redacted_by_default
@@ -603,10 +655,17 @@ script:
           value_template: "{{ _stack_mode == 'stacks_by_anchor' }}"
         sequence:
         - variables:
-            _anchor_type: "{{ _stack_input.get('anchor_type', '') | string | lower | trim if _stack_input is mapping else '' }}"
+            # The lens bus sends anchor_type and anchor_ids as fields; a direct caller uses input_json.
+            _anchor_type: >-
+              {{ ((_stack_input.get('anchor_type') if _stack_input is mapping else '') or anchor_type | default('', true))
+                 | string | lower | trim }}
             _anchor_ids: >-
               {%- set ids = _stack_input.get('anchor_ids', []) if _stack_input is mapping else [] -%}
-              {%- if ids is sequence and ids is not string -%}{{ ids }}
+              {%- if not ids and (_stack_input.get('anchor_id', '') if _stack_input is mapping else '') | string | trim == '' -%}
+                {%- set ids = anchor_ids | default([], true) -%}
+                {%- set ids = (ids | from_json([])) if ids is string else ids -%}
+              {%- endif -%}
+              {%- if ids is sequence and ids is not string and ids -%}{{ ids }}
               {%- elif _stack_input is mapping and _stack_input.get('anchor_id', '') | string | trim != '' -%}{{ [_stack_input.get('anchor_id') | string | trim] }}
               {%- else -%}{{ [] }}{%- endif -%}
             _crm_docs: []
@@ -634,19 +693,23 @@ script:
               response_variable: _crm_anchor_raw
               continue_on_error: true
               data:
-                mode: run
-                case: stacks_by_anchor
+                mode: stacks_by_anchor
                 anchor_type: "{{ _anchor_type }}"
                 item_id: "{{ repeat.item }}"
                 caller_token: "{{ caller_token | default('') }}"
             - variables:
-                _crm_anchor_outer: "{{ _crm_anchor_raw.get('result', _crm_anchor_raw) if _crm_anchor_raw is mapping else {} }}"
-                _crm_anchor_result: "{{ _crm_anchor_outer.get('result', {}) if _crm_anchor_outer is mapping else {} }}"
+                _crm_anchor_result: >-
+                  {%- set w = namespace(b=_crm_anchor_raw if _crm_anchor_raw is defined and _crm_anchor_raw is mapping else {}) -%}
+                  {%- for i in range(3) if w.b is mapping and 'company' not in w.b and 'contact' not in w.b -%}
+                    {%- set w.b = w.b.get('result', {}) -%}
+                  {%- endfor -%}
+                  {{ w.b if w.b is mapping else {} }}
                 _crm_docs: >-
                   {%- set docs = _crm_docs if _crm_docs is sequence and _crm_docs is not string else [] -%}
                   {%- if _anchor_type == 'company' and _crm_anchor_result is mapping and _crm_anchor_result.get('company', {}) is mapping and _crm_anchor_result.get('company', {}).get('id', '') != '' -%}
                     {%- set co = _crm_anchor_result.get('company', {}) -%}
                     {{ docs + [{
+                      'evidence_id': 'crm:company:' ~ (co.get('id', repeat.item) | string),
                       'id': co.get('id', repeat.item),
                       'title': '',
                       'title_redacted': true,
@@ -660,6 +723,7 @@ script:
                   {%- elif _anchor_type == 'person' and _crm_anchor_result is mapping and _crm_anchor_result.get('contact', {}) is mapping and _crm_anchor_result.get('contact', {}).get('id', '') != '' -%}
                     {%- set p = _crm_anchor_result.get('contact', {}) -%}
                     {{ docs + [{
+                      'evidence_id': 'crm:contact:' ~ (p.get('id', repeat.item) | string),
                       'id': p.get('id', repeat.item),
                       'title': '',
                       'title_redacted': true,
@@ -678,6 +742,8 @@ script:
               status: success
               provider: crm
               result:
+                status: success
+                evidence: "{{ _crm_docs }}"
                 count: "{{ _crm_docs | length }}"
                 documents: "{{ _crm_docs }}"
                 content_redacted: true
@@ -2766,7 +2832,7 @@ script:
               tool: zen_stack_crm
               mode: stacks_by_anchor
               manifest_mode: tool_manifest
-              consumes: [company, person]
+              consumes: [company, person, text]
               returns: [company_evidence, contact_evidence]
               failure_policy: soft
               content_policy: redacted_by_default

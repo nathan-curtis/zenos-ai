@@ -238,6 +238,14 @@ Do not call `zen_root_firefly` directly from AI or MCP integrations. It has no c
 
 ## First-Time Setup
 
+**The token is the ceiling.** Whatever its Firefly account can do is the most any agent can ever do here.
+
+- Use the account that holds the household's books. Firefly keeps each user's books private, so a separate user sees none of them.
+- Do not use a site administrator account if you can avoid it. If your books are in the administrator account (the first one created), know that the token carries those rights too.
+- Personal access tokens have no scopes or read-only setting. Give the account access to everything the agent should see, then narrow with ZenOS certificates: reads need `zenos.finance.read`, and writes, deletes and other sensitive actions need their own. Guest mode closes all reads.
+
+A better model is planned with multi-agent support.
+
 1. Generate a Personal Access Token in Firefly III:
 
    **Firefly III → Profile → OAuth → Personal Access Tokens → Create New Token**
@@ -290,6 +298,7 @@ The YAML notes a planned n8n integration for bank feed → Firefly sync. n8n pus
 
 | Version | Change |
 |---------|--------|
+| v2.14.0 | 2027.1: every finance read needs `zenos.finance.read` and is closed in guest mode (`health` stays open). Grant stages `is` so the agent can read when asked and in the background summary. |
 | v2.10.3 | 2026.12.0: a case claimed by two codices is refused with `codex_case_ambiguous` instead of going to whichever registered last. |
 | v2.9.1 | 2026.11.0: a reply that isn't JSON (an HTML gateway error) is a structured error, not a script failure; transaction search by `tags=` keeps the tags. |
 | v2.9.0 | 2026.11.0: the four seed cases (`run:budget_summary`, `run:bills_list`, `run:net_worth_snapshot`, `run:finance_rollup`) carry the read cert `zenos.finance.read` (level 1, stages `is`). Under `seed_cert_mode` enforce, the finance summaries need it with stage `s`. See [Read certs and parity](../getting_started/security_certification_manual.md#66-read-certs-and-parity). |

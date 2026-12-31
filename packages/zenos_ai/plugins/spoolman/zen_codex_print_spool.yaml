@@ -1,0 +1,640 @@
+###############################################################################
+# ZenOS-AI Print Shop Codex: filament spools (#101279)
+# Version: 1.5.0
+# v1.5.0 (#101279): mode=tray sets an AMS tray on the printer to match the spool filed there.
+# v1.4.0 (#101279): mode=job takes the grams each AMS tray used on a print off the spool filed there, once per job.
+# v1.3.0 (#101279): a tray with an RFID tag fills vendor, colour name, weight, amount left and spool id.
+# v1.2.2 (#101279): intake writes location, lot_nr and price (a loop-scoped set dropped them).
+# v1.2.1 (#101279): PLA+ no longer counts as differing from a PLA tray.
+# v1.2.0 (#101279): a tray is named by the Grocy location linked to its sensor, else "AMS <n> slot <m>"; lists trays with no Grocy place.
+# v1.1.0 (#101279): mode=unmatched lists loaded printer trays with no spool on file at that location, each with an intake line.
+#
+# zen_codex_print_spool  <- spool work and intake (NOT MCP-exposed)
+#
+# Parent tool: zen_dojotools_print_shop (spool_* modes), which holds the cert.
+# Talks to Spoolman only through zen_sutra_spoolman. Spoolman is the record of
+# each physical spool; Grocy stays with buying and restocking.
+#
+# Intake takes what a person or the agent read off the labels, matches the
+# vendor and filament before creating them, previews, and writes on confirm.
+# Missing weights stay missing. Each created spool is marked in its comment with
+# the batch it came from, so repeating a confirmed call adds nothing twice.
+# No cabinet storage.
+###############################################################################
+
+script:
+  zen_codex_print_spool:
+    alias: Zen Codex Print Shop — Spools
+    description: >-
+      Internal Print Shop codex for filament spools: list, get, batch intake,
+      update, use, weigh and archive.
+    mode: queued
+    max: 5
+    fields:
+      mode:
+        name: Mode
+        selector:
+          select:
+            options: [help, tool_manifest, list, get, intake, update, use, weigh, archive, unmatched, job, tray]
+        default: help
+      record:
+        name: Record
+        selector:
+          select:
+            options: [spool, filament, vendor]
+      id:
+        name: Id
+        selector:
+          number:
+            min: 1
+            max: 999999999
+            mode: box
+      input_json:
+        name: Input
+        description: "list: filters. update: fields to change. intake: {spools:[...]}."
+        selector:
+          object:
+      trays:
+        name: Trays
+        description: "unmatched: the loaded trays, as Print Shop read them."
+        selector:
+          object:
+      used:
+        name: Used
+        description: "job: grams per tray name, as the printer reported them."
+        selector:
+          object:
+      job_id:
+        name: Job ID
+        description: "job: identifies the print, so it is counted once."
+        selector:
+          text:
+      grams:
+        name: Grams
+        description: "use: filament consumed. weigh: what the scale reads with the reel."
+        selector:
+          number:
+            min: 0
+            max: 100000
+            step: 0.1
+            mode: box
+      batch_id:
+        name: Batch
+        description: "intake: from the preview; needed to confirm."
+        selector:
+          text:
+      limit:
+        name: Limit
+        selector:
+          number:
+            min: 1
+            max: 50
+            mode: box
+      offset:
+        name: Offset
+        selector:
+          number:
+            min: 0
+            max: 100000
+            mode: box
+      confirm_action:
+        name: Confirm
+        selector:
+          boolean:
+      caller_token:
+        name: Caller Token
+        selector:
+          text:
+    sequence:
+      - variables:
+          _version: '1.5.0'
+          _op: "{{ mode | default('help', true) | string | trim | lower }}"
+          _record: "{{ record | default('spool', true) | string | trim | lower }}"
+          _confirm: "{{ confirm_action | default(false) | bool(false) }}"
+          _in: >-
+            {%- set p = input_json | default({}, true) -%}
+            {%- set p = p | from_json(none) if p is string else p -%}
+            {{ p if p is mapping else {} }}
+      - if: "{{ _op == 'tool_manifest' }}"
+        then:
+          - variables:
+              response:
+                status: ok
+                tool: zen_codex_print_spool
+                display_name: Print Shop Spools
+                summary: 'Internal: filament spool intake and upkeep in Spoolman'
+                version: "{{ _version }}"
+                tier: codex
+                domain: media
+                feature_key: spool
+                parent_tool: zen_dojotools_print_shop
+                requires: [spoolman]
+                mcp_exposed: false
+                modes: [help, tool_manifest, list, get, intake, update, use, weigh, archive, unmatched, job, tray]
+                health:
+                  configured: "{% import 'zenos_ai/zen_integrations.jinja' as INT %}{{ INT.url('spoolman') | trim != '' }}"
+                  status: "{% import 'zenos_ai/zen_integrations.jinja' as INT %}{{ 'ok' if INT.url('spoolman') | trim != '' else 'unconfigured' }}"
+                  notes: []
+                preferred_state: {stripe: 2, impact: soft}
+          - stop: Spool codex manifest
+            response_variable: response
+      - if: "{{ _op == 'help' }}"
+        then:
+          - variables:
+              response:
+                status: help
+                version: "{{ _version }}"
+                modes:
+                  list: "record (spool, filament, vendor), input_json filters, limit, offset."
+                  get: record and id.
+                  intake: >-
+                    input_json {"spools":[{"vendor","material","name" (colour name),"color_hex","count",
+                    "net_weight_g","remaining_g","spool_weight_g","diameter","density","location","lot_nr","comment","price"}]}.
+                    Read the labels, never guess a weight; leave out what cannot be read. The reply is a preview
+                    with a batch_id; show it to the person, then repeat with that batch_id and confirm_action=true.
+                    Up to 10 lines and 20 spools a call. count 0 only adds the vendor and filament.
+                  update: record, id, input_json with the fields to change (location, remaining_weight, archived...).
+                  use: id and grams of filament consumed.
+                  weigh: id and grams on the scale including the reel (the empty reel weight must be known).
+                  archive: id of a finished spool. update with archived false brings it back.
+                  tray: set an AMS tray on the printer to match the spool id filed there; previews, then confirm_action.
+                  job: take a print's grams per tray off the spools filed there; previews, then confirm_action.
+                  unmatched: loaded AMS trays with no spool there. A tray is named by the Grocy location linked to its sensor, else "AMS 1 slot 3".
+          - stop: Spool codex help
+            response_variable: response
+      - if: "{{ _op in ['list', 'get', 'update', 'use', 'weigh', 'archive'] }}"
+        then:
+          - action: script.zen_sutra_spoolman
+            continue_on_error: true
+            response_variable: _r
+            data:
+              mode: "{{ 'find' if _op == 'list' else _op }}"
+              record: "{{ _record if _op in ['list', 'get', 'update'] else 'spool' }}"
+              id: "{{ id | default(0, true) | int(0) }}"
+              input_json: "{{ _in }}"
+              grams: "{{ grams | default(-1) | float(-1) }}"
+              limit: "{{ limit | default(20, true) | int(20) }}"
+              offset: "{{ offset | default(0, true) | int(0) }}"
+              confirm_action: "{{ _confirm }}"
+          - variables:
+              response: "{{ _r if _r is defined else {'status': 'error', 'diagnostic': 'adapter_unavailable', 'message': 'The Spoolman adapter did not answer.'} }}"
+          - stop: Spool codex pass through
+            response_variable: response
+      # --- unmatched: a tray matches a spool filed at "AMS <n> slot <m>" ---
+      - if: "{{ _op in ['unmatched', 'job', 'tray'] }}"
+        then:
+          - variables:
+              _trays: >-
+                {%- set t = trays | default([], true) -%}
+                {%- set l = t if t is sequence and t is not string and t is not mapping else [] -%}
+                {#- a tray that ran out during a job reads empty, so job keeps every tray -#}
+                {{ l | sort(attribute='slot') | sort(attribute='ams') | list if _op in ['job', 'tray'] else l | rejectattr('empty') | rejectattr('unknown') | sort(attribute='slot') | sort(attribute='ams') | list }}
+              _open: []
+              _matched: []
+              _halt: {}
+              _hits: {}
+              _g: {}
+          - if: "{{ states('script.zen_sutra_grocy') in ['on', 'off'] }}"
+            then:
+              - action: script.zen_sutra_grocy
+                continue_on_error: true
+                response_variable: _g
+                data: {action_type: read, endpoint: /objects/locations, read_all: true, keep: ['id', 'name', 'userfields']}
+          - variables:
+              _locs: >-
+                {%- set r = _g.get('result') if _g is mapping else none -%}
+                {%- set c = r.get('content') if r is mapping else none -%}
+                {{ c | select('mapping') | list if c is sequence and c is not string and c is not mapping else none }}
+          - variables:
+              _places: >-
+                {%- set ns = namespace(p={}) -%}
+                {%- for l in (_locs or []) -%}
+                  {%- set e = (l.get('userfields') or {}).get('homeassistant_entity_id') -%}
+                  {%- if e -%}{%- set ns.p = dict(ns.p, **{e: l.name}) -%}{%- endif -%}
+                {%- endfor -%}
+                {{ ns.p }}
+          - if: "{{ _op == 'tray' }}"
+            then:
+              - variables:
+                  _sg: {}
+              - action: script.zen_sutra_spoolman
+                continue_on_error: true
+                response_variable: _sg
+                data: {mode: get, record: spool, id: "{{ id | default(0, true) | int(0) }}"}
+              - if: "{{ _sg.get('status') != 'success' }}"
+                then:
+                  - variables:
+                      response: "{{ _sg if _sg | count > 0 else {'status': 'error', 'diagnostic': 'adapter_unavailable'} }}"
+                  - stop: Spool not read
+                    response_variable: response
+              - variables:
+                  _plan: >-
+                    {%- set s = _sg.item -%}
+                    {%- set f = s.get('filament') or {} -%}
+                    {%- set loc = (s.get('location') or '') | lower -%}
+                    {%- set ns = namespace(t=none) -%}
+                    {%- for t in _trays -%}
+                      {%- set plain = (t.ams | string | replace('_', ' ')) ~ ' slot ' ~ t.slot -%}
+                      {%- if loc and loc in [_places.get(t.entity_id, '') | lower, plain | lower] -%}{%- set ns.t = t -%}{%- endif -%}
+                    {%- endfor -%}
+                    {%- set vendor = (f.get('vendor') or {}).get('name', '') -%}
+                    {%- set material = (f.get('material') or '') | upper -%}
+                    {%- set silk = material.startswith('PLA') and 'silk' in ((f.get('name') or '') ~ ' ' ~ (s.get('comment') or '')) | lower -%}
+                    {#- the printer's own codes: a brand it knows, else the generic for the material -#}
+                    {%- set brands = {'ESUN PLA+': ['GFL03', 'PLA', 205, 245]} -%}
+                    {%- set generic = {'PLA': ['GFL99', 'PLA', 190, 240], 'PLA+': ['GFL99', 'PLA', 205, 245], 'PETG': ['GFG99', 'PETG', 220, 270],
+                                       'ABS': ['GFB99', 'ABS', 240, 280], 'ASA': ['GFB98', 'ASA', 240, 280], 'TPU': ['GFU99', 'TPU', 200, 250],
+                                       'PA': ['GFN99', 'PA', 260, 300], 'PC': ['GFC99', 'PC', 260, 290]} -%}
+                    {%- set code = ['GFL96', 'PLA', 190, 240] if silk else brands.get((vendor | upper) ~ ' ' ~ material, generic.get(material)) -%}
+                    {%- set hex = (f.get('color_hex') or (ns.t.color if ns.t else '') or '') | replace('#', '') -%}
+                    {%- if not ns.t -%}{{ {'why': 'this spool is not filed at an AMS tray; set its location first'} }}
+                    {%- elif (ns.t.tray_uuid or '') | string | replace('0', '') -%}{{ {'why': 'this tray reads an RFID tag, which the printer sets itself'} }}
+                    {%- elif not code -%}{{ {'why': 'no printer filament code is known for material ' ~ material} }}
+                    {%- elif hex | length < 6 -%}{{ {'why': 'the spool has no colour on file; add color_hex to its filament first'} }}
+                    {%- else -%}
+                      {{ {'why': '', 'from': ns.t.filament, 'spool': (vendor ~ ' ' ~ material ~ ' ' ~ (f.get('name') or '')) | trim,
+                          'brand_code_used': silk == false and ((vendor | upper) ~ ' ' ~ material) in brands,
+                          'send': {'entity_id': ns.t.entity_id, 'tray_info_idx': code[0], 'tray_type': code[1], 'nozzle_temp_min': code[2],
+                                   'nozzle_temp_max': code[3], 'tray_color': (hex[:8] if hex | length >= 8 else hex[:6] ~ 'FF') | upper}} }}
+                    {%- endif -%}
+              - if: "{{ _plan.why != '' }}"
+                then:
+                  - variables:
+                      response: {status: error, diagnostic: not_settable, message: "{{ _plan.why }}"}
+                  - stop: Tray not settable
+                    response_variable: response
+              - if: "{{ not _confirm }}"
+                then:
+                  - variables:
+                      response:
+                        status: preview
+                        would_set: "{{ _plan }}"
+                        message: Nothing changed. Show this to the person, then repeat with confirm_action=true.
+                  - stop: Tray preview
+                    response_variable: response
+              - variables:
+                  _sent: false
+              - action: bambu_lab.set_filament
+                continue_on_error: true
+                data: "{{ _plan.send }}"
+              - variables:
+                  response:
+                    status: sent
+                    set: "{{ _plan }}"
+                    message: Sent to the printer. It gives no reply; read spool_unmatched or filament in a moment to see the tray.
+              - stop: Tray set
+                response_variable: response
+          - repeat:
+              for_each: "{{ _trays }}"
+              sequence:
+                - variables:
+                    _t: "{{ repeat.item }}"
+                - variables:
+                    _plain: "{{ (_t.ams | string | replace('_', ' ')) | upper }} slot {{ _t.slot }}"
+                    _r: {}
+                - variables:
+                    _loc: "{{ _places.get(_t.entity_id | default(''), _plain) }}"
+                - if: "{{ _halt | count == 0 }}"
+                  then:
+                    - action: script.zen_sutra_spoolman
+                      continue_on_error: true
+                      response_variable: _r
+                      data: {mode: find, record: spool, input_json: "{{ {'location': _loc if _loc == _plain else _loc ~ ',' ~ _plain} }}", limit: 50}
+                    - if: "{{ _r.get('status') != 'success' }}"
+                      then:
+                        - variables:
+                            _halt: "{{ _r if _r | count > 0 else {'status': 'error', 'diagnostic': 'adapter_unavailable'} }}"
+                      else:
+                        - variables:
+                            _hit: >-
+                              {%- set ns = namespace(h={}) -%}
+                              {%- for x in _r.results -%}
+                                {%- if not ns.h and (x.location or '') | lower in [_loc | lower, _plain | lower] -%}{%- set ns.h = x -%}{%- endif -%}
+                              {%- endfor -%}
+                              {{ ns.h }}
+                        - if: "{{ _hit | count > 0 }}"
+                          then:
+                            - variables:
+                                _hits: >-
+                                  {#- keyed the way the Bambu integration names a slot -#}
+                                  {%- set a = (_t.ams | string).split('_')[-1] | int(0) -%}
+                                  {%- set k = 'AMS HT ' ~ (a - 127) if a >= 128 else 'AMS ' ~ a ~ ' Tray ' ~ _t.slot -%}
+                                  {{ dict(_hits, **{k: {'spool_id': _hit.id, 'location': _loc, 'remaining_g': _hit.get('remaining_g'), 'comment': _hit.get('comment') or ''}}) }}
+                                _matched: >-
+                                  {{ _matched + [{'location': _loc, 'spool_id': _hit.id, 'spool_material': _hit.material, 'tray_type': _t.type,
+                                                  'material_differs': (_hit.material or '') | upper | replace('+', '') != (_t.type or '') | upper | replace('+', '')}] }}
+                          else:
+                            - variables:
+                                _open: >-
+                                  {%- set hex = (_t.color or '') | string | replace('#', '') -%}
+                                  {%- set line = {'vendor': 'Bambu Lab' if (_t.filament or '').startswith('Bambu ') else '', 'material': _t.type, 'name': '',
+                                                  'location': _loc, 'count': 1, 'comment': _t.filament} -%}
+                                  {%- if hex | length >= 6 and hex[6:8] != '00' -%}{%- set line = dict(line, color_hex=hex[:6]) -%}{%- endif -%}
+                                  {#- an untagged tray reports an all-zero id and no weight -#}
+                                  {%- set tag = (_t.tray_uuid or '') | string -%}
+                                  {%- set rfid = tag | replace('0', '') | length > 0 -%}
+                                  {%- if rfid -%}
+                                    {%- set net = _t.tray_weight | float(0) -%}
+                                    {%- set line = dict(line, vendor='Bambu Lab', name=_t.color_name or '', lot_nr=tag) -%}
+                                    {%- if net > 0 -%}
+                                      {%- set line = dict(line, net_weight_g=net | int) -%}
+                                      {%- if _t.remaining_pct is not none -%}{%- set line = dict(line, remaining_g=(net * _t.remaining_pct / 100) | round(0) | int) -%}{%- endif -%}
+                                    {%- endif -%}
+                                  {%- endif -%}
+                                  {{ _open + [{'from_rfid': rfid, 'location': _loc, 'printer_says': _t.filament, 'remaining_pct': _t.remaining_pct, 'intake_line': line}] }}
+          - if: "{{ _op == 'job' and _halt | count == 0 }}"
+            then:
+              - variables:
+                  _mark: "[zen:job:{{ job_id | default('', true) }}]"
+              - variables:
+                  _rows: >-
+                    {%- set ns = namespace(l=[]) -%}
+                    {%- for tray, g in (used | default({}, true)).items() -%}
+                      {%- set h = _hits.get(tray) -%}
+                      {%- if h and g | float(0) > 0 -%}
+                        {%- set ns.l = ns.l + [{'tray': tray, 'location': h.location, 'spool_id': h.spool_id, 'grams': g | float | round(2),
+                                                'remaining_g_now': h.remaining_g, 'already_logged': _mark in h.comment}] -%}
+                      {%- endif -%}
+                    {%- endfor -%}
+                    {{ ns.l }}
+                  _lost: >-
+                    {%- set ns = namespace(l=[]) -%}
+                    {%- for tray, g in (used | default({}, true)).items() -%}
+                      {%- if tray not in _hits -%}{%- set ns.l = ns.l + [{'tray': tray, 'grams': g | float(0) | round(2), 'why': 'no spool is filed at this tray; log it with intake or update, then run again'}] -%}{%- endif -%}
+                    {%- endfor -%}
+                    {{ ns.l }}
+              - if: "{{ not _confirm }}"
+                then:
+                  - variables:
+                      response:
+                        status: preview
+                        would_log: "{{ _rows }}"
+                        not_matched: "{{ _lost }}"
+                        message: Nothing changed. Show this to the person, then repeat with confirm_action=true.
+                  - stop: Job preview
+                    response_variable: response
+              - variables:
+                  _done: []
+                  _failed: []
+              - repeat:
+                  for_each: "{{ _rows | rejectattr('already_logged') | list }}"
+                  sequence:
+                    - variables:
+                        _u: {}
+                        _m: {}
+                    - action: script.zen_sutra_spoolman
+                      continue_on_error: true
+                      response_variable: _u
+                      data: {mode: use, record: spool, id: "{{ repeat.item.spool_id }}", grams: "{{ repeat.item.grams }}", confirm_action: true}
+                    - if: "{{ _u.get('status') == 'success' }}"
+                      then:
+                        - variables:
+                            _note: >-
+                              {{ ((_hits[repeat.item.tray].comment | regex_replace('\\s*\\[zen:job:[^\\]]*\\]', ''))[:900] ~ ' ' ~ _mark) | trim }}
+                        - action: script.zen_sutra_spoolman
+                          continue_on_error: true
+                          response_variable: _m
+                          data: {mode: update, record: spool, id: "{{ repeat.item.spool_id }}", input_json: "{{ {'comment': _note} }}", confirm_action: true}
+                        - variables:
+                            _done: "{{ _done + [{'spool_id': repeat.item.spool_id, 'grams': repeat.item.grams, 'marked': _m.get('status') == 'success'}] }}"
+                      else:
+                        - variables:
+                            _failed: "{{ _failed + [{'spool_id': repeat.item.spool_id, 'grams': repeat.item.grams, 'message': _u.get('message', 'no answer; check the spool before trying again')}] }}"
+              - variables:
+                  response:
+                    status: "{{ 'success' if _failed | count == 0 else 'partial' }}"
+                    logged: "{{ _done }}"
+                    already_logged: "{{ _rows | selectattr('already_logged') | list }}"
+                    not_matched: "{{ _lost }}"
+                    failed: "{{ _failed }}"
+              - stop: Job logged
+                response_variable: response
+          - variables:
+              response: >-
+                {%- if _halt | count > 0 -%}{{ _halt }}
+                {%- else -%}
+                  {%- set np = namespace(l=[]) -%}
+                  {%- if _locs is not none -%}
+                    {%- for t in (trays | default([], true)) | sort(attribute='slot') | sort(attribute='ams') -%}
+                      {%- if t.entity_id | default('') and t.entity_id not in _places -%}
+                        {%- set np.l = np.l + [{'tray': (t.ams | replace('_', ' ') | upper) ~ ' slot ' ~ t.slot, 'entity_id': t.entity_id}] -%}
+                      {%- endif -%}
+                    {%- endfor -%}
+                  {%- endif -%}
+                  {{ {'status': 'success', 'loaded_trays': _trays | count, 'unmatched': _open, 'matched': _matched,
+                      'places_from': 'grocy' if _locs is not none else 'tray names', 'trays_without_a_grocy_place': np.l,
+                      'next_step': 'Log a tray with intake using its intake_line. from_rfid lines are complete (remaining_g is estimated from the AMS percentage). For others fill vendor and name (colour); add weights only if read from the label or a scale.'} }}
+                {%- endif -%}
+          - stop: Spool unmatched done
+            response_variable: response
+      - if: "{{ _op != 'intake' }}"
+        then:
+          - variables:
+              response: {status: error, diagnostic: invalid_input, message: 'mode is list, get, intake, update, use, weigh, archive or help.'}
+          - stop: Spool codex unknown mode
+            response_variable: response
+      # --- intake ---
+      - variables:
+          _density: {PLA: 1.24, PLA+: 1.24, PETG: 1.27, ABS: 1.04, ASA: 1.07, TPU: 1.21, PA: 1.14, PC: 1.2}
+          _batch: "{{ batch_id | default('', true) | string | trim }}"
+          _lines: "{{ _in.get('spools', []) if _in.get('spools', []) is sequence and _in.get('spools', []) is not string and _in.get('spools', []) is not mapping else [] }}"
+      - variables:
+          _total: >-
+            {%- set ns = namespace(n=0) -%}
+            {%- for x in _lines if x is mapping -%}{%- set ns.n = ns.n + (x.get('count', 1) | int(1)) -%}{%- endfor -%}
+            {{ ns.n }}
+          _bad: >-
+            {%- if _lines | count == 0 -%}input_json.spools is a list of spool lines
+            {%- elif _lines | count > 10 -%}at most 10 lines a call
+            {%- elif _lines | reject('mapping') | list | count > 0 -%}each line is an object
+            {%- elif _confirm and _batch == '' -%}preview first, then confirm with the batch_id the preview returned
+            {%- endif -%}
+      - if: "{{ _bad | trim != '' or _total > 20 }}"
+        then:
+          - variables:
+              response:
+                status: error
+                diagnostic: invalid_input
+                message: "{{ _bad | trim or 'at most 20 spools a call' }}"
+          - stop: Spool intake rejected
+            response_variable: response
+      - variables:
+          _batch: "{{ _batch if _batch != '' else 'b' ~ (now().timestamp() | int) }}"
+          _results: []
+          _keys: []
+          _halt: {}
+      - repeat:
+          for_each: "{{ _lines }}"
+          sequence:
+            - variables:
+                _line: "{{ repeat.item }}"
+                _n: "{{ repeat.index }}"
+            - variables:
+                _vendor: "{{ _line.get('vendor', '') | string | trim }}"
+                _material: "{{ _line.get('material', '') | string | trim | upper }}"
+                _name: "{{ _line.get('name', '') | string | trim }}"
+                _count: "{{ [[_line.get('count', 1) | int(1), 0] | max, 20] | min }}"
+                _dia: "{{ _line.get('diameter', 1.75) | float(1.75) }}"
+                _v: {}
+                _f: {}
+                _s: {}
+                _made: []
+                _fail: ''
+            - variables:
+                _dens: "{{ _line.get('density', _density.get(_material, 0)) | float(0) }}"
+                _missing: >-
+                  {{ (['vendor'] if _vendor == '' else []) + (['material'] if _material == '' else []) + (['name'] if _name == '' else []) }}
+                _assumed: >-
+                  {{ (['diameter ' ~ _dia] if 'diameter' not in _line else []) +
+                     (['density ' ~ _density.get(_material)] if 'density' not in _line and _material in _density else []) }}
+                _key: "{{ ([_vendor, _material, _name, _dia, _line.get('lot_nr', ''), _line.get('location', '')] | join('|') | lower | md5)[:8] }}"
+            - variables:
+                _missing: "{{ _missing + (['density'] if _dens <= 0 and _material != '' else []) }}"
+                _prior: "{{ _keys | select('eq', _key) | list | count }}"
+                _keys: "{{ _keys + [_key] * _count }}"
+            - choose:
+                - conditions: "{{ _halt | count > 0 }}"
+                  sequence:
+                    - variables:
+                        _fail: skipped
+                - conditions: "{{ _missing | count > 0 }}"
+                  sequence:
+                    - variables:
+                        _results: >-
+                          {{ _results + [{'line': _n, 'label': (_vendor ~ ' ' ~ _material ~ ' ' ~ _name) | trim, 'status': 'needs_input', 'missing': _missing}] }}
+              default:
+                - action: script.zen_sutra_spoolman
+                  continue_on_error: true
+                  response_variable: _v
+                  data: {mode: find, record: vendor, input_json: "{{ {'name': _vendor} }}", limit: 50}
+                - if: "{{ _v.get('status') != 'success' }}"
+                  then:
+                    - variables:
+                        _halt: "{{ _v if _v | count > 0 else {'status': 'error', 'diagnostic': 'adapter_unavailable'} }}"
+                  else:
+                    - variables:
+                        _vid: >-
+                          {%- set ns = namespace(id=0) -%}
+                          {%- for x in _v.get('results', []) -%}
+                            {%- if ns.id == 0 and (x.name or '') | lower == _vendor | lower -%}{%- set ns.id = x.id -%}{%- endif -%}
+                          {%- endfor -%}
+                          {{ ns.id }}
+                        _fid: 0
+                    - if: "{{ _vid > 0 }}"
+                      then:
+                        - action: script.zen_sutra_spoolman
+                          continue_on_error: true
+                          response_variable: _f
+                          data: {mode: find, record: filament, input_json: "{{ {'vendor_id': _vid} }}", limit: 50}
+                        - variables:
+                            _fid: >-
+                              {%- set ns = namespace(id=0) -%}
+                              {%- for x in _f.get('results', []) -%}
+                                {%- if ns.id == 0 and (x.name or '') | lower == _name | lower and (x.material or '') | upper == _material
+                                       and (x.diameter or 0) | float == _dia -%}{%- set ns.id = x.id -%}{%- endif -%}
+                              {%- endfor -%}
+                              {{ ns.id }}
+                    - variables:
+                        _have: []
+                    - if: "{{ _fid > 0 }}"
+                      then:
+                        - action: script.zen_sutra_spoolman
+                          continue_on_error: true
+                          response_variable: _s
+                          data: {mode: find, record: spool, input_json: "{{ {'filament_id': _fid, 'allow_archived': true} }}", limit: 50}
+                        - variables:
+                            _have: "{{ _s.get('results', []) }}"
+                    - variables:
+                        _refs: >-
+                          {%- set ns = namespace(l=[]) -%}
+                          {%- for i in range(1, _count + 1) -%}{%- set ns.l = ns.l + ['zen:intake:' ~ _batch ~ ':' ~ _key ~ ':' ~ (_prior + i)] -%}{%- endfor -%}
+                          {{ ns.l }}
+                    - variables:
+                        _todo: >-
+                          {%- set ns = namespace(l=[]) -%}
+                          {%- for r in _refs -%}
+                            {%- set h = namespace(y=false) -%}
+                            {%- for x in _have -%}{%- if ((x.comment or '') ~ ' ').find('[' ~ r ~ ']') >= 0 -%}{%- set h.y = true -%}{%- endif -%}{%- endfor -%}
+                            {%- if not h.y -%}{%- set ns.l = ns.l + [r] -%}{%- endif -%}
+                          {%- endfor -%}
+                          {{ ns.l }}
+                    - if: "{{ _confirm and _vid == 0 }}"
+                      then:
+                        - action: script.zen_sutra_spoolman
+                          continue_on_error: true
+                          response_variable: _v
+                          data: {mode: create, record: vendor, confirm_action: true, input_json: "{{ {'name': _vendor} }}"}
+                        - variables:
+                            _vid: "{{ _v.item.id if _v.get('status') == 'success' and _v.item is mapping else 0 }}"
+                            _fail: "{{ '' if _v.get('status') == 'success' else 'vendor: ' ~ _v.get('message', 'not created') }}"
+                    - if: "{{ _confirm and _fid == 0 and _vid > 0 }}"
+                      then:
+                        - action: script.zen_sutra_spoolman
+                          continue_on_error: true
+                          response_variable: _f
+                          data:
+                            mode: create
+                            record: filament
+                            confirm_action: true
+                            input_json: >-
+                              {%- set d = {'vendor_id': _vid, 'name': _name, 'material': _material, 'density': _dens, 'diameter': _dia} -%}
+                              {%- if _line.get('color_hex') -%}{%- set d = dict(d, color_hex=_line.color_hex | string | replace('#', '')) -%}{%- endif -%}
+                              {%- if _line.get('net_weight_g') | float(0) > 0 -%}{%- set d = dict(d, weight=_line.net_weight_g | float) -%}{%- endif -%}
+                              {%- if _line.get('spool_weight_g') | float(0) > 0 -%}{%- set d = dict(d, spool_weight=_line.spool_weight_g | float) -%}{%- endif -%}
+                              {{ d }}
+                        - variables:
+                            _fid: "{{ _f.item.id if _f.get('status') == 'success' and _f.item is mapping else 0 }}"
+                            _fail: "{{ '' if _f.get('status') == 'success' else 'filament: ' ~ _f.get('message', 'not created') }}"
+                    - if: "{{ _confirm and _fid > 0 and _todo | count > 0 }}"
+                      then:
+                        - repeat:
+                            for_each: "{{ _todo }}"
+                            sequence:
+                              - variables:
+                                  _c: {}
+                              - action: script.zen_sutra_spoolman
+                                continue_on_error: true
+                                response_variable: _c
+                                data:
+                                  mode: create
+                                  record: spool
+                                  confirm_action: true
+                                  input_json: >-
+                                    {%- set d = {'filament_id': _fid, 'comment': ((_line.get('comment', '') | string)[:900] ~ ' [' ~ repeat.item ~ ']') | trim} -%}
+                                    {%- if _line.get('net_weight_g') | float(0) > 0 -%}{%- set d = dict(d, initial_weight=_line.net_weight_g | float) -%}{%- endif -%}
+                                    {%- if _line.get('remaining_g') is not none -%}{%- set d = dict(d, remaining_weight=_line.remaining_g | float(0)) -%}{%- endif -%}
+                                    {%- if _line.get('spool_weight_g') | float(0) > 0 -%}{%- set d = dict(d, spool_weight=_line.spool_weight_g | float) -%}{%- endif -%}
+                                    {%- if _line.get('location') not in [none, ''] -%}{%- set d = dict(d, location=_line.location) -%}{%- endif -%}
+                                    {%- if _line.get('lot_nr') not in [none, ''] -%}{%- set d = dict(d, lot_nr=_line.lot_nr) -%}{%- endif -%}
+                                    {%- if _line.get('price') not in [none, ''] -%}{%- set d = dict(d, price=_line.price) -%}{%- endif -%}
+                                    {{ d }}
+                              - variables:
+                                  _made: "{{ _made + ([_c.item.id] if _c.get('status') == 'success' and _c.item is mapping else []) }}"
+                                  _fail: "{{ _fail if _c.get('status') == 'success' else 'spool: ' ~ _c.get('message', 'not created') }}"
+                    - variables:
+                        _results: >-
+                          {%- set row = {'line': _n, 'label': _vendor ~ ' ' ~ _material ~ ' ' ~ _name} -%}
+                          {%- if _confirm -%}
+                            {%- set row = dict(row, status='error' if _fail != '' else ('already_added' if _todo | count == 0 and _count > 0 else 'added'),
+                                  vendor_id=_vid or none, filament_id=_fid or none, spool_ids=_made, error=_fail or none) -%}
+                          {%- else -%}
+                            {%- set row = dict(row, status='preview', vendor=_vid if _vid > 0 else 'new', filament=_fid if _fid > 0 else 'new',
+                                  spools_to_add=_todo | count, already_in_batch=_count - _todo | count,
+                                  possible_duplicates=_have | rejectattr('archived') | map(attribute='id') | list,
+                                  assumed=_assumed,
+                                  unknown=['weight'] if _line.get('net_weight_g') is none and _line.get('remaining_g') is none else []) -%}
+                          {%- endif -%}
+                          {{ _results + [row] }}
+      - variables:
+          response: >-
+            {%- if _halt | count > 0 -%}
+              {{ _halt }}
+            {%- else -%}
+              {{ {'status': 'success' if _confirm else 'preview',
+                  'batch_id': _batch,
+                  'lines': _results,
+                  'message': ('Read each line back; an added line is in Spoolman. Repeating this call adds nothing already added.' if _confirm
+                              else 'Nothing changed. Show this to the person: possible_duplicates are spools of the same filament already on file. To write, repeat with this batch_id and confirm_action=true.')} }}
+            {%- endif -%}
+      - stop: Spool intake done
+        response_variable: response
