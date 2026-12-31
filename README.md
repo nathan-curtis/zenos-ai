@@ -9,7 +9,7 @@ Welcome to the **Home Monastery**.
 *The goal was never a smarter house. It was a free evening.*
 
 **Current stable: 2026.12.1 'Home Alone'** ([release notes](custom_components/zenos_ai/docs/releases/home_alone.md), [what's fixed](custom_components/zenos_ai/docs/releases/home_alone.md#2026121--patch))
-**Next: 2027.1.0 'Hot Tub Time Machine'**, in development, expected January 9, 2027 ([draft release notes](custom_components/zenos_ai/docs/releases/hot_tub_time_machine.md))
+**Beta: 2027.1.0 'Hot Tub Time Machine'** (Beta 1), expected January 9, 2027 ([draft release notes](custom_components/zenos_ai/docs/releases/hot_tub_time_machine.md))
 
 > **Spook on Home Assistant 2026.11:** use **[5.12.0](https://github.com/frenck/spook/releases/tag/v5.12.0)**, tested with ZenOS there. Skip 5.6.0 to 5.11.1: 5.6.0 to 5.10.0 fail to load, and 5.11.0 and 5.11.1 freeze a ZenOS install for 30 to 40 seconds at a time ([frenck/spook#2005](https://github.com/frenck/spook/issues/2005)).
 
@@ -98,7 +98,7 @@ The full design record is [The Book of Friday, Volume 2](custom_components/zenos
 - **And more company.** A House Phone, Z-Wave mesh repair, lighting snapshots, cooking probes and filament spools. [More](custom_components/zenos_ai/docs/releases/hot_tub_time_machine.md#added)
 - **Tighter gates.** Disarm has its own cert, and Finance, mail and lock reads each need one. Containers have to be allowed again. [More](custom_components/zenos_ai/docs/releases/hot_tub_time_machine.md#changed)
 
-Not released yet, and some of it is still awaiting live validation. **Upgrading?** Read [Read this before upgrading](custom_components/zenos_ai/docs/releases/hot_tub_time_machine.md#read-this-before-upgrading) first.
+In beta, and some of it is still awaiting live validation. **Upgrading?** Read [Read this before upgrading](custom_components/zenos_ai/docs/releases/hot_tub_time_machine.md#read-this-before-upgrading) first.
 
 ---
 

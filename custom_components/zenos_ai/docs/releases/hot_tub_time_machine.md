@@ -1,6 +1,6 @@
 # Release Notes — 2027.1.0 'Hot Tub Time Machine'
 
-**Status:** In development
+**Status:** Beta 1
 **Branch:** `feat/2027.1.0`
 **Base:** 2026.12.1 'Home Alone'. Coming from 2026.12.0? Read the [2026.12.1 patch notes](home_alone.md#2026121--patch) too.
 
