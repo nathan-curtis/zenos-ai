@@ -753,7 +753,7 @@ Do not use `hammer` on a cabinet whose state is `unknown`.
 
 ## 2026.12.2 — Patch
 
-**Status:** Release candidate 1, in testing (patch on 2026.12.1, `feat/2026.12.2`)
+**Status:** Release candidate 1, release planned Saturday 2027-01-02 (patch on 2026.12.1, `feat/2026.12.2`)
 
 Music fixes, [GitHub #140](https://github.com/nathan-curtis/zenos-ai/issues/140):
 
