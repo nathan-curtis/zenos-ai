@@ -1,4 +1,9 @@
-# zen_sutra_music_assistant v1.0.4
+# zen_sutra_music_assistant v1.0.5
+# v1.0.5 (GitHub #140): play_media and collection_artist no longer answer ok
+#   when the underlying call fails.
+#   The album, artist and playlist lookups use Home Assistant media browsing
+#   instead of mass_queue, paged by limit and page. An artist returns albums and
+#   up to 5 searched tracks. Podcast lookup answers that it is not available.
 # v1.0.4: queue_clear_from_here never ran (Spook 6.2 found it) and answered ok.
 #   It now runs, reads the queue back and reports what is left.
 # v1.0.3: the config entry is read through TARGET.device_config_entries
@@ -42,7 +47,7 @@ script:
       Internal sutra: full Music Assistant connector. Not MCP-exposed.
       Use zen_dojotools_media_manager for LLM surface.
       Core MA: search, play_media, queue_command, get_library.
-      Advanced (mass_queue HACS optional): queue inspection/surgery, collection browsing, group volume.
+      Advanced (mass_queue HACS optional): queue inspection/surgery, recommendations, group volume.
     icon: mdi:music-note-plus
     mode: parallel
     max: 10
@@ -238,7 +243,7 @@ script:
                 summary='Internal: Music Assistant connector',
                 display_name='Music Assistant Sutra',
                 tier='sutra',
-                version='1.0.4',
+                version='1.0.5',
                 health={'configured': true, 'status': 'ok',
                         'mass_queue_available': true,
                         'notes': []},
@@ -296,8 +301,12 @@ script:
           result:
             status: ok
             sutra: zen_sutra_music_assistant
-            version: "1.0.4"
+            version: "1.0.5"
             core_modes:
+              collection_album: "Tracks on an album by uri. limit, page."
+              collection_artist: "Albums by an artist uri (limit, page) plus up to 5 searched tracks."
+              collection_playlist: "Tracks in a playlist by uri. limit, page."
+              collection_podcast: "Not available: Music Assistant cannot browse a podcast."
               search: "music_assistant.search — query, artist, album, media_type, limit, library_only"
               play_media: "music_assistant.play_media — entity_id, media_id, media_type, enqueue (replace/next/add/play)"
               queue_command: "music_assistant.queue_command — entity_id, command, command_extra JSON"
@@ -315,10 +324,6 @@ script:
                 queue_move_next: "Move to next — entity_id, queue_item_id"
                 queue_clear_from_here: "Truncate queue after current — entity_id"
                 queue_unfavorite: "Unfavorite now-playing — entity_id"
-                collection_album: "Album + tracks by URI — uri, config_entry_id, page"
-                collection_artist: "Artist + top tracks by URI — uri, config_entry_id, page"
-                collection_playlist: "Playlist + tracks by URI — uri, config_entry_id, page"
-                collection_podcast: "Podcast + episodes by URI — uri, config_entry_id, page"
                 collection_recommendations: "Personalized recs — entity_id, providers CSV"
                 group_volume_get: "Group volume read — entity_id"
                 group_volume_set: "Group volume set — entity_id, volume"
@@ -393,7 +398,8 @@ script:
           media_id: "{{ _media_id }}"
           media_type: "{{ media_type | default(none, true) }}"
           enqueue: "{{ _enqueue }}"
-        continue_on_error: true
+      # No continue_on_error here: play_media returns nothing, so a swallowed
+      # failure would be reported as ok. Callers catch the error.
       - variables:
           result:
             status: ok
@@ -984,136 +990,91 @@ script:
       - stop: queue_sync complete
         response_variable: result
 
-    # ── collection_album ──────────────────────────────────────────────────────────
-    - if: "{{ _mode == 'collection_album' }}"
+    # ── collection_album / collection_artist / collection_playlist ───────────────
+    # Home Assistant's own media browsing, through a Music Assistant player. The
+    # mass_queue lookups need mass_queue's config entry ID, which a script cannot
+    # find.
+    - if: "{{ _mode in ['collection_album', 'collection_artist', 'collection_playlist'] }}"
       then:
-      - if: "{{ not _mq_available | bool(false) }}"
+      - variables:
+          _kind: "{{ _mode.split('_')[1] }}"
+          _browse_player: >-
+            {%- set ents = label_entities('zen_mm_music_assistant') | select('match', 'media_player\\.') | reject('is_state', 'unavailable') | list -%}
+            {{ _entity if _entity != '' else (ents | first | default('')) }}
+      - if: "{{ _browse_player == '' }}"
         then:
         - variables:
-            result: {status: error, code: mass_queue_not_installed, install: "https://github.com/droans/mass_queue/"}
-        - stop: mass_queue not installed
+            result: {status: error, mode: "{{ _mode }}", message: "No Music Assistant player to browse with. Label one zen_mm_music_assistant."}
+        - stop: no player
           response_variable: result
-      - action: mass_queue.get_album
+      - action: media_player.browse_media
+        target:
+          entity_id: "{{ _browse_player }}"
         data:
-          uri: "{{ _uri }}"
-          config_entry_id: "{{ _config_entry }}"
-        response_variable: _col_meta
+          media_content_id: "{{ _uri }}"
+          media_content_type: "{{ _kind }}"
+        response_variable: _col_raw
         continue_on_error: true
-      - action: mass_queue.get_album_tracks
-        data:
-          uri: "{{ _uri }}"
-          page: "{{ _page }}"
-          config_entry_id: "{{ _config_entry }}"
-        response_variable: _col_tracks
-        continue_on_error: true
-      - variables:
-          result:
-            status: ok
-            mode: collection_album
-            uri: "{{ _uri }}"
-            album: "{{ _col_meta }}"
-            tracks: "{{ _col_tracks }}"
-            page: "{{ _page }}"
-      - stop: collection_album complete
-        response_variable: result
-
-    # ── collection_artist ─────────────────────────────────────────────────────────
-    - if: "{{ _mode == 'collection_artist' }}"
-      then:
-      - if: "{{ not _mq_available | bool(false) }}"
+      # Browsing an artist lists albums only; search supplies up to 5 tracks.
+      - if: "{{ _kind == 'artist' }}"
         then:
-        - variables:
-            result: {status: error, code: mass_queue_not_installed, install: "https://github.com/droans/mass_queue/"}
-        - stop: mass_queue not installed
-          response_variable: result
-      - action: mass_queue.get_artist
-        data:
-          uri: "{{ _uri }}"
-          config_entry_id: "{{ _config_entry }}"
-        response_variable: _col_meta
-        continue_on_error: true
-      - action: mass_queue.get_artist_tracks
-        data:
-          uri: "{{ _uri }}"
-          page: "{{ _page }}"
-          config_entry_id: "{{ _config_entry }}"
-        response_variable: _col_tracks
-        continue_on_error: true
+        - action: media_player.search_media
+          target:
+            entity_id: "{{ _browse_player }}"
+          data:
+            search_query: ""
+            media_content_id: "{{ _uri }}"
+            media_content_type: artist
+          response_variable: _col_search
+          continue_on_error: true
       - variables:
-          result:
-            status: ok
-            mode: collection_artist
-            uri: "{{ _uri }}"
-            artist: "{{ _col_meta }}"
-            tracks: "{{ _col_tracks }}"
-            page: "{{ _page }}"
-      - stop: collection_artist complete
-        response_variable: result
-
-    # ── collection_playlist ───────────────────────────────────────────────────────
-    - if: "{{ _mode == 'collection_playlist' }}"
-      then:
-      - if: "{{ not _mq_available | bool(false) }}"
-        then:
-        - variables:
-            result: {status: error, code: mass_queue_not_installed, install: "https://github.com/droans/mass_queue/"}
-        - stop: mass_queue not installed
-          response_variable: result
-      - action: mass_queue.get_playlist
-        data:
-          uri: "{{ _uri }}"
-          config_entry_id: "{{ _config_entry }}"
-        response_variable: _col_meta
-        continue_on_error: true
-      - action: mass_queue.get_playlist_tracks
-        data:
-          uri: "{{ _uri }}"
-          page: "{{ _page }}"
-          config_entry_id: "{{ _config_entry }}"
-        response_variable: _col_tracks
-        continue_on_error: true
+          _col_found: "{{ _col_raw is defined and _col_raw is mapping and _col_raw.get(_browse_player) is not none }}"
       - variables:
-          result:
-            status: ok
-            mode: collection_playlist
-            uri: "{{ _uri }}"
-            playlist: "{{ _col_meta }}"
-            tracks: "{{ _col_tracks }}"
-            page: "{{ _page }}"
-      - stop: collection_playlist complete
+          _col_page: >-
+            {%- set ns = namespace(name='', items=[], top=[]) -%}
+            {%- if _col_found -%}
+              {%- set d = _col_raw.get(_browse_player).as_dict() -%}
+              {%- set ns.name = d.get('title', '') | string -%}
+              {%- for c in d.get('children') or [] -%}
+                {%- set ns.items = ns.items + [{'name': c.get('title', '') | string, 'uri': c.get('media_content_id', '') | string}] -%}
+              {%- endfor -%}
+            {%- endif -%}
+            {%- if _col_search is defined and _col_search is mapping and _col_search.get(_browse_player) is not none -%}
+              {%- for bm in _col_search.get(_browse_player).result -%}
+                {%- set c = bm.as_dict() -%}
+                {%- if c.get('media_class', '') | string == 'track' -%}
+                  {%- set ns.top = ns.top + [{'name': c.get('title', '') | string, 'uri': c.get('media_content_id', '') | string}] -%}
+                {%- endif -%}
+              {%- endfor -%}
+            {%- endif -%}
+            {%- set size = [[_limit | int(25), 1] | max, 100] | min -%}
+            {%- set start = (_page | int(0)) * size -%}
+            {{ {'name': ns.name, 'items': ns.items[start:start + size], 'total': ns.items | count,
+                'has_more': (start + size) < (ns.items | count), 'top': ns.top} }}
+      - variables:
+          result: >-
+            {%- set list_key = 'albums' if _kind == 'artist' else 'tracks' -%}
+            {%- set out = {'status': 'ok' if _col_found else 'error', 'mode': _mode, 'uri': _uri,
+                           _kind: {'name': _col_page['name']},
+                           list_key: {list_key: _col_page['items']},
+                           'page': _page, 'total': _col_page['total'], 'has_more': _col_page['has_more']} -%}
+            {%- if _kind == 'artist' -%}
+              {%- set out = out | combine({'tracks': {'tracks': _col_page['top']},
+                    'note': 'albums is the full list, paged. tracks is up to 5 matches from a search on the artist name, not the whole catalog. Browse an album uri for its tracks.'}) -%}
+            {%- endif -%}
+            {%- if not _col_found -%}
+              {%- set out = out | combine({'message': 'Music Assistant could not browse that uri. ha_log_viewer has the real error.'}) -%}
+            {%- endif -%}
+            {{ out }}
+      - stop: collection complete
         response_variable: result
 
     # ── collection_podcast ────────────────────────────────────────────────────────
     - if: "{{ _mode == 'collection_podcast' }}"
       then:
-      - if: "{{ not _mq_available | bool(false) }}"
-        then:
-        - variables:
-            result: {status: error, code: mass_queue_not_installed, install: "https://github.com/droans/mass_queue/"}
-        - stop: mass_queue not installed
-          response_variable: result
-      - action: mass_queue.get_podcast
-        data:
-          uri: "{{ _uri }}"
-          config_entry_id: "{{ _config_entry }}"
-        response_variable: _col_meta
-        continue_on_error: true
-      - action: mass_queue.get_podcast_episodes
-        data:
-          uri: "{{ _uri }}"
-          page: "{{ _page }}"
-          config_entry_id: "{{ _config_entry }}"
-        response_variable: _col_episodes
-        continue_on_error: true
       - variables:
-          result:
-            status: ok
-            mode: collection_podcast
-            uri: "{{ _uri }}"
-            podcast: "{{ _col_meta }}"
-            episodes: "{{ _col_episodes }}"
-            page: "{{ _page }}"
-      - stop: collection_podcast complete
+          result: {status: error, mode: collection_podcast, message: "Podcast episodes are not available: Music Assistant cannot browse a podcast."}
+      - stop: collection_podcast unavailable
         response_variable: result
 
     # ── collection_recommendations ────────────────────────────────────────────────

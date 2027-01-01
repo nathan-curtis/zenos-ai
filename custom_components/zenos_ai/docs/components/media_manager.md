@@ -273,7 +273,7 @@ Apply to any entity that serves this purpose. Multiple tools (Postman, Dispatche
 | `queue_restore` | Puts a snapshot (`snapshot_data`) back on a player. |
 | `queue_sync` | Starts the current track on `target_entity_id` at about the same position, roughly 1.5 seconds behind. |
 | `get_library` | Browses the Music Assistant library by `media_type` and `query`, paged. |
-| `collection_album`, `collection_artist`, `collection_playlist`, `collection_podcast` | Tracks or episodes for a Music Assistant `uri`. An artist returns top tracks. |
+| `collection_album`, `collection_artist`, `collection_playlist`, `collection_podcast` | What is inside a Music Assistant `uri`, paged by `limit` and `page` with `total` and `has_more`, browsed through the room's player. An artist returns its albums and up to 5 tracks from a search on the name. Music Assistant cannot browse a podcast, so that one answers not available. |
 | `collection_recommendations` | The music provider's personalised suggestions. |
 | `group_volume_get`, `group_volume_set` | Reads or sets (0-100) the volume of a speaker group. |
 

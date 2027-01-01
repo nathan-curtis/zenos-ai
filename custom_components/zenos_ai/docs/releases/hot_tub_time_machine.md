@@ -316,6 +316,9 @@ The goal was never a smarter house. It was a free evening.
 - **The TV sleep timer no longer aborts** when one of its power-off targets cannot turn off. It logs that one and carries on. Its length is the room's `tv_sleep_minutes`, else the timer's own length, else 20 minutes.
 - **A room timer's countdown is right.** Timers in `get +timers` and `home_overview` read `finishes_at`; Home Assistant leaves `remaining` at the full length while a timer runs.
 - **A child room releasing no longer holds a dispatcher slot for 9 seconds.**
+- **Music search works again.** It crashed on any result with no favorite value.
+- **A refused play says so** instead of answering `ok`.
+- **Album, artist and playlist lookups return data.** An artist now returns its albums and a few tracks; a podcast answers not available.
 - **Clearing the upcoming tracks from the music queue works.** It never ran, and answered that it had. It now reports what is left in the queue.
 - **`lights` toggle takes only lights and switches.** It used to switch any entity it was given.
 
