@@ -748,3 +748,17 @@ data:
 ```
 
 Do not use `hammer` on a cabinet whose state is `unknown`.
+
+---
+
+## 2026.12.2 — Patch
+
+**Status:** Release candidate 1, in testing (patch on 2026.12.1, `feat/2026.12.2`)
+
+Music fixes, [GitHub #140](https://github.com/nathan-curtis/zenos-ai/issues/140):
+
+- **Music search works again.** It crashed on any result with no favorite value.
+- **A refused play says so** instead of answering `ok`.
+- **Album, artist and playlist lookups return data,** through Home Assistant's media browsing, so they no longer need `mass_queue`. An artist now returns its albums and up to 5 tracks. A podcast answers not available.
+
+Replace `dojotools_media_manager.yaml` and `dojotools_music_assistant.yaml`, then reload scripts.
