@@ -207,7 +207,7 @@ The goal was never a smarter house. It was a free evening.
 
 ### Search
 
-- **Optional OpenSearch provider.** Index accepts optional `text` and adds matching records. Upload is off until you add the writer secret `opensearch_sync_authorization`; then it runs at midnight, after registry changes, or on `sync_now`. It sends names, ids, types, maker, model and label descriptions, never states or locations, and leaves out people and trackers without location consent. Results are ranked and paged, can include wiki pages, and can also rank by meaning when your server has an embedding model. See [OpenSearch](../plugins/opensearch.md#live-sync).
+- **Optional OpenSearch provider.** Index accepts optional `text` and adds matching records. Upload is off until you add the writer secret `opensearch_sync_authorization`; then it runs at midnight, after registry changes, or on `sync_now`. It sends names, ids, types, maker, model and label descriptions, never states or locations, and leaves out people and trackers without location consent. Results are ranked and paged, can include wiki pages, and can also rank by meaning when your server has an embedding model. A limited answer says it was redacted. See [OpenSearch](../plugins/opensearch.md#live-sync).
 - **Search your own collections.** With OpenSearch, the assistant can offer collections your server publishes, and an admin approves each mount. A collection that indexes one of your systems, such as your documents or tickets, can answer that search first, with the system's own search as the backup where it has one (Paperless, Radar, Firefly and the CRM today). You can turn the order round. The fallback itself has not been tested yet. See [mounting a corpus](../plugins/opensearch_corpus_security.md#mounting-a-corpus). A collection can also require a certificate, and then returns nothing without it or in guest mode.
 - **Index names the decisions a tool offers**, so they can be found without knowing the host. See [Index](../scripts/zen_dojotools_index_readme.md#tool-decisions).
 
@@ -329,6 +329,8 @@ The goal was never a smarter house. It was a free evening.
 
 ### Household, spa and infrastructure
 
+- **A paused summary is no longer reported as stopped.** The health report said a component you had turned off had stopped running.
+- **One very long log line no longer fills the log viewer's reply.** It is cut, and you can page the rest.
 - **No more Grocy errors in the log on a house without Grocy.** A default install is now quiet; an HTTPS-only install, or one not on port 8123, still logs the error.
 - **Deleting a location safely now deletes it.** `locations_delete_safe` never deleted anything and always said it had.
 - **Large houses and catalogs:** Inventory's by-area location lookup and Plant's managed view no longer overflow.

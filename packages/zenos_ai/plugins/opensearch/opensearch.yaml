@@ -1,5 +1,7 @@
 #####################################################################
 # OpenSearch provider for Index (#101235, epic #101234)  v0.18.0
+# v0.23.0 (#101311): a text search whose answer is limited (guest mode, or a collection refused for a
+#   certificate) carries redaction {redacted, reasons, note}, with no counts or hidden names.
 # v0.22.0 (#101289): a corpus may declare requires_cert + requires_level; refused before dispatch without it (and in guest mode).
 # v0.21.0 (#101297): the domain claim. A corpus lens with indexes is that domain's search; Index asks the
 #   provider's own text search on the lens bus as the backup (or first, with prefer=builtin). No system
@@ -1713,6 +1715,7 @@ script:
             {%- endfor -%}
             {{ ns.k[:10] }}
           _collections: {}
+          _withheld: []
       - if: >-
           {{ _mounted | count > 0 and r.get('status') == 'ok' and (text | default('', true) | string | trim) != ''
              and (entity_ids | default('', true) | string | trim) in ['', '[]']
@@ -1751,6 +1754,16 @@ script:
                     action_type: corpus_access
                     corpus: "{{ repeat.item }}"
                     caller_token: "{{ caller_token | default('', true) }}"
+                - if: "{{ _access is mapping and _access.get('status') == 'cert_refused' }}"
+                  then:
+                    - variables:
+                        _withheld: >-
+                          {%- set ic = (state_attr(states('sensor.zen_default_household_cabinet_resolved'), 'variables') or {}).get('integrations_config', {}) -%}
+                          {%- set ic = ic.get('value', ic) if ic is mapping else ic -%}
+                          {%- set ic = ic | from_json({}) if ic is string else ic -%}
+                          {%- set m = ic.get('opensearch', {}).get('corpora', {}).get(repeat.item, {}) -%}
+                          {%- set q = m.get('requires', {}) -%}
+                          {{ _withheld + [m.get('title', repeat.item) ~ ' (' ~ q.get('cert', '?') ~ ' level ' ~ q.get('level', '?') ~ ')'] }}
                 - variables:
                     _may_own: "{{ _may_own | bool(false) and _claim != '' and _access is mapping and _access.get('status') == 'ok' }}"
                 - if: "{{ _pref != 'builtin' or not (_may_own | bool(false)) }}"
@@ -1829,5 +1842,23 @@ script:
         then:
           - variables:
               r: "{{ dict(r, collections=_collections) }}"
+      # A limited answer says so (redaction). It states the rule in force, never a count or a name
+      # of what was left out. A collection refused for a certificate is named so it can be asked for.
+      - variables:
+          _redaction: >-
+            {%- import 'zenos_ai/zen_os_1.jinja' as OS -%}
+            {%- set guest = OS.guest_context() | trim == 'yes' -%}
+            {%- if (text | default('', true) | string | trim) == '' or r is not mapping or r.get('status') != 'ok' -%}{{ {} }}
+            {%- elif guest -%}
+              {{ {'redacted': true, 'reasons': ['guest_mode'],
+                  'note': 'Redacted: guest mode is on. Wiki pages are limited to guest-visible ones and connected collections are not searched. An empty result does not mean nothing exists.'} }}
+            {%- elif _withheld | count > 0 -%}
+              {{ {'redacted': true, 'reasons': ['cert_required'],
+                  'note': 'Redacted: not searched without a certificate: ' ~ (_withheld | join('; ')) ~ '.'} }}
+            {%- else -%}{{ {} }}{%- endif -%}
+      - if: "{{ _redaction != {} }}"
+        then:
+          - variables:
+              r: "{{ dict(r, redaction=_redaction) }}"
       - stop: done
         response_variable: r

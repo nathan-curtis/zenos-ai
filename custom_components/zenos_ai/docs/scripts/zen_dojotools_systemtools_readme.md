@@ -6,7 +6,7 @@
 
 > **2026.12.0 (5.6.2):** an unknown-icon repair is reported as `cosmetic`, not as a missing dependency, so it can't block approval guidance. A real missing service still is a missing dependency.
 
-*`zen_dojotools_ha_log_viewer` v1.5.0 · `zen_dojotools_event_emitter` v1.0.0 (same file).*
+*`zen_dojotools_ha_log_viewer` v1.6.0 · `zen_dojotools_event_emitter` v1.0.0 (same file).*
 
 *HA lifecycle management, log reading, event emission, and home mode — MCP-exposed*
 
@@ -256,6 +256,7 @@ Log reader with five access modes. Automatically detects HA 2025.11+ journal mod
 | `lines` | number | `5000` | Lines to return (`tail` and `summary`) |
 | `start` | number | `1` | Starting line (`page` mode) |
 | `count` | number | `500` | Window size (`page` mode) |
+| `column` | number | `1` | Where to start within a line (`page` mode) |
 
 ### Modes
 
@@ -266,6 +267,10 @@ Log reader with five access modes. Automatically detects HA 2025.11+ journal mod
 | `full` | Entire log (auto-truncated at 240KB) |
 | `summary` | First N lines from the top |
 | `page` | A window of `count` lines starting at `start` |
+
+**Long lines (1.6.0).** A line over 2000 characters is cut in every mode and says which column to continue
+from. Read the rest with `mode=page start=<line number> column=<N>`. This needs one Home Assistant restart
+after updating, not a reload.
 
 ### HA 2025.11+ Journal Mode
 

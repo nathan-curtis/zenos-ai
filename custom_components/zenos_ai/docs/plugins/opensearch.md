@@ -128,6 +128,10 @@ Give Index `text`, alone or with a seed (area, label, entities), to search withi
 - `diagnostics=true` adds rank, score, matched fields and query time.
 - A real device ranks ahead of its own sensors and of dashboard cards.
 - Records are references. Read live state with Inspect or the matching tool.
+- A limited answer says so in `records.redaction` (`redacted`, `reasons`, `note`): `guest_mode`, where the wiki
+  is limited to guest-visible pages and mounted collections are not searched, or `cert_required`, which names
+  the collection and the cert. It gives no counts or hidden names. **An empty result with a redaction note does
+  not mean nothing exists.** Consent exclusions apply to every search and are not flagged.
 
 ### Wiki pages
 
